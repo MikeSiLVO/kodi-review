@@ -24,8 +24,8 @@ from review import (AGAIN, CREDENTIAL, REPO, RUN_DIR, SKIN_ASK, WITHHELD, asks_a
                     unlinked)
 
 KODI_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
-GUI_RELEASES = {"5.17": "omega", "5.18": "piers"}
-RELEASE_NAMES = {"omega": "Kodi 21 (Omega)", "piers": "Kodi 22 (Piers)"}
+GUI_RELEASES = {"5.17": "omega", "5.18": "piers", "5.19": "q"}
+RELEASE_NAMES = {"omega": "Kodi 21 (Omega)", "piers": "Kodi 22 (Piers)", "q": "Kodi 23 (Q)"}
 SKIN_WORDS = {"title": "Skin check", "noun": "skin", "releases": RELEASE_NAMES}
 KODI_PATHS = ("system", "addons/resource.language.en_gb", "addons/xbmc.gui",
               "xbmc/GUIInfoManager.cpp")
@@ -446,7 +446,7 @@ def check_skins_pr(scratch):
     head, base, branch, files = pull_request()
     if branch not in RELEASE_NAMES:
         raise OutOfScope(f"the pull request targets {branch}; the skin check covers "
-                         + " and ".join(RELEASE_NAMES))
+                         + joined(list(RELEASE_NAMES)))
     skins = sorted({f.split("/")[0] for f in files if f.startswith("skin.") and "/" in f})
     if not skins:
         raise OutOfScope("the pull request changes no skin folder")
@@ -524,7 +524,7 @@ def check_issue(scratch):
     release = release_for(info["gui"])
     if not release:
         raise SkinError(f"{code(skin)} asks for xbmc.gui {code(info['gui'][:40]) or 'no version'}; "
-                        "the skin check covers " + " and ".join(RELEASE_NAMES))
+                        "the skin check covers " + joined(list(RELEASE_NAMES)))
     named = scratch / "head" / "named"
     named.mkdir()
     folder.rename(named / skin)

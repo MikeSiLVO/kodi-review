@@ -124,10 +124,34 @@ class CopiesTests(unittest.TestCase):
                 raise urllib.error.HTTPError(path, 500, "Error", Message(), io.BytesIO())
             return []
         with mock.patch.object(addon, "request", side_effect=answer):
-            self.assertEqual(addon.own_copies("script.test", "matrix"), {"omega": True,
-                                                                        "piers": False})
-            self.assertEqual(addon.own_copies("script.test", "omega"), {"piers": False})
-            self.assertEqual(addon.own_copies("script.test", "piers"), {})
+            self.assertEqual(addon.own_copies("script.test", "matrix"),
+                             {"omega": True, "piers": False, "q": True})
+            self.assertEqual(addon.own_copies("script.test", "piers"), {"q": True})
+            self.assertEqual(addon.own_copies("script.test", "q"), {})
+
+
+class IndexTests(unittest.TestCase):
+    """Add-on indexes fetched from the Kodi mirror."""
+
+    def test_stand_in_copied_once_missing(self):
+        """A branch the mirror lacks takes its stand-in's index after one try, with no pause."""
+        tried = []
+
+        def fetch(link, target):
+            """Stand in for download: the q mirror is missing, every other branch answers."""
+            tried.append(link)
+            if "/q/" in link:
+                raise addon.SkinError("404")
+            target.write_bytes(link.encode())
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(addon, "download", side_effect=fetch), \
+                mock.patch.object(addon.time, "sleep") as sleep:
+            folder = Path(tmp)
+            addon.fetch_indexes(folder)
+            self.assertEqual((folder / "q.xml.gz").read_bytes(),
+                             (folder / "piers.xml.gz").read_bytes())
+        self.assertEqual(sum("/q/" in link for link in tried), 1)
+        sleep.assert_not_called()
 
 
 class ProviderTests(unittest.TestCase):

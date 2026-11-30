@@ -24,7 +24,7 @@ from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, REPORT_LIMIT, SEVERITY_WORDS, 
                   skin_part, verdict)
 
 RELEASES = {"matrix": "Kodi 19 (Matrix)", "nexus": "Kodi 20 (Nexus)",
-            "omega": "Kodi 21 (Omega)", "piers": "Kodi 22 (Piers)"}
+            "omega": "Kodi 21 (Omega)", "piers": "Kodi 22 (Piers)", "q": "Kodi 23 (Q)"}
 ADDON_WORDS = {"title": "Add-on check", "noun": "add-on", "releases": RELEASES, "listed": True}
 BOT_RULES = {"pr.one-addon": "One add-on folder per pull request",
              "pr.single-commit": "One commit per add-on update",
@@ -39,6 +39,8 @@ BOT_RULES = {"pr.one-addon": "One add-on folder per pull request",
 OLD_RELEASES = ("gotham", "helix", "isengard", "jarvis", "krypton", "leia")
 INDEX_URL = "https://mirrors.kodi.tv/addons/{}/addons.xml.gz"
 INDEX_RETRY_PAUSES = (10, 30)
+# Kodi 23 reads the piers mirror until the q one exists
+INDEX_STAND_INS = {"q": "piers"}
 RELEASED_RULES = ("addon.version-not-higher",)
 METADATA_POINTS = ("xbmc.addon.metadata", "kodi.addon.metadata")
 LINK_TAGS = ("forum", "source", "website")
@@ -52,7 +54,8 @@ RELEASE_TITLE = re.compile(r"\[([^\]\s@]+)(?:@([a-z]+))?\] v?(\S+)")
 PULL_CHECK = "Pull request"
 LINK_CHECK = "Links"
 PYTHONS = {"matrix": "3.8", "nexus": "3.8", "omega": "3.8",
-           "piers": "3.14 in Kodi's own builds; Linux distro builds use the distro's Python"}
+           "piers": "3.14 in Kodi's own builds; Linux distro builds use the distro's Python",
+           "q": "3.15 in Kodi's own builds; Linux distro builds use the distro's Python"}
 LEFT_OUT = re.compile(r"\.(po|pot|png|jpe?g|gif|webp|bmp|ico|tiff?|svg|ttf|otf|woff2?|zip|gz|7z|"
                       r"rar|mp3|mp4|mkv|ogg|wav|flac|db|sqlite|so|dll|dylib|exe|pyc|pyo|xbt)$",
                       re.I)
@@ -235,11 +238,13 @@ def provider_rows(meta, addon, base_addon, folder, branch):
 
 
 def fetch_indexes(folder):
-    """Fetch each branch's add-on index a folder lacks, retrying twice, skipping any that fail."""
+    """Fetch each add-on index a folder lacks, retrying twice, or once then its stand-in's copy."""
     folder.mkdir(parents=True, exist_ok=True)
     for branch in (*OLD_RELEASES, *RELEASES):
         target = folder / f"{branch}.xml.gz"
-        for pause in (*INDEX_RETRY_PAUSES, None):
+        stand_in = folder / f"{INDEX_STAND_INS.get(branch, branch)}.xml.gz"
+        pauses = () if stand_in != target else INDEX_RETRY_PAUSES
+        for pause in (*pauses, None):
             if target.exists() and target.stat().st_size:
                 break
             try:
@@ -249,6 +254,8 @@ def fetch_indexes(folder):
                 target.unlink(missing_ok=True)
                 if pause:
                     time.sleep(pause)
+        if not target.exists() and stand_in.exists() and stand_in.stat().st_size:
+            shutil.copyfile(stand_in, target)
 
 
 def own_copies(folder, branch):

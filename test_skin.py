@@ -248,9 +248,10 @@ class SkinLookupTests(unittest.TestCase):
                          [("skin.test", {"id": "skin.test", "version": "1.2.0", "gui": "5.18.0"})])
 
     def test_release_for(self):
-        """Version 5.17 of xbmc.gui is Omega, 5.18 is Piers, anything else is not covered."""
-        self.assertEqual([skin.release_for(v) for v in ("5.17.0", "5.18.2", "5.16.0", "")],
-                         ["omega", "piers", None, None])
+        """Version 5.17 of xbmc.gui is Omega, 5.18 Piers, 5.19 Q, anything else is not covered."""
+        self.assertEqual([skin.release_for(v)
+                          for v in ("5.17.0", "5.18.2", "5.19.0", "5.20.0", "5.16.0", "")],
+                         ["omega", "piers", "q", None, None, None])
 
     def test_addon_id(self):
         """An id Kodi accepts passes; one that could escape a folder or render is refused."""
