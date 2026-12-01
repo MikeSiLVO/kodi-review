@@ -1603,48 +1603,48 @@ def refuse(key, text):
     sys.exit(text)
 
 
-def cmd_trigger():
-    """Exit unless allowed; tell refused mentions why, 0 if relay; react to non-help mentions."""
-    if os.environ.get("SOURCE") == "push":
-        if os.environ.get("MODE") == "skin":
-            check_skin_recheck()
-        elif os.environ.get("MODE") == "addon":
-            check_addon_recheck()
-        else:
-            check_recheck()
-        return
-    kind, number = asking_comment()
-    path = f"/repos/{REPO}/{'issues' if kind == 'issue' else 'pulls'}/comments/{number}"
-    comment = fetch_comment(path)
-    body = spoken(comment.get("body") or "")
-    mention = BOT_MENTION.search(body)
-    reply = os.environ.get("SOURCE") == "reply"
+def check_push():
+    """Check a push may recheck, by the run's mode: skins, the add-on or the code review."""
+    mode = os.environ.get("MODE")
+    if mode == "skin":
+        check_skin_recheck()
+    elif mode == "addon":
+        check_addon_recheck()
+    else:
+        check_recheck()
+
+
+def check_asks_here(comment, kind, mention, reply):
+    """Check the comment mentions the bot or replies to an open finding on this PR, else exit 1."""
     pr_url = comment.get("issue_url") or comment.get("pull_request_url") or ""
     if not (mention or reply) or not pr_url.endswith(f"/{os.environ['FORK_PR']}"):
         sys.exit("The comment does not ask the bot anything on this pull request.")
     if reply and (kind != "review" or not replies_to_finding(comment)):
         sys.exit("The comment does not reply to an open finding of the bot.")
-    asked = "answer"
-    if mention and not body[:mention.start()].strip():
-        if FORMAT_ASK.match(body, mention.end()):
-            asked = "format"
-        elif HELP_ASK.match(body, mention.end()):
-            asked = "help"
-        elif SKIN_ASK.match(body, mention.end()):
-            asked = "skin"
-        elif ADDON_ASK.match(body, mention.end()):
-            asked = "addon"
-        elif REVIEW_ASK.match(body, mention.end()):
-            asked = "review"
-    mode = os.environ.get("MODE", "review")
-    if asked != mode and mode != "refuse":
-        sys.exit(f"The comment asks for {asked}, not {mode}.")
-    if mode == "refuse":
-        thread = request("GET", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}")
-        if thread["state"] != "open":
-            refuse("closed", "This is closed, so I won't run anything here.")
-        if "pull_request" not in thread and REPO not in SKIN_REPOS:
-            refuse("issue", "I only run on pull requests here.")
+
+
+def asked_command(body, mention):
+    """Return the command a mention opens the comment with, else "answer" for a question."""
+    if not mention or body[:mention.start()].strip():
+        return "answer"
+    for asked, pattern in (("format", FORMAT_ASK), ("help", HELP_ASK), ("skin", SKIN_ASK),
+                           ("addon", ADDON_ASK), ("review", REVIEW_ASK)):
+        if pattern.match(body, mention.end()):
+            return asked
+    return "answer"
+
+
+def refuse_thread():
+    """Refuse a relay-refused ask on a closed thread, or on an issue where only PRs run."""
+    thread = request("GET", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}")
+    if thread["state"] != "open":
+        refuse("closed", "This is closed, so I won't run anything here.")
+    if "pull_request" not in thread and REPO not in SKIN_REPOS:
+        refuse("issue", "I only run on pull requests here.")
+
+
+def refuse_repo(asked):
+    """Refuse a command the repository doesn't run: add-on repos, skin repos, the add-on check."""
     if REPO in ADDON_REPOS and asked not in ("review", "addon", "help"):
         refuse("script-repo", "Only `@kodi-review`, `@kodi-review addon` and `@kodi-review help` "
                "run on this repository.")
@@ -1654,36 +1654,77 @@ def cmd_trigger():
     if REPO in SKIN_REPOS and asked not in ("skin", "help"):
         refuse("skin-repo",
                "Only `@kodi-review skin` and `@kodi-review help` run on this repository.")
+
+
+def refuse_checked(asked):
+    """Refuse a skin or add-on check already posted for the head by the same checks."""
+    head, mark = current_pull()
+    build, posted, marker = ((skin_build(), skin_comments(), SKIN_MARKER) if asked == "skin"
+                             else (addon_build(), addon_comments(), ADDON_MARKER))
+    if any(m[2] == mark and m[3].strip() == build
+           for c in posted if (m := marker.match(c["body"]))):
+        refuse(f"{asked} sha={mark} {build}",
+               f"Already checked at `{head[:12]}`, and my checks haven't changed since.")
+
+
+def refuse_formatted():
+    """Refuse a formatting check already posted for the head."""
+    head = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["head"]["sha"]
+    posted = {m[1] for c in format_comments() if (m := FORMAT_MARKER.match(c["body"]))}
+    if head in posted:
+        refuse(f"format sha={head}",
+               f"The formatting check of `{head[:12]}` is already posted.")
+
+
+def refuse_access(comment, asked, again, reply):
+    """Refuse an ask from a commenter without write access; exit 1 quietly on such a reply."""
+    login = (comment.get("user") or {}).get("login", "")
+    try:
+        access = request("GET", f"/repos/{REPO}/collaborators/{login}/permission")["permission"]
+    except urllib.error.HTTPError:
+        access = "none"
+    if access not in CAN_ASK and reply:
+        sys.exit(f"{login} has {access} access; a reply needs write access to be answered.")
+    if access not in CAN_ASK:
+        print(f"{login} has {access} access.")
+        needs = (f"`{asked} again` needs" if again else "Reviews need" if asked == "review"
+                 else "Questions need")
+        refuse(f"access {'again' if again else asked}",
+               f"{needs} write access. `@kodi-review help` lists what anyone can ask.")
+
+
+def refuse_unneeded(comment, asked, reply):
+    """Refuse a check the head already has, or an ask that needs write access the asker lacks."""
     again = asked in ("skin", "addon") and asks_again(comment.get("body") or "")
     if asked in ("skin", "addon") and not again:
         if os.environ.get("SOURCE") != "issue":
-            head, mark = current_pull()
-            build, posted, marker = ((skin_build(), skin_comments(), SKIN_MARKER) if asked == "skin"
-                                     else (addon_build(), addon_comments(), ADDON_MARKER))
-            if any(m[2] == mark and m[3].strip() == build
-                   for c in posted if (m := marker.match(c["body"]))):
-                refuse(f"{asked} sha={mark} {build}",
-                       f"Already checked at `{head[:12]}`, and my checks haven't changed since.")
+            refuse_checked(asked)
     elif asked == "format":
-        head = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["head"]["sha"]
-        posted = {m[1] for c in format_comments() if (m := FORMAT_MARKER.match(c["body"]))}
-        if head in posted:
-            refuse(f"format sha={head}",
-                   f"The formatting check of `{head[:12]}` is already posted.")
+        refuse_formatted()
     elif asked != "help" and os.environ.get("FORCE") != "1":
-        login = (comment.get("user") or {}).get("login", "")
-        try:
-            access = request("GET", f"/repos/{REPO}/collaborators/{login}/permission")["permission"]
-        except urllib.error.HTTPError:
-            access = "none"
-        if access not in CAN_ASK and reply:
-            sys.exit(f"{login} has {access} access; a reply needs write access to be answered.")
-        if access not in CAN_ASK:
-            print(f"{login} has {access} access.")
-            needs = (f"`{asked} again` needs" if again else "Reviews need" if asked == "review"
-                     else "Questions need")
-            refuse(f"access {'again' if again else asked}",
-                   f"{needs} write access. `@kodi-review help` lists what anyone can ask.")
+        refuse_access(comment, asked, again, reply)
+
+
+def cmd_trigger():
+    """Exit unless allowed; tell refused mentions why, 0 if relay; react to non-help mentions."""
+    if os.environ.get("SOURCE") == "push":
+        check_push()
+        return
+    kind, number = asking_comment()
+    path = f"/repos/{REPO}/{'issues' if kind == 'issue' else 'pulls'}/comments/{number}"
+    comment = fetch_comment(path)
+    body = spoken(comment.get("body") or "")
+    mention = BOT_MENTION.search(body)
+    reply = os.environ.get("SOURCE") == "reply"
+    check_asks_here(comment, kind, mention, reply)
+    asked = asked_command(body, mention)
+    mode = os.environ.get("MODE", "review")
+    if asked != mode and mode != "refuse":
+        sys.exit(f"The comment asks for {asked}, not {mode}.")
+    if mode == "refuse":
+        refuse_thread()
+    refuse_repo(asked)
+    refuse_unneeded(comment, asked, reply)
     if mode == "refuse":
         sys.exit("Refused by the relay, but this run finds nothing to refuse.")
     if reply or asked == "help":
@@ -1825,6 +1866,21 @@ def cmd_render():
     print(unlinked(summary_text(result, status, status.get("head", ""), loose, False)))
 
 
+def usage_totals(messages, per_turn, first):
+    """List the calls per turn, the first turn's cache use and each result's token totals."""
+    lines = []
+    if per_turn:
+        lines.append("calls per turn " + " ".join(str(n) for n in per_turn.values()))
+    if first:
+        lines.append(f"first turn cache wrote {first.get('cache_creation_input_tokens', 0)} "
+                     f"read {first.get('cache_read_input_tokens', 0)}")
+    for m in messages:
+        if m.get("type") == "result":
+            lines.append(f"tokens {json.dumps(m.get('usage'))} turns {m.get('num_turns')} "
+                         f"cost {m.get('total_cost_usd')}")
+    return lines
+
+
 def usage_lines(messages):
     """List each call's result size, the calls per turn, the first turn's cache use, the totals."""
     calls, lines, per_turn, first = {}, [], {}, None
@@ -1849,16 +1905,7 @@ def usage_lines(messages):
                 body = part.get("content")
                 size = len(body) if isinstance(body, str) else len(json.dumps(body))
                 lines.append(f"{size:>8} chars  {calls.get(part.get('tool_use_id'), '?')}")
-    if per_turn:
-        lines.append("calls per turn " + " ".join(str(n) for n in per_turn.values()))
-    if first:
-        lines.append(f"first turn cache wrote {first.get('cache_creation_input_tokens', 0)} "
-                     f"read {first.get('cache_read_input_tokens', 0)}")
-    for m in messages:
-        if m.get("type") == "result":
-            lines.append(f"tokens {json.dumps(m.get('usage'))} turns {m.get('num_turns')} "
-                         f"cost {m.get('total_cost_usd')}")
-    return lines
+    return lines + usage_totals(messages, per_turn, first)
 
 
 def cmd_keep():
