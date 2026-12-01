@@ -313,18 +313,22 @@ def added_lines(diff):
     return added
 
 
+def changed_source_lines(diff):
+    """Yield the lines the diff adds or removes in source files."""
+    for start, end, path in diff_sections(diff):
+        if any(Path(path).match(glob) for glob in SOURCES):
+            yield from changed_lines(diff[start:end])
+
+
 def touched_state(diff):
     """Return members, assigned fields, message ids, settings and property keys in changed lines."""
     found = {}
-    for start, end, path in diff_sections(diff):
-        if not any(Path(path).match(glob) for glob in SOURCES):
-            continue
-        for line in changed_lines(diff[start:end]):
-            for kind, pattern in STATE_PATTERNS:
-                for match in pattern.finditer(line):
-                    name = match.group(match.lastindex or 0)
-                    if not (kind == "field" and name.startswith("m_")):
-                        found.setdefault(name, kind)
+    for line in changed_source_lines(diff):
+        for kind, pattern in STATE_PATTERNS:
+            for match in pattern.finditer(line):
+                name = match.group(match.lastindex or 0)
+                if not (kind == "field" and name.startswith("m_")):
+                    found.setdefault(name, kind)
     return sorted(found.items(), key=lambda item: STATE_KINDS.index(item[1]))
 
 
@@ -927,30 +931,49 @@ def team_logins(comments):
     return people & mergers
 
 
-def discussion_text(comments, team=None):
-    """Format people's comments, comments they replied to and other bots' claims, newest first."""
-    by_id = {c["id"]: c for c in comments}
+def kept_comments(comments, by_id):
+    """Pick people's comments and other bots' claims, plus each comment they reply to."""
     kept = {c["id"]: c for c in comments
             if (c.get("user") or {}).get("type") == "User" or other_claim(c)}
     for c in list(kept.values()):
         parent = by_id.get(c.get("in_reply_to_id"))
         if parent:
             kept[parent["id"]] = parent
+    return kept
+
+
+def comment_where(c, by_id):
+    """Locate a comment for its entry: its file and line, and whose comment it replies to."""
+    where = f", {c['path']}:{c.get('line') or c.get('original_line')}" if c.get("path") else ""
+    parent = by_id.get(c.get("in_reply_to_id"))
+    if parent:
+        where += f", replying to {(parent.get('user') or {}).get('login', 'ghost')}"
+    return where
+
+
+def author_label(c, team):
+    """Label a comment's author as another bot's claim, the bot itself or the team, if any."""
+    login = (c.get("user") or {}).get("login", "ghost")
+    if other_claim(c):
+        return login + CLAIM_LABEL
+    if login == BOT_LOGIN:
+        return login + OWN_LABEL
+    if login in (team or ()) or c.get("author_association") in ("MEMBER", "OWNER"):
+        return login + TEAM_LABEL
+    return login
+
+
+def discussion_text(comments, team=None):
+    """Format people's comments, comments they replied to and other bots' claims, newest first."""
+    by_id = {c["id"]: c for c in comments}
     entries, size = [], 0
-    for c in sorted(kept.values(), key=lambda c: c["created_at"], reverse=True):
-        where = f", {c['path']}:{c.get('line') or c.get('original_line')}" if c.get("path") else ""
-        parent = by_id.get(c.get("in_reply_to_id"))
-        if parent:
-            where += f", replying to {(parent.get('user') or {}).get('login', 'ghost')}"
-        login = (c.get("user") or {}).get("login", "ghost")
+    for c in sorted(kept_comments(comments, by_id).values(), key=lambda c: c["created_at"],
+                    reverse=True):
         body = (c.get("body") or "").strip()
         if other_claim(c):
-            login, body = login + CLAIM_LABEL, claim_text(body)
-        elif login == BOT_LOGIN:
-            login += OWN_LABEL
-        elif login in (team or ()) or c.get("author_association") in ("MEMBER", "OWNER"):
-            login += TEAM_LABEL
-        entry = f"{login}, {c['created_at'][:10]}{where}\n{body}\n"
+            body = claim_text(body)
+        date = c["created_at"][:10]
+        entry = f"{author_label(c, team)}, {date}{comment_where(c, by_id)}\n{body}\n"
         if size + len(entry) > DISCUSSION_LIMIT:
             entries.append("Older comments are cut here.\n")
             break

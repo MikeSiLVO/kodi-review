@@ -193,6 +193,19 @@ def without_severity(part):
     return {**part, "counts": dict(counts), "rows": rows}
 
 
+def row_lines(mark, rows):
+    """List findings gone or new between runs, marked, the first SHOWN and a count of the rest."""
+    lines = []
+    for row in sorted(rows)[:SHOWN]:
+        status, rule, *severity, file, line, subject, message, files = json.loads(row)
+        where = f"{file}:{line}" + (f" (+{len(files) - 1} files)" if files else "")
+        kind = " ".join([status, rule, *severity])
+        lines.append(f"  {mark} {kind} {where} [{subject}] {message}")
+    if len(rows) > SHOWN:
+        lines.append(f"  {mark} and {len(rows) - SHOWN} more")
+    return lines
+
+
 def changes(before, after):
     """List what changed between two runs of a case, per rule and severity and per finding."""
     if "error" in before or "error" in after:
@@ -208,13 +221,7 @@ def changes(before, after):
                   for key in sorted(set(was) | set(now)) if was.get(key, 0) != now.get(key, 0)]
         for mark, rows in (("-", set(old.get("rows", [])) - set(new.get("rows", []))),
                            ("+", set(new.get("rows", [])) - set(old.get("rows", [])))):
-            for row in sorted(rows)[:SHOWN]:
-                status, rule, *severity, file, line, subject, message, files = json.loads(row)
-                where = f"{file}:{line}" + (f" (+{len(files) - 1} files)" if files else "")
-                kind = " ".join([status, rule, *severity])
-                lines.append(f"  {mark} {kind} {where} [{subject}] {message}")
-            if len(rows) > SHOWN:
-                lines.append(f"  {mark} and {len(rows) - SHOWN} more")
+            lines += row_lines(mark, rows)
     return lines
 
 

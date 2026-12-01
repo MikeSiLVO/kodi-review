@@ -259,23 +259,27 @@ def provider_rows(meta, addon, base_addon, folder, branch):
     return rows
 
 
+def fetch_index(branch, target, pauses):
+    """Fetch one branch's index unless the file is there, retrying after each pause."""
+    for pause in (*pauses, None):
+        if target.exists() and target.stat().st_size:
+            break
+        try:
+            download(INDEX_URL.format(branch), target)
+        except SkinError as err:
+            print(f"No {branch} index: {err}")
+            target.unlink(missing_ok=True)
+            if pause:
+                time.sleep(pause)
+
+
 def fetch_indexes(folder):
     """Fetch each add-on index a folder lacks, retrying twice, or once then its stand-in's copy."""
     folder.mkdir(parents=True, exist_ok=True)
     for branch in (*OLD_RELEASES, *RELEASES):
         target = folder / f"{branch}.xml.gz"
         stand_in = folder / f"{INDEX_STAND_INS.get(branch, branch)}.xml.gz"
-        pauses = () if stand_in != target else INDEX_RETRY_PAUSES
-        for pause in (*pauses, None):
-            if target.exists() and target.stat().st_size:
-                break
-            try:
-                download(INDEX_URL.format(branch), target)
-            except SkinError as err:
-                print(f"No {branch} index: {err}")
-                target.unlink(missing_ok=True)
-                if pause:
-                    time.sleep(pause)
+        fetch_index(branch, target, () if stand_in != target else INDEX_RETRY_PAUSES)
         if not target.exists() and stand_in.exists() and stand_in.stat().st_size:
             shutil.copyfile(stand_in, target)
 
