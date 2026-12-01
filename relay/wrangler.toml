@@ -12,6 +12,6 @@ crons = ["*/10 * * * *"]
 
 [vars]
 BOT_REPO = "MikeSiLVO/kodi-review"
-ALLOWED_REPOS = "xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-skins MikeSiLVO/repo-skins xbmc/repo-scripts MikeSiLVO/repo-scripts MikeSiLVO/repo-plugins"
+ALLOWED_REPOS = "xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-skins MikeSiLVO/repo-skins xbmc/repo-scripts MikeSiLVO/repo-scripts xbmc/repo-plugins MikeSiLVO/repo-plugins"
 SKIN_REPOS = "xbmc/repo-skins MikeSiLVO/repo-skins"
 ADDON_REPOS = "xbmc/repo-scripts MikeSiLVO/repo-scripts xbmc/repo-plugins MikeSiLVO/repo-plugins"
