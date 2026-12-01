@@ -1,6 +1,6 @@
 # Kodi add-on runtime facts
 
-Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts submissions. `verified` facts cite Kodi source as path[:line]@ref (refs: 18.9-Leia, 19.0-Matrix, 19.5-Matrix, 20.5-Nexus, 21.3-Omega, 22.0rc2-Piers, Piers, master). `unverified` facts come from add-on authors' experience or fixed review findings; word a finding that rests on one as a likely problem and show it in the add-on's own code.
+Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts and repo-plugins submissions. `verified` facts cite Kodi source as path[:line]@ref (refs: 18.9-Leia, 19.0-Matrix, 19.5-Matrix, 20.5-Nexus, 21.3-Omega, 22.0rc2-Piers, Piers, master). `unverified` facts come from add-on authors' experience or fixed review findings; word a finding that rests on one as a likely problem and show it in the add-on's own code.
 
 ## Abort, services and threads
 
@@ -9,7 +9,6 @@ Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts subm
 - verified: when Kodi stops a script (exit, disable, update) it fires the Monitor abort, waits 5 s for the script to finish, then sets SystemExit as the pending exception of every Python thread the script started. A thread blocked in a C call (socket read, `time.sleep`, `xbmc.sleep`) sees it only when that call returns, and a bare `except:` or `except BaseException` swallows it. Up to 22.0rc2-Piers, Kodi's exit then waits with no limit for every thread to end, daemon or not. After 22.0rc2 (Piers branch, master), a script still running when its 5 s run out is marked failed; exit waits 1 s more for it, logs that it did not stop and goes on with the script still running. | check: the longest blocking call a thread can be in at the abort sets the exit delay, not the number of queued items; a loop that swallows SystemExit and keeps going holds Kodi's exit forever up to 22.0rc2 and about 6 s after 22.0rc2; queued work is saved before exit | at: xbmc/interfaces/python/PythonInvoker.cpp:63, 404-428, 511-520, 557-566, 579@Piers, the same in PythonInvoker.cpp:stop@19.5-Matrix, @20.5-Nexus, @21.3-Omega; xbmc/interfaces/generic/ScriptInvocationManager.cpp:83-88@22.0rc2-Piers, :34-36, 103-118@Piers, :113-128@master; disable and update stop it the same way through xbmc/addons/Service.cpp:43-51, 124-128@Piers
 - verified: `xbmc.getInfoLabel` and `getInfoImage` evaluate on the calling thread without the GUI lock; `getCondVisibility` takes it, and JSON-RPC `XBMC.GetInfoLabels` runs on Kodi's main thread. | check: a `ListItem.*` or `Container.*` read from a service or callback thread can crash Kodi when it overlaps the GUI thread changing that item; word it as a possible crash and say how often the read runs and while what is open | at: xbmc/interfaces/legacy/ModuleXbmc.cpp:267-290, 344-352@Piers, the same at ModuleXbmc.cpp:getInfoLabel, getCondVisibility@19.5-Matrix, @20.5-Nexus, @21.3-Omega; xbmc/interfaces/json-rpc/XBMCOperations.cpp:33@Piers, :34@19.5-Matrix
 - unverified: a settings save reloads only the first `xbmcaddon.Addon()` instance created; a long-running service that keeps one instance reads stale settings unless it builds a fresh one in `onSettingsChanged`.
-- unverified: without `reuselanguageinvoker`, every plugin or script call starts a fresh interpreter, so module-level state is lost between calls and heavy top-level imports cost every call. With it, module state survives between calls of the same plugin until another script starts in that one shared slot.
 
 ## Python API behavior
 
@@ -22,11 +21,15 @@ Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts subm
 - verified: `Player.getVideoInfoTag()` raises unless video is playing; playback can stop between `isPlayingVideo()` and the read. | check: the read is guarded or the exception handled | at: xbmc/interfaces/legacy/Player.cpp:getVideoInfoTag@Piers
 - verified: Kodi reads the `inputstream` ListItem property; `inputstreamaddon` still works but logs a deprecation on every play. | at: xbmc/cores/VideoPlayer/DVDInputStreams/InputStreamAddon.cpp:87-92@Piers
 - verified: builtins run through `xbmc.executebuiltin` are passed verbatim; `$INFO[...]` in their arguments is not expanded. | at: xbmc/application/Application.cpp:ExecuteXBMCAction@Piers
+- verified: an `XBMC.` prefix on a builtin name (`XBMC.Notification(...)`) makes it an unknown builtin from Matrix on; Leia stripped the prefix. | at: xbmc/Util.cpp:1062@18.9-Leia, xbmc/Util.cpp:SplitExecFunction@19.5-Matrix
+- verified: `System.HasAddon(id)` is true for an installed add-on whether it is enabled or not; `System.AddonIsEnabled(id)` is the enabled check. | at: xbmc/addons/AddonManager.cpp:993-997@Piers, xbmc/guilib/guiinfo/AddonsGUIInfo.cpp:197-202@19.5-Matrix
+- verified: `ListItem(offscreen=True)` skips the GUI lock in every setter. Without it, each setter takes the lock once per call, `setArt` once for its whole dict; the constructor takes none. | at: xbmc/interfaces/legacy/AddonUtils.cpp:23-41@Piers, xbmc/interfaces/legacy/ListItem.cpp:35-54, 134-142@Piers
 - verified: WindowXML and WindowXMLDialog load the XML from the current skin first, then the add-on's `resources/skins/<skin id>`, then its `Default` folder, so a skin file of the same name restyles the add-on's window. | at: xbmc/interfaces/legacy/WindowXML.cpp:WindowXML@Piers
+- verified: view ids differ per skin. `Container.SetViewMode(id)` with an id the current skin's window lacks saves view 0 for that path, which falls back to a list view or any view, over the view the user picked. Kodi already stores the user's own view per path, window and skin, so a plugin setting holding a view id adds nothing and breaks on every other skin. | at: xbmc/windows/GUIMediaWindow.cpp:464-476@Piers, xbmc/view/GUIViewControl.cpp:69-85, 271-280@Piers, xbmc/view/GUIViewState.cpp:535-547@Piers
 - verified: `WindowXMLDialog.show()` returns at once and the dialog still takes input, since WindowXMLDialog reports itself modal; `doModal()` only adds the wait. | at: xbmc/guilib/GUIWindowManager.cpp:HandleAction@Piers, xbmc/interfaces/legacy/WindowXML.h@Piers
 - verified: action ids: 9 is ACTION_PARENT_DIR, 10 is ACTION_PREVIOUS_MENU, 92 is ACTION_NAV_BACK. | at: xbmc/input/actions/ActionIDs.h@Piers
 - unverified: control ids 13000-13099 in a Python dialog's XML can equal the dialog's own window id and crash Kodi with a stack overflow.
-- unverified: `ListItem(offscreen=True)` suits items built before they reach a container or `Dialog().select()`; not items read back with `getListItem` and edited in place.
+- verified: `ListItem(offscreen=True)` suits items built before they reach a container or `Dialog().select()`; not items in a WindowXML or WindowXMLDialog list read back with `getListItem` or `getSelectedItem` and edited in place, since those return the same object and the edits then skip the lock while Kodi draws it. | at: xbmc/interfaces/legacy/ListItem.h:73-84@Piers, xbmc/interfaces/legacy/Control.cpp:1466@Piers
 - unverified: `Player().getVideoInfoTag()` polled in a loop retains memory per call.
 - unverified: `datetime.strptime` can raise `TypeError: 'NoneType' object is not callable` after its first use in a Kodi session; `time.strptime` or `fromisoformat` avoid it.
 
@@ -39,7 +42,10 @@ Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts subm
 ## Plugins and context items
 
 - unverified: a subtitle add-on's download action must end the directory on HTTP errors and expired links, not raise.
-- verified: an add-on's `<news>` is what users see before installing; `changelog.txt` is read only when `<news>` is empty, for installed add-ons. | at: xbmc/addons/addoninfo/AddonInfoBuilder.cpp:563-583@Piers
+- verified: an add-on's `<news>` is what users see before installing. From Nexus on, an installed add-on with an empty `<news>` shows its `changelog.txt`; Matrix reads only `<news>`, and the repo listing never reads the file. | at: xbmc/addons/addoninfo/AddonInfoBuilder.cpp:362-363@19.5-Matrix, :536-556@20.5-Nexus, :566-580@Piers
+- verified: each plugin call runs in a new Python sub-interpreter, so module globals start fresh and heavy top-level imports cost every call. With `reuselanguageinvoker` true, Kodi reuses the interpreter when the same script finished last and no other script ran in between; then globals and changed interpreter state (`gc.disable()`, patched modules) carry into the next call. | check: with reuselanguageinvoker true, state that must reset per call is reset at entry or restored in `finally` | at: xbmc/interfaces/python/PythonInvoker.cpp:158-182@Piers, xbmc/interfaces/generic/LanguageInvokerThread.h:32-35@Piers, xbmc/interfaces/generic/ScriptInvocationManager.cpp:180-195, 222-236@Piers
+- verified: a context menu item runs as a script with `sys.listitem` and no plugin handle; `xbmcplugin` calls with handle -1, `setResolvedUrl` included, do nothing (Matrix logs "Attempt to use invalid handle -1"), so playback started there needs `xbmc.Player().play()`. | at: xbmc/filesystem/PluginDirectory.cpp:104-109@19.5-Matrix, xbmc/interfaces/generic/RunningScriptsHandler.h:75-83@Piers, xbmc/ContextMenuItem.cpp:74-89@Piers
+- verified: `endOfDirectory(cacheToDisc=True)` lets Kodi cache the listing on disk only when the window's directory fetch, plugin run included, took over 1000 ms; False never caches it. | at: xbmc/filesystem/PluginDirectory.cpp:199-212@Piers, xbmc/windows/GUIMediaWindow.cpp:749-766@Piers
 
 ## Python versions
 
@@ -54,12 +60,10 @@ Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts subm
 
 ## Not findings
 
-- an export or file read the user starts from a dialog, to a folder the user picks: the user's action is the consent
-- crash or usage reporting that asks the user before each send
 - fragile scraping of a site that works today
 - a broad `except` or an MD5 cache key that never reaches the user
 - asking for a None check the code already has; edge cases the author showed unreachable
-- behavior the add-on's own README, settings help or news describes as intended, presented as a bug, unless it crashes, loses data, opens a security hole or hangs at shutdown
+- behavior the add-on's own README, settings help or news describes as intended, presented as a bug, unless it crashes, loses data, opens a security hole, hangs at shutdown or breaks an Add-on rule
 - in a new-style settings `dependency`, `operator="!is"` with an empty value means "is not empty"
 - the "left several classes in memory" log line at exit, unless the class it names is `xbmcaddon.Addon` in a service that reads settings through a long-lived instance (see the settings reload fact above)
 - a fresh `xbmc.Player()` per use; `xbmcvfs.File` without try/finally on a read that cannot raise midway

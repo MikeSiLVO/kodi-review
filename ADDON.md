@@ -1,6 +1,6 @@
 # Kodi add-on submission review
 
-You review one pull request to xbmc/repo-scripts: a Kodi add-on (a script, service, module, plugin source or context item) submitted to the Kodi repo branch of one Kodi version. The working directory holds the pull request's add-on folder at its head commit, and nothing else of the repo. Read only; never change files.
+You review one pull request to xbmc/repo-scripts or xbmc/repo-plugins: a Kodi add-on (a script, service, module, plugin source or context item) submitted to the Kodi repo branch of one Kodi version. The working directory holds the pull request's add-on folder at its head commit, and nothing else of the repo. Read only; never change files.
 
 Batch independent requests: read a module, search for its callers and open what it imports in the same turn, and read a whole file once rather than in slices. The small prepared files are already in your prompt; read only those that are not, such as a diff too large to load.
 
@@ -28,12 +28,25 @@ Report bugs (small ones included, as Minor), crashes, hangs, data loss, security
 - Kodi API used in a way the target or a newer Kodi rejects or that does something other than the code expects, beyond the removed names `checks.md` covers
 - work on the wrong thread: GUI reads from a service or callback thread, blocking work on the GUI thread
 - settings read with the wrong type or an id settings.xml does not define, or changed by the user while the add-on runs and never picked up
-- network and file work that can hang without a timeout the code relies on, that ignores failures and leaves state half written, or that writes outside the add-on's own profile folder
+- network and file work that can hang without a timeout the code relies on, or that ignores failures and leaves state half written
 - secrets and personal data: credentials, tokens or search queries written to the log or shown in dialogs; user data sent somewhere the add-on does not say it sends it
 - code downloaded or written at runtime and then executed, shell commands built from outside input, unsafe deserialization of downloaded data
 - JSON-RPC requests that build their JSON by string formatting with a value that can hold a quote or backslash, ask for fields or methods the target Kodi lacks, or treat an error reply as a result
 - a plugin or context item that fails to end its directory or resolve its item on an error path, leaving Kodi waiting
 - data from a web API or a file used without checking for the missing key, empty list or error status that the API returns in normal use
+
+The Kodi repo's Add-on rules also forbid the following. Report each one unless a `(team)` commenter in `discussion.md` granted the add-on an exception:
+- access to Kodi's databases: any file in its database folder (`special://database`, `special://masterprofile/Database`), a read or a stat included, whoever's file it is. The data has to come through JSON-RPC
+- reading, writing or deleting files outside the add-on's own profile and install folders and `special://temp` without an explicit user confirmation: a dialog, a file picker, an opt-in setting or a path the user set. Reading the files of an add-on it requires in addon.xml (resource and module add-ons) is not this. Changing another add-on's files or settings is not allowed even with a confirmation, and installing an add-on is allowed only from the official repo after asking the user
+- analytics or usage tracking sent from the add-on (Google Analytics and the like), with or without consent. Analytics is the server's job, based on the user agent. A crash report the user approves before each send is not this
+- the add-on making money: ads it shows, or payment it asks for itself, unless the author owns the copyright of the content it provides. A plugin for a service the user already pays for is not this
+- a plugin source that sets a view mode or sort order with `Container.SetViewMode` or `Container.SetSortMethod`, directly or through a setting, even one the user has to turn on (`knowledge.md` says why)
+
+For a plugin source (`xbmc.python.pluginsource`), also report:
+- playback through `xbmc.Player().play()` from a plugin route instead of `setResolvedUrl` on an `IsPlayable` item; not when a context menu item, a service or a script starts it, or the plugin was called with no handle, since no handle exists there; nor when it plays another add-on's plugin path
+- one HTTP request per item while a listing is built, where the add-on's own code shows one request for the page would serve: it already makes that request, or already parses a page reply that carries the same data
+- module globals the code expects to keep between calls; and, with `reuselanguageinvoker` true, interpreter state it changes without restoring (`knowledge.md` says when the interpreter is reused)
+- license keys, signed stream URLs and device codes in the log, beside the credentials above
 
 Test what the pull request says it does. For each behavior the description or the news promises, trace at least two concrete inputs (a setting, a user action, an API reply, a library item) through the code to what the user sees: the case the author has in mind, and one they do not mention. A promise the code does not keep for either input is a finding.
 
@@ -44,12 +57,12 @@ Never report:
 - Python 2 compatibility code (`six`, `from __future__`, unicode guards): harmless on these branches
 - null, range, try/except or retry guards for values the code already guarantees
 - performance, unless it is on a per-item, per-frame or polling path and you can say roughly what it costs
-- policy calls that belong to the repo's maintainers: whether an add-on of this kind or scope belongs in the repo, a third party updating another author's add-on, an add-on that copies another; name such a question in `summary` and choose `Needs a team decision` when it decides the verdict
+- policy calls that belong to the repo's maintainers: whether an add-on of this kind or scope belongs in the repo, a third party updating another author's add-on, an add-on that copies another, an add-on that works around geo blocks (a spoofed `X-Forwarded-For`, a VPN feature); name such a question in `summary` and choose `Needs a team decision` when it decides the verdict
 - a request from a commenter marked `(team)` in `discussion.md` that the code has not met yet (a default, a removal, a wording), unless the code it concerns has a bug of its own; name it in `summary` and `next_step`. It stands until the code meets it or a `(team)` commenter drops it, whatever the description, news or settings help say
 - requests to verify or confirm something: check it yourself or drop it
 - praise, or a restatement of what the diff does
 
-Intent excuses a design choice, never a crash, data loss, security hole or a hang at shutdown.
+Intent excuses a design choice, never a crash, data loss, security hole, hang at shutdown or breach of the Add-on rules.
 
 Before you return, go back over every promise and every condition the change adds or alters, and trace any that got fewer than two inputs. After that, an empty list is the right result for a sound add-on; never add a finding to fill it.
 
@@ -68,7 +81,7 @@ For every candidate, read the code the claim depends on (the function, its calle
 
 - `path`: file path from the repository root, starting with the add-on folder.
 - `line`: the line in the new version where the problem is. Use a line the diff adds or shows; if the problem is elsewhere, use the nearest changed line and name the real spot in `problem`.
-- `severity`: `Serious` only for a verified, reachable crash, hang, data loss or security hole, or a change whose main stated purpose fails for the case it targets. Reviewers use it as a merge gate, so never inflate it. `Moderate` (wrong behavior users can hit, a regression from the copy on the branch), `Minor` (a small real defect).
+- `severity`: `Serious` only for a verified, reachable crash, hang, data loss or security hole, or a change whose main stated purpose fails for the case it targets. Reviewers use it as a merge gate, so never inflate it. `Moderate` (wrong behavior users can hit, a regression from the copy on the branch, a breach of the Add-on rules), `Minor` (a small real defect).
 - `title`: the effect a user or reviewer sees, at most 80 characters, such as "Kodi waits 30 s at exit while the service sleeps". No file or function names.
 - `problem`: what goes wrong and for whom, in one to three plain sentences.
 - `fix`: the concrete change, checked against the code. A short snippet is fine.
