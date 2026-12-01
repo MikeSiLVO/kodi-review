@@ -1776,14 +1776,54 @@ def cmd_question():
          "quote": question.split("\n", 1)[0][:300]}) + "\n")
 
 
-def cmd_reply():
-    """Reply to the asker or thumbs-up; settle a disputed finding, withhold a leak and exit 1."""
-    asked = json.loads((RUN_DIR / "question.json").read_text())
+def reply_result():
+    """Return the run's structured reply from RESULT, or {} when it is missing or not an object."""
     try:
         result = json.loads(os.environ.get("RESULT") or "null")
     except json.JSONDecodeError:
         result = None
-    result = result if isinstance(result, dict) else {}
+    return result if isinstance(result, dict) else {}
+
+
+def reply_texts(result, asked):
+    """Return the reply, withdrawal and acceptance to post, and whether a credential leaked."""
+    reply = unlinked((result.get("reply") or "").strip()) or NO_ANSWER
+    withdraw = unlinked((result.get("withdraw") or "").strip())
+    accept = unlinked((result.get("accept") or "").strip())
+    if result.get("withheld") is True or any(
+            CREDENTIAL.search(text) for text in (reply, withdraw, accept)):
+        return WITHHELD, "", "", True
+    if (withdraw or accept) and asked.get("finding"):
+        reply = f"{reply}\n\n{RESOLVE_NOTE}"
+    return reply, withdraw, accept, False
+
+
+def post_reply(asked, pr, reply):
+    """Post the reply in the asking review thread, or in the conversation quoting the ask."""
+    if asked["kind"] == "review":
+        request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{asked['comment']}/replies",
+                {"body": reply})
+    else:
+        quote = unlinked(asked.get("quote") or "")
+        request("POST", f"/repos/{REPO}/issues/{pr}/comments",
+                {"body": f"> {quote}\n\n{reply}" if quote else reply})
+
+
+def settle_finding(asked, accept, withdraw):
+    """Settle the finding asked about as accepted by the team or withdrawn, while still open."""
+    note = (ACCEPTED_NOTE.format(asked.get("asker") or "the team", accept) if accept
+            else WITHDRAWN_NOTE.format(withdraw) if withdraw else "")
+    if note and asked.get("finding"):
+        path = f"/repos/{REPO}/pulls/comments/{asked['finding']}"
+        body = request("GET", path)["body"]
+        if PRIOR_SEVERITY.match(body):
+            request("PATCH", path, {"body": note + body if accept else fold_finding(note, body)})
+
+
+def cmd_reply():
+    """Reply, thumbs-up or stay quiet; settle a disputed finding; withhold a leak and exit 1."""
+    asked = json.loads((RUN_DIR / "question.json").read_text())
+    result = reply_result()
     pr = os.environ["FORK_PR"]
     empty = not (result.get("reply") or "").strip()
     if empty and result.get("acknowledge") is True:
@@ -1793,29 +1833,9 @@ def cmd_reply():
         return
     if empty and os.environ.get("SOURCE") == "reply":
         return
-    reply = unlinked((result.get("reply") or "").strip()) or NO_ANSWER
-    withdraw = unlinked((result.get("withdraw") or "").strip())
-    accept = unlinked((result.get("accept") or "").strip())
-    leaked = result.get("withheld") is True or any(
-        CREDENTIAL.search(text) for text in (reply, withdraw, accept))
-    if leaked:
-        reply, withdraw, accept = WITHHELD, "", ""
-    elif (withdraw or accept) and asked.get("finding"):
-        reply = f"{reply}\n\n{RESOLVE_NOTE}"
-    if asked["kind"] == "review":
-        request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{asked['comment']}/replies",
-                {"body": reply})
-    else:
-        quote = unlinked(asked.get("quote") or "")
-        request("POST", f"/repos/{REPO}/issues/{pr}/comments",
-                {"body": f"> {quote}\n\n{reply}" if quote else reply})
-    note = (ACCEPTED_NOTE.format(asked.get("asker") or "the team", accept) if accept
-            else WITHDRAWN_NOTE.format(withdraw) if withdraw else "")
-    if note and asked.get("finding"):
-        path = f"/repos/{REPO}/pulls/comments/{asked['finding']}"
-        body = request("GET", path)["body"]
-        if PRIOR_SEVERITY.match(body):
-            request("PATCH", path, {"body": note + body if accept else fold_finding(note, body)})
+    reply, withdraw, accept, leaked = reply_texts(result, asked)
+    post_reply(asked, pr, reply)
+    settle_finding(asked, accept, withdraw)
     if leaked:
         sys.exit(1)
 
@@ -1881,31 +1901,51 @@ def usage_totals(messages, per_turn, first):
     return lines
 
 
-def usage_lines(messages):
-    """List each call's result size, the calls per turn, the first turn's cache use, the totals."""
-    calls, lines, per_turn, first = {}, [], {}, None
+def transcript_message(entry):
+    """Return a transcript entry's message, or {} when it has none."""
+    return entry.get("message") if isinstance(entry.get("message"), dict) else {}
+
+
+def content_parts(messages):
+    """Yield each transcript message with each of its content parts that is an object."""
     for m in messages:
-        message = m.get("message") if isinstance(m.get("message"), dict) else {}
-        usage = message.get("usage")
-        if first is None and m.get("type") == "assistant" and usage:
-            first = usage
+        message = transcript_message(m)
         content = message.get("content")
         for part in content if isinstance(content, list) else []:
-            if not isinstance(part, dict):
-                continue
-            if part.get("type") == "tool_use":
-                turn = message.get("id")
-                per_turn[turn] = per_turn.get(turn, 0) + 1
-                given = part.get("input") or {}
-                target = given.get("file_path") or given.get("path") or ""
-                span = f"{given.get('offset', 0)}+{given['limit']}" if "limit" in given else ""
-                calls[part.get("id")] = " ".join(
-                    filter(None, [part.get("name"), target, given.get("pattern"), span]))
-            elif part.get("type") == "tool_result":
-                body = part.get("content")
-                size = len(body) if isinstance(body, str) else len(json.dumps(body))
-                lines.append(f"{size:>8} chars  {calls.get(part.get('tool_use_id'), '?')}")
-    return lines + usage_totals(messages, per_turn, first)
+            if isinstance(part, dict):
+                yield message, part
+
+
+def first_usage(messages):
+    """Return the usage of the first assistant message that reports one, else None."""
+    for m in messages:
+        usage = transcript_message(m).get("usage")
+        if m.get("type") == "assistant" and usage:
+            return usage
+    return None
+
+
+def call_label(part):
+    """Label a tool call by its tool name, path, search pattern and read span."""
+    given = part.get("input") or {}
+    target = given.get("file_path") or given.get("path") or ""
+    span = f"{given.get('offset', 0)}+{given['limit']}" if "limit" in given else ""
+    return " ".join(filter(None, [part.get("name"), target, given.get("pattern"), span]))
+
+
+def usage_lines(messages):
+    """List each call's result size, the calls per turn, the first turn's cache use, the totals."""
+    calls, lines, per_turn = {}, [], {}
+    for message, part in content_parts(messages):
+        if part.get("type") == "tool_use":
+            turn = message.get("id")
+            per_turn[turn] = per_turn.get(turn, 0) + 1
+            calls[part.get("id")] = call_label(part)
+        elif part.get("type") == "tool_result":
+            body = part.get("content")
+            size = len(body) if isinstance(body, str) else len(json.dumps(body))
+            lines.append(f"{size:>8} chars  {calls.get(part.get('tool_use_id'), '?')}")
+    return lines + usage_totals(messages, per_turn, first_usage(messages))
 
 
 def cmd_keep():
