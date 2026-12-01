@@ -33,29 +33,48 @@ export async function verify(secret, body, signature) {
   return crypto.subtle.verify("HMAC", key, digest, encoder.encode(body));
 }
 
+const ASKS = [["format", FORMAT_ASK], ["help", HELP_ASK], ["skin", SKIN_ASK],
+  ["addon", ADDON_ASK], ["review", REVIEW_ASK]];
+
+/** Return the thread a comment event is on, the comment's kind and whether it is an issue. */
+function commentThread(event, payload) {
+  if (event === "issue_comment") {
+    return { pr: payload.issue, kind: "issue", onIssue: !payload.issue?.pull_request };
+  }
+  if (event === "pull_request_review_comment") {
+    return { pr: payload.pull_request, kind: "review", onIssue: false };
+  }
+  return null;
+}
+
+/** Return the command the text after an opening mention asks for, else answer for a question. */
+function askedCommand(after) {
+  const asked = ASKS.find(([, pattern]) => pattern.test(after));
+  return asked ? asked[0] : "answer";
+}
+
+/** Whether the repository, or an issue thread in it, rules the command out. */
+function repoRefuses(mode, onIssue, skinRepo, addonRepo) {
+  const repoRule = addonRepo ? onIssue || !ADDON_REPO_MODES.has(mode) : mode === "addon";
+  return repoRule || ((onIssue || skinRepo) && (!SKIN_REPO_MODES.has(mode) || !skinRepo));
+}
+
 /** Return a new mention's inputs, or null; mode refuse when repo, page or asker rules it out. */
 export function trigger(event, payload, allowed, skinRepos = [], addonRepos = []) {
   if (payload.action !== "created" || !allowed.includes(payload.repository?.full_name)) return null;
   const comment = payload.comment;
   const words = spoken(comment?.body || "");
   if (!comment || comment.user?.type === "Bot" || !MENTION.test(words)) return null;
-  const onIssue = event === "issue_comment" && !payload.issue?.pull_request;
-  const pr = event === "issue_comment" ? payload.issue
-    : event === "pull_request_review_comment" ? payload.pull_request : null;
-  if (!pr) return null;
-  const kind = event === "issue_comment" ? "issue" : "review";
+  const thread = commentThread(event, payload);
+  if (!thread?.pr) return null;
+  const { pr, kind, onIssue } = thread;
   const at = MENTION.exec(words).index;
   const after = words.slice(at + "@kodi-review".length);
-  const mode = words.slice(0, at).trim() ? "answer" : FORMAT_ASK.test(after) ? "format"
-    : HELP_ASK.test(after) ? "help" : SKIN_ASK.test(after) ? "skin"
-    : ADDON_ASK.test(after) ? "addon" : REVIEW_ASK.test(after) ? "review" : "answer";
+  const mode = words.slice(0, at).trim() ? "answer" : askedCommand(after);
   const repo = payload.repository.full_name;
-  const skinRepo = skinRepos.includes(repo);
-  const addonRepo = addonRepos.includes(repo);
   const again = (mode === "skin" || mode === "addon") && AGAIN.test(after.split("\n", 1)[0]);
   const refused = pr.state !== "open"
-    || (addonRepo ? onIssue || !ADDON_REPO_MODES.has(mode) : mode === "addon")
-    || ((onIssue || skinRepo) && (!SKIN_REPO_MODES.has(mode) || !skinRepo))
+    || repoRefuses(mode, onIssue, skinRepos.includes(repo), addonRepos.includes(repo))
     || ((!OPEN_MODES.has(mode) || again) && STRANGERS.has(comment.author_association));
   return { pr: String(pr.number), repo, comment: `${kind}/${comment.id}`,
     mode: refused ? "refuse" : mode, source: onIssue ? "issue" : "mention" };
@@ -76,33 +95,44 @@ async function latestChecks(repo, number, get) {
   return found;
 }
 
+/** Return the runs a pull request opening, push or base change starts, null if none. */
+async function prRuns(payload, get, skinRepo, addonRepo) {
+  const repo = payload.repository.full_name;
+  const pr = payload.pull_request;
+  const run = (mode) => ({ pr: String(pr.number), repo, comment: "", mode, source: "push" });
+  const retargeted = payload.action === "edited" && Boolean(payload.changes?.base);
+  const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
+  if (skinRepo) return checked ? [run("skin")] : null;
+  const runs = addonRepo && checked ? ["addon"] : [];
+  if (payload.action === "synchronize") {
+    const { summary, skin } = await latestChecks(repo, pr.number, get);
+    if (summary && OPEN_PROBLEMS.test(summary.body)) runs.push("review");
+    if (skin) runs.push("skin");
+  }
+  return runs.length ? runs.map(run) : null;
+}
+
+/** Return the answer run for a non-stranger's reply to one of the bot's findings, else null. */
+async function replyRuns(event, payload, get) {
+  const comment = payload.comment;
+  if (event !== "pull_request_review_comment" || payload.action !== "created"
+      || !comment?.in_reply_to_id || comment.user?.type === "Bot"
+      || STRANGERS.has(comment.author_association)) return null;
+  const repo = payload.repository.full_name;
+  const parent = await get(`/repos/${repo}/pulls/comments/${comment.in_reply_to_id}`);
+  return parent?.user?.login === BOT && FINDING.test(parent.body || "")
+    ? [{ pr: String(payload.pull_request.number), repo, comment: `review/${comment.id}`,
+      mode: "answer", source: "reply" }] : null;
+}
+
 /** Return the runs for a pull request opening, push or base change, or a finding's reply. */
 export async function followUp(event, payload, allowed, get, skinRepos = [], addonRepos = []) {
   const repo = payload.repository?.full_name;
   const pr = payload.pull_request;
   if (!allowed.includes(repo) || !pr || pr.state !== "open") return null;
   const addonRepo = addonRepos.includes(repo);
-  if (event === "pull_request") {
-    const run = (mode) => ({ pr: String(pr.number), repo, comment: "", mode, source: "push" });
-    const retargeted = payload.action === "edited" && Boolean(payload.changes?.base);
-    const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
-    if (skinRepos.includes(repo)) return checked ? [run("skin")] : null;
-    const runs = addonRepo && checked ? ["addon"] : [];
-    if (payload.action === "synchronize") {
-      const { summary, skin } = await latestChecks(repo, pr.number, get);
-      if (summary && OPEN_PROBLEMS.test(summary.body)) runs.push("review");
-      if (skin) runs.push("skin");
-    }
-    return runs.length ? runs.map(run) : null;
-  }
-  const comment = payload.comment;
-  if (addonRepo || event !== "pull_request_review_comment" || payload.action !== "created"
-      || !comment?.in_reply_to_id || comment.user?.type === "Bot"
-      || STRANGERS.has(comment.author_association)) return null;
-  const parent = await get(`/repos/${repo}/pulls/comments/${comment.in_reply_to_id}`);
-  return parent?.user?.login === BOT && FINDING.test(parent.body || "")
-    ? [{ pr: String(pr.number), repo, comment: `review/${comment.id}`, mode: "answer",
-      source: "reply" }] : null;
+  if (event === "pull_request") return prRuns(payload, get, skinRepos.includes(repo), addonRepo);
+  return addonRepo ? null : replyRuns(event, payload, get);
 }
 
 /** Read a public GitHub API path as JSON, without the token if it is refused; null on failure. */
