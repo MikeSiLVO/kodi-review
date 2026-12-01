@@ -229,6 +229,8 @@ def link_rows(tag, link):
         try:
             final = open_link(url)
         except (SkinError, urllib.error.URLError, TimeoutError, OSError, ValueError) as err:
+            if isinstance(err, urllib.error.HTTPError) and quiet(err.url or ""):
+                return []
             why = failure(err)
             continue
         if quiet(final) or same_place(url, final):

@@ -105,6 +105,13 @@ class LinkTests(unittest.TestCase):
             with mock.patch.object(addon, "open_link", return_value=final):
                 self.assertEqual(rules(addon.link_rows("website", given)), wanted)
 
+    def test_refused_after_a_redirect_to_a_quiet_host(self):
+        """A link refused only after it redirects to a quiet host counts as quiet."""
+        refused = urllib.error.HTTPError("https://forum.kodi.tv/showthread.php?tid=1", 403,
+                                         "Forbidden", Message(), io.BytesIO())
+        with mock.patch.object(addon, "open_link", side_effect=refused):
+            self.assertEqual(addon.link_rows("forum", "https://addon.example/forum"), [])
+
     def test_failure_tries_https_then_http(self):
         """A link without a scheme tries https then http, then reports why it failed."""
         refused = urllib.error.HTTPError("u", 404, "Not Found", Message(), io.BytesIO())
