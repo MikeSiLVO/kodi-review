@@ -195,7 +195,7 @@ def facts(**changes):
     rows = [kdk_row("addon.schema", "error", "bad element"),
             kdk_row("lang.orphan-id", "hint", "id 32001 is not in en_gb", po)]
     result = {**ADDON, "folder": "script.test", "release": "omega", "kdk": "3.3.1+abc1234",
-              "checker": "0.1.0", "notices": [], "new": False,
+              "notices": [], "new": False,
               "head": {"errors": 1, "warnings": 0, "hints": 1, "muted": 0},
               "base": {"errors": 0, "warnings": 0, "hints": 0, "muted": 0},
               "base_facts": ADDON, "rows": rows, "existing": [], "all": rows}
@@ -219,7 +219,8 @@ class RenderTests(unittest.TestCase):
         self.assertIn("<b>Pull request</b> · Pull request title is not \\[&lt;id&gt;\\] "
                       "&lt;version&gt; <code>1</code></summary>\n\n`pr.title`\n\n"
                       "- `The pull request title is 'Update', not '[script.test] 1.2.0'`", text)
-        self.assertTrue(text.endswith("with addoncheck `0.1.0` · checked `aaaaaaaaaaaa`.</sub>"))
+        self.assertTrue(text.endswith("<sub>[kdk 3.3.1+abc1234](https://github.com/MikeSiLVO/kdk/"
+                                      "commit/abc1234) · checked `aaaaaaaaaaaa`.</sub>"))
 
     def test_pull_request_alone(self):
         """Without an add-on checked, the comment carries the pull request's findings alone."""
@@ -253,8 +254,8 @@ class RenderTests(unittest.TestCase):
     def test_report(self):
         """The report gives each add-on's counts and the pull request's findings."""
         text = addon.report_text(facts())
-        self.assertIn("## script.test 1.2.0\n\nKodi 21 (Omega), kdk 3.3.1+abc1234, addoncheck "
-                      "0.1.0: 1 error, 0 warnings, 1 hint, 0 muted.", text)
+        self.assertIn("## script.test 1.2.0\n\nKodi 21 (Omega), kdk 3.3.1+abc1234: "
+                      "1 error, 0 warnings, 1 hint, 0 muted.", text)
         self.assertIn("### Pull request (1)", text)
 
 

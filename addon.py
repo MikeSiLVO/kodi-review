@@ -364,7 +364,6 @@ def addon_result(head_tree, base_tree, folder, release):
     head_rows = findings(head_run)
     return {**report_facts(head_run, folder), "folder": folder, "release": release,
             "bundled": head_run.get("bundled") or [], "kdk": head_run.get("kdk_version", ""),
-            "checker": head_run.get("addoncheck_version", ""),
             "notices": head_run.get("notices") or [], "new": base_run is None,
             "head": totals(head_run), "base": totals(base_run) if base_run else None,
             "base_facts": report_facts(base_run, folder) if base_run else None,
@@ -468,9 +467,9 @@ def pull_part(facts, rules):
 
 
 def footer(facts):
-    """Name the checker versions and the commits checked."""
-    built = sorted({(a["kdk"], a["checker"]) for a in facts.get("addons", []) if a["kdk"]})
-    names = ", ".join(f"{kdk_link(kdk)} with addoncheck {code(checker)}" for kdk, checker in built)
+    """Name the kdk versions that checked and the commits checked."""
+    names = ", ".join(kdk_link(kdk) for kdk in sorted({a["kdk"] for a in facts.get("addons", [])
+                                                        if a["kdk"]}))
     return f"<sub>{names or 'no add-on checked'} · checked {facts.get('checked', '')}.</sub>"
 
 
@@ -503,8 +502,8 @@ def report_text(facts):
         head = result["head"]
         counts = ", ".join(plural(head[f"{s}s"], s) for s in SEVERITY_WORDS)
         lines += [f"## {result['id']} {result['version']}".rstrip(), "",
-                  f"{RELEASES.get(result['release'], result['release'])}, kdk {result['kdk']}, "
-                  f"addoncheck {result['checker']}: {counts}, {head['muted']} muted.", ""]
+                  f"{RELEASES.get(result['release'], result['release'])}, kdk {result['kdk']}: "
+                  f"{counts}, {head['muted']} muted.", ""]
         lines += report_rows(result)
     text = "\n".join(lines) + "\n"
     if len(text) > REPORT_LIMIT:
