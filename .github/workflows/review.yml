@@ -64,8 +64,9 @@ env:
   SOURCE: ${{ inputs.source }}
   ALLOWED_REPOS: >-
     xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-skins MikeSiLVO/repo-skins
-    xbmc/repo-scripts MikeSiLVO/repo-scripts
-  SCRIPT_REPOS: xbmc/repo-scripts MikeSiLVO/repo-scripts
+    xbmc/repo-scripts MikeSiLVO/repo-scripts MikeSiLVO/repo-plugins
+  ADDON_REPOS: >-
+    xbmc/repo-scripts MikeSiLVO/repo-scripts xbmc/repo-plugins MikeSiLVO/repo-plugins
 
 jobs:
   trigger:
@@ -178,7 +179,7 @@ jobs:
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
           echo "base_ref=$base_ref" >> "$GITHUB_OUTPUT"
-          if [[ " $SCRIPT_REPOS " == *" $UPSTREAM "* ]]; then
+          if [[ " $ADDON_REPOS " == *" $UPSTREAM "* ]]; then
             folder=$(gh api --paginate "repos/$UPSTREAM/pulls/$UPSTREAM_PR/files" --jq '.[].filename' \
               | awk -F/ 'NF > 1 && $1 !~ /^\./ { print $1 }' | sort -u | head -1)
             [[ "$folder" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "No add-on folder in PR $UPSTREAM_PR"; exit 1; }

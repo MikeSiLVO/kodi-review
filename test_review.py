@@ -1228,24 +1228,26 @@ class TriggerTests(unittest.TestCase):
             self.assertIn("`addon again` needs write access", str(code))
 
     def test_addon_ask_elsewhere_is_refused(self):
-        """An addon ask outside repo-scripts, refused by the relay, is told where it runs."""
+        """An addon ask outside the add-on repos, refused by the relay, is told where it runs."""
         with mock.patch.object(review, "tell") as tell:
             code = self.run_trigger(self.comment(body="@kodi-review addon"), mode="refuse")[1]
         self.assertEqual(code, 0)
         self.assertEqual(tell.call_args.args,
-                         ("addon-repo", "The add-on check runs on repo-scripts pull requests."))
+                         ("addon-repo",
+                          "The add-on check runs on repo-scripts and repo-plugins pull requests."))
 
-    def test_script_repos_get_their_own_command_list(self):
-        """On repo-scripts help lists only the addon ask and help, the addon ask linked."""
-        body = review.SCRIPT_HELP_FILE.read_text().strip()
+    def test_addon_repos_get_their_own_command_list(self):
+        """On the add-on repos help lists only what runs there, the addon ask linked."""
+        body = review.ADDON_HELP_FILE.read_text().strip()
         self.assertNotIn("skin", body)
         self.assertIn("#add-on-check)", body)
-        with mock.patch.object(review, "REPO", "xbmc/repo-scripts"), \
-                mock.patch.object(review, "request") as req, \
-                mock.patch.dict(os.environ, {"COMMENT": "issue/5", "FORK_PR": "2963"}):
-            review.cmd_help()
-        self.assertEqual(req.call_args.args,
-                         ("POST", "/repos/xbmc/repo-scripts/issues/2963/comments", {"body": body}))
+        for repo in ("xbmc/repo-scripts", "xbmc/repo-plugins"):
+            with mock.patch.object(review, "REPO", repo), \
+                    mock.patch.object(review, "request") as req, \
+                    mock.patch.dict(os.environ, {"COMMENT": "issue/5", "FORK_PR": "2963"}):
+                review.cmd_help()
+            self.assertEqual(req.call_args.args,
+                             ("POST", f"/repos/{repo}/issues/2963/comments", {"body": body}))
 
     def test_line_comment_is_read_from_pulls(self):
         """A line comment is read from the pull request comments and passes."""

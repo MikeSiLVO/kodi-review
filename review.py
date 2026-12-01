@@ -27,7 +27,8 @@ FORMAT_MARKER = re.compile(r"<!-- kodi-review format sha=([0-9a-f]{40}) -->")
 SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
 SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
-SCRIPT_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts")
+ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins",
+               "MikeSiLVO/repo-plugins")
 PIERS_FILE_LIMIT = 40
 SOURCES = ("*.c", "*.cc", "*.cpp", "*.h", "*.hpp", "*.inl", "*.m", "*.mm")
 SECTION = re.compile(r"^diff --git a/\S+ b/(\S+)$", re.M)
@@ -66,7 +67,7 @@ FORMAT_CHAR_LIMIT = 20_000
 KNOWLEDGE_DIR = Path(__file__).resolve().parent / "knowledge"
 HELP_FILE = Path(__file__).resolve().parent / "HELP.md"
 SKIN_HELP_FILE = Path(__file__).resolve().parent / "HELP_SKINS.md"
-SCRIPT_HELP_FILE = Path(__file__).resolve().parent / "HELP_SCRIPTS.md"
+ADDON_HELP_FILE = Path(__file__).resolve().parent / "HELP_ADDONS.md"
 KNOWLEDGE_LIMIT = 38_000
 KNOWLEDGE_HEADER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 TITLE_TAG = re.compile(r"\[([^\]]+)\]")
@@ -997,8 +998,8 @@ def load_result():
 
 
 def required():
-    """Return the result keys a review must have; repo-scripts reviews carry no Kodi 22 answer."""
-    return tuple(k for k in REQUIRED if REPO not in SCRIPT_REPOS or not k.startswith("kodi22"))
+    """Return the result keys a review must have; add-on repo reviews carry no Kodi 22 answer."""
+    return tuple(k for k in REQUIRED if REPO not in ADDON_REPOS or not k.startswith("kodi22"))
 
 
 def graphql(query, **variables):
@@ -1644,11 +1645,12 @@ def cmd_trigger():
             refuse("closed", "This is closed, so I won't run anything here.")
         if "pull_request" not in thread and REPO not in SKIN_REPOS:
             refuse("issue", "I only run on pull requests here.")
-    if REPO in SCRIPT_REPOS and asked not in ("review", "addon", "help"):
+    if REPO in ADDON_REPOS and asked not in ("review", "addon", "help"):
         refuse("script-repo", "Only `@kodi-review`, `@kodi-review addon` and `@kodi-review help` "
                "run on this repository.")
-    if asked == "addon" and REPO not in SCRIPT_REPOS:
-        refuse("addon-repo", "The add-on check runs on repo-scripts pull requests.")
+    if asked == "addon" and REPO not in ADDON_REPOS:
+        refuse("addon-repo",
+               "The add-on check runs on repo-scripts and repo-plugins pull requests.")
     if REPO in SKIN_REPOS and asked not in ("skin", "help"):
         refuse("skin-repo",
                "Only `@kodi-review skin` and `@kodi-review help` run on this repository.")
@@ -1781,7 +1783,7 @@ def cmd_help():
     """Post this repo's list of commands where help was asked: in its thread or the conversation."""
     kind, number = asking_comment()
     pr = os.environ["FORK_PR"]
-    body = (SCRIPT_HELP_FILE if REPO in SCRIPT_REPOS else SKIN_HELP_FILE if REPO in SKIN_REPOS
+    body = (ADDON_HELP_FILE if REPO in ADDON_REPOS else SKIN_HELP_FILE if REPO in SKIN_REPOS
             else HELP_FILE).read_text().strip()
     if kind == "review":
         request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies", {"body": body})

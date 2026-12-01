@@ -1,4 +1,4 @@
-"""Add-on check: run kdk's add-on checker on a repo-scripts pull request, plus the bot's rules."""
+"""Add-on check: kdk's add-on checker on a repo-scripts or repo-plugins PR, plus the bot's rules."""
 
 import json
 import os
@@ -32,11 +32,19 @@ BOT_RULES = {"pr.one-addon": "One add-on folder per pull request",
              "pr.commit-subject": "Commit subject is not [<id>] <version>",
              "pr.title": "Pull request title is not [<id>] <version>",
              "pr.base-branch": "Target is not a Kodi release branch",
+             "pr.wrong-repo": "Add-on type belongs in another repository",
              "pr.removal": "Add-on deleted instead of marked broken",
              "addon.url-broken": "Metadata link does not open",
              "addon.url-redirect": "Metadata link redirects elsewhere",
              "addon.provider-changed": "Provider or submitter changed"}
 OLD_RELEASES = ("gotham", "helix", "isengard", "jarvis", "krypton", "leia")
+PREFIX_REPOS = {"plugin": "repo-plugins", "script": "repo-scripts", "service": "repo-scripts",
+                "context": "repo-scripts", "screensaver": "repo-scripts",
+                "weather": "repo-scripts", "resource": "repo-resources",
+                "metadata": "repo-scrapers", "skin": "repo-skins",
+                "webinterface": "repo-webinterfaces"}
+# types only their own repo takes; repo-scripts and repo-plugins accept some of each other's
+DEDICATED_REPOS = ("repo-resources", "repo-scrapers", "repo-skins", "repo-webinterfaces")
 INDEX_URL = "https://mirrors.kodi.tv/addons/{}/addons.xml.gz"
 INDEX_RETRY_PAUSES = (10, 30)
 # Kodi 23 reads the piers mirror until the q one exists
@@ -112,6 +120,20 @@ def commit_rows(commits, folders, loose):
     if any(len(c.get("parents") or []) > 1 for c in commits):
         rows.append(bot_row(PULL_CHECK, "pr.merge-commit", "error",
                             "A commit in the pull request is a merge commit"))
+    return rows
+
+
+def repo_rows(folders):
+    """Check each add-on folder's id prefix against the add-on types this repository takes."""
+    here = REPO.split("/")[-1]
+    rows = []
+    for folder in folders:
+        prefix = folder.split(".")[0]
+        home = PREFIX_REPOS.get(prefix)
+        if home and home != here:
+            severity = "error" if home in DEDICATED_REPOS else "warning"
+            rows.append(bot_row(PULL_CHECK, "pr.wrong-repo", severity,
+                                f"{code(folder)} is a {prefix} add-on, which goes to xbmc/{home}"))
     return rows
 
 
@@ -347,8 +369,8 @@ def addon_result(head_tree, base_tree, folder, release):
             "all": head_rows}
 
 
-def check_scripts_pr(scratch):
-    """Check the add-on a repo-scripts pull request changes, against the copy on its branch."""
+def check_addon_pr(scratch):
+    """Check the add-on an add-on repo pull request changes, against the copy on its branch."""
     meta, base, files, commits = pull_request()
     head, branch = meta["head"]["sha"], meta["base"]["ref"]
     if branch in OLD_RELEASES:
@@ -356,7 +378,8 @@ def check_scripts_pr(scratch):
                          + ", ".join(RELEASES))
     folders, loose = changed_places(files)
     facts: dict[str, Any] = {"key": f"sha={pull_mark(head, branch)}", "head": head, "base": base,
-                             "branch": branch, "pull": commit_rows(commits, folders, loose),
+                             "branch": branch,
+                             "pull": commit_rows(commits, folders, loose) + repo_rows(folders),
                              "addons": []}
     if branch not in RELEASES:
         facts["pull"].insert(0, bot_row(PULL_CHECK, "pr.base-branch", "error",
@@ -411,7 +434,7 @@ def cmd_check():
         if os.environ["UPSTREAM"] not in os.environ.get("ALLOWED_REPOS", "").split():
             raise SkinError(f"{os.environ['UPSTREAM']} is not a repository the bot checks")
         check_sandbox(scratch / "probe")
-        facts = check_scripts_pr(scratch)
+        facts = check_addon_pr(scratch)
         facts["rules"] = addon_rules(scratch)
     except (SkinError, subprocess.CalledProcessError, urllib.error.URLError, OSError,
             ET.ParseError, KeyError, ValueError) as err:

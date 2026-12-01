@@ -14,7 +14,7 @@ export function spoken(body) {
 const STRANGERS = new Set(["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]);
 const OPEN_MODES = new Set(["format", "skin", "addon", "help"]);
 const SKIN_REPO_MODES = new Set(["skin", "help"]);
-const SCRIPT_REPO_MODES = new Set(["review", "addon", "help"]);
+const ADDON_REPO_MODES = new Set(["review", "addon", "help"]);
 const CHECK_ACTIONS = new Set(["opened", "reopened", "synchronize"]);
 const BOT = "kodi-review[bot]";
 const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
@@ -34,7 +34,7 @@ export async function verify(secret, body, signature) {
 }
 
 /** Return a new mention's inputs, or null; mode refuse when repo, page or asker rules it out. */
-export function trigger(event, payload, allowed, skinRepos = [], scriptRepos = []) {
+export function trigger(event, payload, allowed, skinRepos = [], addonRepos = []) {
   if (payload.action !== "created" || !allowed.includes(payload.repository?.full_name)) return null;
   const comment = payload.comment;
   const words = spoken(comment?.body || "");
@@ -51,10 +51,10 @@ export function trigger(event, payload, allowed, skinRepos = [], scriptRepos = [
     : ADDON_ASK.test(after) ? "addon" : REVIEW_ASK.test(after) ? "review" : "answer";
   const repo = payload.repository.full_name;
   const skinRepo = skinRepos.includes(repo);
-  const scriptRepo = scriptRepos.includes(repo);
+  const addonRepo = addonRepos.includes(repo);
   const again = (mode === "skin" || mode === "addon") && AGAIN.test(after.split("\n", 1)[0]);
   const refused = pr.state !== "open"
-    || (scriptRepo ? onIssue || !SCRIPT_REPO_MODES.has(mode) : mode === "addon")
+    || (addonRepo ? onIssue || !ADDON_REPO_MODES.has(mode) : mode === "addon")
     || ((onIssue || skinRepo) && (!SKIN_REPO_MODES.has(mode) || !skinRepo))
     || ((!OPEN_MODES.has(mode) || again) && STRANGERS.has(comment.author_association));
   return { pr: String(pr.number), repo, comment: `${kind}/${comment.id}`,
@@ -77,17 +77,17 @@ async function latestChecks(repo, number, get) {
 }
 
 /** Return the runs for a pull request opening, push or base change, or a finding's reply. */
-export async function followUp(event, payload, allowed, get, skinRepos = [], scriptRepos = []) {
+export async function followUp(event, payload, allowed, get, skinRepos = [], addonRepos = []) {
   const repo = payload.repository?.full_name;
   const pr = payload.pull_request;
   if (!allowed.includes(repo) || !pr || pr.state !== "open") return null;
-  const scriptRepo = scriptRepos.includes(repo);
+  const addonRepo = addonRepos.includes(repo);
   if (event === "pull_request") {
     const run = (mode) => ({ pr: String(pr.number), repo, comment: "", mode, source: "push" });
     const retargeted = payload.action === "edited" && Boolean(payload.changes?.base);
     const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
     if (skinRepos.includes(repo)) return checked ? [run("skin")] : null;
-    const runs = scriptRepo && checked ? ["addon"] : [];
+    const runs = addonRepo && checked ? ["addon"] : [];
     if (payload.action === "synchronize") {
       const { summary, skin } = await latestChecks(repo, pr.number, get);
       if (summary && OPEN_PROBLEMS.test(summary.body)) runs.push("review");
@@ -96,7 +96,7 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], scr
     return runs.length ? runs.map(run) : null;
   }
   const comment = payload.comment;
-  if (scriptRepo || event !== "pull_request_review_comment" || payload.action !== "created"
+  if (addonRepo || event !== "pull_request_review_comment" || payload.action !== "created"
       || !comment?.in_reply_to_id || comment.user?.type === "Bot"
       || STRANGERS.has(comment.author_association)) return null;
   const parent = await get(`/repos/${repo}/pulls/comments/${comment.in_reply_to_id}`);
@@ -155,10 +155,10 @@ export default {
     const label = `${delivery} ${event}.${payload.action} ${repo}#${number}`;
     const allowed = env.ALLOWED_REPOS.split(/\s+/);
     const skinRepos = (env.SKIN_REPOS || "").split(/\s+/);
-    const scriptRepos = (env.SCRIPT_REPOS || "").split(/\s+/);
-    const asked = trigger(event, payload, allowed, skinRepos, scriptRepos);
+    const addonRepos = (env.ADDON_REPOS || "").split(/\s+/);
+    const asked = trigger(event, payload, allowed, skinRepos, addonRepos);
     const runs = asked ? [asked] : await followUp(event, payload, allowed,
-      (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, scriptRepos);
+      (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos);
     if (!runs) {
       console.log(`${label}: ignored`);
       return new Response("Ignored", { status: 202 });

@@ -51,6 +51,18 @@ class PullShapeTests(unittest.TestCase):
         rows = addon.commit_rows([commit("a"), commit("b", parents=2)], ["script.test"], [])
         self.assertEqual(rules(rows), ["pr.single-commit", "pr.merge-commit"])
 
+    def test_wrong_repo(self):
+        """An id prefix of another repo's type is flagged; an error for a repo of its own."""
+        folders = ["plugin.video.a", "script.b", "resource.images.c", "audiodecoder.d"]
+        with mock.patch.object(addon, "REPO", "xbmc/repo-plugins"):
+            rows = addon.repo_rows(folders)
+        self.assertEqual([(r["severity"], r["message"].split()[0]) for r in rows],
+                         [("warning", "`script.b`"), ("error", "`resource.images.c`")])
+        with mock.patch.object(addon, "REPO", "MikeSiLVO/repo-scripts"):
+            rows = addon.repo_rows(["plugin.video.a", "script.b"])
+        self.assertEqual([(r["severity"], r["rule"]) for r in rows], [("warning", "pr.wrong-repo")])
+        self.assertIn("goes to xbmc/repo-plugins", rows[0]["message"])
+
     def test_titles(self):
         """Subject and title read [<id>] <version>; v and @<target> pass, other branches do not."""
         base = {"base": {"ref": "matrix"}}
