@@ -122,7 +122,7 @@ jobs:
         run: |
           status=0
           python3 bot/review.py trigger || status=$?
-          # 3 is a push with nothing to run; cancel and wait for it so the run ends grey, not failed
+          # 3 is a run with nothing to do; cancel and wait for it so the run ends grey, not failed
           if [ "$status" = 3 ]; then
             GH_TOKEN="$RUN_TOKEN" gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
             sleep 60

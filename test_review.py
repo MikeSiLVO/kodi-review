@@ -1005,7 +1005,7 @@ class TriggerTests(unittest.TestCase):
     def run_trigger(self, comment, access: str | None = "write", asker="issue/5", mode="review",
                     posted=(), skins=(), source="mention", build="kdk=1 style=a", thread=None,
                     told=(), addons=(), base="omega", force=False):
-        """Run the trigger command on fake replies; return the requests and exit code."""
+        """Run trigger on fake replies, saving output; return requests and exit code or skip."""
         calls, refusals = [], []
 
         def reply(method, path, body=None, raw=False):
@@ -1044,12 +1044,16 @@ class TriggerTests(unittest.TestCase):
                 mock.patch.object(review, "skin_build", return_value=build), \
                 mock.patch.object(review, "addon_build", return_value=build), \
                 mock.patch.dict(os.environ, {"COMMENT": asker, "FORK_PR": "7", "MODE": mode,
-                                             "SOURCE": source, "FORCE": "1" if force else ""}):
+                                             "SOURCE": source, "FORCE": "1" if force else ""}), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as printed:
             try:
                 review.cmd_trigger()
             except SystemExit as stop:
+                if stop.code == review.SKIP_EXIT:
+                    return calls, f"skipped: {printed.getvalue().strip()}"
                 return calls, stop.code
             finally:
+                self.printed = printed.getvalue()
                 for refusal in refusals:
                     refusal.close()
         return calls, None
@@ -1308,10 +1312,9 @@ class TriggerTests(unittest.TestCase):
                  ({"state": "open"}, "write", "I only run on pull requests"),
                  ({"state": "open", "pull_request": {}}, "none", "Reviews need write access"))
         for thread, access, reason in cases:
-            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                calls, code = self.run_trigger(self.comment(), access, mode="refuse", thread=thread)
+            calls, code = self.run_trigger(self.comment(), access, mode="refuse", thread=thread)
             self.assertEqual(code, 0)
-            self.assertIn(reason, out.getvalue())
+            self.assertIn(reason, self.printed)
             self.assertEqual(calls[-1], ("POST", f"/repos/{review.REPO}/issues/7/comments"))
 
     def test_relay_refusal_with_nothing_to_refuse_fails(self):
@@ -1346,7 +1349,7 @@ class TriggerTests(unittest.TestCase):
     def test_deleted_comment(self):
         """A deleted comment ends the run with a message, not a traceback."""
         calls, code = self.run_trigger(None)
-        self.assertEqual(code, "The comment that asked for this run has been deleted.")
+        self.assertEqual(code, "skipped: The comment that asked for this run has been deleted.")
         self.assertEqual(calls, [("GET", f"/repos/{review.REPO}/issues/comments/5")])
 
 

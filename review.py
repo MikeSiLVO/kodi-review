@@ -15,7 +15,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 REPO = os.environ.get("REVIEW_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
@@ -1489,17 +1489,17 @@ def asking_comment():
 
 
 def fetch_comment(path):
-    """Fetch the asking comment; exit 1 when it has been deleted."""
+    """Fetch the asking comment; skip the run when it has been deleted."""
     try:
         return request("GET", path)
     except urllib.error.HTTPError as err:
         if err.code != 404:
             raise
-        sys.exit("The comment that asked for this run has been deleted.")
+        skip_run("The comment that asked for this run has been deleted.")
 
 
-def skip_push(text):
-    """Skip a push that needs no run, exiting with the code the workflow cancels the run on."""
+def skip_run(text) -> NoReturn:
+    """Skip a run with nothing to do, exiting with the code the workflow cancels the run on."""
     print(text)
     sys.exit(SKIP_EXIT)
 
@@ -1507,12 +1507,12 @@ def skip_push(text):
 def check_recheck():
     """Check a push may recheck: skip it without open findings or at the daily review limit."""
     if not any(f["status"] == "open" for f in earlier_findings(review_threads())):
-        skip_push("No open findings on this pull request, so a push needs no recheck.")
+        skip_run("No open findings on this pull request, so a push needs no recheck.")
     since = datetime.now(timezone.utc) - timedelta(days=1)
     recent = [c for c in summary_comments()
               if datetime.fromisoformat(c["created_at"].replace("Z", "+00:00")) > since]
     if len(recent) >= RECHECK_LIMIT:
-        skip_push(f"{len(recent)} reviews in the last day; push rechecks wait for a mention.")
+        skip_run(f"{len(recent)} reviews in the last day; push rechecks wait for a mention.")
 
 
 def pull_mark(head, branch):
@@ -1530,11 +1530,11 @@ def check_skin_recheck():
     """Check a push may recheck skins: skip it on a current check, or on none outside skin repos."""
     checks = skin_comments()
     if not checks and REPO not in SKIN_REPOS:
-        skip_push("No skin check here, so a push needs no recheck.")
+        skip_run("No skin check here, so a push needs no recheck.")
     head, mark = current_pull()
     marker = SKIN_MARKER.match(checks[-1]["body"]) if checks else None
     if marker and marker[2] == mark and marker[3].strip() == skin_build():
-        skip_push(f"The skin check of {head[:12]} is already posted.")
+        skip_run(f"The skin check of {head[:12]} is already posted.")
 
 
 def check_addon_recheck():
@@ -1543,7 +1543,7 @@ def check_addon_recheck():
     head, mark = current_pull()
     marker = ADDON_MARKER.match(checks[-1]["body"]) if checks else None
     if marker and marker[2] == mark and marker[3].strip() == addon_build():
-        skip_push(f"The add-on check of {head[:12]} is already posted.")
+        skip_run(f"The add-on check of {head[:12]} is already posted.")
 
 
 def replies_to_finding(comment):
@@ -1615,7 +1615,7 @@ def tell(key, text):
 
 
 def refuse(key, text):
-    """Tell the asker why the ask runs nothing, then exit 1, or 0 once told of a relay refusal."""
+    """Tell the asker why the ask runs nothing, then skip the run, or exit 0 on a relay refusal."""
     try:
         tell(key, text)
     except urllib.error.URLError as err:
@@ -1623,7 +1623,7 @@ def refuse(key, text):
     if os.environ.get("MODE") == "refuse":
         print(text)
         sys.exit(0)
-    sys.exit(text)
+    skip_run(text)
 
 
 def check_push():
@@ -1638,12 +1638,12 @@ def check_push():
 
 
 def check_asks_here(comment, kind, mention, reply):
-    """Check the comment mentions the bot or replies to an open finding on this PR, else exit 1."""
+    """Check the comment mentions the bot or replies to an open finding on this PR, else skip."""
     pr_url = comment.get("issue_url") or comment.get("pull_request_url") or ""
     if not (mention or reply) or not pr_url.endswith(f"/{os.environ['FORK_PR']}"):
-        sys.exit("The comment does not ask the bot anything on this pull request.")
+        skip_run("The comment does not ask the bot anything on this pull request.")
     if reply and (kind != "review" or not replies_to_finding(comment)):
-        sys.exit("The comment does not reply to an open finding of the bot.")
+        skip_run("The comment does not reply to an open finding of the bot.")
 
 
 def asked_command(body, mention):
@@ -1700,14 +1700,14 @@ def refuse_formatted():
 
 
 def refuse_access(comment, asked, again, reply):
-    """Refuse an ask from a commenter without write access; exit 1 quietly on such a reply."""
+    """Refuse an ask from a commenter without write access; skip quietly on such a reply."""
     login = (comment.get("user") or {}).get("login", "")
     try:
         access = request("GET", f"/repos/{REPO}/collaborators/{login}/permission")["permission"]
     except urllib.error.HTTPError:
         access = "none"
     if access not in CAN_ASK and reply:
-        sys.exit(f"{login} has {access} access; a reply needs write access to be answered.")
+        skip_run(f"{login} has {access} access; a reply needs write access to be answered.")
     if access not in CAN_ASK:
         print(f"{login} has {access} access.")
         needs = (f"`{asked} again` needs" if again else "Reviews need" if asked == "review"
@@ -1743,7 +1743,7 @@ def cmd_trigger():
     asked = asked_command(body, mention)
     mode = os.environ.get("MODE", "review")
     if asked != mode and mode != "refuse":
-        sys.exit(f"The comment asks for {asked}, not {mode}.")
+        skip_run(f"The comment asks for {asked}, not {mode}.")
     if mode == "refuse":
         refuse_thread()
     refuse_repo(asked)
