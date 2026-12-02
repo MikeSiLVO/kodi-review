@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from review import (AGAIN, CREDENTIAL, REPO, RUN_DIR, SKIN_ASK, WITHHELD, asks_again,
-                    hide_summaries, paged, pull_mark, request, skin_build, skin_comments, tell,
-                    unlinked)
+                    hide_summaries, joined, paged, pull_mark, request, skin_build, skin_comments,
+                    tell, unlinked)
 
 KODI_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
 GUI_RELEASES = {"5.17": "omega", "5.18": "piers", "5.19": "q"}
@@ -790,11 +790,6 @@ def digest_of(rows):
     """Turn rows into digest entries: kind, count and the mute reasons given."""
     return [(kind, count(items), sorted({r["reason"] for r in items if r["reason"]}))
             for kind, items in problems(rows)]
-
-
-def joined(phrases):
-    """Join phrases with commas and a last "and"."""
-    return " and ".join([", ".join(phrases[:-1]), phrases[-1]] if len(phrases) > 2 else phrases)
 
 
 def by_severity(rows, prefix=""):

@@ -86,7 +86,7 @@ KODI_REF = re.compile(r"(?:github\.com/xbmc/xbmc/(?:pull|issues)/|\bxbmc/xbmc#|(
 REFERENCE_LIMIT = 5
 CONTAINED = ("BEHIND", "IDENTICAL")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.M)
-NOT_BUILDS = {"CodeRabbit", "Mergeable"}
+NOT_BUILDS = {"CodeRabbit", "Mergeable", "rules"}
 BUILD_NAMES = {"default": "Jenkins"}
 FAILED = {"failure", "error", "timed_out", "action_required", "startup_failure"}
 SEVERITIES = ("Serious", "Moderate", "Minor")
@@ -1328,8 +1328,13 @@ def place_findings(findings, lines):
     return inline, loose
 
 
+def joined(phrases):
+    """Join phrases with commas and a last "and"."""
+    return " and ".join([", ".join(phrases[:-1]), phrases[-1]] if len(phrases) > 2 else phrases)
+
+
 def settled_verdict(result, status):
-    """Return the verdict matched to findings; ready waits on format, failing builds, conflicts."""
+    """Return the verdict matched to findings; ready waits on format, builds, conflicts, labels."""
     verdict, findings = result["verdict"], result["findings"]
     if verdict == "Ready to merge" and findings:
         minor = all(f["severity"] == "Minor" for f in findings)
@@ -1337,12 +1342,14 @@ def settled_verdict(result, status):
     elif verdict == "Merge after small fixes" and any(f["severity"] != "Minor" for f in findings):
         verdict = "Needs more work"
     if verdict == "Ready to merge":
+        builds = status.get("builds") or {}
         waits = [wait for wait, blocked in
                  (("formatted", (status.get("format") or {}).get("commits")),
-                  ("the test builds pass", (status.get("builds") or {}).get("failing")),
-                  ("the conflicts are resolved", status.get("conflicts"))) if blocked]
+                  ("the test builds pass", builds.get("failing") or builds.get("pending")),
+                  ("the conflicts are resolved", status.get("conflicts")),
+                  ("the labels are in order", status.get("label_problems"))) if blocked]
         if waits:
-            verdict += " once " + " and ".join(waits)
+            verdict += " once " + joined(waits)
     return verdict
 
 

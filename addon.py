@@ -16,10 +16,10 @@ from pathlib import Path
 from typing import Any
 
 from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments,
-                    hide_summaries, paged, pull_mark, request, unlinked)
+                    hide_summaries, joined, paged, pull_mark, request, unlinked)
 from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, REPORT_LIMIT, SEVERITY_WORDS, USER_AGENT,
                   OutOfScope, SkinError, check_public, check_sandbox, code, commits_checked,
-                  compared, download, existing, findings, git_tree, joined, kdk_link, plain, plural,
+                  compared, download, existing, findings, git_tree, kdk_link, plain, plural,
                   problems, report_rows, run_kdk, run_link, sandbox_command, severity_section,
                   skin_part, verdict)
 

@@ -156,6 +156,15 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(review.label_problems("Fix", ["v23 Q*", "Type: Fix"], "Q* 23.0"),
                          ["no Component or Platform label"])
 
+    def test_rule_checks_are_not_builds(self):
+        """The label rule checks and CodeRabbit stay out of the test builds; Jenkins is named."""
+        runs = {"check_runs": [{"name": name, "conclusion": "failure", "details_url": None}
+                               for name in ("rules", "Mergeable", "CodeRabbit")]}
+        statuses = {"statuses": [{"context": "default", "state": "pending", "target_url": "u"}]}
+        with mock.patch.object(review, "request", side_effect=[runs, statuses]):
+            self.assertEqual(review.build_status({"head": {"sha": "a"}}), {
+                "count": 1, "failing": [], "pending": ["Jenkins"], "links": {"Jenkins": "u"}})
+
 
 class RenderTests(unittest.TestCase):
     """The rendered summary comment."""
@@ -177,8 +186,9 @@ class RenderTests(unittest.TestCase):
             "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug. Backport: none yet.",
             "**Next:** A team member merges it."])
         text = review.summary_text(RESULT, status, "f" * 40, [], False)
-        self.assertTrue(text.startswith("### Ready to merge once the test builds pass and the "
-                                        "conflicts are resolved\nFixes the crash.\n\n---\n\n"))
+        self.assertTrue(text.startswith("### Ready to merge once the test builds pass, the "
+                                        "conflicts are resolved and the labels are in order\n"
+                                        "Fixes the crash.\n\n---\n\n"))
         self.assertIn("**Where it stands**\n- **Reviews:**", text)
         self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff.</sub>"))
 
@@ -547,11 +557,19 @@ class SettledVerdictTests(unittest.TestCase):
                          "Ready to merge")
 
     def test_ready_waits_on_builds(self):
-        """Ready to merge waits on failing builds; passing ones add nothing."""
-        failing = {"builds": {"failing": ["Jenkins"]}}
-        self.assertEqual(self.settle("Ready to merge", status=failing),
-                         "Ready to merge once the test builds pass")
-        self.assertEqual(self.settle("Ready to merge", status={"builds": {"failing": []}}),
+        """Ready to merge waits on failing or pending builds; passing ones add nothing."""
+        for unfinished in ({"failing": ["Jenkins"]}, {"failing": [], "pending": ["Jenkins"]}):
+            self.assertEqual(self.settle("Ready to merge", status={"builds": unfinished}),
+                             "Ready to merge once the test builds pass")
+        self.assertEqual(self.settle("Ready to merge", status={
+            "builds": {"failing": [], "pending": []}}), "Ready to merge")
+
+    def test_ready_waits_on_labels(self):
+        """Ready to merge waits on label problems, named after the builds."""
+        self.assertEqual(self.settle("Ready to merge", status={
+            "builds": {"pending": ["Jenkins"]}, "label_problems": ["no milestone"]}),
+            "Ready to merge once the test builds pass and the labels are in order")
+        self.assertEqual(self.settle("Ready to merge", status={"label_problems": []}),
                          "Ready to merge")
 
     def test_other_verdicts_kept(self):
