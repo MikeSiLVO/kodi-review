@@ -86,7 +86,7 @@ KODI_REF = re.compile(r"(?:github\.com/xbmc/xbmc/(?:pull|issues)/|\bxbmc/xbmc#|(
 REFERENCE_LIMIT = 5
 CONTAINED = ("BEHIND", "IDENTICAL")
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.M)
-NOT_BUILDS = {"CodeRabbit", "Mergeable", "rules"}
+NOT_BUILDS = re.compile(r"CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\)")
 BUILD_NAMES = {"default": "Jenkins"}
 FAILED = {"failure", "error", "timed_out", "action_required", "startup_failure"}
 SEVERITIES = ("Serious", "Moderate", "Minor")
@@ -782,7 +782,7 @@ def build_status(pr):
     for status in request("GET", f"/repos/{UPSTREAM}/commits/{head}/status")["statuses"]:
         states[status["context"]] = (status["state"], status.get("target_url"))
     builds = {BUILD_NAMES.get(name) or name: value for name, value in states.items()
-              if name not in NOT_BUILDS}
+              if not NOT_BUILDS.fullmatch(name)}
     return {"count": len(builds),
             "failing": sorted(n for n, (s, _) in builds.items() if s in FAILED),
             "pending": sorted(n for n, (s, _) in builds.items() if s == "pending"),

@@ -157,13 +157,15 @@ class LabelTests(unittest.TestCase):
                          ["no Component or Platform label"])
 
     def test_rule_checks_are_not_builds(self):
-        """The label rule checks and CodeRabbit stay out of the test builds; Jenkins is named."""
+        """Label rules, CodeQL scans and CodeRabbit are not test builds; Jenkins is named."""
+        skipped = ("rules", "Mergeable", "CodeRabbit", "CodeQL", "prune", "Analyze (c-cpp)")
         runs = {"check_runs": [{"name": name, "conclusion": "failure", "details_url": None}
-                               for name in ("rules", "Mergeable", "CodeRabbit")]}
+                               for name in (*skipped, "WIN-64")]}
         statuses = {"statuses": [{"context": "default", "state": "pending", "target_url": "u"}]}
         with mock.patch.object(review, "request", side_effect=[runs, statuses]):
             self.assertEqual(review.build_status({"head": {"sha": "a"}}), {
-                "count": 1, "failing": [], "pending": ["Jenkins"], "links": {"Jenkins": "u"}})
+                "count": 2, "failing": ["WIN-64"], "pending": ["Jenkins"],
+                "links": {"Jenkins": "u"}})
 
 
 class RenderTests(unittest.TestCase):
