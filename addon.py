@@ -19,7 +19,7 @@ from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comm
                     hide_summaries, paged, pull_mark, request, unlinked)
 from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, REPORT_LIMIT, SEVERITY_WORDS, USER_AGENT,
                   OutOfScope, SkinError, check_public, check_sandbox, code, commits_checked,
-                  compared, download, existing, findings, git_tree, kdk_link, plain, plural,
+                  compared, download, existing, findings, git_tree, joined, kdk_link, plain, plural,
                   problems, report_rows, run_kdk, run_link, sandbox_command, severity_section,
                   skin_part, verdict)
 
@@ -47,7 +47,7 @@ PREFIX_REPOS = {"plugin": "repo-plugins", "script": "repo-scripts", "service": "
 DEDICATED_REPOS = ("repo-resources", "repo-scrapers", "repo-skins", "repo-webinterfaces")
 INDEX_URL = "https://mirrors.kodi.tv/addons/{}/addons.xml.gz"
 INDEX_RETRY_PAUSES = (10, 30)
-# Kodi 23 reads the piers mirror until the q one exists
+# Kodi 23 (Q) reads the piers mirror until its own exists
 INDEX_STAND_INS = {"q": "piers"}
 RELEASED_RULES = ("addon.version-not-higher",)
 METADATA_POINTS = ("xbmc.addon.metadata", "kodi.addon.metadata")
@@ -380,7 +380,7 @@ def check_addon_pr(scratch):
     head, branch = meta["head"]["sha"], meta["base"]["ref"]
     if branch in OLD_RELEASES:
         raise OutOfScope(f"the pull request targets {branch}; the add-on check covers "
-                         + ", ".join(RELEASES))
+                         + joined(list(RELEASES.values())))
     folders, loose = changed_places(files)
     facts: dict[str, Any] = {"key": f"sha={pull_mark(head, branch)}", "head": head, "base": base,
                              "branch": branch,
@@ -388,8 +388,8 @@ def check_addon_pr(scratch):
                              "addons": []}
     if branch not in RELEASES:
         facts["pull"].insert(0, bot_row(PULL_CHECK, "pr.base-branch", "error",
-                                        f"The pull request targets {branch}, not a Kodi release "
-                                        f"branch ({', '.join(RELEASES)})"))
+                                        f"The pull request targets {branch}, not the branch of a "
+                                        f"Kodi release: {joined(list(RELEASES.values()))}"))
         return facts
     index = scratch / "index"
     fetch_indexes(index)
@@ -461,7 +461,8 @@ def pull_part(facts, rules):
     """Format the pull request's own findings when no add-on folder was checked."""
     rows = facts["pull"]
     kinds = problems(rows)
-    parts = [f"**{ADDON_WORDS['title']}** · the pull request into {plain(facts['branch'])}",
+    into = RELEASES.get(facts["branch"], plain(facts["branch"]))
+    parts = [f"**{ADDON_WORDS['title']}** · the pull request into {into}",
              verdict({"new": True, "version": ""}, rows, [], [], 0, ADDON_WORDS["noun"])]
     parts += [part for severity in SEVERITY_WORDS
               if (part := severity_section(kinds, severity, rules, None, set()))]
@@ -590,8 +591,9 @@ def addon_facts_text(result, branch, head_tree, dropped, copies):
              f"- Provider: {result.get('provider') or 'not given'}",
              ("- Update of version " + (base.get("version") or "?") + f" on {branch}") if base
              else "- New to this branch"]
-    lines += [f"- Newer branch {name}: " + ("has its own copy" if own else "has no copy, so its "
-              "Kodi gets this one") for name, own in copies.items()]
+    lines += [f"- Newer branch {name}, {RELEASES.get(name, name)}: " + (
+              "has its own copy" if own else "has no copy, so its Kodi gets this one")
+              for name, own in copies.items()]
     lines += ["", "Extension points:"]
     lines += [f"- {point}" + (f": {library}" if library else "")
               for point, library in info["points"]]

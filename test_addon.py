@@ -157,7 +157,7 @@ class IndexTests(unittest.TestCase):
         tried = []
 
         def fetch(link, target):
-            """Stand in for download: the q mirror is missing, every other branch answers."""
+            """Stand in for download: the Kodi 23 (Q) mirror is missing, the rest answer."""
             tried.append(link)
             if "/q/" in link:
                 raise addon.SkinError("404")
@@ -220,7 +220,7 @@ class RenderTests(unittest.TestCase):
         """The comment opens with title and verdict and folds hints and pull request findings."""
         text = addon.addon_text(facts())
         self.assertTrue(text.startswith("**Add-on check** · `script.test` 1.2.0 against the "
-                                        "version on omega · Kodi 21 (Omega)\n\n"
+                                        "version on Kodi 21 (Omega)\n\n"
                                         "1 new error and 2 new hints."))
         self.assertIn("⚪ <b>2 new hints, 2 kinds</b>", text)
         self.assertIn("<b>Pull request</b> · Pull request title is not \\[&lt;id&gt;\\] "
@@ -329,7 +329,8 @@ class PrepTests(unittest.TestCase):
                                           {"piers": False})
         self.assertIn("- Target: omega, Kodi 21 (Omega), Python 3.8", text)
         self.assertIn("- Update of version 1.1.0 on omega", text)
-        self.assertIn("- Newer branch piers: has no copy, so its Kodi gets this one", text)
+        self.assertIn("- Newer branch piers, Kodi 22 (Piers): has no copy, so its Kodi gets this "
+                      "one", text)
         self.assertIn("- xbmc.service: service.py", text)
         self.assertIn("- xbmc.python 3.0.1", text)
         self.assertIn("Left out of full.diff (1):\n- script.test/icon.png", text)

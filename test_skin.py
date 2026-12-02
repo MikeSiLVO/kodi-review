@@ -377,7 +377,7 @@ class RenderTests(unittest.TestCase):
         """An update leads with its title and verdict, then the errors open and warnings closed."""
         text = self.update()
         self.assertTrue(text.startswith(
-            "**Skin check** · `skin.test` 1.2.0 against the version on piers · Kodi 22 (Piers)"
+            "**Skin check** · `skin.test` 1.2.0 against the version on Kodi 22 (Piers)"
             "\n\n1 new error and 2 new warnings. 1 fixed, 1 already there before 1.2.0.\n\n"
             "<details open><summary>🔴 <b>1 new error, 1 kind</b></summary>\n\n<dl><dd>"))
         self.assertIn("<details><summary>🟡 <b>2 new warnings, 1 kind</b></summary>", text)
@@ -442,6 +442,15 @@ class RenderTests(unittest.TestCase):
         self.assertIn("No new problems. 1 already there before 1.2.0.", text)
         self.assertNotIn("🔴", text)
         self.assertNotIn("🟡", text)
+
+    def test_headline_names_the_release_once(self):
+        """A release branch goes by its full name; a Kodi pull request adds its release after."""
+        result = {"id": "skin.test", "version": "1.2.0", "new": False}
+        self.assertEqual(skin.headline({**result, "release": "q", "branch": "q"}, skin.SKIN_WORDS),
+                         "**Skin check** · `skin.test` 1.2.0 against the version on Kodi 23 (Q)")
+        self.assertEqual(
+            skin.headline({**result, "release": "piers", "branch": "master"}, skin.SKIN_WORDS),
+            "**Skin check** · `skin.test` 1.2.0 against the version on master · Kodi 22 (Piers)")
 
     def test_new_skin_counts_everything(self):
         """A new skin is named so and its sections count every finding."""

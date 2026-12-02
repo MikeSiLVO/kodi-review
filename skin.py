@@ -446,7 +446,7 @@ def check_skins_pr(scratch):
     head, base, branch, files = pull_request()
     if branch not in RELEASE_NAMES:
         raise OutOfScope(f"the pull request targets {branch}; the skin check covers "
-                         + joined(list(RELEASE_NAMES)))
+                         + joined(list(RELEASE_NAMES.values())))
     skins = sorted({f.split("/")[0] for f in files if f.startswith("skin.") and "/" in f})
     if not skins:
         raise OutOfScope("the pull request changes no skin folder")
@@ -524,7 +524,7 @@ def check_issue(scratch):
     release = release_for(info["gui"])
     if not release:
         raise SkinError(f"{code(skin)} asks for xbmc.gui {code(info['gui'][:40]) or 'no version'}; "
-                        "the skin check covers " + joined(list(RELEASE_NAMES)))
+                        "the skin check covers " + joined(list(RELEASE_NAMES.values())))
     named = scratch / "head" / "named"
     named.mkdir()
     folder.rename(named / skin)
@@ -532,7 +532,7 @@ def check_issue(scratch):
     base_tree = scratch / "base" / skin
     base = (base_tree, skin) if git_tree(REPO, branch, [skin], base_tree) else None
     result = skin_result((named, skin), base, release, False, release)
-    shipped = tree_link(f"{release} {branch[:12]}", REPO, branch, skin)
+    shipped = tree_link(f"{RELEASE_NAMES[release]} {branch[:12]}", REPO, branch, skin)
     return {"key": f"source={key}", "checked": shown + (f" against {shipped}" if base else ""),
             "skins": [result]}
 
@@ -817,6 +817,20 @@ def verdict(result, new, muted, fixed, there, noun, detail=""):
                                                  if extras else "")
 
 
+def headline(result, words):
+    """Open a part with the check, the version and the release it was checked for."""
+    release = words["releases"].get(result["release"], result["release"])
+    branch = result.get("branch")
+    place = words["releases"].get(branch, plain(branch or "the base"))
+    if result["new"]:
+        compared = f", a new {words['noun']} · {release}"
+    elif place == release:
+        compared = f" against the version on {place}"
+    else:
+        compared = f" against the version on {place} · {release}"
+    return f"**{words['title']}** · {code(result['id'])} {plain(result['version'])}{compared}"
+
+
 def skin_body(result, rules, rows_shown, bare, words=SKIN_WORDS):
     """Format one skin's or add-on's part, some tables left out; return it with its kinds."""
     new = [r for r in result["rows"] if r["status"] == "new"]
@@ -825,13 +839,9 @@ def skin_body(result, rules, rows_shown, bare, words=SKIN_WORDS):
     there = [((c, r, s), n, []) for c, r, s, n in result.get("existing", [])]
     there.sort(key=lambda k: (k[0][2] != "error", -k[1]))
     listed = result.get("there") if words.get("listed") else None
-    against = words["releases"].get(result["release"], result["release"])
-    compared = (f", a new {words['noun']}" if result["new"]
-                else f" against the version on {plain(result.get('branch') or 'the base')}")
     kinds, muted_kinds, there_kinds = problems(new), problems(muted), problems(listed or [])
     detail = f": {joined(by_severity(listed))}" if listed else ""
-    parts = [f"**{words['title']}** · {code(result['id'])} {plain(result['version'])}{compared}"
-             f" · {against}",
+    parts = [headline(result, words),
              verdict(result, new, muted, fixed,
                      count(listed) if listed else sum(n for _, n, _ in there), words["noun"],
                      detail)]
