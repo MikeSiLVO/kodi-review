@@ -63,6 +63,22 @@ class PullShapeTests(unittest.TestCase):
         self.assertEqual([(r["severity"], r["rule"]) for r in rows], [("warning", "pr.wrong-repo")])
         self.assertIn("goes to xbmc/repo-plugins", rows[0]["message"])
 
+    def test_wrong_repo_by_point(self):
+        """A weather point names the type over a plugin id; a script point does not."""
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(addon, "REPO", "xbmc/repo-plugins"):
+            xml = Path(tmp) / "addon.xml"
+            xml.write_text('<addon id="plugin.weather.a"><extension point="xbmc.addon.metadata"/>'
+                           '<extension point="xbmc.python.weather" library="default.py"/></addon>')
+            rows = addon.point_rows("plugin.weather.a", xml)
+            self.assertEqual([(r["severity"], r["message"]) for r in rows],
+                             [("warning", "`plugin.weather.a` is a weather add-on "
+                               "(`xbmc.python.weather`), which goes to xbmc/repo-scripts")])
+            self.assertEqual(addon.point_rows("weather.a", xml), [])
+            xml.write_text('<addon id="plugin.a">'
+                           '<extension point="xbmc.python.script" library="a.py"/></addon>')
+            self.assertEqual(addon.point_rows("plugin.a", xml), [])
+
     def test_titles(self):
         """Subject and title read [<id>] <version>; v and @<target> pass, other branches do not."""
         base = {"base": {"ref": "matrix"}}

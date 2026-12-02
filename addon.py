@@ -45,6 +45,10 @@ PREFIX_REPOS = {"plugin": "repo-plugins", "script": "repo-scripts", "service": "
                 "webinterface": "repo-webinterfaces"}
 # types only their own repo takes; repo-scripts and repo-plugins accept some of each other's
 DEDICATED_REPOS = ("repo-resources", "repo-scrapers", "repo-skins", "repo-webinterfaces")
+# first points only one type lists; script, service and plugin add-ons list each other's
+POINT_KINDS = {"xbmc.python.weather": "weather", "xbmc.gui.skin": "skin",
+               "xbmc.webinterface": "webinterface", "kodi.resource": "resource",
+               "xbmc.metadata.scraper": "metadata"}
 INDEX_URL = "https://mirrors.kodi.tv/addons/{}/addons.xml.gz"
 INDEX_RETRY_PAUSES = (10, 30)
 # Kodi 23 (Q) reads the piers mirror until its own exists
@@ -123,18 +127,29 @@ def commit_rows(commits, folders, loose):
     return rows
 
 
+def wrong_repo(folder, kind, shown=""):
+    """Flag an add-on of a type this repository does not take, an error for a repo of its own."""
+    home = PREFIX_REPOS.get(kind)
+    if not home or home == REPO.split("/")[-1]:
+        return []
+    severity = "error" if home in DEDICATED_REPOS else "warning"
+    return [bot_row(PULL_CHECK, "pr.wrong-repo", severity,
+                    f"{code(folder)} is a {kind} add-on{shown}, which goes to xbmc/{home}")]
+
+
 def repo_rows(folders):
     """Check each add-on folder's id prefix against the add-on types this repository takes."""
-    here = REPO.split("/")[-1]
-    rows = []
-    for folder in folders:
-        prefix = folder.split(".")[0]
-        home = PREFIX_REPOS.get(prefix)
-        if home and home != here:
-            severity = "error" if home in DEDICATED_REPOS else "warning"
-            rows.append(bot_row(PULL_CHECK, "pr.wrong-repo", severity,
-                                f"{code(folder)} is a {prefix} add-on, which goes to xbmc/{home}"))
-    return rows
+    return [row for folder in folders for row in wrong_repo(folder, folder.split(".")[0])]
+
+
+def point_rows(folder, xml):
+    """Check the first extension point's type where it differs from the id prefix."""
+    info = manifest(xml)
+    point = info["points"][0][0] if info and info["points"] else ""
+    kind = next((k for p, k in POINT_KINDS.items() if point == p or point.startswith(p + ".")), "")
+    if not kind or kind == folder.split(".")[0]:
+        return []
+    return wrong_repo(folder, kind, f" ({code(point)})")
 
 
 def title_rows(meta, commits, addon):
@@ -375,7 +390,7 @@ def addon_result(head_tree, base_tree, folder, release):
 
 
 def check_addon_pr(scratch):
-    """Check the add-on an add-on repo pull request changes, against the copy on its branch."""
+    """Check a pull request and the first add-on it changes, against the copy on its branch."""
     meta, base, files, commits = pull_request()
     head, branch = meta["head"]["sha"], meta["base"]["ref"]
     if branch in OLD_RELEASES:
@@ -403,6 +418,7 @@ def check_addon_pr(scratch):
                                              f"The pull request deletes {folder}; mark it broken "
                                              "in a version bump instead"))
             continue
+        facts["pull"] += point_rows(folder, head_tree / folder / "addon.xml")
         result = addon_result(head_tree, base_tree if has_base else None, folder, branch)
         extra = [r for tag, link in metadata_links(head_tree / folder / "addon.xml")
                  for r in link_rows(tag, link)]
