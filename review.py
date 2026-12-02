@@ -78,7 +78,9 @@ VERSION_MAJOR = re.compile(r"^VERSION_MAJOR (\d+)", re.M)
 TESTS_LIMIT = 30
 DISCUSSION_LIMIT = 25_000
 REQUIRED = ("summary", "verdict", "kodi22", "kodi22_reason", "next_step", "findings")
-BLOCKING_LABEL = re.compile(r"^(Don't merge|On hold|No Jenkins|RFC|WIP)$")
+BLOCKING_LABEL = re.compile(r"^(Don't merge|On hold|Jenkins: Ignore|RFC|WIP)$", re.I)
+NO_AREA = "no Component or Platform label"
+METAINFO = "tools/Linux/kodi.metainfo.xml.in"
 BACKPORT_OF = re.compile(r"backport(?:s| of)?\s+\S*?(?:#|/pull/)(\d+)", re.I)
 BACKPORT_TAG = re.compile(r"^\s*\[backport\]\s*", re.I)
 KODI_REF = re.compile(r"(?:github\.com/xbmc/xbmc/(?:pull|issues)/|\bxbmc/xbmc#|(?<![\w&/])#)"
@@ -721,22 +723,32 @@ def pr_state(pr):
     return "draft" if pr["state"] == "open" and pr.get("draft") else pr["state"]
 
 
-def label_problems(title, labels, milestone):
-    """List the mergeable check's milestone, label and title failures, and a missing area label."""
+def label_problems(title, labels, milestone, files=()):
+    """List where Kodi's pull request rules fail, and a missing area label."""
     problems = []
     if not milestone:
         problems.append("no milestone")
-    elif "Abandoned" in milestone:
+    elif re.search("Abandoned", milestone, re.I):
         problems.append("milestone Abandoned")
-    if not any(re.search(r"^v|Infrastructure", name) for name in labels):
+    if not any(re.search(r"^v|Infrastructure", name, re.I) for name in labels):
         problems.append("no version label")
     if not any(AREA_LABEL.match(name) for name in labels):
-        problems.append("no Component or Platform label")
+        problems.append(NO_AREA)
     problems += [f"labeled {name}" for name in labels if BLOCKING_LABEL.match(name)]
-    tag = re.search(r"\[(RFC|WIP)\]", title)
+    tag = re.search(r"\[(RFC|WIP)\]", title, re.I)
     if tag:
         problems.append(f"{tag.group(0)} in title")
+    changed = {f["filename"] for f in files if f["status"] in ("added", "modified")}
+    if "version.txt" in changed and METAINFO not in changed:
+        problems.append(f"version.txt changed without {METAINFO}")
     return problems
+
+
+def rule_problems(pr):
+    """Check the pull request and the files it changes against Kodi's pull request rules."""
+    labels = [label["name"] for label in pr["labels"]]
+    milestone = (pr["milestone"] or {}).get("title")
+    return label_problems(pr["title"], labels, milestone, changed_files())
 
 
 def author_activity(pr):
@@ -882,10 +894,10 @@ def cmd_status():
         milestone = (pr["milestone"] or {}).get("title")
         status = {"state": pr_state(pr), "base": pr["base"]["ref"], "head": pr["head"]["sha"],
                   "conflicts": pr["mergeable_state"] == "dirty", "labels": labels,
-                  "milestone": milestone,
-                  "label_problems": label_problems(pr["title"], labels, milestone)}
-        for key, part in (("reviews", review_status), ("builds", build_status),
-                          ("backport", backport_status), ("references", references)):
+                  "milestone": milestone}
+        for key, part in (("label_problems", rule_problems), ("reviews", review_status),
+                          ("builds", build_status), ("backport", backport_status),
+                          ("references", references)):
             try:
                 status[key] = part(pr)
             except Exception:
@@ -1334,7 +1346,7 @@ def joined(phrases):
 
 
 def settled_verdict(result, status):
-    """Return the verdict matched to findings; ready waits on format, builds, conflicts, labels."""
+    """Return the verdict matched to findings; ready waits on format, builds, conflicts, rules."""
     verdict, findings = result["verdict"], result["findings"]
     if verdict == "Ready to merge" and findings:
         minor = all(f["severity"] == "Minor" for f in findings)
@@ -1347,7 +1359,8 @@ def settled_verdict(result, status):
                  (("formatted", (status.get("format") or {}).get("commits")),
                   ("the test builds pass", builds.get("failing") or builds.get("pending")),
                   ("the conflicts are resolved", status.get("conflicts")),
-                  ("the labels are in order", status.get("label_problems"))) if blocked]
+                  ("the pull request rules are met",
+                   [p for p in status.get("label_problems") or [] if p != NO_AREA])) if blocked]
         if waits:
             verdict += " once " + joined(waits)
     return verdict

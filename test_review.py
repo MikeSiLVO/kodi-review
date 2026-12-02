@@ -146,10 +146,21 @@ class LabelTests(unittest.TestCase):
                          ["milestone Abandoned"])
 
     def test_blocking_label_and_title_tag(self):
-        """Only an exact blocking label blocks, and a title tag is reported."""
-        labels = ["v23 Q*", "Component: Video", "WIP", "WIP: later"]
-        self.assertEqual(review.label_problems("[WIP] Fix", labels, "Q*"),
-                         ["labeled WIP", "[WIP] in title"])
+        """Only an exact blocking label blocks, in any case, and a title tag is reported."""
+        labels = ["v23 Q*", "Component: Video", "WIP", "WIP: later", "jenkins: ignore"]
+        self.assertEqual(review.label_problems("[wip] Fix", labels, "Q*"),
+                         ["labeled WIP", "labeled jenkins: ignore", "[wip] in title"])
+
+    def test_version_needs_metainfo(self):
+        """A changed version.txt needs the Linux metainfo changed too; a removed one doesn't."""
+        labels = ["v23 Q*", "Component: Video"]
+        version = {"filename": "version.txt", "status": "modified"}
+        metainfo = {"filename": "tools/Linux/kodi.metainfo.xml.in", "status": "modified"}
+        self.assertEqual(review.label_problems("Bump", labels, "Q*", [version]),
+                         ["version.txt changed without tools/Linux/kodi.metainfo.xml.in"])
+        self.assertEqual(review.label_problems("Bump", labels, "Q*", [version, metainfo]), [])
+        self.assertEqual(review.label_problems("Bump", labels, "Q*", [
+            {"filename": "version.txt", "status": "removed"}]), [])
 
     def test_missing_area_label(self):
         """A missing Component or Platform label is reported."""
@@ -189,7 +200,8 @@ class RenderTests(unittest.TestCase):
             "**Next:** A team member merges it."])
         text = review.summary_text(RESULT, status, "f" * 40, [], False)
         self.assertTrue(text.startswith("### Ready to merge once the test builds pass, the "
-                                        "conflicts are resolved and the labels are in order\n"
+                                        "conflicts are resolved and the pull request rules "
+                                        "are met\n"
                                         "Fixes the crash.\n\n---\n\n"))
         self.assertIn("**Where it stands**\n- **Reviews:**", text)
         self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff.</sub>"))
@@ -566,13 +578,13 @@ class SettledVerdictTests(unittest.TestCase):
         self.assertEqual(self.settle("Ready to merge", status={
             "builds": {"failing": [], "pending": []}}), "Ready to merge")
 
-    def test_ready_waits_on_labels(self):
-        """Ready to merge waits on label problems, named after the builds."""
+    def test_ready_waits_on_rules(self):
+        """Ready to merge waits on a broken rule, named after builds; an area label isn't one."""
         self.assertEqual(self.settle("Ready to merge", status={
             "builds": {"pending": ["Jenkins"]}, "label_problems": ["no milestone"]}),
-            "Ready to merge once the test builds pass and the labels are in order")
-        self.assertEqual(self.settle("Ready to merge", status={"label_problems": []}),
-                         "Ready to merge")
+            "Ready to merge once the test builds pass and the pull request rules are met")
+        self.assertEqual(self.settle("Ready to merge", status={
+            "label_problems": ["no Component or Platform label"]}), "Ready to merge")
 
     def test_other_verdicts_kept(self):
         """Verdicts that already agree with the facts are left alone."""
