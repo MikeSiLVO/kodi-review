@@ -219,6 +219,23 @@ test("a push after a summary with open problems asks for a recheck", async () =>
   assert.equal(await followUp("pull_request", retarget, REPOS, open), null);
 });
 
+test("an auto review repo reviews a pull request when it opens or leaves draft", async () => {
+  const auto = ["xbmc/xbmc"];
+  const event = (action, pr = {}) => ({ action, repository: { full_name: "xbmc/xbmc" },
+    pull_request: { number: 8, state: "open", user: { type: "User" }, ...pr } });
+  const none = lookup({});
+  for (const action of ["opened", "reopened", "ready_for_review"]) {
+    assert.deepEqual(await followUp("pull_request", event(action), REPOS, none, [], [], auto),
+      [{ pr: "8", repo: "xbmc/xbmc", comment: "", mode: "review", source: "push" }], action);
+  }
+  for (const [action, pr] of [["opened", { draft: true }], ["opened", { user: { type: "Bot" } }],
+    ["labeled", {}]]) {
+    assert.equal(await followUp("pull_request", event(action, pr), REPOS, none, [], [], auto),
+      null, action);
+  }
+  assert.equal(await followUp("pull_request", event("opened"), REPOS, none), null);
+});
+
 /** Return a skin check comment by the bot with the given verdict line. */
 function skinCheck(verdict) {
   return { user: { login: "kodi-review[bot]" },

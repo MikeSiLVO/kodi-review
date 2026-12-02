@@ -1507,11 +1507,12 @@ def skip_run(text) -> NoReturn:
 
 
 def check_recheck():
-    """Check a push may recheck: skip without open findings, at daily limit or over size limit."""
-    if not any(f["status"] == "open" for f in earlier_findings(review_threads())):
+    """Check a push may review: first review or open findings, below daily limit, within size."""
+    summaries = summary_comments()
+    if summaries and not any(f["status"] == "open" for f in earlier_findings(review_threads())):
         skip_run("No open findings on this pull request, so a push needs no recheck.")
     since = datetime.now(timezone.utc) - timedelta(days=1)
-    recent = [c for c in summary_comments()
+    recent = [c for c in summaries
               if datetime.fromisoformat(c["created_at"].replace("Z", "+00:00")) > since]
     if len(recent) >= RECHECK_LIMIT:
         skip_run(f"{len(recent)} reviews in the last day; push rechecks wait for a mention.")

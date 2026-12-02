@@ -1791,11 +1791,11 @@ class FollowUpTests(unittest.TestCase):
                                   {"body": f"Fixed in `{'b' * 12}`. {review.RESOLVE_NOTE}"})])
 
     def test_push_recheck_needs_an_open_finding_and_room(self):
-        """A push rechecks only with an open finding, under the daily limit and the size limit."""
+        """A push reviews first or with an open finding, below the daily limit, within size."""
         busy = [{"created_at": datetime.now(timezone.utc).isoformat()}] * review.RECHECK_LIMIT
-        found, large = [self.thread("kodi-review")], review.SIZE_LIMIT + 1
-        cases = [([], [], 0, True), (found, busy, 0, True), (found, [], large, True),
-                 (found, [], review.SIZE_LIMIT, False)]
+        found, large, once = [self.thread("kodi-review")], review.SIZE_LIMIT + 1, busy[:1]
+        cases = [([], once, 0, True), (found, busy, 0, True), (found, once, large, True),
+                 ([], [], large, True), (found, once, review.SIZE_LIMIT, False), ([], [], 0, False)]
         for threads, summaries, lines, stops in cases:
             with mock.patch.object(review, "review_threads", return_value=threads), \
                     mock.patch.object(review, "summary_comments", return_value=summaries), \

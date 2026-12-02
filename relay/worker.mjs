@@ -16,6 +16,7 @@ const OPEN_MODES = new Set(["format", "skin", "addon", "help"]);
 const SKIN_REPO_MODES = new Set(["skin", "help"]);
 const ADDON_REPO_MODES = new Set(["review", "addon", "help"]);
 const CHECK_ACTIONS = new Set(["opened", "reopened", "synchronize"]);
+const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
 const BOT = "kodi-review[bot]";
 const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
 const SUMMARY = /^<!-- kodi-review sha=/;
@@ -95,8 +96,8 @@ async function latestChecks(repo, number, get) {
   return found;
 }
 
-/** Return the runs a pull request opening, push or base change starts, null if none. */
-async function prRuns(payload, get, skinRepo, addonRepo) {
+/** Return the runs a pull request opening, push, base change or leaving draft starts, or null. */
+async function prRuns(payload, get, skinRepo, addonRepo, autoRepo) {
   const repo = payload.repository.full_name;
   const pr = payload.pull_request;
   const run = (mode) => ({ pr: String(pr.number), repo, comment: "", mode, source: "push" });
@@ -104,6 +105,9 @@ async function prRuns(payload, get, skinRepo, addonRepo) {
   const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
   if (skinRepo) return checked ? [run("skin")] : null;
   const runs = addonRepo && checked ? ["addon"] : [];
+  if (autoRepo && AUTO_ACTIONS.has(payload.action) && !pr.draft && pr.user?.type !== "Bot") {
+    runs.push("review");
+  }
   if (payload.action === "synchronize") {
     const { summary, skin } = await latestChecks(repo, pr.number, get);
     if (summary && OPEN_PROBLEMS.test(summary.body)) runs.push("review");
@@ -125,13 +129,16 @@ async function replyRuns(event, payload, get) {
       mode: "answer", source: "reply" }] : null;
 }
 
-/** Return the runs for a pull request opening, push or base change, or a finding's reply. */
-export async function followUp(event, payload, allowed, get, skinRepos = [], addonRepos = []) {
+/** Return the runs for a pull request event or a finding's reply, null if none. */
+export async function followUp(event, payload, allowed, get, skinRepos = [], addonRepos = [],
+  autoRepos = []) {
   const repo = payload.repository?.full_name;
   const pr = payload.pull_request;
   if (!allowed.includes(repo) || !pr || pr.state !== "open") return null;
   const addonRepo = addonRepos.includes(repo);
-  if (event === "pull_request") return prRuns(payload, get, skinRepos.includes(repo), addonRepo);
+  if (event === "pull_request") {
+    return prRuns(payload, get, skinRepos.includes(repo), addonRepo, autoRepos.includes(repo));
+  }
   return addonRepo ? null : replyRuns(event, payload, get);
 }
 
@@ -167,7 +174,7 @@ export default {
       : `redelivery job not started: ${reply.status} ${(await reply.text()).slice(0, 300)}`);
   },
 
-  /** Handle a fetch: dispatch runs for a signed mention, reply, opening, push or base change. */
+  /** Handle a fetch: dispatch runs for a signed mention, reply or pull request event. */
   async fetch(request, env) {
     if (request.method !== "POST" || new URL(request.url).pathname !== "/github") {
       return new Response("Not found", { status: 404 });
@@ -186,9 +193,10 @@ export default {
     const allowed = env.ALLOWED_REPOS.split(/\s+/);
     const skinRepos = (env.SKIN_REPOS || "").split(/\s+/);
     const addonRepos = (env.ADDON_REPOS || "").split(/\s+/);
+    const autoRepos = (env.AUTO_REVIEW_REPOS || "").split(/\s+/);
     const asked = trigger(event, payload, allowed, skinRepos, addonRepos);
     const runs = asked ? [asked] : await followUp(event, payload, allowed,
-      (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos);
+      (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos, autoRepos);
     if (!runs) {
       console.log(`${label}: ignored`);
       return new Response("Ignored", { status: 202 });
