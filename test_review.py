@@ -174,7 +174,7 @@ class RenderTests(unittest.TestCase):
             "**Test builds:** failing ([Jenkins](https://jenkins.kodi.tv/job/1/))",
             "**Conflicts:** yes, needs a rebase onto master",
             "**Labels:** no milestone",
-            "**Kodi 22:** Yes, for 22.0. Piers has the same bug. Backport: none yet.",
+            "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug. Backport: none yet.",
             "**Next:** A team member merges it."])
         text = review.summary_text(RESULT, status, "f" * 40, [], False)
         self.assertTrue(text.startswith("### Ready to merge once the test builds pass and the "
@@ -197,7 +197,7 @@ class RenderTests(unittest.TestCase):
                   "builds": {"count": 1, "failing": [], "pending": []}, "backport": None}
         self.assertEqual(block(status), [
             "**Test builds:** passing",
-            "**Kodi 22:** Yes, for 22.0. Piers has the same bug.",
+            "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug.",
             "**Next:** A team member merges it."])
 
     def test_unanswered_change_request(self):
@@ -220,7 +220,7 @@ class RenderTests(unittest.TestCase):
     def test_missing_status(self):
         """Without status facts only the model's lines and the unavailable note remain."""
         self.assertEqual(block({"unavailable": ["pull request"]}), [
-            "**Kodi 22:** Yes, for 22.0. Piers has the same bug.",
+            "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug.",
             "**Next:** A team member merges it.",
             "**Unavailable:** pull request"])
 
@@ -274,7 +274,7 @@ class FormatTests(unittest.TestCase):
         self.assertIn("1 file\n  <details><summary>clang-format changes</summary>\n\n"
                       "  ```diff\n  diff --git", text)
         self.assertIn("  </details>\n\n  <details><summary>Apply it</summary>", text)
-        self.assertIn("  ```\n\n  </details>\n- **Kodi 22:**", text)
+        self.assertIn("  ```\n\n  </details>\n- **Kodi 22 (Piers):**", text)
         self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff.</sub>"))
 
     def test_labels_and_cut(self):
@@ -1920,10 +1920,11 @@ class FollowUpTests(unittest.TestCase):
             self.assertEqual([c.args for c in req.call_args_list], [thumbs])
 
     def test_earlier_kodi22_comes_from_the_last_summary(self):
-        """A re-review gets the last summary's Kodi 22 line; a first review gets none."""
-        body = "### Ready\n\n- **Kodi 22:** No. Lacks PR 1.\n- **Next:** x"
-        with mock.patch.object(review, "summary_comment", return_value={"body": body}):
-            self.assertEqual(review.earlier_kodi22(), "No. Lacks PR 1.")
+        """A re-review gets the last summary's Kodi 22 line, either label; a first review none."""
+        for label in ("Kodi 22", "Kodi 22 (Piers)"):
+            body = f"### Ready\n\n- **{label}:** No. Lacks PR 1.\n- **Next:** x"
+            with mock.patch.object(review, "summary_comment", return_value={"body": body}):
+                self.assertEqual(review.earlier_kodi22(), "No. Lacks PR 1.")
         with mock.patch.object(review, "summary_comment", return_value=None):
             self.assertIsNone(review.earlier_kodi22())
 

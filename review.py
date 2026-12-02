@@ -133,7 +133,7 @@ RECHECK_LIMIT = 5
 SIZE_LIMIT = 15_000
 NOT_COUNTED = re.compile(r"(^|/)docs/|\.(md|po|pot)$")
 SKIP_EXIT = 3
-KODI22_LINE = re.compile(r"^- \*\*Kodi 22:\*\* (.+)$", re.M)
+KODI22_LINE = re.compile(r"^- \*\*Kodi 22(?: \(Piers\))?:\*\* (.+)$", re.M)
 INNER_DETAILS = re.compile(r"<details>(?:(?!<details>).)*?</details>", re.S)
 HTML_TAG = re.compile(r"<[^>]+>")
 CLAIM_LIMIT = 1500
@@ -1185,7 +1185,7 @@ def status_lines(status, result):
     if status.get("label_problems"):
         lines.append("**Labels:** " + ", ".join(status["label_problems"]))
     if "kodi22" in result:
-        lines.append(f"**Kodi 22:** {result['kodi22']}. {result['kodi22_reason']}"
+        lines.append(f"**Kodi 22 (Piers):** {result['kodi22']}. {result['kodi22_reason']}"
                      + backport_text(status.get("backport")))
     patch = "The author applies the formatting patch above. " if (
         status.get("format") or {}).get("commits") else ""
