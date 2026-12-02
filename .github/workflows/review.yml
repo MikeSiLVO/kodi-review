@@ -253,7 +253,11 @@ jobs:
                 gh api -H "Accept: application/vnd.github.diff" "repos/$UPSTREAM/pulls/$original" \
                   > .kodi-review-run/original.diff || rm -f .kodi-review-run/original.diff
               fi
-              gh pr diff "$UPSTREAM_PR" --repo "$UPSTREAM" > .kodi-review-run/full.diff
+              # GitHub refuses a diff over 20,000 lines, docs and generated files included
+              if ! gh pr diff "$UPSTREAM_PR" --repo "$UPSTREAM" > .kodi-review-run/full.diff; then
+                git fetch -q --no-tags --depth=1 origin "$BASE_SHA"
+                git diff "$BASE_SHA" "$HEAD_SHA" > .kodi-review-run/full.diff
+              fi
             fi
             python3 "$BOT/review.py" discussion || echo "Discussion unavailable"
             prev=$(python3 "$BOT/review.py" prev)

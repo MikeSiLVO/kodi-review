@@ -130,6 +130,8 @@ NO_ANSWER = "I could not finish an answer. Ask again."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
+SIZE_LIMIT = 15_000
+NOT_COUNTED = re.compile(r"(^|/)docs/|\.(md|po|pot)$")
 SKIP_EXIT = 3
 KODI22_LINE = re.compile(r"^- \*\*Kodi 22:\*\* (.+)$", re.M)
 INNER_DETAILS = re.compile(r"<details>(?:(?!<details>).)*?</details>", re.S)
@@ -1505,7 +1507,7 @@ def skip_run(text) -> NoReturn:
 
 
 def check_recheck():
-    """Check a push may recheck: skip it without open findings or at the daily review limit."""
+    """Check a push may recheck: skip without open findings, at daily limit or over size limit."""
     if not any(f["status"] == "open" for f in earlier_findings(review_threads())):
         skip_run("No open findings on this pull request, so a push needs no recheck.")
     since = datetime.now(timezone.utc) - timedelta(days=1)
@@ -1513,6 +1515,24 @@ def check_recheck():
               if datetime.fromisoformat(c["created_at"].replace("Z", "+00:00")) > since]
     if len(recent) >= RECHECK_LIMIT:
         skip_run(f"{len(recent)} reviews in the last day; push rechecks wait for a mention.")
+    if refusal := size_refusal():
+        skip_run(refusal)
+
+
+def counted_lines():
+    """Count the lines the pull request changes, leaving out docs, Markdown and translations."""
+    files = paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/files")
+    return sum(f["additions"] + f["deletions"] for f in files
+               if not NOT_COUNTED.search(f["filename"]))
+
+
+def size_refusal():
+    """Return why the pull request is too large for one model run, or an empty string."""
+    lines = counted_lines()
+    if lines <= SIZE_LIMIT:
+        return ""
+    return (f"This pull request changes {lines:,} lines, over my limit of {SIZE_LIMIT:,} for one "
+            "run. Docs, Markdown and translations don't count.")
 
 
 def pull_mark(head, branch):
@@ -1750,6 +1770,8 @@ def cmd_trigger():
     refuse_unneeded(comment, asked, reply)
     if mode == "refuse":
         sys.exit("Refused by the relay, but this run finds nothing to refuse.")
+    if mode in ("review", "answer") and (refusal := size_refusal()):
+        refuse("size", refusal)
     if reply or asked == "help":
         return
     try:

@@ -1004,7 +1004,7 @@ class TriggerTests(unittest.TestCase):
 
     def run_trigger(self, comment, access: str | None = "write", asker="issue/5", mode="review",
                     posted=(), skins=(), source="mention", build="kdk=1 style=a", thread=None,
-                    told=(), addons=(), base="omega", force=False):
+                    told=(), addons=(), base="omega", force=False, files=()):
         """Run trigger on fake replies, saving output; return requests and exit code or skip."""
         calls, refusals = [], []
 
@@ -1014,6 +1014,8 @@ class TriggerTests(unittest.TestCase):
             if comment is None:
                 refusals.append(urllib.error.HTTPError(path, 404, "Not Found", Message(), None))
                 raise refusals[-1]
+            if "/pulls/7/files" in path:
+                return list(files)
             if path.endswith("/pulls/7"):
                 return {"head": {"sha": "a" * 40}, "base": {"ref": base}}
             if path.endswith("/issues/7"):
@@ -1067,6 +1069,19 @@ class TriggerTests(unittest.TestCase):
         calls, code = self.run_trigger(self.comment())
         self.assertIsNone(code)
         self.assertEqual(calls[-1], ("POST", f"/repos/{review.REPO}/issues/comments/5/reactions"))
+
+    def test_large_pull_request_is_refused(self):
+        """Review or question over the size limit is refused; docs, Markdown and PO don't count."""
+        large = [{"filename": "xbmc/a.cpp", "additions": review.SIZE_LIMIT, "deletions": 1}]
+        for mode, body in (("review", "@kodi-review review"), ("answer", "@kodi-review why?")):
+            calls, code = self.run_trigger(self.comment(body), mode=mode, files=large)
+            self.assertEqual(code, "skipped: This pull request changes 15,001 lines, over my limit "
+                                   "of 15,000 for one run. Docs, Markdown and translations don't "
+                                   "count.")
+            self.assertIn(("POST", f"/repos/{review.REPO}/issues/7/comments"), calls)
+        left_out = [{"filename": name, "additions": review.SIZE_LIMIT, "deletions": 0}
+                    for name in ("docs/api.json", "README.md", "po/de.po")]
+        self.assertEqual(self.run_trigger(self.comment(), files=left_out)[1], None)
 
     def test_anything_but_review_is_a_question(self):
         """Only a comment opening with the mention and review or nothing asks for a review."""
@@ -1776,13 +1791,15 @@ class FollowUpTests(unittest.TestCase):
                                   {"body": f"Fixed in `{'b' * 12}`. {review.RESOLVE_NOTE}"})])
 
     def test_push_recheck_needs_an_open_finding_and_room(self):
-        """A push rechecks only with an open finding and under the daily limit."""
+        """A push rechecks only with an open finding, under the daily limit and the size limit."""
         busy = [{"created_at": datetime.now(timezone.utc).isoformat()}] * review.RECHECK_LIMIT
-        cases = [([], [], True), ([self.thread("kodi-review")], busy, True),
-                 ([self.thread("kodi-review")], [], False)]
-        for threads, summaries, stops in cases:
+        found, large = [self.thread("kodi-review")], review.SIZE_LIMIT + 1
+        cases = [([], [], 0, True), (found, busy, 0, True), (found, [], large, True),
+                 (found, [], review.SIZE_LIMIT, False)]
+        for threads, summaries, lines, stops in cases:
             with mock.patch.object(review, "review_threads", return_value=threads), \
                     mock.patch.object(review, "summary_comments", return_value=summaries), \
+                    mock.patch.object(review, "counted_lines", return_value=lines), \
                     mock.patch.dict(os.environ, {"SOURCE": "push"}):
                 if stops:
                     self.assert_skips_push()
@@ -1864,6 +1881,8 @@ class FollowUpTests(unittest.TestCase):
                 calls.append(method)
                 if path.endswith("/permission"):
                     return {"permission": "write"}
+                if "/pulls/7/files" in path:
+                    return []
                 return parent if path.endswith("/comments/4") else reply
             with mock.patch.object(review, "request", side_effect=fake), \
                     mock.patch.dict(os.environ, env):

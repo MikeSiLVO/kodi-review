@@ -11,7 +11,7 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
 1. Someone with write access to the repo comments `@kodi-review` alone on an open pull request
    (`@kodi-review review` works too). The comment gets a 👀 reaction and the review starts. A
    mention inside code, a quote or an HTML comment does not count, and a command counts only
-   when the mention opens the comment.
+   when the mention opens the comment. A pull request that changes more than 15,000 lines, not counting docs, Markdown and translations, gets a reply saying so instead of a review, and a question on it gets the same reply.
 
    `review.yml` can also be dispatched by hand with a pull request number. Optional inputs: the repository (xbmc/xbmc by default), the effort level (xhigh by default), a dry run that writes the review to the run's summary page instead of posting it, and a commit for a blind replay, which reviews the pull request as it stood then, without its discussion or status, and also posts nothing. With the asking comment named, `force` runs its ask even when its author lacks write access, and the comment gets the 👀 as for any mention.
 2. Each finding is posted as a line comment, and the summary is posted at the end of the
