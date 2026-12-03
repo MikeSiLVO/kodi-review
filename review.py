@@ -138,6 +138,10 @@ RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
+LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this pull "
+              "request. I'll review the latest changes after {time} UTC on {day}.")
+LIMIT_MARKER = "<!-- kodi-review refused limit "
+RESUME_STEP = timedelta(minutes=10)  # the relay's cron that starts waiting reviews
 SIZE_LIMIT = 15_000
 NOT_COUNTED = re.compile(r"(^|/)docs/|\.(md|po|pot)$")
 SIZE_CLASSES = (("small", 50), ("medium", 500))
@@ -208,10 +212,11 @@ def paged(path):
         page += 1
 
 
-def summary_comments():
-    """Return the bot's summary comments on the pull request, oldest first."""
+def summary_comments(notes=False):
+    """Return the bot's summary comments on the pull request, oldest first, limit notes if asked."""
     return [c for c in paged(f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments")
-            if c["user"]["type"] == "Bot" and MARKER.match(c["body"])]
+            if c["user"]["type"] == "Bot" and (MARKER.match(c["body"])
+                                               or notes and c["body"].startswith(LIMIT_MARKER))]
 
 
 def summary_comment():
@@ -1424,7 +1429,7 @@ def summary_text(result, status, head, loose, rerun, fixed=0, still_open=()):
 
 
 def hide_summaries(comments):
-    """Hide each summary still shown as outdated, deleting any GitHub refuses to hide."""
+    """Hide each comment still shown as outdated, deleting any GitHub refuses to hide."""
     try:
         nodes = graphql(SHOWN_QUERY, ids=[c["node_id"] for c in comments])["nodes"]
     except (RuntimeError, urllib.error.URLError) as err:
@@ -1445,8 +1450,8 @@ def hide_summaries(comments):
 
 
 def post_summary(sha, text, final=True):
-    """Post a summary tagged with the last reviewed commit; a finished review hides older ones."""
-    earlier = summary_comments() if final else []
+    """Post a summary tagged with reviewed commit; finished one hides older ones and limit notes."""
+    earlier = summary_comments(notes=True) if final else []
     request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
             {"body": f"<!-- kodi-review sha={sha} -->\n{text}"})
     if earlier:
@@ -1605,19 +1610,29 @@ def code_unchanged(sha):
             and change_shape(before) == change_shape(changed_files()))
 
 
+def room_at(summaries):
+    """Return the first resume step once the daily review limit frees a slot, or None while free."""
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    recent = sorted(t for t in (datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
+                                for c in summaries) if t > since)
+    if len(recent) < RECHECK_LIMIT:
+        return None
+    free = recent[-RECHECK_LIMIT] + timedelta(days=1)
+    return free + (datetime(2000, 1, 1, tzinfo=timezone.utc) - free) % RESUME_STEP
+
+
 def check_recheck():
-    """Check push may review: new code, open findings or auto repo, room, size; size note once."""
+    """Check push may review: new code, open findings or auto repo, room, size; notes said once."""
     summaries = summary_comments()
     if (summaries and REPO not in AUTO_REVIEW_REPOS
             and not any(f["status"] == "open" for f in earlier_findings(review_threads()))):
         skip_run("No open findings on this pull request, so a push needs no recheck.")
     if summaries and code_unchanged(reviewed_sha()):
         skip_run("The push changes no code since the last review.")
-    since = datetime.now(timezone.utc) - timedelta(days=1)
-    recent = [c for c in summaries
-              if datetime.fromisoformat(c["created_at"].replace("Z", "+00:00")) > since]
-    if len(recent) >= RECHECK_LIMIT:
-        skip_run(f"{len(recent)} reviews in the last day; push rechecks wait for a mention.")
+    if room := room_at(summaries):
+        say_once(f"limit until={room:%Y-%m-%dT%H:%M:%SZ}", LIMIT_NOTE.format(
+            limit=RECHECK_LIMIT, time=f"{room:%H:%M}", day=f"{room:%B} {room.day}"))
+        skip_run(f"{RECHECK_LIMIT} reviews in the last day; the next waits until {room:%H:%M} UTC.")
     if refusal := size_refusal():
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)

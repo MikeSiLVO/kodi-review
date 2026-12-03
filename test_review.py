@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import Message
 from pathlib import Path
 from unittest import mock
@@ -690,6 +690,15 @@ class SummaryTests(unittest.TestCase):
         rest, graphql = self.post([self.summary(1), self.summary(2)])
         self.assertEqual(rest, [("POST", f"/repos/{review.REPO}/issues/7/comments")])
         self.assertEqual(graphql, [{"ids": ["N1", "N2"]}, {"id": "N2"}])
+
+    def test_limit_notes_count_only_when_asked(self):
+        """Limit notes come with the summaries only for hiding, never as a review."""
+        note = {"id": 3, "node_id": "N3", "user": {"type": "Bot"},
+                "body": f"{review.LIMIT_MARKER}until=x -->\nWaits."}
+        with mock.patch.object(review, "paged", return_value=[self.summary(1), note]), \
+                mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            self.assertEqual([c["id"] for c in review.summary_comments()], [1])
+            self.assertEqual([c["id"] for c in review.summary_comments(notes=True)], [1, 3])
 
     def test_refused_hide_deletes(self):
         """A summary GitHub refuses to hide is deleted instead."""
@@ -1941,7 +1950,29 @@ class FollowUpTests(unittest.TestCase):
                     self.assert_skips_push()
                 else:
                     review.cmd_trigger()
-            self.assertEqual(said.called, lines == large and summaries != busy)
+            self.assertEqual(said.called, summaries == busy or lines == large)
+
+    def test_limit_note_names_when_a_review_frees_up(self):
+        """At limit a push names the resume step after oldest counted review turns a day old."""
+        now = datetime.now(timezone.utc)
+        summaries = [{"created_at": (now - timedelta(hours=h)).isoformat()}
+                     for h in (30, 23, 20, 10, 5, 1)]
+        room = review.room_at(summaries)
+        assert room is not None
+        self.assertTrue(timedelta(0) <= room - (now + timedelta(hours=1)) < review.RESUME_STEP)
+        self.assertEqual((room.minute % 10, room.second, room.microsecond), (0, 0, 0))
+        self.assertIsNone(review.room_at(summaries[2:]))
+        found = [self.thread("kodi-review")]
+        with mock.patch.object(review, "review_threads", return_value=found), \
+                mock.patch.object(review, "summary_comments", return_value=summaries), \
+                mock.patch.object(review, "code_unchanged", return_value=False), \
+                mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
+                mock.patch.object(review, "say_once") as said, \
+                mock.patch.dict(os.environ, {"SOURCE": "push"}):
+            self.assert_skips_push()
+        key, text = said.call_args.args
+        self.assertEqual(key, f"limit until={room:%Y-%m-%dT%H:%M:%SZ}")
+        self.assertIn(f"after {room:%H:%M} UTC on {room:%B} {room.day}.", text)
 
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
         """An auto review repo rechecks new code after a review, findings open or not."""

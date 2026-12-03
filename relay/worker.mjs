@@ -22,6 +22,7 @@ const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
 const SUMMARY = /^<!-- kodi-review sha=/;
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
+const LIMIT_NOTE = /^<!-- kodi-review refused limit until=(\S+) -->/;
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
 const REACTIONS_QUERY = `query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequestReviewComment {
@@ -147,7 +148,7 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   return addonRepo ? null : replyRuns(event, payload, get);
 }
 
-/** Store a finding the bot posts, or drop a closed pull request's findings; true if either. */
+/** Store a finding or limit note the bot posts, or drop a closed pull request's; true if any. */
 export async function track(event, payload, allowed, db) {
   const repo = payload.repository?.full_name;
   const comment = payload.comment;
@@ -158,15 +159,38 @@ export async function track(event, payload, allowed, db) {
       .bind(comment.node_id, comment.id, repo, payload.pull_request.number).run();
     return true;
   }
+  const due = LIMIT_NOTE.exec(comment?.body || "")?.[1];
+  if (event === "issue_comment" && payload.action === "created" && comment?.user?.login === BOT
+      && due && payload.issue?.pull_request) {
+    await db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
+      .bind(repo, payload.issue.number, due).run();
+    return true;
+  }
   if (event === "pull_request" && payload.action === "closed") {
     const number = payload.pull_request.number;
     await db.batch([
       db.prepare("DELETE FROM seen WHERE comment IN "
         + "(SELECT comment FROM findings WHERE repo = ? AND pr = ?)").bind(repo, number),
-      db.prepare("DELETE FROM findings WHERE repo = ? AND pr = ?").bind(repo, number)]);
+      db.prepare("DELETE FROM findings WHERE repo = ? AND pr = ?").bind(repo, number),
+      db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)]);
     return true;
   }
   return false;
+}
+
+/** Resume the review each pull request waits for once its time has come; drop it if started. */
+export async function resumeWaiting(db, send, now = Date.now()) {
+  const { results } = await db.prepare("SELECT repo, pr, due FROM waiting").all();
+  for (const row of results.filter((r) => Date.parse(r.due) <= now)) {
+    const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "", mode: "review",
+      source: "push" });
+    if (reply.ok) {
+      await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?")
+        .bind(row.repo, row.pr).run();
+    } else {
+      console.log(`${row.repo}#${row.pr}: waiting review not started, ${reply.status}`);
+    }
+  }
 }
 
 /** Return people's reactions on stored findings that are not yet marked seen. */
@@ -259,7 +283,7 @@ function dispatch(env, workflow, inputs) {
 }
 
 export default {
-  /** Poll findings' reactions on the minute cron; start the redelivery job on the other. */
+  /** Poll reactions on the minute cron; redeliver and start waiting reviews on the other. */
   async scheduled(controller, env) {
     if (controller.cron === POLL_CRON) {
       if (env.DB) await pollReactions(env);
@@ -268,6 +292,7 @@ export default {
     const reply = await dispatch(env, "redeliver.yml");
     console.log(reply.ok ? "redelivery job started"
       : `redelivery job not started: ${reply.status} ${(await reply.text()).slice(0, 300)}`);
+    if (env.DB) await resumeWaiting(env.DB, (inputs) => dispatch(env, "review.yml", inputs));
   },
 
   /** Handle a fetch: track findings; dispatch runs for a signed mention, reply or pull request. */

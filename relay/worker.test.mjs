@@ -3,7 +3,8 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import worker, { followUp, newReactions, track, trigger, verify } from "./worker.mjs";
+import worker, { followUp, newReactions, resumeWaiting, track, trigger, verify }
+  from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
 const ENV = { WEBHOOK_SECRET: "s3cret", DISPATCH_TOKEN: "t", BOT_REPO: "MikeSiLVO/kodi-review",
@@ -455,6 +456,42 @@ test("the bot's posted findings are stored and a closed pull request drops them"
   assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM findings").get().n, 0);
   assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM seen").get().n, 0);
 });
+
+/** Return the bot's issue comment event on pull request 8 with the given body. */
+function botNote(body, issue = { number: 8, pull_request: {} }) {
+  return { action: "created", repository: { full_name: "xbmc/xbmc" }, issue,
+    comment: { id: 21, body, user: { login: "kodi-review[bot]", type: "Bot" } } };
+}
+
+test("a limit note stores its pull request until the review is due, and starts it then",
+  async (t) => {
+    t.mock.method(console, "log", () => {});
+    const db = store();
+    const note = "<!-- kodi-review refused limit until=2026-12-04T18:41:00Z -->\nWaits.";
+    assert.equal(await track("issue_comment", botNote(note), REPOS, db), true);
+    for (const ignored of [botNote("<!-- kodi-review refused size -->\nToo big."),
+      botNote(note, { number: 9 }), { ...botNote(note), action: "edited" },
+      { ...botNote(note), comment: { ...botNote(note).comment, user: { login: "x" } } }]) {
+      assert.equal(await track("issue_comment", ignored, REPOS, db), false);
+    }
+    const sent = [];
+    const send = async (inputs) => {
+      sent.push(inputs);
+      return { ok: sent.length > 1, status: 500 };
+    };
+    await resumeWaiting(db, send, Date.parse("2026-12-04T18:40:59Z"));
+    assert.equal(sent.length, 0);
+    await resumeWaiting(db, send, Date.parse("2026-12-04T18:41:00Z"));
+    await resumeWaiting(db, send, Date.parse("2026-12-04T18:51:00Z"));
+    const run = { pr: "8", repo: "xbmc/xbmc", comment: "", mode: "review", source: "push" };
+    assert.deepEqual(sent, [run, run]);
+    assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM waiting").get().n, 0);
+    await track("issue_comment", botNote(note), REPOS, db);
+    const closed = { action: "closed", repository: { full_name: "xbmc/xbmc" },
+      pull_request: { number: 8, state: "closed" } };
+    await track("pull_request", closed, REPOS, db);
+    assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM waiting").get().n, 0);
+  });
 
 test("only people's reactions not yet seen are new", async () => {
   const db = store();
