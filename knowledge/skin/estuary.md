@@ -1,7 +1,5 @@
 ---
-labels: Component: Skin
 paths: addons/skin.estuary/* xbmc/utils/StreamUtils.* xbmc/video/guilib/VideoStreamSelectHelper.*
-tags: estuary, skin, skinning
 content: stream\.codec|dtshd_ma|truehd_atmos|eac3_ddp_atmos|hdr10plus|dolbyvision|view=dateadded|view=lastplayed|view=hidedisabled|recentlyaddedalbums|IsDefaultVideoVersionName
 summary: Estuary, the default skin: layout across resolutions, constants, maps keyed on core strings, Label2, and the core paths and properties it depends on.
 ---

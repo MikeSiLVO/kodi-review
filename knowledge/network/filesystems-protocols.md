@@ -1,7 +1,5 @@
 ---
-labels: Component: Network, Component: FileSystem
 paths: xbmc/URL.* xbmc/PasswordManager.* xbmc/filesystem/Curl* xbmc/filesystem/DAV* xbmc/filesystem/HTTPDirectory.* xbmc/filesystem/NFS* xbmc/filesystem/FTP* xbmc/platform/posix/filesystem/SMB* xbmc/platform/win32/filesystem/Win32SMB* xbmc/network/DNSNameCache.* xbmc/network/Network.* xbmc/network/NetworkFileItemClassify.* xbmc/test/TestURL.cpp xbmc/test/TestPasswordManager.cpp
-tags: network, smb, samba, nfs, http, https, curl, webdav, dav, ftp, url, credentials, dns, ipv6
 content: CURL::GetRedacted|GetWithoutUserDetails|CPasswordManager|CCurlFile|CNfsConnection|CNFSFile|CSMBFile|CDNSNameCache|AddFileToFolderMatchingEncoding|HasEncodedFilename|IsInternetStream|IsStreamedFilesystem
 summary: Network file access: URL credentials and redaction, SMB, NFS, HTTP and WebDAV inputs, connection loss, name resolution and protocol classification.
 ---

@@ -1,7 +1,5 @@
 ---
-labels: Component: Database, Component: Video
-paths: xbmc/video/VideoDatabase* xbmc/dbwrappers/* xbmc/interfaces/json-rpc/VideoLibrary* xbmc/utils/SaveFileStateJob* xbmc/video/jobs/VideoLibraryMarkWatchedJob*
-tags: database, videodatabase, cvideodatabase, videodb, mysql, dbwrappers
+paths: xbmc/video/VideoDatabase* xbmc/dbwrappers/* xbmc/interfaces/json-rpc/VideoLibrary* xbmc/utils/SaveFileStateJob* xbmc/media/LibraryQuery* xbmc/video/VideoLibraryQuery* xbmc/DatabaseManager* xbmc/utils/DatabaseUtils* xbmc/video/VideoDbContentType* xbmc/video/VideoDbPaths* xbmc/video/VideoLibraryQueue* xbmc/video/VideoLibrary.* xbmc/video/jobs/* xbmc/video/dialogs/GUIDialogVideoManager* xbmc/video/VideoManagerTypes*
 content: SetPlayCount|UpdateLastPlayed|AUTOINCREMENT|PrepareSQL|CleanDatabase
 summary: Video database: ids, watched state, user data, announcements, refresh and link tables, clean, SQL portability.
 ---

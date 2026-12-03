@@ -1,7 +1,5 @@
 ---
-labels: Component: JSON-RPC
-paths: xbmc/interfaces/json-rpc/** xbmc/interfaces/AnnouncementManager.* xbmc/network/httprequesthandler/HTTPJsonRpcHandler.* xbmc/utils/Variant.* xbmc/utils/JSONVariant* xbmc/playlists/SmartPlayList.cpp
-tags: json-rpc, jsonrpc, json, announcement, announcements, notification, notifications
+paths: xbmc/interfaces/json-rpc/** xbmc/network/httprequesthandler/HTTPJsonRpcHandler.* xbmc/utils/Variant.* xbmc/utils/JSONVariant* xbmc/playlists/SmartPlayList.cpp xbmc/interfaces/Announcement* xbmc/interfaces/IAnnouncer* xbmc/interfaces/PlaybackValues*
 content: CJSONRPC|JSONRPC_STATUS|CJSONServiceDescription|CJSONRPCUtils|CAnnouncementManager|ANNOUNCEMENT::|AnnounceUpdate|AnnounceRemove|ParameterNotNull|AnnouncementFlagToString
 summary: JSON-RPC schema, versioning, parameter validation, permissions, library setters, announcements and threading.
 ---

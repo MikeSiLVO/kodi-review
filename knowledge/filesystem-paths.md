@@ -1,7 +1,5 @@
 ---
-labels: Component: FileSystem
-paths: xbmc/utils/URIUtils.* xbmc/URL.* xbmc/Util.* xbmc/filesystem/StackDirectory.* xbmc/filesystem/MultiPathDirectory.* xbmc/filesystem/SpecialProtocol.* xbmc/filesystem/DiscDirectoryHelper.* xbmc/utils/test/TestURIUtils.cpp xbmc/test/TestURL.cpp xbmc/test/TestUtil.cpp
-tags: filesystem, vfs, uriutils, url, curl, path, paths, stack, multipath, archive, zip, bluray, dvd, iso, udf
+paths: xbmc/URL.* xbmc/Util.* xbmc/filesystem/StackDirectory.* xbmc/filesystem/MultiPathDirectory.* xbmc/filesystem/SpecialProtocol.* xbmc/filesystem/DiscDirectoryHelper.* xbmc/utils/test/TestURIUtils.cpp xbmc/test/TestURL.cpp xbmc/test/TestUtil.cpp xbmc/utils/URI* xbmc/utils/PlaceholderPaths*
 content: URIUtils::|CURL::(Encode|Decode|GetFileName|GetWithoutOptions)|GetParentPath|GetBasePath|AddFileToFolder|URLDecode|URLEncode|CStackDirectory::|CMultiPathDirectory::|CreateArchivePath|stack://|multipath://
 summary: Path forms Kodi code must handle: protocols, archive and disc nesting, stacks, options, extensions, URL decoding and path classification.
 ---

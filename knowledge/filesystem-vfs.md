@@ -1,7 +1,5 @@
 ---
-labels: Component: FileSystem, Component: Discs
-paths: xbmc/filesystem/** xbmc/platform/posix/filesystem/** xbmc/platform/win32/filesystem/* xbmc/platform/posix/Filesystem.* xbmc/storage/** xbmc/playlists/** xbmc/utils/XBMCTinyXML.* xbmc/InfoScanner.*
-tags: filesystem, vfs, directory, cache, filecache, zip, archive, multipath, special, playlist, playlists, disc, dvd, bluray, optical, storage
+paths: xbmc/filesystem/** xbmc/platform/posix/filesystem/** xbmc/platform/win32/filesystem/* xbmc/platform/posix/Filesystem.* xbmc/storage/** xbmc/playlists/** xbmc/utils/XBMCTinyXML.* xbmc/InfoScanner.* xbmc/MediaSource* xbmc/Autorun* xbmc/utils/FileUtils* xbmc/utils/FileOperationJob* xbmc/utils/FileExtensionProvider* xbmc/utils/DiscsUtils* xbmc/platform/posix/PosixMountProvider*
 content: CDirectory::|CFile::|CDirectoryCache|g_directoryCache|CacheType::|DIR_FLAG_|CFileCache|CZipManager|CMultiPath|CSpecialProtocol|special://(video|music)playlists|SaveFile\(|CDetectDVDMedia|GetDriveStatus|CPlayListFactory
 summary: VFS file and directory behavior: special and multipath aliases, saves and renames, directory and file caches, archives, playlists and optical disc detection.
 ---

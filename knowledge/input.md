@@ -1,7 +1,5 @@
 ---
-labels: Component: Input, Component: Games
-paths: xbmc/input/** xbmc/peripherals/** system/keymaps/** system/peripherals.xml xbmc/games/controllers/** xbmc/games/addons/input/** xbmc/games/addons/disc/** xbmc/cores/RetroPlayer/playback/** xbmc/cores/RetroPlayer/savestates/**
-tags: input, keymap, keymaps, keyboard, remote, longpress, cec, libcec, peripherals, joystick, controller, gamepad, retroplayer, savestate, touch, gesture
+paths: xbmc/input/** xbmc/peripherals/** system/keymaps/** system/peripherals.xml xbmc/games/controllers/** xbmc/games/addons/input/** xbmc/games/addons/disc/** xbmc/cores/RetroPlayer/playback/** xbmc/cores/RetroPlayer/savestates/** tools/EventClients/** tools/wasm/keymaps/* xbmc/games/agents/** xbmc/games/ports/**
 content: libCEC|CEC_LIB_VERSION|CButtonTranslator|CInputManager|CWindowTranslator|CPeripheral\w*|IButtonMap|KEY_HOLD_TRESHOLD|CSavestateWorker|CGameClientDiscXML|CGenericTouch\w*|HandleTouchInput|UpdateTouchPointer
 summary: Key and keymap dispatch, CEC and peripherals, joystick button mapping, multi-touch pointer handling, and RetroPlayer controller and savestate persistence.
 ---

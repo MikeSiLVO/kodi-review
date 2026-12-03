@@ -1,7 +1,5 @@
 ---
-labels:
-paths: xbmc/threads/** xbmc/jobs/** xbmc/application/** xbmc/messaging/** xbmc/platform/*/threads/** xbmc/interfaces/AnnouncementManager.*
-tags: thread, threads, threading, deadlock, race, locking, mutex, jobmanager, shutdown
+paths: xbmc/threads/** xbmc/jobs/** xbmc/application/** xbmc/messaging/** xbmc/platform/*/threads/** xbmc/interfaces/AnnouncementManager.* xbmc/ServiceBroker* xbmc/ServiceManager* xbmc/utils/ActorProtocol* xbmc/utils/ProgressJob* xbmc/powermanagement/*
 content: CCriticalSection|CSharedSection|std::mutex|unique_lock|\block\(\)|\bunlock\(\)|->Submit\(|GetJobManager|CSingleExit|ConditionVariable|condition_variable|CEvent|WaitOnEvent|CThread|StopThread|CTimer|std::thread|std::async|CJob|AddJob|CApplicationMessenger|SendMsg|GuiLock|IAnnouncer|RemoveAnnouncer
 summary: Thread roles, waits on the main thread, lock order and recursion, job and thread lifetime at shutdown, CThread pitfalls.
 ---

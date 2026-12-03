@@ -1,7 +1,5 @@
 ---
-labels: Platform: macOS, Platform: tvOS, Platform: iOS
-paths: xbmc/platform/darwin/* xbmc/windowing/osx/* xbmc/windowing/tvos/* xbmc/windowing/ios/*
-tags: macos, osx, tvos, ios, apple, darwin, darwin_embedded, ios/tvos
+paths: xbmc/platform/darwin/* xbmc/windowing/osx/* xbmc/windowing/tvos/* xbmc/windowing/ios/* tools/darwin/**
 content: TARGET_DARWIN|NSWindow|NSScreen|dispatch_sync|\bmktime\b|\btimegm
 summary: macOS, iOS and tvOS platform code: AppKit main-thread rule, monitor selection, storage enumeration, tvOS persistence, pre-1900 dates.
 ---

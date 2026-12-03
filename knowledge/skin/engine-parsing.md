@@ -1,7 +1,5 @@
 ---
-labels: Component: Skin, Component: GUI engine
-paths: xbmc/guilib/GUIIncludes.* xbmc/guilib/GUIControlFactory.* xbmc/guilib/SkinMapManager.* xbmc/guilib/guiinfo/GUIInfoLabel.* xbmc/guilib/guiinfo/GUIInfoColor.* xbmc/interfaces/info/* xbmc/addons/gui/skin/* xbmc/guilib/TextureBundle* xbmc/utils/XMLUtils.* addons/xbmc.gui/*
-tags: skin, skinning, includes, include, variables, expressions, conditions, infobool, skinmaps, skinmap, xml
+paths: xbmc/guilib/GUIIncludes.* xbmc/guilib/GUIControlFactory.* xbmc/guilib/SkinMapManager.* xbmc/guilib/guiinfo/GUIInfoLabel.* xbmc/guilib/guiinfo/GUIInfoColor.* xbmc/interfaces/info/* xbmc/addons/gui/skin/* xbmc/guilib/TextureBundle* xbmc/utils/XMLUtils.* addons/xbmc.gui/* xbmc/guilib/GUIAudioManager*
 content: CGUIIncludes|ResolveIncludes|InfoExpression|CGUIInfoLabel::Parse|GetConditionalVisibility|SetVisibleCondition|CSkinMapManager|XMLUtils::GetBoolean|LoadCustomWindows|IsNaturalNumber
 summary: Skin XML parsing: include, variable, expression and map loading, include conditions, condition and label parsing, control factory values.
 ---

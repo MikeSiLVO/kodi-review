@@ -1,7 +1,5 @@
 ---
-labels: Component: Subtitles
-paths: xbmc/cores/VideoPlayer/DVDSubtitles/* xbmc/cores/VideoPlayer/DVDCodecs/Overlay/* xbmc/cores/VideoPlayer/VideoRenderers/Overlay* xbmc/cores/VideoPlayer/VideoPlayerSubtitle* xbmc/language/LanguageTag* xbmc/utils/LanguageTag* xbmc/utils/LangCodeExpander* xbmc/video/PlayerControllerActions*
-tags: subtitles, subtitle, subs, libass, pgs, overlay, language
+paths: xbmc/cores/VideoPlayer/DVDSubtitles/* xbmc/cores/VideoPlayer/DVDCodecs/Overlay/* xbmc/cores/VideoPlayer/VideoRenderers/Overlay* xbmc/cores/VideoPlayer/VideoPlayerSubtitle* xbmc/language/LanguageTag* xbmc/utils/LanguageTag* xbmc/utils/LangCodeExpander* xbmc/video/PlayerControllerActions* xbmc/cores/VideoPlayer/DVDOverlayContainer* xbmc/video/dialogs/GUIDialogSubtitle*
 content: [Ss]ubtitle|ExternalStream|LanguageTag|LangCodeExpander|libass|COverlay
 summary: Subtitles and stream languages: external file naming and matching, language tags, track actions, libass styling, overlay placement, and bitmap subtitle color, HDR and 3D handling.
 ---

@@ -1,7 +1,5 @@
 ---
-labels: Component: Video
-paths: xbmc/NfoFile* xbmc/video/tags/VideoTagLoaderNFO* xbmc/video/VideoInfoTag* xbmc/utils/ScraperUrl* xbmc/addons/Scraper.cpp xbmc/utils/XMLUtils*
-tags: nfo, nfofile, scraper, scrapers
+paths: xbmc/NfoFile* xbmc/video/VideoInfoTag* xbmc/utils/ScraperUrl* xbmc/addons/Scraper.cpp xbmc/utils/XMLUtils* xbmc/video/tags/* xbmc/video/SetInfoTag* xbmc/video/dialogs/GUIDialogVideoInfo*
 content: ParseNative|FindNFO|NfoUrl|episodeguide|ReadInfoTag|CNfoFile
 summary: Video NFO files: lookup, parsing and export, episode guides, user data round trips and the scraper URL search.
 ---

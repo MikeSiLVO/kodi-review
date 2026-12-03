@@ -1,7 +1,5 @@
 ---
-labels: Component: PVR
 paths: xbmc/pvr/recordings/** xbmc/pvr/timers/** xbmc/pvr/filesystem/** xbmc/pvr/PVRItem* xbmc/pvr/PVRPlaybackState* xbmc/pvr/PVRStreamProperties* xbmc/pvr/guilib/PVRGUIActionsTimers* xbmc/pvr/guilib/PVRGUIActionsRecordings* xbmc/pvr/guilib/PVRGUIActionsPowerManagement* xbmc/pvr/guilib/PVRFileItemListModifier* xbmc/interfaces/json-rpc/PVROperations* xbmc/addons/kodi-dev-kit/include/kodi/c-api/addon-instance/pvr/pvr_recordings.h xbmc/addons/kodi-dev-kit/include/kodi/c-api/addon-instance/pvr/pvr_timers.h
-tags: pvr, recordings, timers, reminders
 content: CPVRRecording|CPVRTimer|PVR_RECORDING\b|PVR_TIMER_|pvr://recordings
 summary: PVR recordings, their paths and watched state, tagless PVR items, playback setup, timers, rules and reminders.
 ---

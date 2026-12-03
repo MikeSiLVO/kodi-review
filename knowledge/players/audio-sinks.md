@@ -1,7 +1,5 @@
 ---
-labels: Component: Audio
 paths: xbmc/cores/AudioEngine/Sinks/** xbmc/cores/AudioEngine/Interfaces/AESink.h xbmc/cores/AudioEngine/AESinkFactory.* xbmc/platform/linux/PlatformLinux.cpp cmake/platform/linux/webos.cmake
-tags: audio, sink, alsa, pulseaudio, pulse, pipewire, wasapi, xaudio, audiotrack, coreaudio, hdmi, spdif, passthrough
 content: CAESink\w+|IAESink|AddPackets|EnumerateDevicesEx|snd_pcm_|AudioTrack|IXAudio2|AVAudioSession|audio-backend
 summary: Platform audio sinks (ALSA, PulseAudio, PipeWire, WASAPI, XAudio, Android AudioTrack, macOS and tvOS) and the contract ActiveAE expects from them.
 ---

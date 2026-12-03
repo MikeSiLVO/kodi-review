@@ -1,6 +1,5 @@
 """Workflow helpers for the Kodi PR review: last reviewed commit, Kodi 22 files, status, posting."""
 
-import bisect
 import hashlib
 import itertools
 import json
@@ -69,10 +68,8 @@ KNOWLEDGE_DIR = Path(__file__).resolve().parent / "knowledge"
 HELP_FILE = Path(__file__).resolve().parent / "HELP.md"
 SKIN_HELP_FILE = Path(__file__).resolve().parent / "HELP_SKINS.md"
 ADDON_HELP_FILE = Path(__file__).resolve().parent / "HELP_ADDONS.md"
-KNOWLEDGE_LIMIT = 38_000
+KNOWLEDGE_LIMIT = 120_000
 KNOWLEDGE_HEADER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
-TITLE_TAG = re.compile(r"\[([^\]]+)\]")
-TITLE_PREFIX = re.compile(r"^\s*([A-Za-z][\w/+-]*):\s")
 AREA_LABEL = re.compile(r"^(Component|Platform):")
 VERSION_TAG = re.compile(r"^- [a-z]+ \[(\d+)(\+?)\]:")
 VERSION_MAJOR = re.compile(r"^VERSION_MAJOR (\d+)", re.M)
@@ -137,13 +134,7 @@ BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
 SIZE_LIMIT = 15_000
 NOT_COUNTED = re.compile(r"(^|/)docs/|\.(md|po|pot)$")
-SIZES = Path(__file__).resolve().parent / "sizes.json"
-SIZE_CLASSES = (("small", 50), ("medium", 90), ("large", 101))
-SIZES_QUERY = """query($q: String!, $after: String) {
-  search(query: $q, type: ISSUE, first: 50, after: $after) {
-    pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number changedFiles
-      files(first: 100) { nodes { path additions deletions } } } } } }"""
+SIZE_CLASSES = (("small", 50), ("medium", 500))
 SKIP_EXIT = 3
 KODI22_LINE = re.compile(r"^- \*\*Kodi 22(?: \(Piers\))?:\*\* (.+)$", re.M)
 INNER_DETAILS = re.compile(r"<details>(?:(?!<details>).)*?</details>", re.S)
@@ -292,7 +283,7 @@ def changed_functions(diff):
 def diff_sections(diff):
     """Yield each file section of a diff as its start, end and new path."""
     heads = list(SECTION.finditer(diff))
-    for head, after in zip(heads, [*heads[1:], None], strict=True):
+    for head, after in zip(heads, [*heads[1:], None], strict=False):
         yield head.start(), after.start() if after else len(diff), head.group(1)
 
 
@@ -494,11 +485,8 @@ def knowledge_files(root):
         if path.name == "INDEX.md" or not header:
             continue
         fields = dict(line.split(":", 1) for line in header[1].splitlines() if ":" in line)
-        labels, tags = (fields.get(key, "").split(",") for key in ("labels", "tags"))
         files.append({"name": path.relative_to(root).with_suffix("").as_posix(),
-                      "labels": [v.strip() for v in labels if v.strip()],
                       "paths": fields.get("paths", "").split(),
-                      "tags": [v.strip().lower() for v in tags if v.strip()],
                       "content": fields.get("content", "").strip(),
                       "summary": fields.get("summary", "").strip(),
                       "body": text[header.end():].strip()})
@@ -525,36 +513,24 @@ def for_version(body, major):
     return "\n".join(kept)
 
 
-def title_words(title):
-    """Return the lowercase area words a title carries in brackets or as a prefix."""
-    words = {t.strip().lower() for t in TITLE_TAG.findall(title)}
-    prefix = TITLE_PREFIX.match(title)
-    return words | ({prefix[1].lower()} if prefix else set())
-
-
 def changed_lines(text):
     """Return the lines a diff adds or removes, without their +/- marks."""
     return [line[1:] for line in text.splitlines()
             if line[:1] in "+-" and not line.startswith(("+++", "---"))]
 
 
-def knowledge_matches(files, labels, title, diff):
-    """Map each knowledge file the pull request reaches to why, and how many changed lines hit."""
+def knowledge_matches(files, diff):
+    """Map each knowledge file whose paths or code the diff touches to why, and the lines hit."""
     sections = [(path, len(changed_lines(diff[start:end])))
                 for start, end, path in diff_sections(diff)]
     touched = changed_lines(diff)
-    words = title_words(title)
     matches = {}
     for f in files:
         why, hits = [], 0
-        if set(f["labels"]) & set(labels):
-            why.append("label")
         in_paths = [n for path, n in sections if any(fnmatch(path, g) for g in f["paths"])]
         if in_paths:
             why.append("path")
             hits += sum(in_paths)
-        if words & set(f["tags"]):
-            why.append("title")
         code = sum(1 for line in touched if re.search(f["content"], line)) if f["content"] else 0
         if code:
             why.append("code")
@@ -565,10 +541,8 @@ def knowledge_matches(files, labels, title, diff):
 
 
 def knowledge_text(files, matches, index):
-    """Assemble the index, the strongest matches within the size limit, and the rest listed."""
-    rank = {"label": 3, "path": 3, "code": 3, "title": 1}
-    chosen = sorted(matches, key=lambda n: (-sum(rank[w] for w in matches[n]["why"]),
-                                            -matches[n]["hits"]))
+    """Assemble the index, every match the size limit holds, strongest first, the rest listed."""
+    chosen = sorted(matches, key=lambda n: (-len(matches[n]["why"]), -matches[n]["hits"]))
     listing = {f["name"]: f"- {f['name']}.md: {f['summary']}" for f in files}
     by_name = {f["name"]: f for f in files}
     loaded, parts = [], []
@@ -594,10 +568,9 @@ def cmd_knowledge():
     files = [dict(f, body=for_version(f["body"], major)) for f in knowledge_files(KNOWLEDGE_DIR)]
     if not files:
         return
-    facts = json.loads((RUN_DIR / "pr.json").read_text())
     status = load_status()
     diff = (RUN_DIR / "full.diff").read_text(errors="replace")
-    matches = knowledge_matches(files, status.get("labels") or [], facts["title"], diff)
+    matches = knowledge_matches(files, diff)
     index_file = KNOWLEDGE_DIR / "INDEX.md"
     index = index_file.read_text() if index_file.exists() else ""
     text, loaded = knowledge_text(files, matches, index)
@@ -1193,12 +1166,9 @@ def backport_text(backport):
 
 
 def size_text(size):
-    """Format the size line: class, counted lines, lines left out and rank among past merges."""
+    """Format the size line: class, counted lines and, when there are any, the lines left out."""
     left_out = f" plus {size['left_out']:,} of docs and translations" if size["left_out"] else ""
-    rank = (f"larger than {size['larger_than']}%" if size["larger_than"] >= 50
-            else f"smaller than {size['smaller_than']}%")
-    return (f"**Size:** {size['class']}, {size['lines']:,} lines{left_out}, {rank} of master "
-            "merges in the past year")
+    return f"**Size:** {size['class']}, {size['lines']:,} lines{left_out}"
 
 
 def status_lines(status, result):
@@ -1599,41 +1569,13 @@ def counted_lines():
     return counted(paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/files"))
 
 
-def cmd_sizes():
-    """Write the counted size of every master pull request merged in the past year to sizes.json."""
-    until = datetime.now(timezone.utc).date()
-    sizes = []
-    for chunk in range(13):
-        end = until - timedelta(days=28 * chunk)
-        start = end - timedelta(days=27)
-        query = f"repo:{KODI} is:pr is:merged base:master merged:{start}..{end}"
-        after = None
-        while True:
-            found = graphql(SIZES_QUERY, q=query, after=after)["search"]
-            for pr in found["nodes"]:
-                files = pr["files"]["nodes"]
-                if pr["changedFiles"] > len(files):
-                    files = paged(f"/repos/{KODI}/pulls/{pr['number']}/files")
-                sizes.append(counted(files))
-            if not found["pageInfo"]["hasNextPage"]:
-                break
-            after = found["pageInfo"]["endCursor"]
-    since = until - timedelta(days=28 * 13 - 1)
-    SIZES.write_text(json.dumps({"since": str(since), "until": str(until),
-                                 "sizes": sorted(sizes)}) + "\n")
-    print(f"{len(sizes)} pull requests merged {since} to {until}")
-
-
 def size_status(pr):
-    """Return the counted lines, lines left out, their rank against past merges and the class."""
+    """Return the counted lines, the lines left out and the size class the count falls in."""
     files = changed_files()
     lines = counted(files)
-    sizes = json.loads(SIZES.read_text())["sizes"]
-    larger = bisect.bisect_left(sizes, lines) * 100 // len(sizes)
-    smaller = (len(sizes) - bisect.bisect_right(sizes, lines)) * 100 // len(sizes)
-    kind = next(name for name, top in SIZE_CLASSES if larger < top)
+    kind = next((name for name, top in SIZE_CLASSES if lines < top), "large")
     return {"lines": lines, "left_out": sum(f["additions"] + f["deletions"] for f in files) - lines,
-            "larger_than": larger, "smaller_than": smaller, "class": kind}
+            "class": kind}
 
 
 def size_refusal():
@@ -2014,7 +1956,8 @@ def cmd_preload():
     for name in PRELOADED:
         path = RUN_DIR / name
         text = path.read_text(errors="replace") if path.exists() else ""
-        if text.strip() and len(text) <= PRELOAD_LIMIT:
+        limit = KNOWLEDGE_LIMIT if name == "knowledge.md" else PRELOAD_LIMIT
+        if text.strip() and len(text) <= limit:
             parts.append(f"<<<{name} {mark}>>>\n{text.rstrip()}\n<<<end {mark}>>>")
     if parts:
         print(f"These files from .kodi-review-run are already loaded below, so do not read them "
@@ -2129,7 +2072,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "piers": cmd_pie
             "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,
             "preload": cmd_preload, "keep": cmd_keep,
             "usage": cmd_usage, "format": cmd_format, "format-post": cmd_format_post,
-            "knowledge": cmd_knowledge, "tests": cmd_tests, "sizes": cmd_sizes,
+            "knowledge": cmd_knowledge, "tests": cmd_tests,
             "format-render": cmd_format_render, "help": cmd_help}
 
 if __name__ == "__main__":

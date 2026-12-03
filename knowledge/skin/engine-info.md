@@ -1,7 +1,5 @@
 ---
-labels: Component: GUI Info, Component: Skin, Component: GUI engine, Component: Weather
 paths: xbmc/GUIInfoManager.* xbmc/guilib/guiinfo/* xbmc/pvr/guilib/guiinfo/* xbmc/guilib/GUIWindow.* xbmc/guilib/GUIWindowManager.* xbmc/guilib/GUIListItem.* xbmc/addons/Skin.* xbmc/application/ApplicationSkinHandling.* xbmc/interfaces/legacy/Window.* xbmc/interfaces/legacy/WindowXML.* xbmc/weather/*
-tags: guiinfo, guiinfomanager, infomanager, infolabel, infolabels, skin, skinning, weather, skinsettings
 content: IGUIInfoProvider|CGUIInfoProviders|GetMultiInfoBool|GetMultiInfoItemLabel|INFOFLAG_LISTITEM|TranslateBool|ReloadSkin|CWeatherPropertyHelper|WEATHER_DATA
 summary: GUIInfoManager and the info providers, window and list item properties, skin settings, skin reload, and weather data skins read.
 ---

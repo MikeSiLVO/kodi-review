@@ -1,7 +1,5 @@
 ---
-labels: Component: Add-ons
-paths: xbmc/addons/** xbmc/resources/** xbmc/utils/POUtils.* addons/resource.language.en_gb/** xbmc/filesystem/PluginDirectory.* xbmc/weather/WeatherJob.* xbmc/games/addons/disc/** xbmc/games/dialogs/disc/**
-tags: addons, addon, add-ons, addonmanager, scraper, scrapers, strings, weather
+paths: xbmc/addons/** xbmc/resources/** xbmc/utils/POUtils.* addons/resource.language.en_gb/** xbmc/filesystem/PluginDirectory.* xbmc/weather/WeatherJob.* xbmc/games/addons/disc/** xbmc/games/dialogs/disc/** system/addon-manifest* xbmc/ContextMenuManager* xbmc/ContextMenus* xbmc/programs/*
 content: CAddon::(Load|Save)Settings|LoadUserSettings|ReloadSettings|CSkinSettingUpdateHandler|CServiceAddonManager|LoadAddonStrings|CPODocument|pathSettings|IF_SLOW|CAddonVersion|HasParentSegment
 summary: Add-on settings load, save and reload, service restarts, strings and PO rules, scraper and weather calls, the plugin disc cache, version and addon.xml parsing, resource paths, game disc names.
 ---

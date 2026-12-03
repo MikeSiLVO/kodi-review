@@ -1,7 +1,5 @@
 ---
-labels: Platform: Linux, Platform: webOS, Platform: RPi, Component: Windowing
-paths: xbmc/windowing/gbm/* xbmc/windowing/wayland/* xbmc/windowing/X11/* xbmc/windowing/linux/* xbmc/platform/linux/* xbmc/platform/posix/PlatformPosix.* xbmc/cores/VideoPlayer/*WebOS* xbmc/rendering/gles/*WebOS*
-tags: linux, gbm, wayland, x11, webos, drm, glx, rpi, windowing/gbm, winsystemgbm, gbm/drm
+paths: xbmc/windowing/gbm/* xbmc/windowing/wayland/* xbmc/windowing/X11/* xbmc/windowing/linux/* xbmc/platform/linux/* xbmc/platform/posix/PlatformPosix.* xbmc/cores/VideoPlayer/*WebOS* xbmc/rendering/gles/*WebOS* xbmc/platform/posix/XTimeUtils* xbmc/platform/posix/storage/** tools/Linux/*
 content: IDispResource|QUIRK_NEEDSPRIMARY|CGLContextEGL|TARGET_WEBOS|YieldDevice|dbus_\w+|ApplyCalibrations
 summary: Linux windowing (GBM/DRM, Wayland, X11) and webOS: backend init and fallback, DRM plane and modeset rules, display reset, presentation timing, dbus init.
 ---

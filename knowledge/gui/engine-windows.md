@@ -1,7 +1,5 @@
 ---
-labels: Component: GUI engine, Component: GUI Info
-paths: xbmc/guilib/GUIWindow* xbmc/guilib/GUIDialog* xbmc/guilib/GUIMessage* xbmc/guilib/WindowIDs* xbmc/guilib/guiinfo/* xbmc/GUIInfoManager* xbmc/windows/GUIMediaWindow* xbmc/dialogs/GUIDialogBusy* xbmc/utils/LabelFormatter*
-tags: guilib, gui, guiinfo, infomanager, guiinfomanager, windows, dialogs, windowmanager
+paths: xbmc/guilib/GUIWindow* xbmc/guilib/GUIDialog* xbmc/guilib/GUIMessage* xbmc/guilib/WindowIDs* xbmc/guilib/guiinfo/* xbmc/GUIInfoManager* xbmc/utils/LabelFormatter* xbmc/windows/* xbmc/dialogs/* xbmc/guilib/handlers/** xbmc/guilib/GUIComponent* xbmc/guilib/GUIKeyboardFactory* xbmc/GUIUserMessages* xbmc/events/*
 content: GetFirstFocusableControl|m_controlsGeneration|GetWindowWithCondition|m_multiInfo|AddMultiInfo|SecondsToTimeString|IsMediaWindow
 summary: GUI windows and dialogs, focus and control tree lifetime, label masks and infolabel resolution.
 ---

@@ -1,7 +1,5 @@
 ---
-labels: Component: Network, Component: JSON-RPC
-paths: xbmc/network/TCPServer.* xbmc/network/WebServer.* xbmc/network/httprequesthandler/** xbmc/network/websocket/* xbmc/network/AirPlayServer.* xbmc/network/AirTunesServer.* xbmc/network/EventServer.* xbmc/network/EventClient.* xbmc/network/EventPacket.* xbmc/profiles/ProfileManager.* xbmc/utils/HttpHeader.* xbmc/utils/HttpRangeUtils.*
-tags: network, webserver, web server, http, websocket, tcp, json-rpc, jsonrpc, airplay, airtunes, eventserver, event server, announcement, profiles
+paths: xbmc/network/TCPServer.* xbmc/network/WebServer.* xbmc/network/httprequesthandler/** xbmc/network/websocket/* xbmc/network/AirPlayServer.* xbmc/network/AirTunesServer.* xbmc/network/EventServer.* xbmc/network/EventClient.* xbmc/network/EventPacket.* xbmc/profiles/ProfileManager.* xbmc/utils/HttpHeader.* xbmc/utils/HttpRangeUtils.* xbmc/network/NetworkServices* xbmc/network/WakeOnAccess* xbmc/network/Socket* xbmc/network/IWSDiscovery* xbmc/network/mdns/*
 content: CTCPServer|CWebSocket|CWebServer|HTTPRequestHandlerUtils|CHTTPVfsHandler|CAirPlayServer|CAirTunesServer|CEventServer|CEventClient|TMSG_UPDATE_PLAYER_ITEM|CHttpHeader|CHttpRanges|LoadMasterProfileForLogin
 summary: Kodi's network services: JSON-RPC TCP and WebSocket, the web server and its handlers, announcements, AirPlay, AirTunes, EventServer and profile logoff.
 ---

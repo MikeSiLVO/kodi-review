@@ -1,7 +1,5 @@
 ---
-labels: Component: Video
-paths: xbmc/cores/VideoPlayer/DVDDemuxers/* xbmc/cores/VideoPlayer/DVDCodecs/Video/* xbmc/cores/VideoPlayer/Buffers/* xbmc/cores/VideoPlayer/MediaPipelineWebOS* xbmc/cores/VideoPlayer/VideoRenderers/HwDecRender/VideoLayerBridge* xbmc/filesystem/bluray/* xbmc/utils/Mp4ChplReader*
-tags: demuxer, ffmpeg, codec, vaapi, mediacodec, drmprime, av1
+paths: xbmc/cores/VideoPlayer/DVDDemuxers/* xbmc/cores/VideoPlayer/DVDCodecs/Video/* xbmc/cores/VideoPlayer/Buffers/* xbmc/cores/VideoPlayer/MediaPipelineWebOS* xbmc/cores/VideoPlayer/VideoRenderers/HwDecRender/VideoLayerBridge* xbmc/filesystem/bluray/* xbmc/utils/Mp4ChplReader* xbmc/utils/Bitstream* xbmc/utils/BitReader* xbmc/utils/HevcSei* xbmc/utils/DolbyVisionRpu* xbmc/cores/VideoPlayer/VideoHdrBitstream* xbmc/cores/VideoPlayer/VideoDecodeSession* xbmc/cores/FFmpeg*
 content: AVCodecContext|av_seek_frame|get_format|sw_pix_fmt|bits_per_raw_sample|AV_NOPTS_VALUE|CDemuxStream|MediaCodec|DmaBuf
 summary: Demuxing and video decoding: stream hints, chapters, frame rates, seeks, disc parsing, and FFmpeg, VAAPI, MediaCodec, DRM PRIME and add-on decoders.
 ---

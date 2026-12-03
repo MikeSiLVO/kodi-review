@@ -1,7 +1,5 @@
 ---
-labels: Platform: Windows, Platform: WindowsStore
-paths: xbmc/platform/win32/* xbmc/platform/win10/* xbmc/windowing/windows/* xbmc/windowing/win10/*
-tags: windows, win32, win10, uwp, xbox, windowsstore, wineventswin32
+paths: xbmc/platform/win32/* xbmc/platform/win10/* xbmc/windowing/windows/* xbmc/windowing/win10/* xbmc/cores/DllLoader/**
 content: TARGET_WINDOWS|MoveFileEx|ConvertPathToWin32Form|TranslateDevicePath|dmDisplayFrequency|FileTimeToLocalFileTime|LocalFileTimeToFileTime|\bFromW\(|\bToW\(|DISPLAYCONFIG
 summary: Windows desktop and UWP platform code: file API differences from POSIX, long paths, drive paths, time zones, refresh rates, HDR detection, display changes, UWP sandbox and thread rules.
 ---

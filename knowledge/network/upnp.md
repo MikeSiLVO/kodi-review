@@ -1,7 +1,5 @@
 ---
-labels: Component: UPnP
 paths: xbmc/network/upnp/** lib/libUPnP/**
-tags: upnp, dlna
 content: CUPnP|PLT_\w+|SinkProtocolInfo|SetAVTransportURI
 summary: Kodi's UPnP server, client and renderer control: real client and renderer quirks, file server path safety, Platinum behavior and the vendored libUPnP.
 ---

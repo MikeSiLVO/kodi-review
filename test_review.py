@@ -235,26 +235,21 @@ class RenderTests(unittest.TestCase):
             RESULT, labels=["Component: Video"]))[0], "**Labels:** suggest `Component: Video`")
 
     def test_size_line(self):
-        """The size line ranks against past merges, naming lines left out only when there are."""
-        large = {"class": "large", "lines": 3412, "left_out": 9800, "larger_than": 97,
-                 "smaller_than": 2}
+        """The size line names the class and lines, and lines left out only when there are."""
+        large = {"class": "large", "lines": 3412, "left_out": 9800}
         self.assertEqual(review.size_text(large), "**Size:** large, 3,412 lines plus 9,800 of "
-                         "docs and translations, larger than 97% of master merges in the past year")
-        small = {"class": "small", "lines": 4, "left_out": 0, "larger_than": 20,
-                 "smaller_than": 75}
-        self.assertEqual(review.size_text(small), "**Size:** small, 4 lines, smaller than 75% "
-                         "of master merges in the past year")
+                         "docs and translations")
+        small = {"class": "small", "lines": 4, "left_out": 0}
+        self.assertEqual(review.size_text(small), "**Size:** small, 4 lines")
 
     def test_size_status(self):
-        """Counted lines rank against the stored past sizes and pick the class by that rank."""
-        sizes = json.dumps({"sizes": list(range(100))})
-        files = [{"filename": "a.cpp", "additions": 60, "deletions": 35},
-                 {"filename": "docs/a.md", "additions": 7, "deletions": 0}]
-        with mock.patch.object(review, "changed_files", return_value=files), \
-                mock.patch.object(review.Path, "read_text", return_value=sizes):
-            self.assertEqual(review.size_status({}), {
-                "lines": 95, "left_out": 7, "larger_than": 95, "smaller_than": 4,
-                "class": "large"})
+        """Counted lines pick the class from fixed bands; docs count only as left out."""
+        for lines, kind in ((49, "small"), (50, "medium"), (499, "medium"), (500, "large")):
+            files = [{"filename": "a.cpp", "additions": lines, "deletions": 0},
+                     {"filename": "docs/a.md", "additions": 7, "deletions": 0}]
+            with mock.patch.object(review, "changed_files", return_value=files):
+                self.assertEqual(review.size_status({}),
+                                 {"lines": lines, "left_out": 7, "class": kind})
 
     def test_label_choices(self):
         """Only suggestable labels the pull request lacks are offered."""
@@ -435,13 +430,12 @@ class FormatTests(unittest.TestCase):
 
 
 VIDEO_KB = "\n".join((
-    "---", "labels: Component: Video, Component: Database",
-    "paths: xbmc/video/** xbmc/VideoDatabase*", "tags: video, videolibrary",
-    "content: CVideoDatabase", "summary: The video library.", "---",
+    "---", "paths: xbmc/video/** xbmc/VideoDatabase*",
+    "content: CVideoDatabase|int a", "summary: The video library.", "---",
     "- trap: Deleted ids come back. | check: ids held across a clean. | at: `xbmc/video/A.cpp:F`",
     ""))
 THREADS_KB = "\n".join((
-    "---", "labels:", "paths: xbmc/threads/**", "tags:", "content: CCriticalSection|std::mutex",
+    "---", "paths: xbmc/threads/**", "content: CCriticalSection|std::mutex",
     "summary: Locks and threads.", "---",
     "- invariant: Never wait on the main thread holding a lock. | check: waits under a lock.", ""))
 KB_DIFF = ("diff --git a/xbmc/video/Scan.cpp b/xbmc/video/Scan.cpp\n--- a/xbmc/video/Scan.cpp\n"
@@ -466,34 +460,26 @@ class KnowledgeTests(unittest.TestCase):
             files = {f["name"]: f for f in self.files(tmp)}
         self.assertEqual(sorted(files), ["threads", "video/library"])
         video = files["video/library"]
-        self.assertEqual(video["labels"], ["Component: Video", "Component: Database"])
         self.assertEqual(video["paths"], ["xbmc/video/**", "xbmc/VideoDatabase*"])
-        self.assertEqual(video["tags"], ["video", "videolibrary"])
+        self.assertEqual(video["content"], "CVideoDatabase|int a")
         self.assertTrue(video["body"].startswith("- trap: Deleted ids come back."))
-        self.assertEqual(files["threads"]["labels"], [])
-
-    def test_title_words(self):
-        """Bracket tags and a leading prefix both count, in lower case."""
-        self.assertEqual(review.title_words("[Video][VideoInfoScanner] Fix a scan"),
-                         {"video", "videoinfoscanner"})
-        self.assertEqual(review.title_words("RetroPlayer: Fix rewind"), {"retroplayer"})
-        self.assertEqual(review.title_words("Fix a scan"), set())
 
     def test_matches(self):
-        """A label, a changed path, a title tag and code in the diff each select a file."""
+        """A changed path and code in the changed lines each select a file; nothing else does."""
         with tempfile.TemporaryDirectory() as tmp:
             files = self.files(tmp)
-        matches = review.knowledge_matches(files, ["Component: Video"], "[Video] x", KB_DIFF)
-        self.assertEqual(matches, {"video/library": {"why": ["label", "path", "title"], "hits": 2},
-                                   "threads": {"why": ["code"], "hits": 1}})
-        self.assertEqual(review.knowledge_matches(files, [], "Fix", "diff --git a/b b/b\n"), {})
+        self.assertEqual(review.knowledge_matches(files, KB_DIFF), {
+            "video/library": {"why": ["path", "code"], "hits": 3},
+            "threads": {"why": ["code"], "hits": 1}})
+        self.assertEqual(review.knowledge_matches(files, "diff --git a/b b/b\n"), {})
+        self.assertEqual(review.knowledge_matches(files, ""), {})
 
     def test_limit_and_listing(self):
         """Stronger matches load first, and a file past the limit is listed with the rest."""
         with tempfile.TemporaryDirectory() as tmp:
             files = self.files(tmp)
         matches = {"threads": {"why": ["code"], "hits": 9},
-                   "video/library": {"why": ["label", "path"], "hits": 2}}
+                   "video/library": {"why": ["path", "code"], "hits": 2}}
         video = next(f for f in files if f["name"] == "video/library")
         listing = sum(len(f"- {f['name']}.md: {f['summary']}") + 1 for f in files)
         block = len(f"## video/library\n{video['summary']}\n\n{video['body']}")
@@ -501,7 +487,7 @@ class KnowledgeTests(unittest.TestCase):
         with mock.patch.object(review, "KNOWLEDGE_LIMIT", room):
             text, loaded = review.knowledge_text(files, matches, "Kodi.")
         self.assertEqual(loaded, ["video/library"])
-        self.assertIn("Loaded for this pull request: video/library (label, path).", text)
+        self.assertIn("Loaded for this pull request: video/library (path, code).", text)
         self.assertIn("in .kodi-review-run/knowledge/:\n- threads.md: Locks and threads.", text)
         self.assertIn("## video/library\nThe video library.\n\n- trap: Deleted ids", text)
 
@@ -519,7 +505,6 @@ class KnowledgeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as kb:
             self.files(kb)
             run = Path(tmp)
-            (run / "pr.json").write_text(json.dumps({"title": "[Video] Fix a scan"}))
             (run / "status.json").write_text(json.dumps({"labels": []}))
             (run / "full.diff").write_text(KB_DIFF)
             with mock.patch.object(review, "RUN_DIR", run), \
@@ -529,7 +514,7 @@ class KnowledgeTests(unittest.TestCase):
             status = json.loads((run / "status.json").read_text())
             copied = (run / "knowledge" / "threads.md").read_text()
         self.assertTrue(text.startswith("Kodi is a media center.\n\nLoaded for this pull request: "
-                                        "video/library (path, title), threads (code)."))
+                                        "video/library (path, code), threads (code)."))
         self.assertEqual(status["knowledge"], ["video/library", "threads"])
         self.assertTrue(copied.startswith("Locks and threads.\n\n- invariant:"))
 

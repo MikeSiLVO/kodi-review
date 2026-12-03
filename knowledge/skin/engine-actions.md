@@ -1,7 +1,5 @@
 ---
-labels: Component: Skin, Component: GUI engine
-paths: xbmc/guilib/GUIAction.* xbmc/utils/ExecString.* xbmc/interfaces/builtins/*
-tags: builtin, builtins, actions, onclick, onload, runscript, skin
+paths: xbmc/guilib/GUIAction.* xbmc/utils/ExecString.* xbmc/interfaces/builtins/* xbmc/favourites/*
 content: SplitParams|Paramify|CExecString|ExecuteXBMCAction|ExecuteActions|GUI_MSG_EXECUTE
 summary: Skin action lists and builtin strings: when conditions and labels resolve, and how builtin parameters split and must be quoted.
 ---

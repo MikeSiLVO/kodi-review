@@ -21,7 +21,7 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
    the last review, even after a force push, marks the findings the code has fixed, and does not
    repeat ones still open.
 
-   The summary's status list sizes the pull request as small, medium or large: below the median, below the 90th percentile, or above it, among master pull requests merged in the past year, counted as for the size limit. `sizes.json` holds those totals; `GH_TOKEN=$(gh auth token) python3 review.py sizes` rebuilds it. The Labels line can also suggest area, `Wiki: Needed`, `API change:` and `Type: Breaking change` labels the pull request lacks.
+   The summary's status list sizes the pull request as small (under 50 changed lines), medium (under 500) or large, counted as for the size limit. The Labels line can also suggest area, `Wiki: Needed`, `API change:` and `Type: Breaking change` labels the pull request lacks.
 3. While a review has open findings, each push to the pull request starts a re-review on its
    own, unless five reviews ran in the last day. When someone replied under a finding that is now
    fixed, the bot says so in that thread, since it cannot resolve threads.

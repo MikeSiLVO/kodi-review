@@ -1,7 +1,5 @@
 ---
-labels: Component: Audio
 paths: xbmc/cores/AudioEngine/Engines/** xbmc/cores/AudioEngine/Encoders/** xbmc/cores/AudioEngine/Interfaces/** xbmc/cores/AudioEngine/AEResampleFactory.*
-tags: audio, ae, activeae, audioengine, sync, resample, tempo, upmix, downmix, transcode
 content: CActiveAE\w*|CEngineStats|IAEResample|swr_convert|AV_CHAN_|AE_DEVTYPE_IEC958|ConfigureLowLatency|SetTask
 summary: ActiveAE engine rules for device changes, the error state, output format choice, sync and buffering, tempo and the FFmpeg resampler and encoder.
 ---

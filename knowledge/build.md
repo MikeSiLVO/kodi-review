@@ -1,7 +1,5 @@
 ---
-labels: Component: Build system, Component: Depends, CMake, Component: Documentation
-paths: CMakeLists.txt cmake/modules/** cmake/scripts/** cmake/platform/** cmake/installdata/** tools/depends/** tools/android/packaging/** project/BuildDependencies/** docs/doxygen/** .github/workflows/**
-tags: build, cmake, depends, buildsteps, android, gradle, doxygen, docs, sqlite
+paths: CMakeLists.txt cmake/modules/** cmake/scripts/** cmake/platform/** cmake/installdata/** tools/depends/** tools/android/packaging/** project/BuildDependencies/** docs/doxygen/** .github/workflows/** cmake/cpack/**
 content: APP_SCMID|core_find_git_rev|APP_PACKAGE|org\.xbmc\.kodi|enable-debug|\bRETURNING\b|DROP COLUMN|UPDATE\s.*\sFROM\b|\biif\(
 summary: Build-time facts: configure-time values, depends defaults, the Android package template, doxygen docs and the SQLite versions Kodi builds against.
 ---

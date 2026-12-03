@@ -1,7 +1,5 @@
 ---
-labels: Component: Video rendering, Component: GL rendering, Component: GLES rendering, Component: DirectX rendering, Component: Windowing
-paths: xbmc/cores/VideoPlayer/VideoRenderers/* xbmc/cores/VideoPlayer/MediaPipelineWebOS* xbmc/rendering/* xbmc/windowing/* xbmc/video/geometry/* system/shaders/*
-tags: renderer, rendermanager, hdr, dxva, gles, gbm, drm, windowing, refreshrate, capture
+paths: xbmc/cores/VideoPlayer/VideoRenderers/* xbmc/cores/VideoPlayer/MediaPipelineWebOS* xbmc/rendering/* xbmc/windowing/* xbmc/video/geometry/* system/shaders/* xbmc/cores/VideoPlayer/VideoReferenceClock* xbmc/cores/VideoPlayer/LiveGeometryMonitor* xbmc/cores/VideoPlayer/VideoFileGeometry* xbmc/utils/EGL* xbmc/utils/GL* xbmc/utils/DMAHeapBufferObject* xbmc/utils/UDMABufferObject* xbmc/utils/DisplayInfo* xbmc/utils/HDRCapabilities* xbmc/utils/TransformMatrix* xbmc/utils/Screenshot* xbmc/utils/IScreenshotSurface* xbmc/video/dialogs/GUIDialogVideoSettings* xbmc/video/ViewModeSettings* system/aspectratios*
 content: CRenderManager|IsSameParams|GL_UNPACK_ROW_LENGTH|DXGI|ChangeDisplaySettings|PresentRender|[Cc]olorimetry|CCaptureService
 summary: Video rendering and display: render thread rules, reconfiguration, GL and D3D quirks, HDR output, 3D, capture, refresh rate and mode switching.
 ---

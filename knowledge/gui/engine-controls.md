@@ -1,7 +1,5 @@
 ---
-labels: Component: GUI engine
-paths: xbmc/guilib/GUIControl* xbmc/guilib/GUIBaseContainer* xbmc/guilib/GUI*Container* xbmc/guilib/GUIListItemLayout* xbmc/guilib/GUIListGroup* xbmc/guilib/listproviders/* xbmc/view/* xbmc/windows/GUIMediaWindow*
-tags: guilib, gui, controls, container, containers, grouplist, listproviders, views
+paths: xbmc/guilib/GUIControl* xbmc/guilib/GUI*Container* xbmc/guilib/GUIListItemLayout* xbmc/guilib/GUIListGroup* xbmc/guilib/listproviders/* xbmc/view/* xbmc/windows/GUIMediaWindow* xbmc/guilib/GUI*Control.* xbmc/guilib/GUILabel.* xbmc/guilib/GUIStaticItem* xbmc/guilib/VisibleEffect* xbmc/AutoSwitch*
 content: CGUIBaseContainer|CGUIControlGroupList|CDirectoryProvider|CGUIListItemLayout|UpdateVisibility|GUI_MSG_FLAG_UPDATE_LIST|CGUIViewControl
 summary: GUI control processing and visibility, containers and item layouts, list providers, control groups and media window views.
 ---

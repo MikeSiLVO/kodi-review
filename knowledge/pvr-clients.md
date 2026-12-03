@@ -1,7 +1,5 @@
 ---
-labels: Component: PVR
-paths: xbmc/pvr/PVRManager* xbmc/pvr/PVRDatabase* xbmc/pvr/addons/** xbmc/pvr/epg/EpgContainer* xbmc/addons/kodi-dev-kit/include/kodi/c-api/addon-instance/pvr* xbmc/addons/kodi-dev-kit/include/kodi/addon-instance/PVR.h
-tags: pvr
+paths: xbmc/addons/kodi-dev-kit/include/kodi/c-api/addon-instance/pvr* xbmc/addons/kodi-dev-kit/include/kodi/addon-instance/PVR.h xbmc/pvr/**
 content: CPVRManager|CPVRClient|GetPVRManager|DoAddonCall|PVR_ERROR_
 summary: PVR manager start, stop, sleep and restart, PVR lock order, and the client add-on API and how core calls clients.
 ---

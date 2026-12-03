@@ -1,7 +1,5 @@
 ---
-labels: Component: GUI rendering
-paths: xbmc/TextureCache.* xbmc/TextureCacheJob.* xbmc/GUILargeTextureManager.* xbmc/ThumbLoader.* xbmc/imagefiles/* xbmc/utils/ArtUtils.* xbmc/video/VideoThumbLoader.* xbmc/video/VideoInfoScannerArt.* xbmc/guilib/Texture* xbmc/guilib/XBTF* xbmc/guilib/GUITexture* xbmc/pictures/Picture.* tools/depends/native/TexturePacker/*
-tags: art, artwork, fanart, thumb, thumbs, thumbnail, texture, textures, texturecache, texturepacker, xbt, imagefiles, thumbloader
+paths: xbmc/TextureCache.* xbmc/TextureCacheJob.* xbmc/GUILargeTextureManager.* xbmc/ThumbLoader.* xbmc/imagefiles/* xbmc/utils/ArtUtils.* xbmc/video/VideoThumbLoader.* xbmc/video/VideoInfoScannerArt.* xbmc/guilib/Texture* xbmc/guilib/XBTF* xbmc/guilib/GUITexture* xbmc/pictures/Picture.* tools/depends/native/TexturePacker/* xbmc/TextureDatabase* xbmc/BackgroundInfoLoader* xbmc/utils/ArtTypes* xbmc/utils/DefaultArt* xbmc/video/VideoItemArtworkHandler* xbmc/video/VideoEmbeddedImageFileLoader* xbmc/pvr/PVRCachedImages* xbmc/pvr/PVRThumbLoader* xbmc/pvr/PVRChannelGroupImageFileLoader*
 content: CTextureCache|CGUILargeTextureManager|CImageFileURL|IMAGE_FILES::|GetLocalArt|FillLibraryArt|SetArtFallback|XBTF|CTextureBundle|GetSeasonThumbs|m_imageRes|m_fanartRes|ConvertToLegacy|LoadIImage
 summary: Artwork lookup and naming, the texture cache, image:// URLs, skin texture bundles and GUI texture loading.
 ---

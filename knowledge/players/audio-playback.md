@@ -1,7 +1,5 @@
 ---
-labels: Component: Audio, Component: Players
-paths: xbmc/cores/AudioEngine/Utils/** xbmc/cores/VideoPlayer/DVDCodecs/Audio/** xbmc/cores/VideoPlayer/AudioSinkAE.* xbmc/cores/VideoPlayer/VideoPlayerAudio.* xbmc/cores/paplayer/** xbmc/utils/StreamUtils.* xbmc/application/ApplicationVolumeHandling.*
-tags: audio, passthrough, bitstream, truehd, dts, eac3, ac3, paplayer, gapless, crossfade, cue, volume, codec
+paths: xbmc/cores/AudioEngine/Utils/** xbmc/cores/VideoPlayer/DVDCodecs/Audio/** xbmc/cores/VideoPlayer/AudioSinkAE.* xbmc/cores/VideoPlayer/VideoPlayerAudio.* xbmc/cores/paplayer/** xbmc/utils/StreamUtils.* xbmc/application/ApplicationVolumeHandling.* xbmc/video/dialogs/GUIDialogAudioSettings*
 content: CAEStreamParser|CAEStreamInfo|CAEBitstreamPacker|CPackerMAT|IsPassthrough|HandlePlaySpeed|IsTempoAllowed|SETTING_AUDIOOUTPUT_PASSTHROUGH|CompareAudio\w*|GetCodecPriority|PAPlayer
 summary: Audio on the player side: bitstream parsing and IEC packing, VideoPlayer audio timing and passthrough, PAPlayer transitions, audio stream choice and volume.
 ---

@@ -1,7 +1,5 @@
 ---
-labels: Component: GUI engine, Component: GUI rendering
-paths: xbmc/guilib/GUIImage* xbmc/guilib/GUIBorderedImage* xbmc/guilib/GUIMultiImage* xbmc/guilib/GUITexture* xbmc/guilib/Texture* xbmc/guilib/FFmpegImage* xbmc/guilib/DirtyRegion* xbmc/guilib/GUIFont* xbmc/guilib/GUITextBox* xbmc/guilib/GUITextLayout* xbmc/GUILargeTextureManager* xbmc/rendering/gles/RenderSystemGLES*
-tags: guilib, gui, guiimage, textures, texture, images, fonts, textbox, dirtyregions
+paths: xbmc/guilib/GUIImage* xbmc/guilib/GUIBorderedImage* xbmc/guilib/GUIMultiImage* xbmc/guilib/GUITexture* xbmc/guilib/Texture* xbmc/guilib/FFmpegImage* xbmc/guilib/DirtyRegion* xbmc/guilib/GUIFont* xbmc/guilib/GUITextBox* xbmc/guilib/GUITextLayout* xbmc/GUILargeTextureManager* xbmc/rendering/gles/RenderSystemGLES* xbmc/guilib/GUIShader* xbmc/guilib/GUIQuadDrawer* xbmc/guilib/D3DResource* xbmc/guilib/GUIColorManager* xbmc/guilib/iimage*
 content: CGUIImage|CGUITexture|CGUIBorderedImage|CGUILargeTextureManager|CGUIFontTTF|CGUITextBox|CGUITextLayout|MarkDirtyRegion|SupportsTextureSwizzle
 summary: Image controls and crossfades, GUI texture loading and swizzles, fonts and text layout, and dirty-region repaint.
 ---

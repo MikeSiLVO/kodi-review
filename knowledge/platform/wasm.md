@@ -1,7 +1,5 @@
 ---
-labels: Platform: Wasm
-paths: xbmc/windowing/wasm/* xbmc/platform/wasm/*
-tags: wasm, emscripten, webassembly
+paths: xbmc/windowing/wasm/* xbmc/platform/wasm/* tools/wasm/** xbmc/cores/VideoPlayer/MediaBackend* xbmc/cores/VideoPlayer/MediaPipelineWasm*
 content: TARGET_WASM|EM_ASM|emscripten_\w+
 summary: WebAssembly build: which thread may own and touch browser objects.
 ---

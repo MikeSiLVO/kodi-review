@@ -1,7 +1,5 @@
 ---
-labels: Component: Video
-paths: xbmc/filesystem/LibraryDirectory* xbmc/filesystem/VideoDatabaseDirectory* xbmc/video/VideoDbUrl* xbmc/utils/LegacyPathTranslation* xbmc/media/MediaType* xbmc/utils/GroupUtils* xbmc/utils/RecentlyAddedJob* xbmc/utils/ContentUtils* xbmc/guilib/guiinfo/VideoGUIInfo* xbmc/utils/StreamDetails* xbmc/video/VideoThumbLoader* xbmc/video/GUIViewStateVideo* system/library/video*
-tags: library, smart playlists, cfileitemlist, fileitem
+paths: xbmc/filesystem/LibraryDirectory* xbmc/filesystem/VideoDatabaseDirectory* xbmc/video/VideoDbUrl* xbmc/utils/LegacyPathTranslation* xbmc/media/MediaType* xbmc/utils/GroupUtils* xbmc/utils/RecentlyAddedJob* xbmc/utils/ContentUtils* xbmc/guilib/guiinfo/VideoGUIInfo* xbmc/utils/StreamDetails* xbmc/video/VideoThumbLoader* xbmc/video/GUIViewStateVideo* system/library/video* xbmc/video/windows/GUIWindowVideo* xbmc/video/windows/VideoFileItemListModifier* xbmc/video/guilib/VideoGUIUtils* xbmc/video/guilib/VideoSelectActionProcessor* xbmc/video/ContextMenus* xbmc/utils/guilib/GUIContentUtils*
 content: IsSamePath|UpdateInfo\(|UpdateItem\(|SetFromPeriod|inthelast|MediaTypeFromName|MediaTypeOf|CListFormatter|m_videoItemSeparator
 summary: Library navigation and list items: library:// nodes, videodb:// URLs, smart playlist dates, item identity, labels and stream details.
 ---

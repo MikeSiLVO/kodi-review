@@ -1,7 +1,5 @@
 ---
-labels: Component: Settings, Component: Profiles
-paths: xbmc/settings/** xbmc/addons/settings/** system/settings/** xbmc/application/ApplicationSkinHandling.* xbmc/platform/wasm/kodi_pre.js
-tags: settings, setting, guisettings, advancedsettings, sources, profiles, profile
+paths: xbmc/settings/** xbmc/addons/settings/** system/settings/** xbmc/application/ApplicationSkinHandling.* xbmc/platform/wasm/kodi_pre.js xbmc/profiles/** xbmc/GUIPassword*
 content: CSettingsMigration|CSettingsManager::Version|ISettingCallback|OnSettingChanging|ApplyValue|LoadHiddenValuesFromXml|CMediaSourceSettings|IDBFS
 summary: Settings engine contracts: the one global settings version and its migrations, stored file formats, setting callback locking, skin switch resets, sources.xml shapes and the Wasm profile store.
 ---

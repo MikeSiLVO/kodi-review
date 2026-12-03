@@ -1,7 +1,5 @@
 ---
-labels: Component: Video, Bluray
-paths: xbmc/video/VideoInfoScanner* xbmc/utils/EpisodeUtils* xbmc/video/FilenameAttributes* xbmc/video/VideoUtils* xbmc/video/VideoFileItemClassify* xbmc/filesystem/DiscDirectoryHelper* xbmc/filesystem/BlurayDirectory* xbmc/filesystem/bluray/* xbmc/video/jobs/VideoLibraryScanningJob*
-tags: videoinfoscanner, scanner, stacks, bluray, disc, versions, video versions
+paths: xbmc/video/VideoInfoScanner* xbmc/utils/EpisodeUtils* xbmc/video/FilenameAttributes* xbmc/video/VideoUtils* xbmc/video/VideoFileItemClassify* xbmc/filesystem/DiscDirectoryHelper* xbmc/filesystem/BlurayDirectory* xbmc/filesystem/bluray/* xbmc/video/jobs/VideoLibraryScanningJob* xbmc/video/EpisodeFileMap* xbmc/video/DiscPlaylist*
 content: CleanString|GetMatchingSource|GetPartNumberFromPath|GetMovieName|GetScraperForPath|m_tvshowEnumRegExps|m_videoCleanDateTimeRegExp|CFileItemList::Stack
 summary: Video library scanning: episode and title parsing, stacks, Blu-ray playlist choice, editions, extras, source and scraper lookup, season art.
 ---

@@ -1,7 +1,5 @@
 ---
-labels: Component: PVR
-paths: xbmc/pvr/epg/** xbmc/pvr/channels/** xbmc/pvr/guilib/GUIEPG* xbmc/pvr/guilib/guiinfo/** xbmc/pvr/guilib/PVRGUIActionsChannels* xbmc/pvr/dialogs/** xbmc/pvr/windows/** xbmc/addons/kodi-dev-kit/include/kodi/c-api/addon-instance/pvr/pvr_epg.h xbmc/addons/kodi-dev-kit/include/kodi/c-api/addon-instance/pvr/pvr_channel*.h xbmc/cores/VideoPlayer/*RadioRDS* addons/skin.estuary/xml/*PVR*.xml
-tags: pvr, epg, guide, channels, radio, rds
+paths: xbmc/pvr/epg/** xbmc/pvr/channels/** xbmc/pvr/dialogs/** xbmc/pvr/windows/** xbmc/addons/kodi-dev-kit/include/kodi/c-api/addon-instance/pvr/pvr_epg.h xbmc/addons/kodi-dev-kit/include/kodi/c-api/addon-instance/pvr/pvr_channel*.h xbmc/cores/VideoPlayer/*RadioRDS* addons/skin.estuary/xml/*PVR*.xml xbmc/pvr/guilib/**
 content: CPVREpg|CPVRChannel|EPG_TAG\b|CGUIEPGGridContainer|CPVRGUIInfo
 summary: PVR channels, groups and channel paths, EPG data and times, the guide grid, and the PVR info labels and dialogs skins read.
 ---

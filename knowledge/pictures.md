@@ -1,7 +1,5 @@
 ---
-labels: Component: Picture
 paths: xbmc/pictures/* xbmc/guilib/FFmpegImage.* xbmc/guilib/TextureBase.*
-tags: picture, pictures, slideshow, exif, iptc, exiv2, ffmpegimage, photo
 content: FFmpegImage|CPicture::|CreateTiledThumb|OrientateImage|Exiv2::|CImageMetadataParser|CPictureInfoTag|CPictureInfoLoader|sws_scale|GetOrientation|m_orientation
 summary: Picture decoding through FFmpeg, EXIF and IPTC metadata, orientation, tiled thumbs and the slideshow.
 ---

@@ -1,7 +1,5 @@
 ---
-labels: Component: Music
-paths: xbmc/music/* xbmc/CueDocument* xbmc/filesystem/AudioBookFileDirectory* xbmc/filesystem/MusicDatabaseDirectory/*
-tags: music, musicdatabase, musicinfoscanner, cmusicinfoscanner, cguiwindowmusicnav, audiobook, audiobooks, cue, tags
+paths: xbmc/music/* xbmc/CueDocument* xbmc/filesystem/AudioBookFileDirectory* xbmc/filesystem/MusicDatabaseDirectory/* xbmc/cdrip/* xbmc/PartyMode*
 content: CCueDocument|MatroskaTagMapping|CTagLoaderTagLib|CMusicDatabase|m_musicItemSeparator
 summary: Music library: NFO files, tag keys and artist splitting, Matroska tag levels, CUE sheets, chaptered audiobooks, item classification and ids.
 ---

@@ -1,7 +1,5 @@
 ---
-labels: Component: Python
 paths: xbmc/interfaces/python/** xbmc/interfaces/generic/** xbmc/interfaces/legacy/**
-tags: python, py, interfaces, xbmcgui, monitor, invoker
 content: GuiLock|DelayedCallGuard|CPythonInvoker|CScriptInvocationManager|CLanguageInvokerThread|RetardedAsyncCallbackHandler|TMSG_GUI_PYTHON_DIALOG|reuselanguageinvoker
 summary: Python add-on runtime: interpreter lifetime and reuse, script stop and teardown, which thread runs callbacks, and GIL and GUI locking in the bindings.
 ---

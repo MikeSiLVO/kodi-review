@@ -1,7 +1,5 @@
 ---
-labels: Platform: Android
 paths: xbmc/platform/android/* xbmc/windowing/android/* tools/android/*
-tags: android, jni
 content: TARGET_ANDROID|CJNI\w+|xbmc_jnienv|__system_property_get
 summary: Android platform code: JNI rules, display modes and refresh switching, storage, intents, the exported file provider, packaging and manifest.
 ---

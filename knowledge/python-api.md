@@ -1,7 +1,5 @@
 ---
-labels: Component: Python
 paths: xbmc/interfaces/legacy/** xbmc/interfaces/swig/** xbmc/interfaces/python/test/** addons/xbmc.python/** cmake/modules/FindPython.cmake
-tags: python, py, swig, bindings, xbmcgui, xbmcvfs, infotag
 content: XBMCAddon::|%newobject|PY_VERSION_HEX|original_listitem_url|setMediaType|setIMDBNumber
 summary: Python API contracts add-ons depend on: SWIG ownership, subclassing and string conversion, API versioning, Python dialogs and controls, info tag setters and resolved plugin items.
 ---

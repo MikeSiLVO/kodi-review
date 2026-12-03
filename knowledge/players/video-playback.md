@@ -1,7 +1,5 @@
 ---
-labels: Component: Players, Component: Video
-paths: xbmc/cores/VideoPlayer/VideoPlayer* xbmc/cores/VideoPlayer/Edl/* xbmc/cores/VideoPlayer/Process/* xbmc/cores/VideoPlayer/DVDInputStreams/* xbmc/cores/VideoPlayer/DVDFileInfo* xbmc/application/ApplicationPlayer* xbmc/PlayListPlayer* xbmc/utils/StreamDetails* xbmc/utils/StreamUtils* xbmc/video/VideoStreamSelect* xbmc/guilib/StereoscopicsManager*
-tags: videoplayer, playback, playlist, edl, streamdetails, bluray, players
+paths: xbmc/cores/VideoPlayer/VideoPlayer* xbmc/cores/VideoPlayer/Edl/* xbmc/cores/VideoPlayer/Process/* xbmc/cores/VideoPlayer/DVDInputStreams/* xbmc/cores/VideoPlayer/DVDFileInfo* xbmc/application/ApplicationPlayer* xbmc/PlayListPlayer* xbmc/utils/StreamDetails* xbmc/utils/StreamUtils* xbmc/video/VideoStreamSelect* xbmc/guilib/StereoscopicsManager* xbmc/cores/VideoPlayer/DVDClock* xbmc/cores/VideoPlayer/DVDMessage* xbmc/cores/VideoPlayer/DVDStreamInfo* xbmc/cores/VideoPlayer/IVideoPlayer* xbmc/cores/VideoPlayer/Interface/* xbmc/cores/IPlayer* xbmc/cores/DataCacheCore* xbmc/cores/VideoSettings* xbmc/cores/playercorefactory/* xbmc/cores/ExternalPlayer/* xbmc/application/ApplicationPlay.* xbmc/SeekHandler* xbmc/utils/PlayerUtils* xbmc/video/PlayerController* xbmc/video/guilib/VideoPlayActionProcessor* xbmc/video/dialogs/GUIDialogVideoBookmarks* xbmc/video/windows/GUIWindowFullScreen*
 content: CVideoPlayer|CApplicationPlayer|CStreamDetail|StreamUtils::|CPlayListPlayer|IsTempoAllowed|CEdl
 summary: VideoPlayer core: play state at stop, playlist item changes, stream selection and stream details, sync and buffering, EDL, streaming detection and disc input.
 ---

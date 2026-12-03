@@ -1,7 +1,5 @@
 ---
-labels: Component: Strings, Component: Translations, Component: Weather
-paths: xbmc/utils/StringUtils.* xbmc/utils/RegExp.* xbmc/language/i18n/** xbmc/weather/WeatherPropertyHelper.* xbmc/weather/WeatherTokenLocalizer.* xbmc/utils/test/TestStringUtils.cpp xbmc/utils/test/TestRegExp.cpp
-tags: utils, stringutils, string, strings, regexp, regex, sort, sorting, collation, bcp47, i18n, language, locale, listformatter, weather
+paths: xbmc/utils/StringUtils.* xbmc/utils/RegExp.* xbmc/weather/WeatherPropertyHelper.* xbmc/weather/WeatherTokenLocalizer.* xbmc/utils/test/TestStringUtils.cpp xbmc/utils/test/TestRegExp.cpp xbmc/language/** xbmc/utils/CharsetConverter* xbmc/utils/CharsetDetection* xbmc/utils/Utf8Utils* xbmc/utils/EmojiUtils* xbmc/utils/TimeUtils* xbmc/XBDateTime* xbmc/utils/XBMCTinyXML2* xbmc/utils/Archive* xbmc/utils/Digest* xbmc/utils/MathUtils* xbmc/utils/log.* xbmc/platform/posix/utils/PosixInterfaceForCLog* xbmc/utils/RssReader* xbmc/utils/IRssObserver* xbmc/utils/ContentNames* xbmc/utils/SortUtils* xbmc/utils/SystemInfo* xbmc/utils/CPUInfo*
 content: StringUtils::(ToUint32|ToUint64|ToFloat|IsInteger|IsNaturalNumber|AlphaNumericCompare|GetNordicCollationWeight|FindWords|utf8_strlen)|CRegExp|CBcp47|CListFormatter|CWeatherPropertyHelper|CWeatherTokenLocalizer|LocalizeOverview
 summary: String helpers and their edge inputs: numeric conversion, sorting and collation, word search, regex captures, BCP 47 tags, list formatting and weather value formatting.
 ---
