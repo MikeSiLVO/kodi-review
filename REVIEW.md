@@ -42,7 +42,7 @@ These files in `.kodi-review-run/` were prepared for you:
   change's code. It lists the other areas' files, in `.kodi-review-run/knowledge/`, before the
   loaded facts; read one when the change calls into that area's code or changes data that code
   reads.
-- `status.json`: where it stands on GitHub: reviews, test builds, conflicts, labels, backports,
+- `status.json`: where it stands on GitHub: reviews, test builds, conflicts, labels, milestone, backports,
   `label_choices`, the labels you may suggest, `size`, and `references`, the merged pull
   requests the title or description names with whether Kodi 21 and 22 have each.
 - `original.diff`: only for a Piers backport whose master original was found: that change.
@@ -260,7 +260,7 @@ One finding per root cause: report it once and list the other places in `problem
   working.
 
 Readers see the `status.json` facts under your review. Use them for `verdict` and `next_step`,
-but do not restate them.
+but do not restate them. Leave labels and the milestone out of `next_step`.
 
 ## Writing
 

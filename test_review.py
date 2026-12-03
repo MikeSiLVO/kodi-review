@@ -2280,3 +2280,55 @@ class FeedbackTests(unittest.TestCase):
                                  (self.run_feedback(repo="xbmc/repo-plugins"), "didn't ask why")):
             self.assertEqual(len(calls), 3)
             self.assertIn(note, calls[-1][0][2]["body"])
+
+
+class RefreshTests(unittest.TestCase):
+    """Fitting a posted summary to the labels, milestone and title now."""
+
+    def summary(self, heading, labels_line):
+        """Return a finished summary shaped like the bot posts it."""
+        return ("<!-- kodi-review sha= -->\n" + heading + "\nNo blocking problems.\n\n---\n\n"
+                "**Where it stands**\n- **Test builds:** pending (Jenkins)\n"
+                + labels_line + "- **Size:** small, 3 lines\n- **Next:** Merge it.\n\n"
+                "<sub>Reviewed up to abc.</sub>")
+
+    def test_met_rules_drop_the_line_wait_and_applied_suggestions(self):
+        """Labels that meet the rules clear their wait and the suggestions now applied."""
+        body = self.summary("### Ready to merge once the test builds pass and the pull request "
+                            "rules are met",
+                            "- **Labels:** no version label; suggest `Wiki: Needed`\n")
+        self.assertEqual(review.refreshed_summary(body, [], ["v22 Piers", "Wiki: Needed"]),
+                         self.summary("### Ready to merge once the test builds pass", ""))
+        kept = review.refreshed_summary(body, [], ["v22 Piers"])
+        self.assertIn("- **Labels:** suggest `Wiki: Needed`\n", kept)
+
+    def test_a_lost_label_adds_the_line_and_the_wait_before_a_backport(self):
+        """A rule broken after the review gets its line and waits before the master original."""
+        body = self.summary("### Ready to merge once PR 30879 is merged on master", "")
+        self.assertEqual(review.refreshed_summary(body, ["no version label"], []),
+                         self.summary("### Ready to merge once the pull request rules are met and "
+                                      "PR 30879 is merged on master",
+                                      "- **Labels:** no version label\n"))
+        area = review.refreshed_summary(self.summary("### Ready to merge", ""), [review.NO_AREA],
+                                        [])
+        self.assertTrue(area.startswith("<!-- kodi-review sha= -->\n### Ready to merge\n"))
+        self.assertIn(f"- **Labels:** {review.NO_AREA}\n- **Size:**", area)
+
+    def test_only_a_changed_finished_summary_is_edited(self):
+        """The newest finished summary is patched, and only when the refresh changes it."""
+        body = self.summary("### Needs more work · 1 problem (Minor)",
+                            "- **Labels:** no milestone\n")
+        unfinished = "<!-- kodi-review sha= -->\nReviewing."
+        comments = [{"id": 1, "body": body, "user": {"type": "Bot"}},
+                    {"id": 2, "body": unfinished, "user": {"type": "Bot"}}]
+        for milestone, edits in ((None, 0), ({"title": "Piers 22.0"}, 1)):
+            pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
+                  "milestone": milestone}
+            with mock.patch.object(review, "request", return_value=pr) as request, \
+                    mock.patch.object(review, "paged", side_effect=[comments, []]), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.cmd_refresh()
+            patches = [c.args for c in request.call_args_list if c.args[0] == "PATCH"]
+            self.assertEqual(len(patches), edits)
+        self.assertEqual(patches[0][1], f"/repos/{review.REPO}/issues/comments/1")
+        self.assertNotIn("Labels", patches[0][2]["body"])

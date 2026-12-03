@@ -20,6 +20,8 @@ const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
 const BOT = "kodi-review[bot]";
 const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
 const SUMMARY = /^<!-- kodi-review sha=/;
+const FINISHED_SUMMARY = /^<!-- kodi-review sha=\S* -->\n### /;
+const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestoned"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
 const LIMIT_NOTE = /^<!-- kodi-review refused limit until=(\S+) -->/;
@@ -102,8 +104,15 @@ async function latestChecks(repo, number, get) {
   return found;
 }
 
-/** Return the runs a pull request opening, push, base change or leaving draft starts, or null. */
-async function prRuns(payload, get, skinRepo, addonRepo, autoRepo) {
+/** Whether the bot has posted a finished review on the pull request. */
+async function reviewed(db, repo, number) {
+  const { results } = await db.prepare("SELECT 1 FROM reviewed WHERE repo = ? AND pr = ?")
+    .bind(repo, number).all();
+  return results.length > 0;
+}
+
+/** Return runs a PR opening, push, base change, leaving draft or rule change starts, or null. */
+async function prRuns(payload, get, skinRepo, addonRepo, autoRepo, db) {
   const repo = payload.repository.full_name;
   const pr = payload.pull_request;
   const run = (mode) => ({ pr: String(pr.number), repo, comment: "", mode, source: "push" });
@@ -111,6 +120,9 @@ async function prRuns(payload, get, skinRepo, addonRepo, autoRepo) {
   const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
   if (skinRepo) return checked ? [run("skin")] : null;
   const runs = addonRepo && checked ? ["addon"] : [];
+  const ruled = RULE_ACTIONS.has(payload.action)
+    || payload.action === "edited" && Boolean(payload.changes?.title);
+  if (ruled && !addonRepo && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
   if (autoRepo && AUTO_ACTIONS.has(payload.action) && !pr.draft && pr.user?.type !== "Bot") {
     runs.push("review");
   }
@@ -137,18 +149,18 @@ async function replyRuns(event, payload, get) {
 
 /** Return the runs for a pull request event or a finding's reply, null if none. */
 export async function followUp(event, payload, allowed, get, skinRepos = [], addonRepos = [],
-  autoRepos = []) {
+  autoRepos = [], db = null) {
   const repo = payload.repository?.full_name;
   const pr = payload.pull_request;
   if (!allowed.includes(repo) || !pr || pr.state !== "open") return null;
   const addonRepo = addonRepos.includes(repo);
   if (event === "pull_request") {
-    return prRuns(payload, get, skinRepos.includes(repo), addonRepo, autoRepos.includes(repo));
+    return prRuns(payload, get, skinRepos.includes(repo), addonRepo, autoRepos.includes(repo), db);
   }
   return addonRepo ? null : replyRuns(event, payload, get);
 }
 
-/** Store the bot's finding or limit note, or mark a PR's findings closed or open; true if any. */
+/** Store bot finding, review or limit note; a close or reopen marks findings and drops wait. */
 export async function track(event, payload, allowed, db) {
   const repo = payload.repository?.full_name;
   const comment = payload.comment;
@@ -157,6 +169,12 @@ export async function track(event, payload, allowed, db) {
       && comment?.user?.login === BOT && FINDING.test(comment.body || "")) {
     await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
       .bind(comment.node_id, comment.id, repo, payload.pull_request.number).run();
+    return true;
+  }
+  if (event === "issue_comment" && payload.action === "created" && comment?.user?.login === BOT
+      && FINISHED_SUMMARY.test(comment.body || "") && payload.issue?.pull_request) {
+    await db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)")
+      .bind(repo, payload.issue.number).run();
     return true;
   }
   const due = LIMIT_NOTE.exec(comment?.body || "")?.[1];
@@ -326,7 +344,7 @@ export default {
     }
     const asked = trigger(event, payload, allowed, skinRepos, addonRepos);
     const runs = asked ? [asked] : await followUp(event, payload, allowed,
-      (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos, autoRepos);
+      (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos, autoRepos, env.DB);
     if (!runs) {
       console.log(`${label}: ignored`);
       return new Response("Ignored", { status: 202 });

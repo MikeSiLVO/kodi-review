@@ -80,6 +80,10 @@ DISCUSSION_LIMIT = 25_000
 REQUIRED = ("summary", "verdict", "kodi22", "kodi22_reason", "next_step", "findings")
 BLOCKING_LABEL = re.compile(r"^(Don't merge|On hold|Jenkins: Ignore|RFC|WIP)$", re.I)
 NO_AREA = "no Component or Platform label"
+RULES_WAIT = "the pull request rules are met"
+LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
+AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next)\b", re.M)
+READY_HEADING = re.compile(r"^### Ready to merge(?: once (.*))?$", re.M)
 SUGGESTED_LABEL = re.compile(
     r"^(Component|Platform|API change): |^(Wiki: Needed|Type: Breaking change)$")
 METAINFO = "tools/Linux/kodi.metainfo.xml.in"
@@ -1193,6 +1197,14 @@ def size_text(size):
     return f"**Size:** {size['class']}, {size['lines']:,} lines{left_out}"
 
 
+def labels_text(problems, suggested):
+    """Format the Labels line's text, rule problems then suggested labels; empty when neither."""
+    parts = [", ".join(problems)] if problems else []
+    if suggested:
+        parts.append("suggest " + ", ".join(f"`{name}`" for name in suggested))
+    return "; ".join(parts)
+
+
 def status_lines(status, result):
     """Format the Where it stands lines, skipping any with nothing to say."""
     lines = []
@@ -1213,14 +1225,10 @@ def status_lines(status, result):
                                           for line in details.splitlines()))
     if status.get("conflicts"):
         lines.append(f"**Conflicts:** yes, needs a rebase onto {status['base']}")
-    labels = [", ".join(status["label_problems"])] if status.get("label_problems") else []
     choices = status.get("label_choices") or []
-    suggested = [f"`{name}`" for name in dict.fromkeys(result.get("labels") or [])
-                 if name in choices]
-    if suggested:
-        labels.append("suggest " + ", ".join(suggested))
-    if labels:
-        lines.append("**Labels:** " + "; ".join(labels))
+    suggested = [name for name in dict.fromkeys(result.get("labels") or []) if name in choices]
+    if labels := labels_text(status.get("label_problems") or [], suggested):
+        lines.append("**Labels:** " + labels)
     if size := status.get("size"):
         lines.append(size_text(size))
     if "kodi22" in result:
@@ -1372,6 +1380,11 @@ def joined(phrases):
     return " and ".join([", ".join(phrases[:-1]), phrases[-1]] if len(phrases) > 2 else phrases)
 
 
+def rule_blockers(problems):
+    """Return the rule problems a ready pull request waits on; a missing area label is not one."""
+    return [p for p in problems if p != NO_AREA]
+
+
 def settled_verdict(result, status):
     """Return verdict fit to findings; ready waits on format, builds, conflicts, rules, original."""
     verdict, findings = result["verdict"], result["findings"]
@@ -1387,8 +1400,7 @@ def settled_verdict(result, status):
                  (("formatted", (status.get("format") or {}).get("commits")),
                   ("the test builds pass", builds.get("failing") or builds.get("pending")),
                   ("the conflicts are resolved", status.get("conflicts")),
-                  ("the pull request rules are met",
-                   [p for p in status.get("label_problems") or [] if p != NO_AREA]),
+                  (RULES_WAIT, rule_blockers(status.get("label_problems") or [])),
                   (f"PR {backport.get('original')} is merged on master",
                    backport.get("state") in ("open", "draft"))) if blocked]
         if waits:
@@ -1796,7 +1808,7 @@ def check_push():
         check_skin_recheck()
     elif mode == "addon":
         check_addon_recheck()
-    else:
+    elif mode != "refresh":
         check_recheck()
 
 
@@ -2180,6 +2192,44 @@ def cmd_usage():
     print("\n".join(usage_lines(json.loads(Path(sys.argv[2]).read_text()))))
 
 
+def refreshed_summary(body, problems, labels):
+    """Return the summary with Labels line and rules wait refreshed; applied suggestions dropped."""
+    line = LABELS_LINE.search(body)
+    suggested = [name for part in (line[1].split("; ") if line else [])
+                 if part.startswith("suggest ")
+                 for name in re.findall(r"`([^`]+)`", part) if name not in labels]
+    text = labels_text(problems, suggested)
+    new_line = f"- **Labels:** {text}\n" if text else ""
+    if line:
+        body = body[:line.start()] + new_line + body[line.end():]
+    elif new_line and (later := AFTER_LABELS.search(body)):
+        body = body[:later.start()] + new_line + body[later.start():]
+    if heading := READY_HEADING.search(body):
+        waits = [w for w in re.split(r", | and ", heading[1] or "") if w and w != RULES_WAIT]
+        if rule_blockers(problems):
+            at = next((i for i, w in enumerate(waits) if w.startswith("PR ")), len(waits))
+            waits.insert(at, RULES_WAIT)
+        ready = "### Ready to merge" + (" once " + joined(waits) if waits else "")
+        body = body[:heading.start()] + ready + body[heading.end():]
+    return body
+
+
+def cmd_refresh():
+    """Refresh the newest finished summary's Labels line and rules wait for the pull request now."""
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    finished = [c for c in summary_comments()
+                if MARKER.sub("", c["body"]).strip().startswith("### ")]
+    if not finished:
+        print("No finished review to update.")
+        return
+    labels = [label["name"] for label in pr["labels"]]
+    body = refreshed_summary(finished[-1]["body"], rule_problems(pr), labels)
+    if body == finished[-1]["body"]:
+        print("The summary already fits the labels, milestone and title.")
+        return
+    request("PATCH", f"/repos/{REPO}/issues/comments/{finished[-1]['id']}", {"body": body})
+
+
 def cmd_feedback():
     """Log a team 👎 as a bot repo issue; ask why if open, unreplied and not in an add-on repo."""
     login, number, pr = os.environ["REACTOR"], int(os.environ["FINDING"]), os.environ["FORK_PR"]
@@ -2221,7 +2271,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "usage": cmd_usage, "format": cmd_format, "format-post": cmd_format_post,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
             "format-render": cmd_format_render, "help": cmd_help, "resolve": cmd_resolve,
-            "feedback": cmd_feedback}
+            "feedback": cmd_feedback, "refresh": cmd_refresh}
 
 if __name__ == "__main__":
     COMMANDS[sys.argv[1]]()

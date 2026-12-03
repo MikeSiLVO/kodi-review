@@ -462,6 +462,32 @@ test("the bot's posted findings are stored and kept with their reactions past a 
   assert.deepEqual((await newReactions(db, query)).map((r) => r.login), ["later"]);
 });
 
+test("a label, milestone or title change on a reviewed pull request refreshes its summary",
+  async () => {
+    const db = store();
+    const none = lookup({});
+    const review = `<!-- kodi-review sha=${"a".repeat(40)} -->\n### Ready to merge\nFine.`;
+    assert.equal(await track("issue_comment", botNote(review), REPOS, db), true);
+    assert.equal(await track("issue_comment", botNote("<!-- kodi-review sha= -->\nReviewing."),
+      REPOS, db), false);
+    db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/repo-scripts', 8)");
+    const event = (action, changes = {}, number = 8, repo = "xbmc/xbmc") => ({ action, changes,
+      repository: { full_name: repo }, pull_request: { number, state: "open" } });
+    const refresh = [{ pr: "8", repo: "xbmc/xbmc", comment: "", mode: "refresh", source: "push" }];
+    for (const changed of [event("labeled"), event("unlabeled"), event("milestoned"),
+      event("demilestoned"), event("edited", { title: { from: "x" } })]) {
+      assert.deepEqual(await followUp("pull_request", changed, REPOS, none, [], [], [], db),
+        refresh, changed.action);
+    }
+    for (const ignored of [event("labeled", {}, 9), event("edited", { body: { from: "x" } })]) {
+      assert.equal(await followUp("pull_request", ignored, REPOS, none, [], [], [], db), null);
+    }
+    const scripts = ["xbmc/repo-scripts"];
+    assert.equal(await followUp("pull_request", event("labeled", {}, 8, scripts[0]),
+      [...REPOS, ...scripts], none, [], scripts, [], db), null);
+    assert.equal(await followUp("pull_request", event("labeled"), REPOS, none), null);
+  });
+
 /** Return the bot's issue comment event on pull request 8 with the given body. */
 function botNote(body, issue = { number: 8, pull_request: {} }) {
   return { action: "created", repository: { full_name: "xbmc/xbmc" }, issue,

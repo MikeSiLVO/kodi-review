@@ -37,11 +37,11 @@ on:
         type: boolean
         default: false
       mode:
-        description: "Set by the relay: review (one queue), answer, help or refuse (a queue per comment), format, skin or addon (own queues, no model)"
+        description: "Set by the relay: review (one queue), answer, help or refuse (a queue per comment), format, skin, addon or refresh (own queues, no model)"
         required: false
         type: string
       source:
-        description: "Set by the relay: mention, reply (in a finding's thread), push (a push, or a pull request opening, leaving draft or retargeting), or issue (a skin or help ask on an issue)"
+        description: "Set by the relay: mention, reply (in a finding's thread), push (a push, or a pull request opening, leaving draft, retargeting or a label, milestone or title change), or issue (a skin or help ask on an issue)"
         required: false
         type: string
 
@@ -50,7 +50,8 @@ concurrency:
     kodi-review-${{ inputs.repo }}-${{ inputs.pr }}-${{ (inputs.mode == 'answer'
     || inputs.mode == 'help' || inputs.mode == 'refuse') && inputs.comment
     || inputs.mode == 'format' && 'format'
-    || inputs.mode == 'skin' && 'skin' || inputs.mode == 'addon' && 'addon' || 'review' }}
+    || inputs.mode == 'skin' && 'skin' || inputs.mode == 'addon' && 'addon'
+    || inputs.mode == 'refresh' && 'refresh' || 'review' }}
   cancel-in-progress: false
 
 env:
@@ -135,10 +136,16 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token || steps.issue_app.outputs.token }}
         run: python3 bot/review.py help
 
+      - name: Update the summary to the labels, milestone and title
+        if: inputs.mode == 'refresh'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 bot/review.py refresh
+
   review:
     if: >-
       github.repository_owner == 'MikeSiLVO' && inputs.mode != 'help' && inputs.mode != 'skin'
-      && inputs.mode != 'addon' && inputs.mode != 'refuse'
+      && inputs.mode != 'addon' && inputs.mode != 'refuse' && inputs.mode != 'refresh'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
