@@ -136,6 +136,7 @@ SETTLED_STATUS = {"Fixed in": "fixed", "Withdrawn:": "withdrawn", "Accepted by":
 NO_ANSWER = "I could not finish an answer. Ask again."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
+REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
 LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this pull "
@@ -1931,6 +1932,12 @@ def thread_text(comments):
                        f"{(c.get('body') or '').strip()[:QUOTE_LIMIT]}" for c in comments)
 
 
+def review_due():
+    """Whether code pushed since the last review awaits its own review; True when unsure."""
+    sha = reviewed_sha()
+    return bool(sha) and not code_unchanged(sha)
+
+
 def cmd_question():
     """Write the question and thread to question.md, its ids, asker and quote to question.json."""
     kind, number = asking_comment()
@@ -1954,6 +1961,7 @@ def cmd_question():
                  + ("Its first comment is your finding; withdraw or accept only that one."
                     if finding else "No finding of yours is open there, so leave withdraw and "
                     "accept empty.")
+                 + (f" {REVIEW_DUE}" if finding and review_due() else "")
                  + f"\n\nThe thread, oldest first:\n\n{thread_text(thread)}")
     login = (asked.get("user") or {}).get("login", "ghost")
     question = (asked.get("body") or "").strip()[:QUOTE_LIMIT]

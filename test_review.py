@@ -1479,6 +1479,21 @@ class AnswerTests(unittest.TestCase):
         self.assertIn("Its first comment is your finding", text)
         self.assertLess(text.index("**Minor: Leak**"), text.index("It is freed later."))
 
+    def test_finding_thread_says_when_newer_code_awaits_review(self):
+        """A finding thread notes code pushed since the last review only while it is unreviewed."""
+        finding = self.line_comment(1, "kodi-review[bot]", "**Minor: Leak**\n\nDetail.", "Bot")
+        asked = self.line_comment(2, "dev", "Fixed in abc.", reply_to=1)
+        for sha, unchanged, due in (("a" * 40, False, True), ("a" * 40, True, False),
+                                    ("", False, False)):
+            with mock.patch.object(review, "request", return_value=asked), \
+                    mock.patch.object(review, "paged", return_value=[asked, finding]), \
+                    mock.patch.object(review, "reviewed_sha", return_value=sha), \
+                    mock.patch.object(review, "code_unchanged", return_value=unchanged), \
+                    mock.patch.dict(os.environ, {"COMMENT": "review/2", "FORK_PR": "7"}):
+                review.cmd_question()
+            text = Path(".kodi-review-run/question.md").read_text()
+            self.assertEqual(review.REVIEW_DUE in text, due)
+
     def test_question_in_conversation_has_no_finding(self):
         """A question in the main conversation can settle nothing."""
         asked = {"id": 9, "body": "@kodi-review summarize it", "user": {"login": "dev"}}

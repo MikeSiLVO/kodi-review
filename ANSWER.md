@@ -34,6 +34,11 @@ input through the code at head again before you answer.
   - Otherwise say why the finding stands.
 
   No other finding can be settled here; for one, say in the reply whether it still stands.
+- This overrides the rules above. When `question.md` says code pushed since your last review is
+  waiting for a review of its own, a claim that the finding `question.md` names is fixed, or a
+  request to check that fix, is that review's to check. Don't judge the fix, and don't withdraw or
+  accept on its strength. If the comment asks nothing else, set `acknowledge` to true and leave
+  `reply` empty; otherwise answer only the rest.
 - A comment that asks nothing needs no answer: one that only agrees, thanks you, says a fix is
   coming or names you in passing. Set `acknowledge` to true and leave `reply` empty. A dispute or
   a question in it gets an answer as above.
@@ -45,7 +50,7 @@ input through the code at head again before you answer.
 
 Return `reply`, with `withdraw` and `accept` as empty strings unless you settle the finding that
 way. Never set both. `acknowledge` is false except for a comment that asks
-nothing, and always false when you set `accept`.
+nothing, or whose only point is the fix waiting for review, and always false when you set `accept`.
 
 ---
 
