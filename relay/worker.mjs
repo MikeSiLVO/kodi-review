@@ -22,6 +22,11 @@ const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
 const SUMMARY = /^<!-- kodi-review sha=/;
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
+const POLL_CRON = "* * * * *";
+const POLL_DISPATCHES = 20;
+const REACTIONS_QUERY = `query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequestReviewComment {
+  down: reactions(content: THUMBS_DOWN, first: 50) { nodes { user { login } } }
+  up: reactions(content: THUMBS_UP, first: 50) { nodes { user { login } } } } } }`;
 
 /** Verify GitHub's HMAC signature of the raw request body. */
 export async function verify(secret, body, signature) {
@@ -142,6 +147,93 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   return addonRepo ? null : replyRuns(event, payload, get);
 }
 
+/** Store a finding the bot posts, or drop a closed pull request's findings; true if either. */
+export async function track(event, payload, allowed, db) {
+  const repo = payload.repository?.full_name;
+  const comment = payload.comment;
+  if (!allowed.includes(repo)) return false;
+  if (event === "pull_request_review_comment" && payload.action === "created"
+      && comment?.user?.login === BOT && FINDING.test(comment.body || "")) {
+    await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
+      .bind(comment.node_id, comment.id, repo, payload.pull_request.number).run();
+    return true;
+  }
+  if (event === "pull_request" && payload.action === "closed") {
+    const number = payload.pull_request.number;
+    await db.batch([
+      db.prepare("DELETE FROM seen WHERE comment IN "
+        + "(SELECT comment FROM findings WHERE repo = ? AND pr = ?)").bind(repo, number),
+      db.prepare("DELETE FROM findings WHERE repo = ? AND pr = ?").bind(repo, number)]);
+    return true;
+  }
+  return false;
+}
+
+/** Return people's reactions on stored findings that are not yet marked seen. */
+export async function newReactions(db, query) {
+  const { results: findings } = await db.prepare(
+    "SELECT node, comment, repo, pr FROM findings").all();
+  const { results: seenRows } = await db.prepare("SELECT comment, reaction, login FROM seen").all();
+  const seen = new Set(seenRows.map((r) => `${r.comment} ${r.reaction} ${r.login}`));
+  const fresh = [];
+  for (let start = 0; start < findings.length; start += 100) {
+    const batch = findings.slice(start, start + 100);
+    const data = await query(REACTIONS_QUERY, { ids: batch.map((f) => f.node) });
+    for (const [index, node] of (data?.nodes || []).entries()) {
+      const finding = batch[index];
+      for (const reaction of ["down", "up"]) {
+        const logins = (node?.[reaction]?.nodes || []).map((r) => r.user?.login)
+          .filter((login) => login && !login.endsWith("[bot]"));
+        for (const login of new Set(logins)) {
+          if (seen.has(`${finding.comment} ${reaction} ${login}`)) continue;
+          fresh.push({ repo: finding.repo, pr: String(finding.pr),
+            comment: String(finding.comment), login, reaction });
+        }
+      }
+    }
+  }
+  return fresh;
+}
+
+/** Mark the sent reactions seen in the store. */
+function markSeen(db, reactions) {
+  return reactions.length && db.batch(reactions.map((r) => db.prepare(
+    "INSERT OR IGNORE INTO seen (comment, reaction, login) VALUES (?, ?, ?)")
+    .bind(Number(r.comment), r.reaction, r.login)));
+}
+
+/** Query GitHub GraphQL; return its data, partial or whole, or null. */
+async function queryGitHub(query, variables, token) {
+  const reply = await fetch("https://api.github.com/graphql", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "User-Agent": "kodi-review-relay",
+      "Content-Type": "application/json" },
+    body: JSON.stringify({ query, variables }),
+  });
+  if (!reply.ok) {
+    console.log(`reaction query failed: ${reply.status} ${(await reply.text()).slice(0, 300)}`);
+    return null;
+  }
+  const { data, errors } = await reply.json();
+  if (errors) console.log(`reaction query errors: ${JSON.stringify(errors).slice(0, 300)}`);
+  return data ?? null;
+}
+
+/** Poll findings for new reactions; dispatch feedback job for each up to a cap, mark sent seen. */
+async function pollReactions(env) {
+  const fresh = await newReactions(env.DB,
+    (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN));
+  const sent = [];
+  for (const inputs of fresh.slice(0, POLL_DISPATCHES)) {
+    const reply = await dispatch(env, "feedback.yml", inputs);
+    if (reply.ok) sent.push(inputs);
+    else console.log(`feedback job not started: ${reply.status} `
+      + (await reply.text()).slice(0, 300));
+  }
+  await markSeen(env.DB, sent);
+  if (fresh.length) console.log(`reactions: ${sent.length} of ${fresh.length} new sent`);
+}
+
 /** Read a public GitHub API path as JSON, without the token if it is refused; null on failure. */
 async function readGitHub(path, token) {
   const headers = { Accept: "application/vnd.github+json", "User-Agent": "kodi-review-relay",
@@ -167,14 +259,18 @@ function dispatch(env, workflow, inputs) {
 }
 
 export default {
-  /** Start the redelivery job on the relay's cron, every ten minutes. */
+  /** Poll findings' reactions on the minute cron; start the redelivery job on the other. */
   async scheduled(controller, env) {
+    if (controller.cron === POLL_CRON) {
+      if (env.DB) await pollReactions(env);
+      return;
+    }
     const reply = await dispatch(env, "redeliver.yml");
     console.log(reply.ok ? "redelivery job started"
       : `redelivery job not started: ${reply.status} ${(await reply.text()).slice(0, 300)}`);
   },
 
-  /** Handle a fetch: dispatch runs for a signed mention, reply or pull request event. */
+  /** Handle a fetch: track findings; dispatch runs for a signed mention, reply or pull request. */
   async fetch(request, env) {
     if (request.method !== "POST" || new URL(request.url).pathname !== "/github") {
       return new Response("Not found", { status: 404 });
@@ -194,6 +290,11 @@ export default {
     const skinRepos = (env.SKIN_REPOS || "").split(/\s+/);
     const addonRepos = (env.ADDON_REPOS || "").split(/\s+/);
     const autoRepos = (env.AUTO_REVIEW_REPOS || "").split(/\s+/);
+    try {
+      if (env.DB && await track(event, payload, allowed, env.DB)) console.log(`${label}: tracked`);
+    } catch (err) {
+      console.log(`${label}: not tracked, ${err}`);
+    }
     const asked = trigger(event, payload, allowed, skinRepos, addonRepos);
     const runs = asked ? [asked] : await followUp(event, payload, allowed,
       (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos, autoRepos);

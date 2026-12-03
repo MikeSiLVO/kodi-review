@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import worker, { followUp, trigger, verify } from "./worker.mjs";
+import worker, { followUp, newReactions, track, trigger, verify } from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
 const ENV = { WEBHOOK_SECRET: "s3cret", DISPATCH_TOKEN: "t", BOT_REPO: "MikeSiLVO/kodi-review",
@@ -387,4 +389,106 @@ test("replies elsewhere, by strangers or bots, or to settled findings are ignore
     const other = lookup({ "/repos/xbmc/xbmc/pulls/comments/4": parent });
     assert.equal(await followUp("pull_request_review_comment", base, REPOS, other), null);
   }
+});
+
+/** Return a D1-shaped store over an in-memory SQLite database with the relay's schema. */
+function store() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(readFileSync(new URL("./schema.sql", import.meta.url), "utf8"));
+  const statement = (sql, values = []) => ({
+    bind: (...bound) => statement(sql, bound),
+    run: async () => ({ meta: { changes: Number(sqlite.prepare(sql).run(...values).changes) } }),
+    all: async () => ({ results: sqlite.prepare(sql).all(...values) }),
+  });
+  return { prepare: (sql) => statement(sql),
+    batch: async (list) => Promise.all(list.map((s) => s.run())), sqlite };
+}
+
+/** Return the bot's finding comment event for pull request 8. */
+function postedFinding(id, body = "**Moderate: Leak**\n\nDetail.") {
+  return { action: "created", repository: { full_name: "xbmc/xbmc" },
+    pull_request: { number: 8, state: "open" },
+    comment: { id, node_id: `N${id}`, body, user: { login: "kodi-review[bot]", type: "Bot" } } };
+}
+
+/** Return a reactions query that answers each node id from the table, null for others. */
+function reactionsOf(table) {
+  return async (_query, { ids }) => ({ nodes: ids.map((id) => table[id] ?? null) });
+}
+
+/** Return reaction nodes by the given users, a null user for each empty name. */
+function by(...logins) {
+  return { nodes: logins.map((login) => ({ user: login ? { login } : null })) };
+}
+
+test("the bot's posted findings are stored and a closed pull request drops them", async () => {
+  const db = store();
+  assert.equal(await track("pull_request_review_comment", postedFinding(11), REPOS, db), true);
+  await track("pull_request_review_comment", postedFinding(11), REPOS, db);
+  for (const ignored of [postedFinding(12, "**Fixed in `abc`.**"),
+    { ...postedFinding(13), action: "edited" },
+    { ...postedFinding(14), repository: { full_name: "other/repo" } },
+    { ...postedFinding(15), comment: { ...postedFinding(15).comment, user: { login: "x" } } }]) {
+    assert.equal(await track("pull_request_review_comment", ignored, REPOS, db), false);
+  }
+  assert.deepEqual(db.sqlite.prepare("SELECT node, comment, repo, pr FROM findings").all()
+    .map((r) => ({ ...r })), [{ node: "N11", comment: 11, repo: "xbmc/xbmc", pr: 8 }]);
+  db.sqlite.exec("INSERT INTO seen VALUES (11, 'down', 'someone')");
+  const closed = { action: "closed", repository: { full_name: "xbmc/xbmc" },
+    pull_request: { number: 8, state: "closed" } };
+  assert.equal(await track("pull_request", closed, REPOS, db), true);
+  assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM findings").get().n, 0);
+  assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM seen").get().n, 0);
+});
+
+test("only people's reactions not yet seen are new", async () => {
+  const db = store();
+  await track("pull_request_review_comment", postedFinding(11), REPOS, db);
+  await track("pull_request_review_comment", postedFinding(12), REPOS, db);
+  db.sqlite.exec("INSERT INTO seen VALUES (11, 'down', 'old')");
+  const query = reactionsOf({ N11: { down: by("old", "new", "new", null),
+    up: by("kodi-review[bot]") }, N12: { down: by(), up: by("fan") } });
+  assert.deepEqual(await newReactions(db, query), [
+    { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "new", reaction: "down" },
+    { repo: "xbmc/xbmc", pr: "8", comment: "12", login: "fan", reaction: "up" }]);
+});
+
+test("the minute cron dispatches the feedback job once per new reaction", async (t) => {
+  const db = store();
+  await track("pull_request_review_comment", postedFinding(11), REPOS, db);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url, init });
+    return String(url).endsWith("/graphql")
+      ? Response.json({ data: { nodes: [{ down: by("dev"), up: by() }] } })
+      : new Response(null, { status: 204 });
+  });
+  t.mock.method(console, "log", () => {});
+  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+  const dispatched = calls.filter((c) => /feedback\.yml\/dispatches/.test(c.url));
+  assert.equal(dispatched.length, 1);
+  assert.deepEqual(JSON.parse(dispatched[0].init.body), { ref: "main",
+    inputs: { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev", reaction: "down" } });
+  assert.equal(calls.filter((c) => /redeliver/.test(c.url)).length, 0);
+});
+
+test("a failed feedback dispatch is retried on the next minute", async (t) => {
+  const db = store();
+  await track("pull_request_review_comment", postedFinding(11), REPOS, db);
+  let refuse = true;
+  const dispatched = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).endsWith("/graphql")) {
+      return Response.json({ data: { nodes: [{ down: by("dev"), up: by() }] } });
+    }
+    dispatched.push(url);
+    return refuse ? new Response("no", { status: 422 }) : new Response(null, { status: 204 });
+  });
+  t.mock.method(console, "log", () => {});
+  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+  refuse = false;
+  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+  assert.equal(dispatched.length, 2);
 });
