@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1522,6 +1523,37 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(calls[-1], ("PATCH", f"/repos/{review.REPO}/pulls/comments/1",
                                      {"body": "**Accepted by dev:** Merging with the failure."
                                               "\n\n**Minor: Leak**\n\nDetail."}))
+
+    def test_acceptance_posts_only_the_fixed_reply(self):
+        """An acceptance gets a thumbs-up and the fixed reply, never the model's own words."""
+        asked = {"kind": "review", "comment": 3, "finding": 1, "asker": "dev", "quote": "q"}
+        repo = review.REPO
+        thumbs = ("POST", f"/repos/{repo}/pulls/comments/3/reactions", {"content": "+1"})
+        fixed = ("POST", f"/repos/{repo}/pulls/7/comments/3/replies",
+                 {"body": review.ACCEPTED_REPLY})
+        for reply in ("Recorded. The test still fails locally.", ""):
+            with self.subTest(reply=reply), mock.patch.dict(os.environ, {"SOURCE": "reply"}):
+                calls, _ = self.run_reply(asked, {"reply": reply, "withdraw": "",
+                                                  "accept": "Merging with the failure."})
+                self.assertEqual(calls[:2], [thumbs, fixed])
+                self.assertEqual(calls[-1][0], "PATCH")
+                shutil.rmtree(".kodi-review-run")
+
+    def test_acceptance_with_resolving_posts_no_text(self):
+        """With a token that may resolve, an acceptance is a thumbs-up and a queued thread."""
+        asked = {"kind": "review", "comment": 3, "finding": 1, "asker": "dev", "quote": "q"}
+        calls, _ = self.run_reply(asked, {"reply": "", "withdraw": "", "accept": "Merging."},
+                                  "true")
+        self.assertEqual([c[0] for c in calls], ["POST", "GET", "PATCH"])
+        self.assertTrue(calls[0][1].endswith("/pulls/comments/3/reactions"))
+        self.assertEqual(json.loads(Path(".kodi-review-run/resolve.json").read_text()), [1])
+
+    def test_acceptance_without_a_finding_is_a_plain_reply(self):
+        """An acceptance asked in the conversation, with no finding, posts the reply as written."""
+        calls, _ = self.run_reply({"kind": "issue", "comment": 9, "finding": None, "quote": ""},
+                                  {"reply": "Noted.", "withdraw": "", "accept": "Merging."})
+        self.assertEqual(calls, [("POST", f"/repos/{review.REPO}/issues/7/comments",
+                                  {"body": "Noted."})])
 
     def test_conversation_reply_quotes_the_question(self):
         """An answer in the main conversation quotes the question, and withdraws nothing."""

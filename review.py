@@ -133,6 +133,7 @@ SETTLED = re.compile(r"^\*\*(Fixed in|Withdrawn:|Accepted by)[^\n]*\n\n"
 SETTLED_STATUS = {"Fixed in": "fixed", "Withdrawn:": "withdrawn", "Accepted by": "accepted"}
 NO_ANSWER = "I could not finish an answer. Ask again."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
+ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
 SIZE_LIMIT = 15_000
@@ -1956,21 +1957,32 @@ def settle_finding(asked, accept, withdraw):
             queue_resolve(asked["finding"])
 
 
+def thumbs_up(asked):
+    """React with a thumbs-up to the asking comment."""
+    kind = "pulls" if asked["kind"] == "review" else "issues"
+    request("POST", f"/repos/{REPO}/{kind}/comments/{asked['comment']}/reactions",
+            {"content": "+1"})
+
+
 def cmd_reply():
-    """Reply, thumbs-up or stay quiet; settle a disputed finding; withhold a leak and exit 1."""
+    """Reply, react or stay quiet; fixed text on accept; settle finding; withhold a leak, exit 1."""
     asked = json.loads((RUN_DIR / "question.json").read_text())
     result = reply_result()
     pr = os.environ["FORK_PR"]
     empty = not (result.get("reply") or "").strip()
-    if empty and result.get("acknowledge") is True:
-        kind = "pulls" if asked["kind"] == "review" else "issues"
-        request("POST", f"/repos/{REPO}/{kind}/comments/{asked['comment']}/reactions",
-                {"content": "+1"})
+    accepting = bool((result.get("accept") or "").strip()) and bool(asked.get("finding"))
+    if empty and not accepting and result.get("acknowledge") is True:
+        thumbs_up(asked)
         return
-    if empty and os.environ.get("SOURCE") == "reply":
+    if empty and not accepting and os.environ.get("SOURCE") == "reply":
         return
     reply, withdraw, accept, leaked = reply_texts(result, asked)
-    post_reply(asked, pr, reply)
+    if accepting and not leaked:
+        thumbs_up(asked)
+        if not can_resolve():
+            post_reply(asked, pr, ACCEPTED_REPLY)
+    else:
+        post_reply(asked, pr, reply)
     settle_finding(asked, accept, withdraw)
     if leaked:
         sys.exit(1)
