@@ -189,7 +189,7 @@ request in full, and it should be small and safe.
 
 For a pull request that targets `Piers`, use `Needs a team decision` and say why in `summary`
 in two cases, even when every finding is Minor; a Moderate or Serious finding still gives `Needs
-more work`. First, `backport.state` is `closed`: master closed the original without merging it;
+more work`. First, `backport.state` is `closed`: the original was closed without being merged;
 this wins over `Likely to be closed` unless this pull request itself is superseded or abandoned.
 Second, all of these hold: `backport.original` is null, the description names no master pull
 request, it gives no reason master needs no copy, and the change is not release housekeeping
