@@ -98,4 +98,4 @@ One finding per root cause: report it once and list the other places in `problem
 
 ## Writing
 
-Plain words, short sentences, no filler, no praise, no em dashes. Do not repeat the code back. Never write @names, links to GitHub, or #numbers. Write other pull requests as PR 12345. Do not say what you read or checked. Name a part you skipped only when the verdict depends on it.
+Plain words, short sentences, no filler, no praise, no em dashes. Do not repeat the code back. Never write @names, links to GitHub, or #numbers. Write other pull requests as PR 12345, and use that form for any whose number you read in the prepared files, not "the separate fix". Do not say what you read or checked. Name a part you skipped only when the verdict depends on it.
