@@ -116,6 +116,9 @@ THREADS_QUERY = """query($owner: String!, $name: String!, $number: Int!, $after:
 SHOWN_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on IssueComment { id isMinimized } } }"
 HIDE_MUTATION = """mutation($id: ID!) {
   minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { clientMutationId } }"""
+RESOLVE_MUTATION = """mutation($id: ID!) {
+  resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"""
+BOT_ACTOR = "kodi-review"
 RELEASES_QUERY = """query($sha: String!) { repository(owner: "xbmc", name: "xbmc") {
   kodi21: ref(qualifiedName: "refs/heads/Omega") { compare(headRef: $sha) { status } }
   kodi22: ref(qualifiedName: "refs/heads/Piers") { compare(headRef: $sha) { status } } } }"""
@@ -1446,8 +1449,41 @@ def fold_finding(note, body):
     return f"{note}{title}{details}"
 
 
+def can_resolve():
+    """Whether this run holds a token that may resolve review threads."""
+    return os.environ.get("CAN_RESOLVE") == "true"
+
+
+def queue_resolve(comment):
+    """Queue a settled finding's comment in resolve.json, for the resolve step after posting."""
+    queue = RUN_DIR / "resolve.json"
+    try:
+        queued = json.loads(queue.read_text())
+    except (OSError, json.JSONDecodeError):
+        queued = []
+    queue.write_text(json.dumps([*queued, comment]) + "\n")
+
+
+def cmd_resolve():
+    """Resolve the threads this run settled, when the bot started them and they are still open."""
+    try:
+        queued = set(json.loads((RUN_DIR / "resolve.json").read_text()))
+    except (OSError, json.JSONDecodeError):
+        return
+    for thread in review_threads():
+        first = (thread["comments"]["nodes"] or [{}])[0]
+        author = first.get("author") or {}
+        if (first.get("databaseId") in queued and not thread["isResolved"]
+                and author.get("login") == BOT_ACTOR and author.get("__typename") == "Bot"
+                and SETTLED.match(first.get("body") or "")):
+            try:
+                graphql(RESOLVE_MUTATION, id=thread["id"])
+            except (urllib.error.URLError, RuntimeError) as err:
+                print(f"Could not resolve {thread['id']}: {err}")
+
+
 def mark_fixed(prior, ids, head):
-    """Mark each fixed finding with its commit, telling anyone who replied; return the count."""
+    """Mark each fixed finding with its commit, queue it to resolve, tell repliers; return count."""
     findings = {f.get("id"): f for f in prior}
     marked = 0
     for tid in ids:
@@ -1457,10 +1493,12 @@ def mark_fixed(prior, ids, head):
             body = request("GET", path)["body"]
             request("PATCH", path, {"body": fold_finding(FIXED_NOTE.format(head[:12]), body)})
             marked += 1
+            queue_resolve(finding.get("comment"))
             if finding.get("replied"):
+                note = "" if can_resolve() else f" {RESOLVE_NOTE}"
                 request("POST", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments/"
                         f"{finding.get('comment')}/replies",
-                        {"body": f"Fixed in `{head[:12]}`. {RESOLVE_NOTE}"})
+                        {"body": f"Fixed in `{head[:12]}`.{note}"})
         except (urllib.error.URLError, KeyError, TypeError) as err:
             print(f"Could not mark {tid} fixed: {err}")
     return marked
@@ -1890,7 +1928,7 @@ def reply_texts(result, asked):
     if result.get("withheld") is True or any(
             CREDENTIAL.search(text) for text in (reply, withdraw, accept)):
         return WITHHELD, "", "", True
-    if (withdraw or accept) and asked.get("finding"):
+    if (withdraw or accept) and asked.get("finding") and not can_resolve():
         reply = f"{reply}\n\n{RESOLVE_NOTE}"
     return reply, withdraw, accept, False
 
@@ -1907,7 +1945,7 @@ def post_reply(asked, pr, reply):
 
 
 def settle_finding(asked, accept, withdraw):
-    """Settle the finding asked about as accepted by the team or withdrawn, while still open."""
+    """Settle the finding asked about as team-accepted or withdrawn while open; queue its thread."""
     note = (ACCEPTED_NOTE.format(asked.get("asker") or "the team", accept) if accept
             else WITHDRAWN_NOTE.format(withdraw) if withdraw else "")
     if note and asked.get("finding"):
@@ -1915,6 +1953,7 @@ def settle_finding(asked, accept, withdraw):
         body = request("GET", path)["body"]
         if PRIOR_SEVERITY.match(body):
             request("PATCH", path, {"body": note + body if accept else fold_finding(note, body)})
+            queue_resolve(asked["finding"])
 
 
 def cmd_reply():
@@ -2073,7 +2112,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "piers": cmd_pie
             "preload": cmd_preload, "keep": cmd_keep,
             "usage": cmd_usage, "format": cmd_format, "format-post": cmd_format_post,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
-            "format-render": cmd_format_render, "help": cmd_help}
+            "format-render": cmd_format_render, "help": cmd_help, "resolve": cmd_resolve}
 
 if __name__ == "__main__":
     COMMANDS[sys.argv[1]]()

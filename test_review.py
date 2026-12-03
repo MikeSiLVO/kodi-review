@@ -889,7 +889,9 @@ class PriorTests(unittest.TestCase):
         """Only listed fixed ids get the note and fold their detail; open ones still count."""
         result = dict(RESULT, fixed=["T1", "T9", "T1"])
         path = f"/repos/{review.REPO}/pulls/comments/11"
-        with mock.patch.object(review, "summary_comments", return_value=[]), \
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "summary_comments", return_value=[]), \
                 mock.patch.object(review, "changed_files", return_value=[]), \
                 mock.patch.object(review, "load_prior", return_value=[
                     {"id": "T1", "comment": 11, "finding": "**Minor: A**"},
@@ -1475,14 +1477,15 @@ class AnswerTests(unittest.TestCase):
         self.assertIn("leave withdraw and accept empty",
                       Path(".kodi-review-run/question.md").read_text())
 
-    def run_reply(self, asked, result):
+    def run_reply(self, asked, result, can_resolve="false"):
         """Run the reply command for a saved question; return the requests and exit code."""
         Path(".kodi-review-run").mkdir()
         Path(".kodi-review-run/question.json").write_text(json.dumps(asked))
         code = None
+        env = {"FORK_PR": "7", "RESULT": json.dumps(result), "CAN_RESOLVE": can_resolve}
         with mock.patch.object(review, "request",
                                return_value={"body": "**Minor: Leak**\n\nDetail."}) as request, \
-                mock.patch.dict(os.environ, {"FORK_PR": "7", "RESULT": json.dumps(result)}):
+                mock.patch.dict(os.environ, env):
             try:
                 review.cmd_reply()
             except SystemExit as stop:
@@ -1503,6 +1506,13 @@ class AnswerTests(unittest.TestCase):
                                      {"body": "**Withdrawn:** Freed later.\n\n**Minor: Leak**"
                                               "\n\n<details><summary>Details</summary>\n\n"
                                               "Detail.\n\n</details>"}))
+
+    def test_settled_finding_queues_its_thread(self):
+        """With a token that may resolve, the reply drops the close note and queues the thread."""
+        asked = {"kind": "review", "comment": 3, "finding": 1, "quote": "q"}
+        calls, _ = self.run_reply(asked, {"reply": "Agreed.", "withdraw": "Freed later."}, "true")
+        self.assertEqual(calls[0][2], {"body": "Agreed."})
+        self.assertEqual(json.loads(Path(".kodi-review-run/resolve.json").read_text()), [1])
 
     def test_accepted_finding_names_the_asker(self):
         """An accepted finding keeps its text under a note naming who accepted it."""
@@ -1847,12 +1857,37 @@ class FollowUpTests(unittest.TestCase):
         """Marking a finding fixed replies in its thread only when a person replied there."""
         prior = [{"id": "T1", "comment": 11, "replied": True},
                  {"id": "T2", "comment": 12, "replied": False}]
-        with mock.patch.object(review, "request", return_value={"body": "**Minor: A**"}) as req, \
-                mock.patch.dict(os.environ, {"FORK_PR": "7"}):
-            self.assertEqual(review.mark_fixed(prior, ["T1", "T2"], "b" * 40), 2)
-        posts = [c.args for c in req.call_args_list if c.args[0] == "POST"]
-        self.assertEqual(posts, [("POST", f"/repos/{review.REPO}/pulls/7/comments/11/replies",
-                                  {"body": f"Fixed in `{'b' * 12}`. {review.RESOLVE_NOTE}"})])
+        replies = f"/repos/{review.REPO}/pulls/7/comments/11/replies"
+        for can, body in (("false", f"Fixed in `{'b' * 12}`. {review.RESOLVE_NOTE}"),
+                          ("true", f"Fixed in `{'b' * 12}`.")):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "request", return_value={"body": "**Minor: A**"}) \
+                    as req, mock.patch.dict(os.environ, {"FORK_PR": "7", "CAN_RESOLVE": can}):
+                self.assertEqual(review.mark_fixed(prior, ["T1", "T2"], "b" * 40), 2)
+                queued = json.loads((Path(tmp) / "resolve.json").read_text())
+            posts = [c.args for c in req.call_args_list if c.args[0] == "POST"]
+            self.assertEqual(posts, [("POST", replies, {"body": body})])
+            self.assertEqual(queued, [11, 12])
+
+    def test_resolve_only_own_settled_queued_threads(self):
+        """Only a queued, still open thread the bot started and settled is resolved."""
+        def thread(tid, comment, login="kodi-review", body="**Fixed in `b`.**\n\n**Minor: A**",
+                   resolved=False):
+            kind = "Bot" if login in ("kodi-review", "coderabbitai") else "User"
+            return {"id": tid, "isResolved": resolved, "comments": {"nodes": [
+                {"databaseId": comment, "body": body,
+                 "author": {"login": login, "__typename": kind}}]}}
+        threads = [thread("T1", 1), thread("T2", 2), thread("T3", 3, resolved=True),
+                   thread("T4", 4, login="coderabbitai"), thread("T5", 5, body="**Minor: A**"),
+                   thread("T6", 6, login="dev")]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "review_threads", return_value=threads), \
+                mock.patch.object(review, "graphql") as gql:
+            (Path(tmp) / "resolve.json").write_text(json.dumps([1, 3, 4, 5, 6]))
+            review.cmd_resolve()
+        self.assertEqual([c.kwargs["id"] for c in gql.call_args_list], ["T1"])
 
     def test_push_recheck_needs_an_open_finding_and_room(self):
         """A push reviews first or with an open finding, below the daily limit, within size."""

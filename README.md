@@ -4,7 +4,7 @@ A pull request reviewer for Kodi ([xbmc/xbmc](https://github.com/xbmc/xbmc)), ru
 Code on GitHub Actions. It reports only problems that should block a merge, proves each one from
 the code, and adds a status block.
 
-Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) GitHub App. To use it on a repo, install the App there with its two permissions: Pull requests (read and write) and Issues (read and write, for skin checks and help on issues). Mentions only work in xbmc/xbmc, xbmc/repo-skins, xbmc/repo-scripts and my test forks of them; repo-skins takes only the skin check and help, and repo-scripts takes the add-on review, the add-on check and help.
+Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) GitHub App. To use it on a repo, install the App there with its permissions: Pull requests (read and write), Issues (read and write, for skin checks and help on issues) and, optionally, Contents (read and write), which GitHub requires for resolving review threads; the bot uses it only to resolve its own threads once their findings are settled. Mentions only work in xbmc/xbmc, xbmc/repo-skins, xbmc/repo-scripts and my test forks of them; repo-skins takes only the skin check and help, and repo-scripts takes the add-on review, the add-on check and help.
 
 ## How a review runs
 
@@ -23,8 +23,7 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
 
    The summary's status list sizes the pull request as small (under 50 changed lines), medium (under 500) or large, counted as for the size limit. The Labels line can also suggest area, `Wiki: Needed`, `API change:` and `Type: Breaking change` labels the pull request lacks.
 3. While a review has open findings, each push to the pull request starts a re-review on its
-   own, unless five reviews ran in the last day. When someone replied under a finding that is now
-   fixed, the bot says so in that thread, since it cannot resolve threads.
+   own, unless five reviews ran in the last day. When a finding is fixed, withdrawn or accepted, the bot resolves its own thread where the App has Contents write access; where it hasn't, the bot tells anyone who replied under the finding that closing the thread is theirs.
 4. Each commit's changed lines are checked against the base branch's `.clang-format`, as the
    Jenkins build does, but with a newer clang-format. The summary says whether they match and
    folds any patch under the status block.

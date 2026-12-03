@@ -477,16 +477,37 @@ jobs:
           repositories: ${{ steps.target.outputs.name }}
           permission-pull-requests: write
 
+      # resolving a thread needs write access to code; only the resolve step gets this token
+      - name: Get a token that may resolve threads
+        id: resolver
+        if: ${{ !inputs.dry_run && inputs.sha == '' && env.MODE != 'format' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.KODI_REVIEW_CLIENT_ID }}
+          private-key: ${{ secrets.KODI_REVIEW_APP_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Post the review or the answer
         if: ${{ !inputs.dry_run && inputs.sha == '' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          CAN_RESOLVE: ${{ steps.resolver.outcome == 'success' }}
         run: |
           case "$MODE" in
             format) python3 bot/review.py format-post ;;
             answer) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py reply ;;
             *) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py post ;;
           esac
+
+      - name: Resolve the threads this run settled
+        if: ${{ steps.resolver.outcome == 'success' && hashFiles('.kodi-review-run/resolve.json') != '' }}
+        env:
+          GH_TOKEN: ${{ steps.resolver.outputs.token }}
+        run: python3 bot/review.py resolve
 
   check:
     if: >-
