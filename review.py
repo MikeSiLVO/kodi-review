@@ -1346,7 +1346,7 @@ def joined(phrases):
 
 
 def settled_verdict(result, status):
-    """Return the verdict matched to findings; ready waits on format, builds, conflicts, rules."""
+    """Return verdict fit to findings; ready waits on format, builds, conflicts, rules, original."""
     verdict, findings = result["verdict"], result["findings"]
     if verdict == "Ready to merge" and findings:
         minor = all(f["severity"] == "Minor" for f in findings)
@@ -1355,12 +1355,15 @@ def settled_verdict(result, status):
         verdict = "Needs more work"
     if verdict == "Ready to merge":
         builds = status.get("builds") or {}
+        backport = status.get("backport") or {}
         waits = [wait for wait, blocked in
                  (("formatted", (status.get("format") or {}).get("commits")),
                   ("the test builds pass", builds.get("failing") or builds.get("pending")),
                   ("the conflicts are resolved", status.get("conflicts")),
                   ("the pull request rules are met",
-                   [p for p in status.get("label_problems") or [] if p != NO_AREA])) if blocked]
+                   [p for p in status.get("label_problems") or [] if p != NO_AREA]),
+                  (f"PR {backport.get('original')} is merged on master",
+                   backport.get("state") in ("open", "draft"))) if blocked]
         if waits:
             verdict += " once " + joined(waits)
     return verdict

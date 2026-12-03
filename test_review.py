@@ -586,6 +586,14 @@ class SettledVerdictTests(unittest.TestCase):
         self.assertEqual(self.settle("Ready to merge", status={
             "label_problems": ["no Component or Platform label"]}), "Ready to merge")
 
+    def test_backport_waits_on_original(self):
+        """Ready to merge waits on a Piers backport's master original being merged."""
+        waiting = {"backport": {"original": 30866, "state": "open", "differs": []}}
+        self.assertEqual(self.settle("Ready to merge", status=waiting),
+                         "Ready to merge once PR 30866 is merged on master")
+        merged = {"backport": {"original": 30866, "state": "merged", "differs": []}}
+        self.assertEqual(self.settle("Ready to merge", status=merged), "Ready to merge")
+
     def test_other_verdicts_kept(self):
         """Verdicts that already agree with the facts are left alone."""
         self.assertEqual(self.settle("Needs more work", ["Serious"]), "Needs more work")

@@ -187,6 +187,14 @@ Piers lacks; check those against the tree and the `piers/` copies. `backport.dif
 reviewed on master, so do not review it again. Without `original.diff`, review a Piers pull
 request in full, and it should be small and safe.
 
+For a pull request that targets `Piers`, use `Needs a team decision` and say why in `summary`
+in two cases, even when every finding is Minor; a Moderate or Serious finding still gives `Needs
+more work`. First, `backport.state` is `closed`: master closed the original without merging it;
+this wins over `Likely to be closed` unless this pull request itself is superseded or abandoned.
+Second, all of these hold: `backport.original` is null, the description names no master pull
+request, it gives no reason master needs no copy, and the change is not release housekeeping
+for Piers alone (version numbers, release notes, dependency updates, CI).
+
 ## Each finding
 
 - `path`: file path from the repository root.
@@ -215,8 +223,9 @@ One finding per root cause: report it once and list the other places in `problem
   you read the whole change. If part of it was too large or generated to check, say what you
   skipped in `summary` and do not use "Ready to merge". `Merge after small fixes` when every
   finding is Minor; `Needs more work` when any is Moderate or Serious; `Needs a team decision`
-  when the code is sound but its direction needs maintainers, named in `summary`; `Likely to be
-  closed` when `status.json` or the discussion shows it superseded or abandoned.
+  when the code is sound but its direction needs maintainers, named in `summary`, or for a Piers
+  pull request in the cases under Backports; `Likely to be closed` when `status.json` or the
+  discussion shows it superseded or abandoned.
 - `kodi22`: decided by the code, never by how the author says it was tested. `Yes, for 22.0`
   for a fix to a bug the `piers/` copy also has that is small and changes only the bug's own
   path; `Later, for 22.x` for a worthwhile fix that also changes code other features rely on, so
@@ -231,7 +240,10 @@ One finding per root cause: report it once and list the other places in `problem
   request that targets `Piers`, answer for this pull request: `Yes, for 22.0` or `Later, for
   22.x` by the same size and path test, or `No`; never `Backport already open`.
 - `kodi22_reason`: one sentence naming the fact that decided it.
-- `next_step`: one sentence on who does what next.
+- `next_step`: one sentence on who does what next. When `kodi22` is `Yes, for 22.0` or `Later,
+  for 22.x` on a master pull request that also carries unrelated changes, ask for the fix as its
+  own first commit, so Kodi 22 can take it as is, unless the commit messages in `pr.json` show
+  the fix already in a commit of its own.
 - `fixed`: the `id` of each open `prior.json` finding the code at head no longer has. Check each
   one in the code; leave it out when unsure.
 
