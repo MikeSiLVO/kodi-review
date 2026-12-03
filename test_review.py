@@ -1285,10 +1285,12 @@ class TriggerTests(unittest.TestCase):
     def test_script_repos_take_only_reviews_the_addon_check_and_help(self):
         """On repo-scripts, questions, format, skin and non-writers' review asks are refused."""
         with mock.patch.object(review, "REPO", "xbmc/repo-scripts"):
-            for body, mode in (("@kodi-review what does this do?", "answer"),
-                               ("@kodi-review format", "format"), ("@kodi-review skin", "skin")):
+            for body, mode, said in (
+                    ("@kodi-review what does this do?", "answer", "I don't reply to questions"),
+                    ("@kodi-review format", "format", "Only `@kodi-review` on its own,"),
+                    ("@kodi-review skin", "skin", "Only `@kodi-review` on its own,")):
                 calls, code = self.run_trigger(self.comment(body=body), mode=mode)
-                self.assertIn("Only `@kodi-review`, `@kodi-review addon`", str(code))
+                self.assertIn(said, str(code))
                 self.assertEqual(calls[-1], ("POST", "/repos/xbmc/repo-scripts/issues/7/comments"))
             for body, mode in (("@kodi-review", "review"), ("@kodi-review addon", "addon"),
                                ("@kodi-review help", "help")):

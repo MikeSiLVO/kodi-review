@@ -1814,9 +1814,13 @@ def refuse_thread():
 
 def refuse_repo(asked):
     """Refuse a command the repository doesn't run: add-on repos, skin repos, the add-on check."""
+    if REPO in ADDON_REPOS and asked == "answer":
+        refuse("script-question", "I don't reply to questions or comments on this repository. "
+               "Anyone with write access can ask me for a code review with `@kodi-review` on its "
+               "own, and anyone can ask for the add-on check with `@kodi-review addon`.")
     if REPO in ADDON_REPOS and asked not in ("review", "addon", "help"):
-        refuse("script-repo", "Only `@kodi-review`, `@kodi-review addon` and `@kodi-review help` "
-               "run on this repository.")
+        refuse("script-repo", "Only `@kodi-review` on its own, `@kodi-review addon` and "
+               "`@kodi-review help` run on this repository.")
     if asked == "addon" and REPO not in ADDON_REPOS:
         refuse("addon-repo",
                "The add-on check runs on repo-scripts and repo-plugins pull requests.")
