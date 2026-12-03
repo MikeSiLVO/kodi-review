@@ -63,6 +63,8 @@ env:
   COMMENT: ${{ inputs.comment }}
   MODE: ${{ inputs.mode || 'review' }}
   SOURCE: ${{ inputs.source }}
+  MODEL: claude-opus-5-5
+  EFFORT: ${{ inputs.effort || 'xhigh' }}
   ALLOWED_REPOS: >-
     xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-skins MikeSiLVO/repo-skins
     xbmc/repo-scripts MikeSiLVO/repo-scripts xbmc/repo-plugins MikeSiLVO/repo-plugins
@@ -377,8 +379,8 @@ jobs:
 
             ${{ steps.prep.outputs.preload }}
           claude_args: |
-            --model claude-opus-5-5
-            --effort ${{ inputs.effort || 'xhigh' }}
+            --model ${{ env.MODEL }}
+            --effort ${{ env.EFFORT }}
             ${{ env.MODE == 'answer' && '--max-turns 40' || '' }}
             --append-system-prompt-file ${{ runner.temp }}/instructions.md
             --permission-mode dontAsk

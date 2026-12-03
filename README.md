@@ -21,7 +21,7 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
    the last review, even after a force push, marks the findings the code has fixed, and does not
    repeat ones still open.
 
-   The summary's status list sizes the pull request as small (under 50 changed lines), medium (under 500) or large, counted as for the size limit. The Labels line can also suggest area, `Wiki: Needed`, `API change:` and `Type: Breaking change` labels the pull request lacks. In xbmc/xbmc, when a label, the milestone or the title changes after a review, the newest summary's Labels line and its wait on the pull request rules are updated to match, with no new review. Test builds a summary lists as pending update its Test builds line and its wait on them within about a minute of finishing, while that summary's commit is still the head.
+   The summary's last line names the commit reviewed and the model and effort the review ran with. Its status list sizes the pull request as small (under 50 changed lines), medium (under 500) or large, counted as for the size limit. The Labels line can also suggest area, `Wiki: Needed`, `API change:` and `Type: Breaking change` labels the pull request lacks. In xbmc/xbmc, when a label, the milestone or the title changes after a review, the newest summary's Labels line and its wait on the pull request rules are updated to match, with no new review. Test builds a summary lists as pending update its Test builds line and its wait on them within about a minute of finishing, while that summary's commit is still the head.
 3. After a review, each push that changes the code starts a re-review on its own: in the repos `AUTO_REVIEW_REPOS` lists unless the pull request is a draft, elsewhere only while findings are open. A push that leaves the changes as they were, such as a rebase, starts none. Once five reviews ran in the last day, a push gets a note saying when the next one is free instead, and the latest changes are reviewed then without another push. When a finding is fixed, withdrawn or accepted, the bot resolves its own thread where the App has Contents write access; where it hasn't, the bot tells anyone who replied under the finding that closing the thread is theirs.
 4. Each commit's changed lines are checked against the base branch's `.clang-format`, as the
    Jenkins build does, but with a newer clang-format. The summary says whether they match and
@@ -107,8 +107,7 @@ The reviewer reads code and text written by strangers, so it gets as little as p
   token out of reach.
 - `CLAUDE.md`, `AGENTS.md`, `.claude` and `.mcp.json` are removed from the checkout, so a pull
   request cannot give the reviewer its own instructions, hooks or tools.
-- Output that looks like a credential is withheld. Mentions and pull request references are
-  unlinked before posting.
+- Output that looks like a credential is withheld. Mentions are unlinked before posting, and pull request and issue references are linked through `redirect.github.com`, which opens them without adding a reference to their page.
 - Only people with write access to the reviewed repo can start a review or an answer by
   mentioning the bot or replying under a finding, and only people with write access to this repo
   can dispatch one by hand. A push starts a re-review only after an earlier review: in the

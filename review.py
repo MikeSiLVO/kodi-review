@@ -104,11 +104,13 @@ NOT_BUILDS = re.compile(r"CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\)
 BUILD_NAMES = {"default": "Jenkins"}
 FAILED = {"failure", "error", "timed_out", "action_required", "startup_failure"}
 SEVERITIES = ("Serious", "Moderate", "Minor")
-CODE = re.compile(r"(```.*?```|`[^`\n]*`)", re.S)
-REPO_LINK = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(pull|issues)/"
-                       r"(\d+)(?:/[\w/-]*)?(?:[?#][\w=&-]*)?", re.I)
-REPO_REF = re.compile(r"\b([\w.-]+/[\w.-]+)#(\d+)\b")
-BARE_REF = re.compile(r"(?:\bPR ?)?(?<![\w&/])#(\d{3,})\b", re.I)
+KEPT = re.compile(r"(```.*?```|`[^`\n]*`|\[[^\]\n]*\]\(https://redirect\.github\.com/[^)\s]*\))",
+                  re.S)
+REDIRECTED = re.compile(r"\[([^\]\n]*)\]\(https://redirect\.github\.com/[^)\s]*\)")
+REF = re.compile(r"(?<![\w.-])(?:https?://)?(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(pull|issues)/"
+                 r"(\d+)(?:/[\w/-]*)?(?:[?#][\w=&-]*)?"
+                 r"|\b([\w.-]+/[\w.-]+)#(\d+)\b"
+                 r"|(?<![\w&/])(?:PR ?#?|#)(\d{3,})\b", re.I)
 MENTION = re.compile(r"(?<![\w/])@(?=[A-Za-z0-9])")
 CREDENTIAL = re.compile(r"sk-ant-|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_")
 WITHHELD = ("Withheld: the review output contained something that looks like a credential. "
@@ -1146,21 +1148,21 @@ def load_status():
         return {}
 
 
-def repo_number(repo, kind, number):
-    """Name a pull request or issue in plain words, upstream ones without the repository."""
-    noun = "issue" if kind.lower() == "issues" else "PR"
-    where = "upstream" if repo.lower() == UPSTREAM.lower() else repo
-    return f"{where} {noun} {number}"
+def ref_link(match):
+    """Link a matched pull request or issue through GitHub's redirect, which leaves no backlink."""
+    repo, kind, number = ((match[1], match[2].lower(), match[3]) if match[3]
+                          else (match[4], "pull", match[5]) if match[5]
+                          else (UPSTREAM, "pull", match[6]))
+    noun = "issue" if kind == "issues" else "PR"
+    where = "" if repo.lower() == UPSTREAM.lower() else f"{repo} "
+    return f"[{where}{noun} {number}](https://redirect.github.com/{repo}/{kind}/{number})"
 
 
 def unlinked(text):
-    """Return a copy with @mentions, PR and issue links and PR numbers outside code unlinked."""
-    parts = CODE.split(text)
+    """Return a copy that pings and backlinks nobody: mentions broken, refs linked by redirect."""
+    parts = KEPT.split(text)
     for i in range(0, len(parts), 2):
-        part = REPO_LINK.sub(lambda m: repo_number(m[1], m[2], m[3]), parts[i])
-        part = REPO_REF.sub(lambda m: repo_number(m[1], "pull", m[2]), part)
-        part = BARE_REF.sub(r"PR \1", part)
-        parts[i] = MENTION.sub("@\u200b", part)
+        parts[i] = MENTION.sub("@\u200b", REF.sub(ref_link, parts[i]))
     return "".join(parts)
 
 
@@ -1430,6 +1432,16 @@ def verdict_line(result, status):
     return f"{verdict} · {len(findings)} problem{plural} ({detail})"
 
 
+def reviewer_model():
+    """Return the model and effort the review ran with, as the footer names them, or nothing."""
+    model, effort = os.environ.get("MODEL"), os.environ.get("EFFORT")
+    if not (model and effort):
+        return ""
+    name = " ".join(part.capitalize() for part in model.split("-")[:2])
+    version = ".".join(model.split("-")[2:])
+    return f" by {name} {version} at {effort} effort"
+
+
 def summary_text(result, status, head, loose, rerun, fixed=0, still_open=()):
     """Format the summary comment, verdict as a heading and the Where it stands facts as a list."""
     counted = dict(result, findings=result["findings"] + list(still_open))
@@ -1440,7 +1452,7 @@ def summary_text(result, status, head, loose, rerun, fixed=0, still_open=()):
     lines = status_lines(status, result)
     parts.append("**Where it stands**\n" + "\n".join(f"- {line}" for line in lines))
     scope = " (changes since the last review only)" if rerun else ""
-    footer = f"Reviewed up to {head[:12]}{scope}."
+    footer = f"Reviewed up to {head[:12]}{scope}{reviewer_model()}."
     if status.get("knowledge"):
         footer += f" Kodi context: {', '.join(status['knowledge'])}."
     if fixed:
@@ -2283,8 +2295,9 @@ def cmd_feedback():
             else "I asked them why in the thread.")
     headline = unlinked((settled.group(2) if settled else body).split("\n", 1)[0])
     link = f"https://redirect.github.com/{REPO}/pull/{pr}#discussion_r{number}"
+    title = REDIRECTED.sub(r"\1", headline).strip("*")
     request("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/issues",
-            {"title": f"👎 from {login}: {headline.strip('*')}"[:200],
+            {"title": f"👎 from {login}: {title}"[:200],
              "body": f"{login} gave 👎 to a finding on {REPO} PR {pr}. {note}\n\n{headline}\n\n"
                      f"{link}"},
             token=os.environ["ISSUE_TOKEN"])

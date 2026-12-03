@@ -718,7 +718,12 @@ class SummaryTests(unittest.TestCase):
 
 
 class UnlinkedTests(unittest.TestCase):
-    """Posted text that pings nobody and links no pull request or issue."""
+    """Posted text that pings nobody and leaves no backlink on another pull request or issue."""
+
+    @staticmethod
+    def link(text, path):
+        """Return the redirect link the bot posts for a pull request or issue."""
+        return f"[{text}](https://redirect.github.com/{path})"
 
     def test_mention_outside_code(self):
         """A mention gets a zero-width space; code, emails and paths keep their @."""
@@ -726,24 +731,35 @@ class UnlinkedTests(unittest.TestCase):
                          "Ask @\u200bfuzzard, not `@code`, a@b.com or x/@y")
 
     def test_upstream_links_and_refs(self):
-        """Upstream links and owner/repo references become upstream PR and issue numbers."""
+        """Upstream links and owner/repo references become redirect links named PR or issue N."""
         text = ("See https://github.com/xbmc/xbmc/pull/29589/files, "
                 "github.com/XBMC/xbmc/issues/7#issuecomment-12. and xbmc/xbmc#29502.")
         self.assertEqual(review.unlinked(text),
-                         "See upstream PR 29589, upstream issue 7. and upstream PR 29502.")
+                         f"See {self.link('PR 29589', 'xbmc/xbmc/pull/29589')}, "
+                         f"{self.link('issue 7', 'XBMC/xbmc/issues/7')}. and "
+                         f"{self.link('PR 29502', 'xbmc/xbmc/pull/29502')}.")
 
     def test_other_repo_refs(self):
-        """Links and references to any other repository are unlinked too, named in full."""
+        """Links and references to any other repository name it in full."""
         text = "Like xbmc/repo-scripts#12 and https://github.com/Foo/bar/issues/3."
         self.assertEqual(review.unlinked(text),
-                         "Like xbmc/repo-scripts PR 12 and Foo/bar issue 3.")
+                         f"Like {self.link('xbmc/repo-scripts PR 12', 'xbmc/repo-scripts/pull/12')}"
+                         f" and {self.link('Foo/bar issue 3', 'Foo/bar/issues/3')}.")
 
     def test_bare_number(self):
-        """A #N of 3+ digits becomes PR N, a PR prefix kept once; short ones and entities stay."""
+        """A #N or PR N of 3+ digits links the upstream PR; short ones and entities stay."""
         self.assertEqual(review.unlinked("Since #24720, not #12 or &#123;"),
-                         "Since PR 24720, not #12 or &#123;")
-        self.assertEqual(review.unlinked("Like PR #24720 and pr #24721"),
-                         "Like PR 24720 and PR 24721")
+                         f"Since {self.link('PR 24720', 'xbmc/xbmc/pull/24720')}, "
+                         "not #12 or &#123;")
+        self.assertEqual(review.unlinked("Like PR #24720 and pr 24721"),
+                         f"Like {self.link('PR 24720', 'xbmc/xbmc/pull/24720')} and "
+                         f"{self.link('PR 24721', 'xbmc/xbmc/pull/24721')}")
+
+    def test_linked_text_kept(self):
+        """Text already linked stays as it is, and a bare redirect URL is not taken for a PR."""
+        once = review.unlinked("PR 31034, then https://redirect.github.com/xbmc/xbmc/pull/5")
+        self.assertEqual(review.unlinked(once), once)
+        self.assertTrue(once.endswith(" https://redirect.github.com/xbmc/xbmc/pull/5"))
 
     def test_code_block_kept(self):
         """A fenced block keeps its mentions and numbers."""
@@ -751,7 +767,7 @@ class UnlinkedTests(unittest.TestCase):
         self.assertEqual(review.unlinked(text), text)
 
     def test_post_unlinks(self):
-        """The summary and line comments are posted with mentions and numbers unlinked."""
+        """The summary and line comments are posted with mentions broken and numbers redirected."""
         finding = {"path": "a.cpp", "line": 2, "severity": "Minor", "title": "Typo",
                    "problem": "Ask @a.", "fix": "See #12345."}
         result = dict(RESULT, summary="Since xbmc/xbmc#24720.", findings=[finding])
@@ -765,8 +781,18 @@ class UnlinkedTests(unittest.TestCase):
         line_comment = request.call_args_list[0].args[2]["comments"][0]["body"]
         summary = request.call_args_list[1].args[2]["body"]
         self.assertIn("Ask @\u200ba.", line_comment)
-        self.assertIn("See PR 12345.", line_comment)
-        self.assertIn("Since upstream PR 24720.", summary)
+        self.assertIn(f"See {self.link('PR 12345', 'xbmc/xbmc/pull/12345')}.", line_comment)
+        self.assertIn(f"Since {self.link('PR 24720', 'xbmc/xbmc/pull/24720')}.", summary)
+
+    def test_footer_names_model_and_effort(self):
+        """The footer names the model and effort the run set, and leaves them out without them."""
+        status = {"knowledge": []}
+        with mock.patch.dict(os.environ, {"MODEL": "claude-opus-5-5", "EFFORT": "xhigh"}):
+            text = review.summary_text(RESULT, status, "b" * 40, [], False)
+        self.assertIn(f"Reviewed up to {'b' * 12} by Claude Opus 5.5 at xhigh effort.", text)
+        with mock.patch.dict(os.environ, {"MODEL": ""}):
+            text = review.summary_text(RESULT, status, "b" * 40, [], False)
+        self.assertIn(f"Reviewed up to {'b' * 12}.", text)
 
     def test_finding_title(self):
         """A finding opens with its severity and title in bold, then the detail and the fix."""
