@@ -163,7 +163,7 @@ against the merge base: a problem the base does not have is new, even when an ol
   throw rather than catching it, so CDatabaseManager rolls the upgrade back.
 - A new skin feature needs its skinner docs in the same change; for info labels and bools that is
   the Doxygen table in xbmc/GUIInfoManager.cpp. Do not ask for an xbmc.gui bump in
-  addons/xbmc.gui/addon.xml; it moves once per release cycle.
+  addons/xbmc.gui/addon.xml.
 - Add-on API headers: no exceptions across the C boundary, clear ownership on error paths,
   matching C and C++ types.
 - State that must reset on failure, early return, empty input or mode switch: caches, path
