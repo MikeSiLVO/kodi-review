@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import worker, { followUp, newReactions, resumeWaiting, track, trigger, verify }
+import worker, { finishedBuilds, followUp, newReactions, resumeWaiting, track, trigger, verify }
   from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
@@ -493,6 +493,48 @@ function botNote(body, issue = { number: 8, pull_request: {} }) {
   return { action: "created", repository: { full_name: "xbmc/xbmc" }, issue,
     comment: { id: 21, body, user: { login: "kodi-review[bot]", type: "Bot" } } };
 }
+
+test("a summary's pending builds refresh it once they finish, until a push or newer summary",
+  async (t) => {
+    t.mock.method(console, "log", () => {});
+    const db = store();
+    const sha = "a".repeat(40);
+    const pending = `<!-- kodi-review sha=${sha} -->\n### Ready to merge once the test builds `
+      + "pass\nFine.\n\n**Where it stands**\n- **Test builds:** pending (Jenkins)\n";
+    const rows = () => db.sqlite.prepare("SELECT repo, pr, sha FROM builds").all()
+      .map((r) => `${r.repo}#${r.pr} ${r.sha}`);
+    await track("issue_comment", botNote(pending), REPOS, db);
+    assert.deepEqual(rows(), [`xbmc/xbmc#8 ${sha}`]);
+    let state = "PENDING";
+    const asked = [];
+    const query = async (_query, variables) => {
+      asked.push(variables);
+      return { b0: state ? { object: { statusCheckRollup: { state } } } : null };
+    };
+    const sent = [];
+    let accept = false;
+    const send = async (inputs) => {
+      sent.push(inputs);
+      return { ok: accept, status: 500 };
+    };
+    for (const next of ["PENDING", "EXPECTED", null, "FAILURE", "SUCCESS", "SUCCESS"]) {
+      state = next;
+      accept = next === "SUCCESS";
+      await finishedBuilds(db, query, send);
+    }
+    assert.deepEqual(asked[0], { o0: "xbmc", n0: "xbmc", s0: sha });
+    const refresh = { pr: "8", repo: "xbmc/xbmc", comment: "", mode: "refresh", source: "push" };
+    assert.deepEqual(sent, [refresh, refresh]);
+    assert.deepEqual(rows(), []);
+    const push = { action: "synchronize", repository: { full_name: "xbmc/xbmc" },
+      pull_request: { number: 8, state: "open" } };
+    for (const [event, payload] of [["pull_request", push],
+      ["issue_comment", botNote(pending.replace("pending (Jenkins)", "passing"))]]) {
+      await track("issue_comment", botNote(pending), REPOS, db);
+      await track(event, payload, REPOS, db);
+      assert.deepEqual(rows(), [], payload.action);
+    }
+  });
 
 test("a limit note stores its pull request until the review is due, and starts it then",
   async (t) => {

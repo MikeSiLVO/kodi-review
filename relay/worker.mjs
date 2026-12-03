@@ -20,7 +20,9 @@ const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
 const BOT = "kodi-review[bot]";
 const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
 const SUMMARY = /^<!-- kodi-review sha=/;
-const FINISHED_SUMMARY = /^<!-- kodi-review sha=\S* -->\n### /;
+const FINISHED_SUMMARY = /^<!-- kodi-review sha=(\S*) -->\n### /;
+const PENDING_BUILDS = /^- \*\*Test builds:\*\* pending/m;
+const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
 const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestoned"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
@@ -160,7 +162,7 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   return addonRepo ? null : replyRuns(event, payload, get);
 }
 
-/** Store bot finding, review or limit note; a close or reopen marks findings and drops wait. */
+/** Store bot notes; close or reopen marks findings and drops waits, a push drops the builds one. */
 export async function track(event, payload, allowed, db) {
   const repo = payload.repository?.full_name;
   const comment = payload.comment;
@@ -171,10 +173,16 @@ export async function track(event, payload, allowed, db) {
       .bind(comment.node_id, comment.id, repo, payload.pull_request.number).run();
     return true;
   }
+  const reviewedSha = FINISHED_SUMMARY.exec(comment?.body || "")?.[1];
   if (event === "issue_comment" && payload.action === "created" && comment?.user?.login === BOT
-      && FINISHED_SUMMARY.test(comment.body || "") && payload.issue?.pull_request) {
-    await db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)")
-      .bind(repo, payload.issue.number).run();
+      && reviewedSha !== undefined && payload.issue?.pull_request) {
+    const number = payload.issue.number;
+    await db.batch([
+      db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)").bind(repo, number),
+      PENDING_BUILDS.test(comment.body)
+        ? db.prepare("INSERT OR REPLACE INTO builds (repo, pr, sha) VALUES (?, ?, ?)")
+          .bind(repo, number, reviewedSha)
+        : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number)]);
     return true;
   }
   const due = LIMIT_NOTE.exec(comment?.body || "")?.[1];
@@ -184,12 +192,18 @@ export async function track(event, payload, allowed, db) {
       .bind(repo, payload.issue.number, due).run();
     return true;
   }
+  if (event === "pull_request" && payload.action === "synchronize") {
+    await db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?")
+      .bind(repo, payload.pull_request.number).run();
+    return true;
+  }
   if (event === "pull_request" && ["closed", "reopened"].includes(payload.action)) {
     const number = payload.pull_request.number;
     const closed = payload.action === "closed" ? 1 : 0;
     await db.batch([
       db.prepare("UPDATE findings SET closed = ? WHERE repo = ? AND pr = ?")
         .bind(closed, repo, number),
+      db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
       db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)]);
     return true;
   }
@@ -207,6 +221,40 @@ export async function resumeWaiting(db, send, now = Date.now()) {
         .bind(row.repo, row.pr).run();
     } else {
       console.log(`${row.repo}#${row.pr}: waiting review not started, ${reply.status}`);
+    }
+  }
+}
+
+/** Return a query for the combined check state of several commits, one alias per commit. */
+function buildsQuery(count) {
+  const ids = [...Array(count).keys()];
+  const params = ids.map((i) => `$o${i}: String!, $n${i}: String!, $s${i}: GitObjectID!`);
+  const fields = ids.map((i) => `b${i}: repository(owner: $o${i}, name: $n${i}) `
+    + `{ object(oid: $s${i}) { ... on Commit { statusCheckRollup { state } } } }`);
+  return `query(${params.join(", ")}) { ${fields.join(" ")} }`;
+}
+
+/** Refresh each summary whose pending test builds have finished; drop it once the run starts. */
+export async function finishedBuilds(db, query, send) {
+  const { results } = await db.prepare("SELECT repo, pr, sha FROM builds").all();
+  for (let start = 0; start < results.length; start += 50) {
+    const batch = results.slice(start, start + 50);
+    const variables = Object.fromEntries(batch.flatMap((row, i) => {
+      const [owner, name] = row.repo.split("/");
+      return [[`o${i}`, owner], [`n${i}`, name], [`s${i}`, row.sha]];
+    }));
+    const data = await query(buildsQuery(batch.length), variables);
+    for (const [i, row] of batch.entries()) {
+      const state = data?.[`b${i}`]?.object?.statusCheckRollup?.state;
+      if (!state || BUILDS_UNFINISHED.has(state)) continue;
+      const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "",
+        mode: "refresh", source: "push" });
+      if (reply.ok) {
+        await db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?")
+          .bind(row.repo, row.pr).run();
+      } else {
+        console.log(`${row.repo}#${row.pr}: builds refresh not started, ${reply.status}`);
+      }
     }
   }
 }
@@ -254,11 +302,11 @@ async function queryGitHub(query, variables, token) {
     body: JSON.stringify({ query, variables }),
   });
   if (!reply.ok) {
-    console.log(`reaction query failed: ${reply.status} ${(await reply.text()).slice(0, 300)}`);
+    console.log(`GitHub query failed: ${reply.status} ${(await reply.text()).slice(0, 300)}`);
     return null;
   }
   const { data, errors } = await reply.json();
-  if (errors) console.log(`reaction query errors: ${JSON.stringify(errors).slice(0, 300)}`);
+  if (errors) console.log(`GitHub query errors: ${JSON.stringify(errors).slice(0, 300)}`);
   return data ?? null;
 }
 
@@ -303,11 +351,14 @@ function dispatch(env, workflow, inputs) {
 }
 
 export default {
-  /** Start waiting reviews and poll reactions on the minute cron; redeliver on the other. */
+  /** Each minute start waiting reviews and builds refreshes and poll reactions; else redeliver. */
   async scheduled(controller, env) {
     if (controller.cron === POLL_CRON) {
       if (env.DB) {
-        await resumeWaiting(env.DB, (inputs) => dispatch(env, "review.yml", inputs));
+        const run = (inputs) => dispatch(env, "review.yml", inputs);
+        await resumeWaiting(env.DB, run);
+        await finishedBuilds(env.DB,
+          (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN), run);
         await pollReactions(env);
       }
       return;

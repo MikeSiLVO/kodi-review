@@ -80,9 +80,15 @@ DISCUSSION_LIMIT = 25_000
 REQUIRED = ("summary", "verdict", "kodi22", "kodi22_reason", "next_step", "findings")
 BLOCKING_LABEL = re.compile(r"^(Don't merge|On hold|Jenkins: Ignore|RFC|WIP)$", re.I)
 NO_AREA = "no Component or Platform label"
+FORMAT_WAIT = "formatted"
+BUILDS_WAIT = "the test builds pass"
+CONFLICTS_WAIT = "the conflicts are resolved"
 RULES_WAIT = "the pull request rules are met"
+WAIT_ORDER = (FORMAT_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT)
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
 AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next)\b", re.M)
+BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n", re.M)
+AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Conflicts|Labels|Size|Kodi 22|Next)\b", re.M)
 READY_HEADING = re.compile(r"^### Ready to merge(?: once (.*))?$", re.M)
 SUGGESTED_LABEL = re.compile(
     r"^(Component|Platform|API change): |^(Wiki: Needed|Type: Breaking change)$")
@@ -1197,6 +1203,16 @@ def size_text(size):
     return f"**Size:** {size['class']}, {size['lines']:,} lines{left_out}"
 
 
+def builds_line(builds):
+    """Format the Test builds line, failing or pending ones linked; empty when there are none."""
+    links = builds.get("links") or {}
+    if builds.get("failing"):
+        return f"**Test builds:** failing ({linked_builds(builds['failing'], links)})"
+    if builds.get("pending"):
+        return f"**Test builds:** pending ({linked_builds(builds['pending'], links)})"
+    return "**Test builds:** passing" if builds.get("count") else ""
+
+
 def labels_text(problems, suggested):
     """Format the Labels line's text, rule problems then suggested labels; empty when neither."""
     parts = [", ".join(problems)] if problems else []
@@ -1210,14 +1226,8 @@ def status_lines(status, result):
     lines = []
     if status.get("reviews"):
         lines.append("**Reviews:** " + "; ".join(reviewer_text(r) for r in status["reviews"]))
-    builds = status.get("builds") or {}
-    links = builds.get("links") or {}
-    if builds.get("failing"):
-        lines.append(f"**Test builds:** failing ({linked_builds(builds['failing'], links)})")
-    elif builds.get("pending"):
-        lines.append(f"**Test builds:** pending ({linked_builds(builds['pending'], links)})")
-    elif builds.get("count"):
-        lines.append("**Test builds:** passing")
+    if builds := builds_line(status.get("builds") or {}):
+        lines.append(builds)
     formatting = format_line(status.get("format") or {})
     if formatting:
         details = format_folds(status.get("format") or {})
@@ -1397,9 +1407,9 @@ def settled_verdict(result, status):
         builds = status.get("builds") or {}
         backport = status.get("backport") or {}
         waits = [wait for wait, blocked in
-                 (("formatted", (status.get("format") or {}).get("commits")),
-                  ("the test builds pass", builds.get("failing") or builds.get("pending")),
-                  ("the conflicts are resolved", status.get("conflicts")),
+                 ((FORMAT_WAIT, (status.get("format") or {}).get("commits")),
+                  (BUILDS_WAIT, builds.get("failing") or builds.get("pending")),
+                  (CONFLICTS_WAIT, status.get("conflicts")),
                   (RULES_WAIT, rule_blockers(status.get("label_problems") or [])),
                   (f"PR {backport.get('original')} is merged on master",
                    backport.get("state") in ("open", "draft"))) if blocked]
@@ -2199,23 +2209,41 @@ def refreshed_summary(body, problems, labels):
                  if part.startswith("suggest ")
                  for name in re.findall(r"`([^`]+)`", part) if name not in labels]
     text = labels_text(problems, suggested)
-    new_line = f"- **Labels:** {text}\n" if text else ""
-    if line:
-        body = body[:line.start()] + new_line + body[line.end():]
-    elif new_line and (later := AFTER_LABELS.search(body)):
-        body = body[:later.start()] + new_line + body[later.start():]
-    if heading := READY_HEADING.search(body):
-        waits = [w for w in re.split(r", | and ", heading[1] or "") if w and w != RULES_WAIT]
-        if rule_blockers(problems):
-            at = next((i for i, w in enumerate(waits) if w.startswith("PR ")), len(waits))
-            waits.insert(at, RULES_WAIT)
-        ready = "### Ready to merge" + (" once " + joined(waits) if waits else "")
-        body = body[:heading.start()] + ready + body[heading.end():]
+    body = with_status_line(body, LABELS_LINE, AFTER_LABELS, text and f"**Labels:** {text}")
+    return with_waits(body, {RULES_WAIT: bool(rule_blockers(problems))})
+
+
+def refreshed_builds(body, builds):
+    """Return the summary with its Test builds line and builds wait refreshed."""
+    body = with_status_line(body, BUILDS_LINE, AFTER_BUILDS, builds_line(builds))
+    return with_waits(body, {BUILDS_WAIT: bool(builds.get("failing") or builds.get("pending"))})
+
+
+def with_status_line(body, pattern, after, line):
+    """Return the summary with one status line replaced, inserted before a later one, or dropped."""
+    found = pattern.search(body)
+    new = f"- {line}\n" if line else ""
+    if found:
+        return body[:found.start()] + new + body[found.end():]
+    if new and (later := after.search(body)):
+        return body[:later.start()] + new + body[later.start():]
     return body
 
 
+def with_waits(body, needed):
+    """Return the summary with each ready-verdict wait added or dropped, in the verdict's order."""
+    heading = READY_HEADING.search(body)
+    if not heading:
+        return body
+    waits = [w for w in re.split(r", | and ", heading[1] or "") if w and w not in needed]
+    waits += [w for w, need in needed.items() if need]
+    waits.sort(key=lambda w: WAIT_ORDER.index(w) if w in WAIT_ORDER else len(WAIT_ORDER))
+    ready = "### Ready to merge" + (" once " + joined(waits) if waits else "")
+    return body[:heading.start()] + ready + body[heading.end():]
+
+
 def cmd_refresh():
-    """Refresh the newest finished summary's Labels line and rules wait for the pull request now."""
+    """Refresh newest finished summary's builds if its commit is head; labels off add-on repos."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     finished = [c for c in summary_comments()
                 if MARKER.sub("", c["body"]).strip().startswith("### ")]
@@ -2223,9 +2251,12 @@ def cmd_refresh():
         print("No finished review to update.")
         return
     labels = [label["name"] for label in pr["labels"]]
-    body = refreshed_summary(finished[-1]["body"], rule_problems(pr), labels)
-    if body == finished[-1]["body"]:
-        print("The summary already fits the labels, milestone and title.")
+    old = finished[-1]["body"]
+    body = old if REPO in ADDON_REPOS else refreshed_summary(old, rule_problems(pr), labels)
+    if (marker := MARKER.match(old)) and marker[1] == pr["head"]["sha"]:
+        body = refreshed_builds(body, build_status(pr))
+    if body == old:
+        print("The summary already fits the pull request.")
         return
     request("PATCH", f"/repos/{REPO}/issues/comments/{finished[-1]['id']}", {"body": body})
 

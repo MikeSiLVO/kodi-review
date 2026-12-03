@@ -2323,7 +2323,7 @@ class RefreshTests(unittest.TestCase):
                     {"id": 2, "body": unfinished, "user": {"type": "Bot"}}]
         for milestone, edits in ((None, 0), ({"title": "Piers 22.0"}, 1)):
             pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
-                  "milestone": milestone}
+                  "milestone": milestone, "head": {"sha": "a" * 40}}
             with mock.patch.object(review, "request", return_value=pr) as request, \
                     mock.patch.object(review, "paged", side_effect=[comments, []]), \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
@@ -2332,3 +2332,32 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual(len(patches), edits)
         self.assertEqual(patches[0][1], f"/repos/{review.REPO}/issues/comments/1")
         self.assertNotIn("Labels", patches[0][2]["body"])
+
+    def test_finished_builds_clear_their_wait_or_name_the_failure(self):
+        """Builds that pass drop the wait; failing ones add it and link the job."""
+        body = self.summary("### Ready to merge once the test builds pass and the pull request "
+                            "rules are met", "- **Labels:** no milestone\n")
+        passed = review.refreshed_builds(body, {"count": 1, "failing": [], "pending": []})
+        self.assertIn("- **Test builds:** passing\n", passed)
+        self.assertIn("### Ready to merge once the pull request rules are met\n", passed)
+        ready = self.summary("### Ready to merge", "")
+        failed = review.refreshed_builds(ready, {"count": 1, "failing": ["Jenkins"], "pending": [],
+                                                 "links": {"Jenkins": "https://j/1"}})
+        self.assertIn("- **Test builds:** failing ([Jenkins](https://j/1))\n", failed)
+        self.assertIn("### Ready to merge once the test builds pass\n", failed)
+
+    def test_builds_refresh_only_at_the_reviewed_commit(self):
+        """A summary of an older commit keeps its builds wait, since the builds are the head's."""
+        body = self.summary("### Ready to merge once the test builds pass", "").replace(
+            "sha= ", f"sha={'b' * 40} ")
+        comments = [{"id": 1, "body": body, "user": {"type": "Bot"}}]
+        builds = {"count": 1, "failing": [], "pending": []}
+        for head, edits in (("a" * 40, 0), ("b" * 40, 1)):
+            pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
+                  "milestone": {"title": "Piers 22.0"}, "head": {"sha": head}}
+            with mock.patch.object(review, "request", return_value=pr) as request, \
+                    mock.patch.object(review, "paged", side_effect=[comments, []]), \
+                    mock.patch.object(review, "build_status", return_value=builds), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.cmd_refresh()
+            self.assertEqual(sum(c.args[0] == "PATCH" for c in request.call_args_list), edits)
