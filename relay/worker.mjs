@@ -285,16 +285,18 @@ function dispatch(env, workflow, inputs) {
 }
 
 export default {
-  /** Poll reactions on the minute cron; redeliver and start waiting reviews on the other. */
+  /** Start waiting reviews and poll reactions on the minute cron; redeliver on the other. */
   async scheduled(controller, env) {
     if (controller.cron === POLL_CRON) {
-      if (env.DB) await pollReactions(env);
+      if (env.DB) {
+        await resumeWaiting(env.DB, (inputs) => dispatch(env, "review.yml", inputs));
+        await pollReactions(env);
+      }
       return;
     }
     const reply = await dispatch(env, "redeliver.yml");
     console.log(reply.ok ? "redelivery job started"
       : `redelivery job not started: ${reply.status} ${(await reply.text()).slice(0, 300)}`);
-    if (env.DB) await resumeWaiting(env.DB, (inputs) => dispatch(env, "review.yml", inputs));
   },
 
   /** Handle a fetch: track findings; dispatch runs for a signed mention, reply or pull request. */

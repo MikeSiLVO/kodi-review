@@ -1975,7 +1975,7 @@ class FollowUpTests(unittest.TestCase):
         room = review.room_at(summaries)
         assert room is not None
         self.assertTrue(timedelta(0) <= room - (now + timedelta(hours=1)) < review.RESUME_STEP)
-        self.assertEqual((room.minute % 10, room.second, room.microsecond), (0, 0, 0))
+        self.assertEqual((room.second, room.microsecond), (0, 0))
         self.assertIsNone(review.room_at(summaries[2:]))
         found = [self.thread("kodi-review")]
         with mock.patch.object(review, "review_threads", return_value=found), \

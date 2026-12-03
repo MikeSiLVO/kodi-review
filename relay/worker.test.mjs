@@ -534,6 +534,22 @@ test("the minute cron dispatches the feedback job once per new 👎 and only rec
     assert.equal(calls.filter((c) => /redeliver/.test(c.url)).length, 0);
   });
 
+test("the minute cron starts a review whose wait is over, and the other cron does not",
+  async (t) => {
+    const db = store();
+    db.sqlite.exec("INSERT INTO waiting VALUES ('xbmc/xbmc', 8, '2026-12-01T18:41:00Z')");
+    const dispatched = [];
+    t.mock.method(globalThis, "fetch", async (url) => {
+      dispatched.push(String(url));
+      return new Response(null, { status: 204 });
+    });
+    t.mock.method(console, "log", () => {});
+    await worker.scheduled({ cron: "*/10 * * * *" }, { ...ENV, DB: db });
+    assert.equal(dispatched.filter((url) => url.includes("review.yml")).length, 0);
+    await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+    assert.equal(dispatched.filter((url) => url.includes("review.yml")).length, 1);
+  });
+
 test("a failed feedback dispatch is retried on the next minute", async (t) => {
   const db = store();
   await track("pull_request_review_comment", postedFinding(11), REPOS, db);
