@@ -80,6 +80,8 @@ DISCUSSION_LIMIT = 25_000
 REQUIRED = ("summary", "verdict", "kodi22", "kodi22_reason", "next_step", "findings")
 BLOCKING_LABEL = re.compile(r"^(Don't merge|On hold|Jenkins: Ignore|RFC|WIP)$", re.I)
 NO_AREA = "no Component or Platform label"
+SUGGESTED_LABEL = re.compile(
+    r"^(Component|Platform|API change): |^(Wiki: Needed|Type: Breaking change)$")
 METAINFO = "tools/Linux/kodi.metainfo.xml.in"
 BACKPORT_OF = re.compile(r"backport(?:s| of)?\s+\S*?(?:#|/pull/)(\d+)", re.I)
 BACKPORT_TAG = re.compile(r"^\s*\[backport\]\s*", re.I)
@@ -744,6 +746,13 @@ def label_problems(title, labels, milestone, files=()):
     return problems
 
 
+def label_choices(pr):
+    """List the labels a review may suggest that the pull request lacks."""
+    have = {label["name"] for label in pr["labels"]}
+    return [label["name"] for label in paged(f"/repos/{UPSTREAM}/labels")
+            if SUGGESTED_LABEL.match(label["name"]) and label["name"] not in have]
+
+
 def rule_problems(pr):
     """Check the pull request and the files it changes against Kodi's pull request rules."""
     labels = [label["name"] for label in pr["labels"]]
@@ -895,9 +904,9 @@ def cmd_status():
         status = {"state": pr_state(pr), "base": pr["base"]["ref"], "head": pr["head"]["sha"],
                   "conflicts": pr["mergeable_state"] == "dirty", "labels": labels,
                   "milestone": milestone}
-        for key, part in (("label_problems", rule_problems), ("reviews", review_status),
-                          ("builds", build_status), ("backport", backport_status),
-                          ("references", references)):
+        for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
+                          ("reviews", review_status), ("builds", build_status),
+                          ("backport", backport_status), ("references", references)):
             try:
                 status[key] = part(pr)
             except Exception:
@@ -1194,8 +1203,14 @@ def status_lines(status, result):
                                           for line in details.splitlines()))
     if status.get("conflicts"):
         lines.append(f"**Conflicts:** yes, needs a rebase onto {status['base']}")
-    if status.get("label_problems"):
-        lines.append("**Labels:** " + ", ".join(status["label_problems"]))
+    labels = [", ".join(status["label_problems"])] if status.get("label_problems") else []
+    choices = status.get("label_choices") or []
+    suggested = [f"`{name}`" for name in dict.fromkeys(result.get("labels") or [])
+                 if name in choices]
+    if suggested:
+        labels.append("suggest " + ", ".join(suggested))
+    if labels:
+        lines.append("**Labels:** " + "; ".join(labels))
     if "kodi22" in result:
         lines.append(f"**Kodi 22 (Piers):** {result['kodi22']}. {result['kodi22_reason']}"
                      + backport_text(status.get("backport")))

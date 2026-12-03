@@ -39,8 +39,8 @@ These files in `.kodi-review-run/` were prepared for you:
   loaded facts; read one when the change calls into that area's code or changes data that code
   reads.
 - `status.json`: where it stands on GitHub: reviews, test builds, conflicts, labels, backports,
-  and `references`, the merged pull requests the title or description names with whether Kodi
-  21 and 22 have each.
+  `label_choices`, the labels you may suggest, and `references`, the merged pull requests the
+  title or description names with whether Kodi 21 and 22 have each.
 - `original.diff`: only for a Piers backport whose master original was found: that change.
 - `prior.json`: your earlier findings on this pull request, each with an `id` and a `status`:
   `open`, or settled as `fixed`, `withdrawn` (shown wrong), `accepted` (the team chose to merge
@@ -246,6 +246,13 @@ One finding per root cause: report it once and list the other places in `problem
   the fix already in a commit of its own.
 - `fixed`: the `id` of each open `prior.json` finding the code at head no longer has. Check each
   one in the code; leave it out when unsure.
+- `labels`: names from `label_choices` that this pull request clearly needs; empty when unsure.
+  Its area (`Component:` or `Platform:`) only when the labels in `status.json` include none.
+  `Wiki: Needed` when it adds or changes something users, skinners or add-on authors set or use:
+  a setting, builtin, info label, skin or Python API, a JSON-RPC method, or what an existing
+  setting, window or feature visibly does. The `API change:` label that matches the interface it changes, when it changes
+  one. `Type: Breaking change` when existing add-ons, skins, clients or user settings stop
+  working.
 
 Readers see the `status.json` facts under your review. Use them for `verdict` and `next_step`,
 but do not restate them.

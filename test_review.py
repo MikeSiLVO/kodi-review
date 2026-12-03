@@ -224,6 +224,23 @@ class RenderTests(unittest.TestCase):
             "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug.",
             "**Next:** A team member merges it."])
 
+    def test_label_suggestions(self):
+        """Suggested labels join the rule problems, limited to the choices and not repeated."""
+        status = {"label_problems": ["no milestone"],
+                  "label_choices": ["Component: Video", "Wiki: Needed"]}
+        result = dict(RESULT, labels=["Wiki: Needed", "Component: Made up", "Wiki: Needed"])
+        self.assertEqual(review.status_lines(status, result)[0],
+                         "**Labels:** no milestone; suggest `Wiki: Needed`")
+        self.assertEqual(review.status_lines({"label_choices": ["Component: Video"]}, dict(
+            RESULT, labels=["Component: Video"]))[0], "**Labels:** suggest `Component: Video`")
+
+    def test_label_choices(self):
+        """Only suggestable labels the pull request lacks are offered."""
+        names = ["Component: Video", "Component: PVR", "Wiki: Needed", "v23 Q", "Type: Fix"]
+        with mock.patch.object(review, "paged", return_value=[{"name": n} for n in names]):
+            self.assertEqual(review.label_choices({"labels": [{"name": "Component: PVR"}]}),
+                             ["Component: Video", "Wiki: Needed"])
+
     def test_unanswered_change_request(self):
         """A change request with no push or comment after it says so."""
         status = {"reviews": [{"login": "b", "state": "CHANGES_REQUESTED", "team": True,

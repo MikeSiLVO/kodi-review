@@ -16,6 +16,7 @@
     "kodi22_reason": {"type": "string"},
     "next_step": {"type": "string"},
     "fixed": {"type": "array", "items": {"type": "string"}},
+    "labels": {"type": "array", "items": {"type": "string"}},
     "findings": {
       "type": "array",
       "items": {
