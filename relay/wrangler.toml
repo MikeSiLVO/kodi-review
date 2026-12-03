@@ -10,6 +10,11 @@ enabled = true
 [triggers]
 crons = ["*/10 * * * *"]
 
+[[d1_databases]]
+binding = "DB"
+database_name = "kodi-review-relay"
+database_id = "bf484c88-aa83-4879-9f61-ed2f9735c073"
+
 [vars]
 BOT_REPO = "MikeSiLVO/kodi-review"
 ALLOWED_REPOS = "xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-skins MikeSiLVO/repo-skins xbmc/repo-scripts MikeSiLVO/repo-scripts xbmc/repo-plugins MikeSiLVO/repo-plugins"
