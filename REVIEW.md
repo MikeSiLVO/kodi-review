@@ -247,10 +247,11 @@ One finding per root cause: report it once and list the other places in `problem
 - `fixed`: the `id` of each open `prior.json` finding the code at head no longer has. Check each
   one in the code; leave it out when unsure.
 - `labels`: names from `label_choices` that this pull request clearly needs; empty when unsure.
-  Its area (`Component:` or `Platform:`) only when the labels in `status.json` include none.
-  `Wiki: Needed` when it adds or changes something users, skinners or add-on authors set or use:
-  a setting, builtin, info label, skin or Python API, a JSON-RPC method, or what an existing
-  setting, window or feature visibly does. The `API change:` label that matches the interface it changes, when it changes
+  Its area (`Component:` or `Platform:`) only when the labels in `status.json` include no
+  `Component:` or `Platform:` label. `Wiki: Needed` when it adds or changes something users,
+  skinners or add-on authors set or use: a setting, builtin, info label, skin or Python API, a
+  JSON-RPC method, or, on purpose and not as a bug fix, what an existing setting, window or
+  feature does. The `API change:` label that matches the interface it changes, when it changes
   one. `Type: Breaking change` when existing add-ons, skins, clients or user settings stop
   working.
 
