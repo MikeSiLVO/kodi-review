@@ -12,5 +12,5 @@ Start a comment with one of these:
 - `@kodi-review help`: this list. Anyone can ask.
 
 A reply under one of my findings needs no mention.
-While findings are open, each push gets a recheck.
+After a review, each push that changes the code gets a recheck.
 Once a pull request has my skin check, each push gets a new one.

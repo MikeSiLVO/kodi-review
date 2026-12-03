@@ -271,8 +271,11 @@ jobs:
                     "$prev" "$prev_base" "$BASE_SHA" \
                   && was=$(git merge-tree --write-tree --merge-base="$prev_base" "$BASE_SHA" \
                     "$prev"); then
-                git diff "$was" "$HEAD_SHA" "${limit[@]}" > .kodi-review-run/new.diff \
-                  || rm -f .kodi-review-run/new.diff
+                if git diff "$was" "$HEAD_SHA" "${limit[@]}" > .kodi-review-run/new.diff; then
+                  python3 "$BOT/review.py" last-review || echo "Last review unavailable"
+                else
+                  rm -f .kodi-review-run/new.diff
+                fi
               fi
             fi
           elif [ -z "$ADDON_FOLDER" ]; then

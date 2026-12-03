@@ -1931,6 +1931,8 @@ class FollowUpTests(unittest.TestCase):
             with mock.patch.object(review, "review_threads", return_value=threads), \
                     mock.patch.object(review, "summary_comments", return_value=summaries), \
                     mock.patch.object(review, "counted_lines", return_value=lines), \
+                    mock.patch.object(review, "code_unchanged", return_value=False), \
+                    mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
                     mock.patch.object(review, "say_once") as said, \
                     mock.patch.dict(os.environ, {"SOURCE": "push"}):
                 if stops:
@@ -1938,6 +1940,66 @@ class FollowUpTests(unittest.TestCase):
                 else:
                     review.cmd_trigger()
             self.assertEqual(said.called, lines == large and summaries != busy)
+
+    def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
+        """An auto review repo rechecks new code after a review, findings open or not."""
+        once = [{"created_at": datetime.now(timezone.utc).isoformat()}]
+        for unchanged in (False, True):
+            with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                    mock.patch.object(review, "review_threads", return_value=[]), \
+                    mock.patch.object(review, "summary_comments", return_value=once), \
+                    mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
+                    mock.patch.object(review, "code_unchanged", return_value=unchanged), \
+                    mock.patch.object(review, "counted_lines", return_value=10), \
+                    mock.patch.dict(os.environ, {"SOURCE": "push"}):
+                if unchanged:
+                    self.assert_skips_push()
+                else:
+                    review.cmd_trigger()
+
+    def test_code_unchanged_ignores_a_rebase_only(self):
+        """Same edits at new line numbers count as unchanged; an edit, error or no commit do not."""
+        def patch(start, line):
+            return {"filename": "a.cpp", "status": "modified",
+                    "patch": f"@@ -{start},2 +{start},2 @@ void A()\n ctx\n-old\n+{line}"}
+        before = [patch(10, "new"), {"filename": "b.png", "status": "added", "sha": "b1"}]
+        cases = [([patch(40, "new"), before[1]], True), ([patch(10, "other"), before[1]], False),
+                 ([patch(10, "new"), {**before[1], "sha": "b2"}], False)]
+        for now, same in cases:
+            with mock.patch.object(review, "request",
+                                   side_effect=[{"base": {"ref": "master"}}, {"files": before}]), \
+                    mock.patch.object(review, "changed_files", return_value=now), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                self.assertEqual(review.code_unchanged("a" * 40), same)
+        gone = urllib.error.HTTPError("u", 404, "Not Found", Message(), None)
+        pr = {"base": {"ref": "master"}}
+        with mock.patch.object(review, "request", side_effect=[pr, gone]), \
+                mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            self.assertFalse(review.code_unchanged("a" * 40))
+        self.assertFalse(review.code_unchanged(""))
+        many = [{"filename": f"f{i}", "status": "added", "sha": "x"}
+                for i in range(review.COMPARE_FILE_LIMIT)]
+        with mock.patch.object(review, "request",
+                               side_effect=[{"base": {"ref": "master"}}, {"files": many}]), \
+                mock.patch.object(review, "changed_files", return_value=many), \
+                mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            self.assertFalse(review.code_unchanged("a" * 40))
+
+    def test_last_review_is_the_newest_finished_summary(self):
+        """The newest finished summary goes to last-review.md without its marker, else no file."""
+        def summary(text):
+            return {"user": {"type": "Bot"}, "body": f"<!-- kodi-review sha={'a' * 40} -->\n{text}"}
+        done = summary("### Ready to merge\nNo blocking problems.")
+        unfinished = summary("The review did not finish, so nothing was posted. Re-run it.")
+        for summaries, expected in (([summary("### Needs more work · 1 problem"), done, unfinished],
+                                     "### Ready to merge\nNo blocking problems.\n"),
+                                    ([unfinished], None)):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "summary_comments", return_value=summaries):
+                review.cmd_last_review()
+                path = Path(tmp) / "last-review.md"
+                self.assertEqual(path.read_text() if path.exists() else None, expected)
 
     def test_size_note_posts_once(self):
         """An over-limit push or opening says why once; a later run finds the note, stays quiet."""

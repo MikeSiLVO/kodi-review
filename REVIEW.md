@@ -18,6 +18,10 @@ These files in `.kodi-review-run/` were prepared for you:
   review: return no new findings and keep the verdict unless the discussion or `status.json`
   changed what it rests on. A change that fixes one of your findings gets every check new code
   gets, the description's promises included, even when it is the fix you suggested.
+- `last-review.md`: only with `new.diff`, your last review's summary as posted, for the code
+  `new.diff` starts from. Its verdict covered that code only: keep it while the changes, the
+  discussion and `status.json` leave its reasons standing. Its "Where it stands" list may be out of
+  date; `status.json` is current.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked.
 - `touches.txt`: what the change reaches outside its own lines. First the state the changed lines

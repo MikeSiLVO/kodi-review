@@ -29,6 +29,8 @@ SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
 ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins",
                "MikeSiLVO/repo-plugins")
+AUTO_REVIEW_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
+COMPARE_FILE_LIMIT = 300
 PIERS_FILE_LIMIT = 40
 SOURCES = ("*.c", "*.cc", "*.cpp", "*.h", "*.hpp", "*.inl", "*.m", "*.mm")
 SECTION = re.compile(r"^diff --git a/\S+ b/(\S+)$", re.M)
@@ -157,8 +159,9 @@ SKIN_ASK = re.compile(r"[\s,:.!]*skin\b", re.I)
 ADDON_ASK = re.compile(r"[\s,:.!]*addon\b", re.I)
 AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
-PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "discussion.md", "piers.txt",
-             "touches.txt", "tests.txt", "knowledge.md", "original.diff", "new.diff", "full.diff")
+PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
+             "discussion.md", "piers.txt", "touches.txt", "tests.txt", "knowledge.md",
+             "original.diff", "new.diff", "full.diff")
 PRELOAD_LIMIT = 40_000
 BOT_MENTION = re.compile(r"(?<![\w-])@kodi-review(?![\w-])", re.I)
 QUOTED = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`|<!--.*?-->|^[ \t]*>[^\n]*", re.S | re.M)
@@ -1091,6 +1094,14 @@ def cmd_prior():
         json.dumps(earlier_findings(review_threads()), indent=1) + "\n")
 
 
+def cmd_last_review():
+    """Write the newest finished review's summary to last-review.md, for a re-review."""
+    texts = [MARKER.sub("", c["body"]).strip() for c in summary_comments()]
+    finished = [text for text in texts if text.startswith("### ")]
+    if finished:
+        (RUN_DIR / "last-review.md").write_text(finished[-1] + "\n")
+
+
 def load_prior():
     """Load the earlier findings the prep step listed, or none."""
     try:
@@ -1573,11 +1584,35 @@ def skip_run(text) -> NoReturn:
     sys.exit(SKIP_EXIT)
 
 
+def change_shape(files):
+    """Map each changed file to status, old name, patch minus hunk headers, or blob sha if none."""
+    return {f["filename"]: (f["status"], f.get("previous_filename"),
+                            [row for row in f["patch"].splitlines() if not row.startswith("@@")]
+                            if "patch" in f else f.get("sha"))
+            for f in files}
+
+
+def code_unchanged(sha):
+    """Whether the change makes the reviewed commit's edits, rebased or not; False when unsure."""
+    if not sha:
+        return False
+    try:
+        base = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["base"]["ref"]
+        before = request("GET", f"/repos/{REPO}/compare/{base}...{sha}")["files"]
+    except OSError:
+        return False
+    return (len(before) < COMPARE_FILE_LIMIT
+            and change_shape(before) == change_shape(changed_files()))
+
+
 def check_recheck():
-    """Check push may review: open findings or first, daily limit, size; posts size refusal once."""
+    """Check push may review: new code, open findings or auto repo, room, size; size note once."""
     summaries = summary_comments()
-    if summaries and not any(f["status"] == "open" for f in earlier_findings(review_threads())):
+    if (summaries and REPO not in AUTO_REVIEW_REPOS
+            and not any(f["status"] == "open" for f in earlier_findings(review_threads()))):
         skip_run("No open findings on this pull request, so a push needs no recheck.")
+    if summaries and code_unchanged(reviewed_sha()):
+        skip_run("The push changes no code since the last review.")
     since = datetime.now(timezone.utc) - timedelta(days=1)
     recent = [c for c in summaries
               if datetime.fromisoformat(c["created_at"].replace("Z", "+00:00")) > since]
@@ -2117,7 +2152,8 @@ def cmd_usage():
     print("\n".join(usage_lines(json.loads(Path(sys.argv[2]).read_text()))))
 
 
-COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "piers": cmd_piers,
+COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,
+            "piers": cmd_piers,
             "touches": cmd_touches, "status": cmd_status,
             "discussion": cmd_discussion, "post": cmd_post, "render": cmd_render,
             "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,

@@ -238,6 +238,21 @@ test("an auto review repo reviews a pull request when it opens or leaves draft",
   assert.equal(await followUp("pull_request", event("opened"), REPOS, none), null);
 });
 
+test("an auto review repo rechecks a push after any review, unless the pull request is a draft",
+  async () => {
+    const auto = ["xbmc/xbmc"];
+    const push = (pr = {}) => ({ action: "synchronize", repository: { full_name: "xbmc/xbmc" },
+      pull_request: { number: 8, state: "open", ...pr } });
+    const path = "/repos/xbmc/xbmc/issues/8/comments?per_page=100&page=1";
+    const clean = lookup({ [path]: [summary("Ready to merge")] });
+    assert.deepEqual(await followUp("pull_request", push(), REPOS, clean, [], [], auto),
+      [{ pr: "8", repo: "xbmc/xbmc", comment: "", mode: "review", source: "push" }]);
+    assert.equal(await followUp("pull_request", push({ draft: true }), REPOS, clean, [], [],
+      auto), null);
+    assert.equal(await followUp("pull_request", push(), REPOS, lookup({ [path]: [] }), [], [],
+      auto), null);
+  });
+
 /** Return a skin check comment by the bot with the given verdict line. */
 function skinCheck(verdict) {
   return { user: { login: "kodi-review[bot]" },

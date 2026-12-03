@@ -22,8 +22,7 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
    repeat ones still open.
 
    The summary's status list sizes the pull request as small (under 50 changed lines), medium (under 500) or large, counted as for the size limit. The Labels line can also suggest area, `Wiki: Needed`, `API change:` and `Type: Breaking change` labels the pull request lacks.
-3. While a review has open findings, each push to the pull request starts a re-review on its
-   own, unless five reviews ran in the last day. When a finding is fixed, withdrawn or accepted, the bot resolves its own thread where the App has Contents write access; where it hasn't, the bot tells anyone who replied under the finding that closing the thread is theirs.
+3. After a review, each push that changes the code starts a re-review on its own: in the repos `AUTO_REVIEW_REPOS` lists unless the pull request is a draft, elsewhere only while findings are open. A push that leaves the changes as they were, such as a rebase, starts none, and none starts once five reviews ran in the last day. When a finding is fixed, withdrawn or accepted, the bot resolves its own thread where the App has Contents write access; where it hasn't, the bot tells anyone who replied under the finding that closing the thread is theirs.
 4. Each commit's changed lines are checked against the base branch's `.clang-format`, as the
    Jenkins build does, but with a newer clang-format. The summary says whether they match and
    folds any patch under the status block.
@@ -110,7 +109,8 @@ The reviewer reads code and text written by strangers, so it gets as little as p
   unlinked before posting.
 - Only people with write access to the reviewed repo can start a review or an answer by
   mentioning the bot or replying under a finding, and only people with write access to this repo
-  can dispatch one by hand. A push starts a re-review only after such a review left open findings.
+  can dispatch one by hand. A push starts a re-review only after an earlier review: in the
+  `AUTO_REVIEW_REPOS` repos when it changes the code, elsewhere only while findings are open.
   A formatting request runs no model, so anyone may make it, once per head. None of it works
   outside the repos the relay lists.
 - A skin check reads strangers' files, so the job that fetches and checks them holds no App token;
