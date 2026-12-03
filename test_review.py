@@ -2230,3 +2230,53 @@ class RequestRetryTests(unittest.TestCase):
         self.assertEqual(self.call("GET", self.error(404))[1:], (1, []))
         self.assertEqual(self.call("POST", self.error(502))[1:], (1, []))
 
+
+class FeedbackTests(unittest.TestCase):
+    """Logging a 👎 on a finding."""
+
+    def run_feedback(self, access="write", body="**Minor: Leak in #30999**\n\nDetail.", thread=(),
+                     repo="xbmc/xbmc"):
+        """Run the feedback command; return the requests with their tokens and the exit code."""
+        def answer(method, path, _body=None, raw=False, token=None):
+            return {"permission": access} if path.endswith("/permission") else {"body": body}
+
+        env = {"REACTOR": "dev", "FINDING": "5", "FORK_PR": "7", "ISSUE_TOKEN": "issues",
+               "GITHUB_REPOSITORY": "MikeSiLVO/kodi-review"}
+        code = None
+        with mock.patch.object(review, "request", side_effect=answer) as request, \
+                mock.patch.object(review, "paged", return_value=list(thread)), \
+                mock.patch.object(review, "REPO", repo), mock.patch.dict(os.environ, env):
+            try:
+                review.cmd_feedback()
+            except SystemExit as stop:
+                code = stop.code
+        return [(c.args, c.kwargs.get("token")) for c in request.call_args_list], code
+
+    def test_team_thumbs_down_opens_an_issue_and_asks_why(self):
+        """A writer's 👎 opens an unlinked issue in the bot repo and asks them in the thread."""
+        calls, code = self.run_feedback()
+        self.assertIsNone(code)
+        (method, path, issue), token = calls[2]
+        self.assertEqual((method, path, token), ("POST", "/repos/MikeSiLVO/kodi-review/issues",
+                                                 "issues"))
+        self.assertEqual(issue["title"], "👎 from dev: Minor: Leak in PR 30999")
+        self.assertIn("I asked them why", issue["body"])
+        self.assertIn("https://redirect.github.com/xbmc/xbmc/pull/7#discussion_r5", issue["body"])
+        self.assertEqual(calls[3], (("POST", "/repos/xbmc/xbmc/pulls/7/comments/5/replies",
+                                     {"body": review.FEEDBACK_ASK.format("dev")}), None))
+
+    def test_thumbs_down_without_write_access_is_only_recorded(self):
+        """A 👎 from someone without write access posts nothing."""
+        calls, code = self.run_feedback(access="read")
+        self.assertEqual(code, review.SKIP_EXIT)
+        self.assertEqual(len(calls), 1)
+
+    def test_no_ask_on_a_settled_or_answered_finding_or_an_addon_repo(self):
+        """The issue says why no ask was posted when one would be pointless."""
+        answered = [{"in_reply_to_id": 5, "user": {"login": "dev"}}]
+        withdrawn = "**Withdrawn:** Freed.\n\n**Minor: Leak**\n\nDetail."
+        for (calls, _), note in ((self.run_feedback(body=withdrawn), "already withdrawn"),
+                                 (self.run_feedback(thread=answered), "already replied"),
+                                 (self.run_feedback(repo="xbmc/repo-plugins"), "didn't ask why")):
+            self.assertEqual(len(calls), 3)
+            self.assertIn(note, calls[-1][0][2]["body"])

@@ -437,7 +437,8 @@ function by(...logins) {
   return { nodes: logins.map((login) => ({ user: login ? { login } : null })) };
 }
 
-test("the bot's posted findings are stored and a closed pull request drops them", async () => {
+test("the bot's posted findings are stored and kept with their reactions past a close",
+  async () => {
   const db = store();
   assert.equal(await track("pull_request_review_comment", postedFinding(11), REPOS, db), true);
   await track("pull_request_review_comment", postedFinding(11), REPOS, db);
@@ -447,14 +448,18 @@ test("the bot's posted findings are stored and a closed pull request drops them"
     { ...postedFinding(15), comment: { ...postedFinding(15).comment, user: { login: "x" } } }]) {
     assert.equal(await track("pull_request_review_comment", ignored, REPOS, db), false);
   }
-  assert.deepEqual(db.sqlite.prepare("SELECT node, comment, repo, pr FROM findings").all()
-    .map((r) => ({ ...r })), [{ node: "N11", comment: 11, repo: "xbmc/xbmc", pr: 8 }]);
+  assert.deepEqual(db.sqlite.prepare("SELECT node, comment, repo, pr, closed FROM findings").all()
+    .map((r) => ({ ...r })), [{ node: "N11", comment: 11, repo: "xbmc/xbmc", pr: 8, closed: 0 }]);
   db.sqlite.exec("INSERT INTO seen VALUES (11, 'down', 'someone')");
-  const closed = { action: "closed", repository: { full_name: "xbmc/xbmc" },
-    pull_request: { number: 8, state: "closed" } };
-  assert.equal(await track("pull_request", closed, REPOS, db), true);
-  assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM findings").get().n, 0);
-  assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM seen").get().n, 0);
+  const pr = (action) => ({ action, repository: { full_name: "xbmc/xbmc" },
+    pull_request: { number: 8, state: action === "closed" ? "closed" : "open" } });
+  const query = reactionsOf({ N11: { down: by("someone", "later"), up: by() } });
+  assert.equal(await track("pull_request", pr("closed"), REPOS, db), true);
+  assert.deepEqual(await newReactions(db, query), []);
+  assert.equal(db.sqlite.prepare("SELECT closed FROM findings").get().closed, 1);
+  assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM seen").get().n, 1);
+  assert.equal(await track("pull_request", pr("reopened"), REPOS, db), true);
+  assert.deepEqual((await newReactions(db, query)).map((r) => r.login), ["later"]);
 });
 
 /** Return the bot's issue comment event on pull request 8 with the given body. */
@@ -505,25 +510,29 @@ test("only people's reactions not yet seen are new", async () => {
     { repo: "xbmc/xbmc", pr: "8", comment: "12", login: "fan", reaction: "up" }]);
 });
 
-test("the minute cron dispatches the feedback job once per new reaction", async (t) => {
-  const db = store();
-  await track("pull_request_review_comment", postedFinding(11), REPOS, db);
-  const calls = [];
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    calls.push({ url, init });
-    return String(url).endsWith("/graphql")
-      ? Response.json({ data: { nodes: [{ down: by("dev"), up: by() }] } })
-      : new Response(null, { status: 204 });
+test("the minute cron dispatches the feedback job once per new 👎 and only records a 👍",
+  async (t) => {
+    const db = store();
+    await track("pull_request_review_comment", postedFinding(11), REPOS, db);
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      calls.push({ url, init });
+      return String(url).endsWith("/graphql")
+        ? Response.json({ data: { nodes: [{ down: by("dev"), up: by("fan") }] } })
+        : new Response(null, { status: 204 });
+    });
+    t.mock.method(console, "log", () => {});
+    await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+    await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+    const dispatched = calls.filter((c) => /feedback\.yml\/dispatches/.test(c.url));
+    assert.equal(dispatched.length, 1);
+    assert.deepEqual(JSON.parse(dispatched[0].init.body), { ref: "main",
+      inputs: { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev" } });
+    assert.deepEqual(db.sqlite.prepare("SELECT reaction, login FROM seen ORDER BY login").all()
+      .map((r) => ({ ...r })), [{ reaction: "down", login: "dev" },
+      { reaction: "up", login: "fan" }]);
+    assert.equal(calls.filter((c) => /redeliver/.test(c.url)).length, 0);
   });
-  t.mock.method(console, "log", () => {});
-  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
-  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
-  const dispatched = calls.filter((c) => /feedback\.yml\/dispatches/.test(c.url));
-  assert.equal(dispatched.length, 1);
-  assert.deepEqual(JSON.parse(dispatched[0].init.body), { ref: "main",
-    inputs: { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev", reaction: "down" } });
-  assert.equal(calls.filter((c) => /redeliver/.test(c.url)).length, 0);
-});
 
 test("a failed feedback dispatch is retried on the next minute", async (t) => {
   const db = store();

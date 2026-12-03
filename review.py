@@ -137,6 +137,7 @@ NO_ANSWER = "I could not finish an answer. Ask again."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
 REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
+FEEDBACK_ASK = "@{} what's wrong with this finding? Reply here and I'll check it again."
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
 LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this pull "
@@ -175,14 +176,14 @@ CAN_ASK = ("admin", "write")
 READ_RETRY_PAUSES = (2, 5)
 
 
-def request(method, path, body=None, raw=False) -> Any:
+def request(method, path, body=None, raw=False, token=None) -> Any:
     """Request an API endpoint, retrying GET on 5xx or network error; return JSON or file bytes."""
     accept = "application/vnd.github.raw+json" if raw else "application/vnd.github+json"
     req = urllib.request.Request(
         path if path.startswith("http") else API + path,
         data=json.dumps(body).encode() if body is not None else None,
         method=method,
-        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": accept,
+        headers={"Authorization": f"Bearer {token or os.environ['GH_TOKEN']}", "Accept": accept,
                  "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "kodi-review"})
     # a write that errored may still have landed, and a 4xx answer won't change
     pauses = list(READ_RETRY_PAUSES) if method == "GET" else []
@@ -2179,6 +2180,38 @@ def cmd_usage():
     print("\n".join(usage_lines(json.loads(Path(sys.argv[2]).read_text()))))
 
 
+def cmd_feedback():
+    """Log a team 👎 as a bot repo issue; ask why if open, unreplied and not in an add-on repo."""
+    login, number, pr = os.environ["REACTOR"], int(os.environ["FINDING"]), os.environ["FORK_PR"]
+    try:
+        access = request("GET", f"/repos/{REPO}/collaborators/{login}/permission")["permission"]
+    except urllib.error.HTTPError:
+        access = "none"
+    if access not in CAN_ASK:
+        skip_run(f"{login} has {access} access, so their 👎 is only recorded.")
+    try:
+        body = request("GET", f"/repos/{REPO}/pulls/comments/{number}")["body"]
+    except urllib.error.HTTPError:
+        skip_run("The finding has been deleted.")
+    settled = SETTLED.match(body)
+    replied = any(c.get("in_reply_to_id") == number and (c.get("user") or {}).get("login") == login
+                  for c in paged(f"/repos/{REPO}/pulls/{pr}/comments"))
+    note = (f"The finding was already {SETTLED_STATUS[settled.group(1)]}." if settled
+            else "They had already replied in the thread." if replied
+            else "Replies there get no answer, so I didn't ask why." if REPO in ADDON_REPOS
+            else "I asked them why in the thread.")
+    headline = unlinked((settled.group(2) if settled else body).split("\n", 1)[0])
+    link = f"https://redirect.github.com/{REPO}/pull/{pr}#discussion_r{number}"
+    request("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/issues",
+            {"title": f"👎 from {login}: {headline.strip('*')}"[:200],
+             "body": f"{login} gave 👎 to a finding on {REPO} PR {pr}. {note}\n\n{headline}\n\n"
+                     f"{link}"},
+            token=os.environ["ISSUE_TOKEN"])
+    if not (settled or replied or REPO in ADDON_REPOS):
+        request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies",
+                {"body": FEEDBACK_ASK.format(login)})
+
+
 COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,
             "piers": cmd_piers,
             "touches": cmd_touches, "status": cmd_status,
@@ -2187,7 +2220,8 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "preload": cmd_preload, "keep": cmd_keep,
             "usage": cmd_usage, "format": cmd_format, "format-post": cmd_format_post,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
-            "format-render": cmd_format_render, "help": cmd_help, "resolve": cmd_resolve}
+            "format-render": cmd_format_render, "help": cmd_help, "resolve": cmd_resolve,
+            "feedback": cmd_feedback}
 
 if __name__ == "__main__":
     COMMANDS[sys.argv[1]]()

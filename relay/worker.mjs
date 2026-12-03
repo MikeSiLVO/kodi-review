@@ -148,7 +148,7 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   return addonRepo ? null : replyRuns(event, payload, get);
 }
 
-/** Store a finding or limit note the bot posts, or drop a closed pull request's; true if any. */
+/** Store the bot's finding or limit note, or mark a PR's findings closed or open; true if any. */
 export async function track(event, payload, allowed, db) {
   const repo = payload.repository?.full_name;
   const comment = payload.comment;
@@ -166,12 +166,12 @@ export async function track(event, payload, allowed, db) {
       .bind(repo, payload.issue.number, due).run();
     return true;
   }
-  if (event === "pull_request" && payload.action === "closed") {
+  if (event === "pull_request" && ["closed", "reopened"].includes(payload.action)) {
     const number = payload.pull_request.number;
+    const closed = payload.action === "closed" ? 1 : 0;
     await db.batch([
-      db.prepare("DELETE FROM seen WHERE comment IN "
-        + "(SELECT comment FROM findings WHERE repo = ? AND pr = ?)").bind(repo, number),
-      db.prepare("DELETE FROM findings WHERE repo = ? AND pr = ?").bind(repo, number),
+      db.prepare("UPDATE findings SET closed = ? WHERE repo = ? AND pr = ?")
+        .bind(closed, repo, number),
       db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)]);
     return true;
   }
@@ -193,11 +193,12 @@ export async function resumeWaiting(db, send, now = Date.now()) {
   }
 }
 
-/** Return people's reactions on stored findings that are not yet marked seen. */
+/** Return people's reactions on open pull requests' findings that are not yet marked seen. */
 export async function newReactions(db, query) {
   const { results: findings } = await db.prepare(
-    "SELECT node, comment, repo, pr FROM findings").all();
-  const { results: seenRows } = await db.prepare("SELECT comment, reaction, login FROM seen").all();
+    "SELECT node, comment, repo, pr FROM findings WHERE closed = 0").all();
+  const { results: seenRows } = await db.prepare("SELECT s.comment, s.reaction, s.login "
+    + "FROM seen s JOIN findings f ON f.comment = s.comment WHERE f.closed = 0").all();
   const seen = new Set(seenRows.map((r) => `${r.comment} ${r.reaction} ${r.login}`));
   const fresh = [];
   for (let start = 0; start < findings.length; start += 100) {
@@ -243,19 +244,20 @@ async function queryGitHub(query, variables, token) {
   return data ?? null;
 }
 
-/** Poll findings for new reactions; dispatch feedback job for each up to a cap, mark sent seen. */
+/** Poll findings for new reactions; record each 👍, and each 👎 once its feedback job starts. */
 async function pollReactions(env) {
   const fresh = await newReactions(env.DB,
     (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN));
-  const sent = [];
-  for (const inputs of fresh.slice(0, POLL_DISPATCHES)) {
+  const seen = fresh.filter((r) => r.reaction === "up");
+  for (const { reaction, ...inputs } of fresh.filter((r) => r.reaction === "down")
+    .slice(0, POLL_DISPATCHES)) {
     const reply = await dispatch(env, "feedback.yml", inputs);
-    if (reply.ok) sent.push(inputs);
+    if (reply.ok) seen.push({ reaction, ...inputs });
     else console.log(`feedback job not started: ${reply.status} `
       + (await reply.text()).slice(0, 300));
   }
-  await markSeen(env.DB, sent);
-  if (fresh.length) console.log(`reactions: ${sent.length} of ${fresh.length} new sent`);
+  await markSeen(env.DB, seen);
+  if (fresh.length) console.log(`reactions: ${seen.length} of ${fresh.length} new recorded`);
 }
 
 /** Read a public GitHub API path as JSON, without the token if it is refused; null on failure. */

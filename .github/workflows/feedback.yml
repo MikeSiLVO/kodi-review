@@ -1,0 +1,72 @@
+name: Feedback
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Set by the relay: the repository of the finding"
+        required: true
+        type: string
+      pr:
+        description: "Set by the relay: the pull request number"
+        required: true
+        type: string
+      comment:
+        description: "Set by the relay: the finding's review comment id"
+        required: true
+        type: string
+      login:
+        description: "Set by the relay: who gave the finding 👎"
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  UPSTREAM: ${{ inputs.repo }}
+  REVIEW_REPO: ${{ inputs.repo }}
+  FORK_PR: ${{ inputs.pr }}
+  FINDING: ${{ inputs.comment }}
+  REACTOR: ${{ inputs.login }}
+  ALLOWED_REPOS: >-
+    xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-scripts MikeSiLVO/repo-scripts
+    xbmc/repo-plugins MikeSiLVO/repo-plugins
+
+jobs:
+  feedback:
+    if: github.repository_owner == 'MikeSiLVO'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the review bot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bot
+          persist-credentials: false
+
+      - name: Split the repository name
+        id: target
+        run: |
+          [[ " $ALLOWED_REPOS " == *" $UPSTREAM "* ]] \
+            || { echo "Not an allowed repo: $UPSTREAM"; exit 1; }
+          echo "owner=${UPSTREAM%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${UPSTREAM#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Get an App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.KODI_REVIEW_CLIENT_ID }}
+          private-key: ${{ secrets.KODI_REVIEW_APP_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-pull-requests: write
+
+      - name: Log a team member's 👎 and ask them why
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE_TOKEN: ${{ github.token }}
+        run: python3 bot/review.py feedback || [ $? = 3 ]

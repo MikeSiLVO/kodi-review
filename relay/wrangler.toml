@@ -8,7 +8,7 @@ routes = [{ pattern = "kodi-review.silvo.cc", custom_domain = true }]
 enabled = true
 
 [triggers]
-crons = ["*/10 * * * *"]
+crons = ["* * * * *", "*/10 * * * *"]
 
 [[d1_databases]]
 binding = "DB"
