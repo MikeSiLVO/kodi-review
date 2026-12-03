@@ -13,13 +13,15 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
    mention inside code, a quote or an HTML comment does not count, and a command counts only
    when the mention opens the comment. A pull request that changes more than 15,000 lines, not counting docs, Markdown and translations, gets a reply saying so instead of a review, and a question on it gets the same reply.
 
-   In the repos the relay's `AUTO_REVIEW_REPOS` lists, a pull request also gets a review without a mention when it opens, reopens or leaves draft, unless a bot opened it. One already reviewed goes by the push rule in step 3, and one over the size limit is skipped without a reply.
+   In the repos the relay's `AUTO_REVIEW_REPOS` lists, a pull request also gets a review without a mention when it opens, reopens or leaves draft, unless a bot opened it. One already reviewed goes by the push rule in step 3, and one over the size limit gets a single note saying so instead of a review.
 
    `review.yml` can also be dispatched by hand with a pull request number. Optional inputs: the repository (xbmc/xbmc by default), the effort level (xhigh by default), a dry run that writes the review to the run's summary page instead of posting it, and a commit for a blind replay, which reviews the pull request as it stood then, without its discussion or status, and also posts nothing. With the asking comment named, `force` runs its ask even when its author lacks write access, and the comment gets the 👀 as for any mention.
 2. Each finding is posted as a line comment, and the summary is posted at the end of the
    conversation, hiding the earlier ones as outdated. A later run reviews only what changed since
    the last review, even after a force push, marks the findings the code has fixed, and does not
    repeat ones still open.
+
+   The summary's status list sizes the pull request as small, medium or large: below the median, below the 90th percentile, or above it, among master pull requests merged in the past year, counted as for the size limit. `sizes.json` holds those totals; `GH_TOKEN=$(gh auth token) python3 review.py sizes` rebuilds it. The Labels line can also suggest area, `Wiki: Needed`, `API change:` and `Type: Breaking change` labels the pull request lacks.
 3. While a review has open findings, each push to the pull request starts a re-review on its
    own, unless five reviews ran in the last day. When someone replied under a finding that is now
    fixed, the bot says so in that thread, since it cannot resolve threads.

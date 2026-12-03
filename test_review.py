@@ -234,6 +234,28 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(review.status_lines({"label_choices": ["Component: Video"]}, dict(
             RESULT, labels=["Component: Video"]))[0], "**Labels:** suggest `Component: Video`")
 
+    def test_size_line(self):
+        """The size line ranks against past merges, naming lines left out only when there are."""
+        large = {"class": "large", "lines": 3412, "left_out": 9800, "larger_than": 97,
+                 "smaller_than": 2}
+        self.assertEqual(review.size_text(large), "**Size:** large, 3,412 lines plus 9,800 of "
+                         "docs and translations, larger than 97% of master merges in the past year")
+        small = {"class": "small", "lines": 4, "left_out": 0, "larger_than": 20,
+                 "smaller_than": 75}
+        self.assertEqual(review.size_text(small), "**Size:** small, 4 lines, smaller than 75% "
+                         "of master merges in the past year")
+
+    def test_size_status(self):
+        """Counted lines rank against the stored past sizes and pick the class by that rank."""
+        sizes = json.dumps({"sizes": list(range(100))})
+        files = [{"filename": "a.cpp", "additions": 60, "deletions": 35},
+                 {"filename": "docs/a.md", "additions": 7, "deletions": 0}]
+        with mock.patch.object(review, "changed_files", return_value=files), \
+                mock.patch.object(review.Path, "read_text", return_value=sizes):
+            self.assertEqual(review.size_status({}), {
+                "lines": 95, "left_out": 7, "larger_than": 95, "smaller_than": 4,
+                "class": "large"})
+
     def test_label_choices(self):
         """Only suggestable labels the pull request lacks are offered."""
         names = ["Component: Video", "Component: PVR", "Wiki: Needed", "v23 Q", "Type: Fix"]
@@ -1857,11 +1879,25 @@ class FollowUpTests(unittest.TestCase):
             with mock.patch.object(review, "review_threads", return_value=threads), \
                     mock.patch.object(review, "summary_comments", return_value=summaries), \
                     mock.patch.object(review, "counted_lines", return_value=lines), \
+                    mock.patch.object(review, "say_once") as said, \
                     mock.patch.dict(os.environ, {"SOURCE": "push"}):
                 if stops:
                     self.assert_skips_push()
                 else:
                     review.cmd_trigger()
+            self.assertEqual(said.called, lines == large and summaries != busy)
+
+    def test_size_note_posts_once(self):
+        """An over-limit push or opening says why once; a later run finds the note, stays quiet."""
+        note = {"user": {"type": "Bot"}, "body": "<!-- kodi-review refused size -->\nx"}
+        for comments, posts in (([], [mock.call("POST", f"/repos/{review.REPO}/issues/7/comments", {
+                "body": "<!-- kodi-review refused size -->\nNo automatic review. Too big."})]),
+                                ([note], [])):
+            with mock.patch.object(review, "paged", return_value=comments), \
+                    mock.patch.object(review, "request") as req, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.say_once("size", "No automatic review. Too big.")
+            self.assertEqual(req.call_args_list, posts)
 
     def test_push_rechecks_skins_once_checked(self):
         """A push rechecks the skins when there is a skin check and the newest is not current."""

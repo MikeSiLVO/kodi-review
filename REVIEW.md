@@ -39,8 +39,8 @@ These files in `.kodi-review-run/` were prepared for you:
   loaded facts; read one when the change calls into that area's code or changes data that code
   reads.
 - `status.json`: where it stands on GitHub: reviews, test builds, conflicts, labels, backports,
-  `label_choices`, the labels you may suggest, and `references`, the merged pull requests the
-  title or description names with whether Kodi 21 and 22 have each.
+  `label_choices`, the labels you may suggest, `size`, and `references`, the merged pull
+  requests the title or description names with whether Kodi 21 and 22 have each.
 - `original.diff`: only for a Piers backport whose master original was found: that change.
 - `prior.json`: your earlier findings on this pull request, each with an `id` and a `status`:
   `open`, or settled as `fixed`, `withdrawn` (shown wrong), `accepted` (the team chose to merge
@@ -219,13 +219,13 @@ One finding per root cause: report it once and list the other places in `problem
   skipped that the verdict depends on. "No blocking problems." can be the whole summary. Never
   recap what the pull request does or list what you checked; "The callers and the tests already
   handle the new value" is such a list and does not belong.
-- `verdict`: judged on the code, its description and `status.json`. "Ready to merge" only when
-  you read the whole change. If part of it was too large or generated to check, say what you
-  skipped in `summary` and do not use "Ready to merge". `Merge after small fixes` when every
-  finding is Minor; `Needs more work` when any is Moderate or Serious; `Needs a team decision`
-  when the code is sound but its direction needs maintainers, named in `summary`, or for a Piers
-  pull request in the cases under Backports; `Likely to be closed` when `status.json` or the
-  discussion shows it superseded or abandoned.
+- `verdict`: judged on the code, its description and `status.json`, never on the `size` field in
+  `status.json`. "Ready to merge" only when you read the whole change. If part of it was too
+  large or generated to check, say what you skipped in `summary` and do not use "Ready to
+  merge". `Merge after small fixes` when every finding is Minor; `Needs more work` when any is
+  Moderate or Serious; `Needs a team decision` when the code is sound but its direction needs
+  maintainers, named in `summary`, or for a Piers pull request in the cases under Backports;
+  `Likely to be closed` when `status.json` or the discussion shows it superseded or abandoned.
 - `kodi22`: decided by the code, never by how the author says it was tested. `Yes, for 22.0`
   for a fix to a bug the `piers/` copy also has that is small and changes only the bug's own
   path; `Later, for 22.x` for a worthwhile fix that also changes code other features rely on, so

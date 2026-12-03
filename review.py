@@ -1,5 +1,6 @@
 """Workflow helpers for the Kodi PR review: last reviewed commit, Kodi 22 files, status, posting."""
 
+import bisect
 import hashlib
 import itertools
 import json
@@ -136,6 +137,13 @@ BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
 SIZE_LIMIT = 15_000
 NOT_COUNTED = re.compile(r"(^|/)docs/|\.(md|po|pot)$")
+SIZES = Path(__file__).resolve().parent / "sizes.json"
+SIZE_CLASSES = (("small", 50), ("medium", 90), ("large", 101))
+SIZES_QUERY = """query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: 50, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest { number changedFiles
+      files(first: 100) { nodes { path additions deletions } } } } } }"""
 SKIP_EXIT = 3
 KODI22_LINE = re.compile(r"^- \*\*Kodi 22(?: \(Piers\))?:\*\* (.+)$", re.M)
 INNER_DETAILS = re.compile(r"<details>(?:(?!<details>).)*?</details>", re.S)
@@ -905,8 +913,9 @@ def cmd_status():
                   "conflicts": pr["mergeable_state"] == "dirty", "labels": labels,
                   "milestone": milestone}
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
-                          ("reviews", review_status), ("builds", build_status),
-                          ("backport", backport_status), ("references", references)):
+                          ("size", size_status), ("reviews", review_status),
+                          ("builds", build_status), ("backport", backport_status),
+                          ("references", references)):
             try:
                 status[key] = part(pr)
             except Exception:
@@ -1183,6 +1192,15 @@ def backport_text(backport):
     return f" Original PR {backport['original']} {state}, {same}."
 
 
+def size_text(size):
+    """Format the size line: class, counted lines, lines left out and rank among past merges."""
+    left_out = f" plus {size['left_out']:,} of docs and translations" if size["left_out"] else ""
+    rank = (f"larger than {size['larger_than']}%" if size["larger_than"] >= 50
+            else f"smaller than {size['smaller_than']}%")
+    return (f"**Size:** {size['class']}, {size['lines']:,} lines{left_out}, {rank} of master "
+            "merges in the past year")
+
+
 def status_lines(status, result):
     """Format the Where it stands lines, skipping any with nothing to say."""
     lines = []
@@ -1211,6 +1229,8 @@ def status_lines(status, result):
         labels.append("suggest " + ", ".join(suggested))
     if labels:
         lines.append("**Labels:** " + "; ".join(labels))
+    if size := status.get("size"):
+        lines.append(size_text(size))
     if "kodi22" in result:
         lines.append(f"**Kodi 22 (Piers):** {result['kodi22']}. {result['kodi22_reason']}"
                      + backport_text(status.get("backport")))
@@ -1545,7 +1565,7 @@ def skip_run(text) -> NoReturn:
 
 
 def check_recheck():
-    """Check a push may review: first review or open findings, below daily limit, within size."""
+    """Check push may review: open findings or first, daily limit, size; posts size refusal once."""
     summaries = summary_comments()
     if summaries and not any(f["status"] == "open" for f in earlier_findings(review_threads())):
         skip_run("No open findings on this pull request, so a push needs no recheck.")
@@ -1555,14 +1575,65 @@ def check_recheck():
     if len(recent) >= RECHECK_LIMIT:
         skip_run(f"{len(recent)} reviews in the last day; push rechecks wait for a mention.")
     if refusal := size_refusal():
+        say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
+
+
+def say_once(key, text):
+    """Say why a push or opening runs nothing, unless the bot already did so on this PR."""
+    marker = f"<!-- kodi-review refused {key} -->"
+    path = f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments"
+    if not any(c["user"]["type"] == "Bot" and (c["body"] or "").startswith(marker)
+               for c in paged(path)):
+        request("POST", path, {"body": f"{marker}\n{text}"})
+
+
+def counted(files):
+    """Count the lines files change, leaving out docs, Markdown and translations."""
+    return sum(f["additions"] + f["deletions"] for f in files
+               if not NOT_COUNTED.search(f.get("filename") or f.get("path") or ""))
 
 
 def counted_lines():
     """Count the lines the pull request changes, leaving out docs, Markdown and translations."""
-    files = paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/files")
-    return sum(f["additions"] + f["deletions"] for f in files
-               if not NOT_COUNTED.search(f["filename"]))
+    return counted(paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/files"))
+
+
+def cmd_sizes():
+    """Write the counted size of every master pull request merged in the past year to sizes.json."""
+    until = datetime.now(timezone.utc).date()
+    sizes = []
+    for chunk in range(13):
+        end = until - timedelta(days=28 * chunk)
+        start = end - timedelta(days=27)
+        query = f"repo:{KODI} is:pr is:merged base:master merged:{start}..{end}"
+        after = None
+        while True:
+            found = graphql(SIZES_QUERY, q=query, after=after)["search"]
+            for pr in found["nodes"]:
+                files = pr["files"]["nodes"]
+                if pr["changedFiles"] > len(files):
+                    files = paged(f"/repos/{KODI}/pulls/{pr['number']}/files")
+                sizes.append(counted(files))
+            if not found["pageInfo"]["hasNextPage"]:
+                break
+            after = found["pageInfo"]["endCursor"]
+    since = until - timedelta(days=28 * 13 - 1)
+    SIZES.write_text(json.dumps({"since": str(since), "until": str(until),
+                                 "sizes": sorted(sizes)}) + "\n")
+    print(f"{len(sizes)} pull requests merged {since} to {until}")
+
+
+def size_status(pr):
+    """Return the counted lines, lines left out, their rank against past merges and the class."""
+    files = changed_files()
+    lines = counted(files)
+    sizes = json.loads(SIZES.read_text())["sizes"]
+    larger = bisect.bisect_left(sizes, lines) * 100 // len(sizes)
+    smaller = (len(sizes) - bisect.bisect_right(sizes, lines)) * 100 // len(sizes)
+    kind = next(name for name, top in SIZE_CLASSES if larger < top)
+    return {"lines": lines, "left_out": sum(f["additions"] + f["deletions"] for f in files) - lines,
+            "larger_than": larger, "smaller_than": smaller, "class": kind}
 
 
 def size_refusal():
@@ -2058,7 +2129,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "piers": cmd_pie
             "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,
             "preload": cmd_preload, "keep": cmd_keep,
             "usage": cmd_usage, "format": cmd_format, "format-post": cmd_format_post,
-            "knowledge": cmd_knowledge, "tests": cmd_tests,
+            "knowledge": cmd_knowledge, "tests": cmd_tests, "sizes": cmd_sizes,
             "format-render": cmd_format_render, "help": cmd_help}
 
 if __name__ == "__main__":
