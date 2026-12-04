@@ -1899,10 +1899,7 @@ def check_recheck():
         say_once(f"limit until={room:%Y-%m-%dT%H:%M:%SZ}", LIMIT_NOTE.format(
             limit=RECHECK_LIMIT, time=f"{room:%H:%M}", day=f"{room:%B} {room.day}"))
         skip_run(f"{RECHECK_LIMIT} reviews in the last day; the next waits until {room:%H:%M} UTC.")
-    lines = counted_lines()
-    if not lines:
-        skip_run("Only docs, Markdown or translations change, so no automatic review.")
-    if refusal := size_refusal(lines):
+    if refusal := size_refusal():
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
 
@@ -1965,8 +1962,9 @@ def compat_status(pr):
     return marks
 
 
-def size_refusal(lines):
+def size_refusal():
     """Return why the pull request is too large for one model run, or an empty string."""
+    lines = counted_lines()
     if lines <= SIZE_LIMIT:
         return ""
     return (f"This pull request changes {lines:,} lines, over my limit of {SIZE_LIMIT:,} for one "
@@ -2225,7 +2223,7 @@ def cmd_trigger():
     refuse_unneeded(comment, asked, reply)
     if mode == "refuse":
         sys.exit("Refused by the relay, but this run finds nothing to refuse.")
-    if mode in ("review", "answer") and (refusal := size_refusal(counted_lines())):
+    if mode in ("review", "answer") and (refusal := size_refusal()):
         refuse("size", refusal)
     if reply or asked == "help":
         return

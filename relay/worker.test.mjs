@@ -267,8 +267,8 @@ test("an auto review repo reviews a pull request when it opens or leaves draft",
     [pushRun("format")]);
 });
 
-test("an auto review repo reviews a push out of draft, a bot's pull request only after a review",
-  async () => {
+test("an auto review repo reviews a push out of draft, a bot's pull request only after a review, "
+  + "Weblate's never", async () => {
     const auto = ["xbmc/xbmc"];
     const push = (pr = {}) => ({ action: "synchronize", repository: { full_name: "xbmc/xbmc" },
       pull_request: { number: 8, state: "open", ...pr } });
@@ -285,6 +285,12 @@ test("an auto review repo reviews a push out of draft, a bot's pull request only
       [], [], auto), [pushRun("format")]);
     assert.deepEqual(await followUp("pull_request", push({ user: { type: "Bot" } }), REPOS, clean,
       [], [], auto), [pushRun("format"), pushRun("review")]);
+    const weblate = { user: { login: "weblate", type: "User" } };
+    assert.deepEqual(await followUp("pull_request", push(weblate), REPOS, clean, [], [], auto),
+      [pushRun("format")]);
+    const opened = { ...push(weblate), action: "opened" };
+    assert.deepEqual(await followUp("pull_request", opened, REPOS, none, [], [], auto),
+      [pushRun("format")]);
   });
 
 /** Return a skin check comment by the bot with the given verdict line. */

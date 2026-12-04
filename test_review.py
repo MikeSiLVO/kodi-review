@@ -2214,12 +2214,11 @@ class FollowUpTests(unittest.TestCase):
         self.assertEqual([c.kwargs["id"] for c in gql.call_args_list], ["T1"])
 
     def test_push_recheck_needs_an_open_finding_and_room(self):
-        """A code push reviews first or with an open finding, below the daily limit, within size."""
+        """A push reviews first or with an open finding, below the daily limit, within size."""
         busy = [{"created_at": datetime.now(timezone.utc).isoformat()}] * review.RECHECK_LIMIT
         found, large, once = [self.thread("kodi-review")], review.SIZE_LIMIT + 1, busy[:1]
         cases = [([], once, 0, True), (found, busy, 0, True), (found, once, large, True),
-                 ([], [], large, True), (found, once, review.SIZE_LIMIT, False),
-                 ([], [], 10, False), ([], [], 0, True)]
+                 ([], [], large, True), (found, once, review.SIZE_LIMIT, False), ([], [], 0, False)]
         for threads, summaries, lines, stops in cases:
             with mock.patch.object(review, "review_threads", return_value=threads), \
                     mock.patch.object(review, "summary_comments", return_value=summaries), \

@@ -17,6 +17,7 @@ const SKIN_REPO_MODES = new Set(["skin", "help"]);
 const ADDON_REPO_MODES = new Set(["review", "addon", "help"]);
 const CHECK_ACTIONS = new Set(["opened", "reopened", "synchronize"]);
 const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
+const WEBLATE = "weblate";
 const BOT = "kodi-review[bot]";
 const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
 const SUMMARY = /^<!-- kodi-review sha=/;
@@ -134,12 +135,13 @@ async function prRuns(payload, get, skinRepo, addonRepo, autoRepo, db) {
   const ruled = RULE_ACTIONS.has(payload.action)
     || payload.action === "edited" && Boolean(payload.changes?.title);
   if (ruled && !addonRepo && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
-  if (autoRepo && AUTO_ACTIONS.has(payload.action) && !pr.draft && pr.user?.type !== "Bot") {
+  const automatic = autoRepo && !pr.draft && pr.user?.login !== WEBLATE;
+  if (automatic && AUTO_ACTIONS.has(payload.action) && pr.user?.type !== "Bot") {
     runs.push("review");
   }
   if (payload.action === "synchronize") {
     const { summary, skin } = await latestChecks(repo, pr.number, get);
-    const auto = autoRepo && !pr.draft && (summary || pr.user?.type !== "Bot");
+    const auto = automatic && (summary || pr.user?.type !== "Bot");
     if (auto || summary && OPEN_PROBLEMS.test(summary.body)) runs.push("review");
     if (skin) runs.push("skin");
   }
