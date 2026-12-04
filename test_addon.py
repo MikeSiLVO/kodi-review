@@ -90,6 +90,31 @@ class PullShapeTests(unittest.TestCase):
         self.assertIn("'[script.test@omega] 1.2.0', not '[script.test] 1.2.0'",
                       rows[0]["message"])
 
+    def test_older_branch(self):
+        """An identical folder open for an older branch is an error; other code is not."""
+        def pull(number, branch, title, head):
+            return {"number": number, "base": {"ref": branch}, "title": title,
+                    "head": {"sha": head}}
+        meta = pull(8, "piers", "[script.test] 1.2.0", "p")
+        trees = {"p": "T1", "o": "T1", "d": "T2", "n": "T1"}
+        opened = [pull(7, "omega", "[script.test] 1.2.0", "o"),
+                  pull(6, "q", "[script.test] 1.2.0", "n"),
+                  pull(5, "nexus", "[script.other] 1.0.0", "n"), meta]
+
+        def tree(sha, folder):
+            return trees[sha] if folder == "script.test" else None
+        with mock.patch.object(addon, "paged", return_value=opened), \
+                mock.patch.object(addon, "folder_tree", side_effect=tree):
+            rows = addon.older_branch_rows(meta, "script.test")
+            self.assertEqual(rules(rows), ["pr.older-branch"])
+            self.assertEqual(rows[0]["severity"], "error")
+            self.assertIn("PR 7 submits the same script.test to omega, which Kodi 22 (Piers) "
+                          "installs also get", rows[0]["message"])
+            opened[0]["head"]["sha"] = "d"
+            self.assertEqual(addon.older_branch_rows(meta, "script.test"), [])
+            omega = pull(7, "omega", "[script.test] 1.2.0", "o")
+            self.assertEqual(addon.older_branch_rows(omega, "script.test"), [])
+
 
 class LinkTests(unittest.TestCase):
     """Metadata links: which are read, which are quiet, and what a redirect or failure gives."""

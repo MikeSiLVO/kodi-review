@@ -34,6 +34,7 @@ BOT_RULES = {"pr.one-addon": "One add-on folder per pull request",
              "pr.base-branch": "Target is not a Kodi release branch",
              "pr.wrong-repo": "Add-on type belongs in another repository",
              "pr.removal": "Add-on deleted instead of marked broken",
+             "pr.older-branch": "Same add-on already submitted to an older branch",
              "addon.url-broken": "Metadata link does not open",
              "addon.url-redirect": "Metadata link redirects elsewhere",
              "addon.provider-changed": "Provider or submitter changed"}
@@ -165,6 +166,30 @@ def title_rows(meta, commits, addon):
         rows.append(bot_row(PULL_CHECK, "pr.title", "hint",
                             f"The pull request title is '{title.strip()}', not '{wanted}'"))
     return rows
+
+
+def folder_tree(sha, folder):
+    """Return the git tree id of a top-level folder at a commit, or None when it has none."""
+    entries = request("GET", f"/repos/{REPO}/git/trees/{sha}")["tree"]
+    return next((e["sha"] for e in entries if e["path"] == folder and e["type"] == "tree"), None)
+
+
+def older_branch_rows(meta, folder):
+    """Flag an open pull request to an older branch holding the same folder tree."""
+    names = list(RELEASES)
+    branch = meta["base"]["ref"]
+    older = names[:names.index(branch)]
+    others = [p for p in paged(f"/repos/{REPO}/pulls?state=open")
+              if p["base"]["ref"] in older and p["number"] != meta["number"]
+              and (m := RELEASE_TITLE.fullmatch((p["title"] or "").strip())) and m[1] == folder]
+    own = folder_tree(meta["head"]["sha"], folder) if others else None
+    for other in others:
+        if own and folder_tree(other["head"]["sha"], folder) == own:
+            return [bot_row(PULL_CHECK, "pr.older-branch", "error",
+                            f"PR {other['number']} submits the same {folder} to "
+                            f"{other['base']['ref']}, which {RELEASES[branch]} installs also "
+                            f"get; submit to {branch} only when the code differs")]
+    return []
 
 
 def metadata_links(path):
@@ -425,7 +450,7 @@ def check_addon_pr(scratch):
         extra += provider_rows(meta, result, result["base_facts"], folder, branch)
         result["rows"] += extra
         result["all"] += extra
-        facts["pull"] += title_rows(meta, commits, result)
+        facts["pull"] += title_rows(meta, commits, result) + older_branch_rows(meta, folder)
         facts["addons"].append(result)
     checked = [a["folder"] for a in facts["addons"]]
     based = any(not a["new"] for a in facts["addons"])
