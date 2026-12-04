@@ -139,7 +139,8 @@ async function prRuns(payload, get, skinRepo, addonRepo, autoRepo, db) {
   }
   if (payload.action === "synchronize") {
     const { summary, skin } = await latestChecks(repo, pr.number, get);
-    if (summary && (OPEN_PROBLEMS.test(summary.body) || autoRepo && !pr.draft)) runs.push("review");
+    const auto = autoRepo && !pr.draft && (summary || pr.user?.type !== "Bot");
+    if (auto || summary && OPEN_PROBLEMS.test(summary.body)) runs.push("review");
     if (skin) runs.push("skin");
   }
   return runs.length ? runs.map(run) : null;

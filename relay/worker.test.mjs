@@ -267,7 +267,7 @@ test("an auto review repo reviews a pull request when it opens or leaves draft",
     [pushRun("format")]);
 });
 
-test("an auto review repo rechecks a push after any review, unless the pull request is a draft",
+test("an auto review repo reviews a push out of draft, a bot's pull request only after a review",
   async () => {
     const auto = ["xbmc/xbmc"];
     const push = (pr = {}) => ({ action: "synchronize", repository: { full_name: "xbmc/xbmc" },
@@ -278,8 +278,13 @@ test("an auto review repo rechecks a push after any review, unless the pull requ
       [pushRun("format"), pushRun("review")]);
     assert.equal(await followUp("pull_request", push({ draft: true }), REPOS, clean, [], [],
       auto), null);
-    assert.deepEqual(await followUp("pull_request", push(), REPOS, lookup({ [path]: [] }), [], [],
-      auto), [pushRun("format")]);
+    const none = lookup({ [path]: [] });
+    assert.deepEqual(await followUp("pull_request", push(), REPOS, none, [], [], auto),
+      [pushRun("format"), pushRun("review")]);
+    assert.deepEqual(await followUp("pull_request", push({ user: { type: "Bot" } }), REPOS, none,
+      [], [], auto), [pushRun("format")]);
+    assert.deepEqual(await followUp("pull_request", push({ user: { type: "Bot" } }), REPOS, clean,
+      [], [], auto), [pushRun("format"), pushRun("review")]);
   });
 
 /** Return a skin check comment by the bot with the given verdict line. */
