@@ -43,8 +43,10 @@ These files in `.kodi-review-run/` were prepared for you:
   loaded facts; read one when the change calls into that area's code or changes data that code
   reads.
 - `status.json`: where it stands on GitHub: reviews, test builds, conflicts, labels, milestone, backports,
-  `label_choices`, the labels you may suggest, `size`, and `references`, the merged pull
-  requests the title or description names with whether Kodi 21 and 22 have each.
+  `label_choices`, the labels you may suggest, `size`, `references`, the merged pull
+  requests the title or description names with whether Kodi 21 and 22 have each, and `compat`,
+  the version markers the diff raises (the xbmc.gui version or compatibility version, the
+  xbmc.python compatibility version, a binary add-on minimum, the JSON-RPC major version).
 - `original.diff`: only for a Piers backport whose master original was found: that change.
 - `prior.json`: your earlier findings on this pull request, each with an `id` and a `status`:
   `open`, or settled as `fixed`, `withdrawn` (shown wrong), `accepted` (the team chose to merge
@@ -257,8 +259,26 @@ One finding per root cause: report it once and list the other places in `problem
   skinners or add-on authors set or use: a setting, builtin, info label, skin or Python API, a
   JSON-RPC method, or, on purpose and not as a bug fix, what an existing setting, window or
   feature does. The `API change:` label that matches the interface it changes, when it changes
-  one. `Type: Breaking change` when existing add-ons, skins, clients or user settings stop
-  working.
+  one. `Type: Breaking change` when `breaks` is not empty, or `compat` lists a raised
+  compatibility version, binary add-on minimum or JSON-RPC major version.
+- `breaks`: one line for each way the change stops existing skins, add-ons, JSON-RPC clients or
+  user settings working, naming who breaks and the exact item, such as `Skins:
+  ListItem.AudioCodec returns dts where it returned dca` or `PVR add-ons: PVR_CHANNEL gains a
+  member but the PVR minimum in versions.h is not raised`. `compat` names raised versions, never
+  items, so it never stands in for one. These count: an info label, bool, window, dialog or
+  builtin removed or renamed, or an existing one now returning a different name or format for
+  the same thing, even as a fix (a correct value replacing a wrong one does not count); in a header
+  under `xbmc/addons/kodi-dev-kit/include/kodi/c-api`, a struct member added or moved, an enum
+  value inserted before the end, or a function table changed, without that header's `_MIN`
+  raised in versions.h; a JSON-RPC method, parameter, property or enum value removed or renamed,
+  its type changed, or a required parameter added; a Python API method removed, or an argument
+  removed, renamed, retyped or added as required; a setting id removed or renamed with no
+  settings migration. These don't: new info labels, builtins, methods, optional parameters or
+  settings, an enum value appended at the end, doc changes,
+  database version bumps, an xbmc.python version bump that leaves its compatibility version,
+  internal C++ changes and build or platform
+  minimums. Prove each from the diff, as for a finding; empty when nothing breaks. Listing a
+  break neither replaces nor adds a finding and does not change `verdict`.
 
 Readers see the `status.json` facts under your review. Use them for `verdict` and `next_step`,
 but do not restate them. The posted review already shows test builds, conflicts, the pull request

@@ -127,6 +127,26 @@ NEXT_LINE = re.compile(r"^(- )?\*\*Next:\*\* (?:The author (?:applies the format
                        r"(?: above)?(?: and rebases to drop the merge commits?)?|rebases to drop "
                        r"the merge commits?)\. )?", re.M)
 READY_HEADING = re.compile(r"^### Ready to merge(?: once (.*))?$", re.M)
+ABI = re.compile(r'<backwards-compatibility abi="(?P<value>[\d.]+)"')
+ADDON_VERSION = re.compile(r'<addon id="[\w.]+" version="(?P<value>[\d.]+)"')
+BINARY_MIN = re.compile(r'#define ADDON_(?P<key>(?:GLOBAL|INSTANCE)_VERSION_\w+?)_MIN\s+'
+                        r'"(?P<value>[\d.]+)"')
+JSONRPC_VERSION = re.compile(r"JSONRPC_VERSION (?P<value>[\d.]+)")
+COMPAT_MARKS = {
+    "addons/xbmc.gui/addon.xml": (
+        (ABI, 3, "Skins: xbmc.gui compatibility version {old} to {new}, skins built for older "
+                 "versions stop loading"),
+        (ADDON_VERSION, 3, "Skins: xbmc.gui version {old} to {new}, skins that import it need "
+                           "this build or later")),
+    "addons/xbmc.python/addon.xml": (
+        (ABI, 3, "Python add-ons: xbmc.python compatibility version {old} to {new}, add-ons "
+                 "built for older versions stop loading"),),
+    "xbmc/addons/kodi-dev-kit/include/kodi/versions.h": (
+        (BINARY_MIN, 3, "Binary add-ons: {key} minimum {old} to {new}, each add-on of that type "
+                        "needs a rebuild"),),
+    "xbmc/interfaces/json-rpc/schema/version.txt": (
+        (JSONRPC_VERSION, 1, "JSON-RPC clients: version {old} to {new}, a new major version"),),
+}
 SUGGESTED_LABEL = re.compile(
     r"^(Component|Platform|API change): |^(Wiki: Needed|Type: Breaking change)$")
 METAINFO = "tools/Linux/kodi.metainfo.xml.in"
@@ -1035,7 +1055,7 @@ def cmd_status():
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
                           ("size", size_status), ("reviews", review_status),
                           ("builds", build_status), ("backport", backport_status),
-                          ("references", references)):
+                          ("references", references), ("compat", compat_status)):
             try:
                 status[key] = part(pr)
             except Exception:
@@ -1347,6 +1367,8 @@ def labels_text(problems, suggested):
 def status_lines(status, result):
     """Format the Where it stands lines, skipping any with nothing to say."""
     lines = []
+    if compat := (status.get("compat") or []) + (result.get("breaks") or []):
+        lines.append("**Compatibility:** " + "; ".join(compat))
     if status.get("reviews"):
         lines.append("**Reviews:** " + "; ".join(reviewer_text(r) for r in status["reviews"]))
     if builds := builds_line(status.get("builds") or {}):
@@ -1909,6 +1931,32 @@ def size_status(pr):
     kind = next((name for name, top in SIZE_CLASSES if lines < top), "large")
     return {"lines": lines, "left_out": sum(f["additions"] + f["deletions"] for f in files) - lines,
             "class": kind}
+
+
+def raised_values(patch, pattern, depth):
+    """Return (key, old, new) for each version a diff raises, compared on its leading numbers."""
+    values = {"-": {}, "+": {}}
+    for line in (patch or "").splitlines():
+        if line[:1] in values and (found := pattern.search(line)):
+            key = found.groupdict().get("key") or ""
+            values[line[0]][key] = found["value"]
+
+    def part(text):
+        return tuple(int(n) for n in text.split(".")[:depth])
+
+    return [(key, old, values["+"][key]) for key, old in values["-"].items()
+            if key in values["+"] and part(values["+"][key]) > part(old)]
+
+
+def compat_status(pr):
+    """Return a line per raised version skins, add-ons and JSON-RPC clients rely on."""
+    marks = []
+    for file in changed_files():
+        for pattern, depth, text in COMPAT_MARKS.get(file["filename"], ()):
+            marks += [text.format(key="kodi.binary." + key.replace("_VERSION_", ".").lower(),
+                                  old=old, new=new)
+                      for key, old, new in raised_values(file.get("patch"), pattern, depth)]
+    return marks
 
 
 def size_refusal():

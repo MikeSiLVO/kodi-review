@@ -224,6 +224,46 @@ class RenderTests(unittest.TestCase):
             "**Test builds:** passing",
             "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug."])
 
+    def test_compatibility_line(self):
+        """Raised version markers and the review's breaks share the first status line."""
+        result = dict(RESULT, breaks=["Skins: ListItem.Foo removed"])
+        self.assertEqual(review.status_lines({"compat": ["JSON-RPC clients: x"]}, result)[0],
+                         "**Compatibility:** JSON-RPC clients: x; Skins: ListItem.Foo removed")
+        self.assertNotIn("Compatibility", "".join(review.status_lines({}, RESULT)))
+
+    def test_raised_markers(self):
+        """A raised skin, Python, binary or JSON-RPC major marker is named; others are not."""
+        gui = ('@@ -1,3 +1,3 @@\n-<addon id="xbmc.gui" version="5.19.0" provider-name="Team">\n'
+               '-  <backwards-compatibility abi="5.17.0"/>\n'
+               '+<addon id="xbmc.gui" version="5.20.0" provider-name="Team">\n'
+               '+  <backwards-compatibility abi="5.20.0"/>\n')
+        pvr = ('-#define ADDON_INSTANCE_VERSION_PVR_MIN   "9.2.0"\n'
+               '+#define ADDON_INSTANCE_VERSION_PVR_MIN   "9.3.0"\n'
+               '-#define ADDON_INSTANCE_VERSION_GAME_MIN  "8.2.0"\n'
+               '+#define ADDON_INSTANCE_VERSION_GAME_MIN  "8.1.0"\n'
+               '-#define ADDON_INSTANCE_VERSION_PVR       "9.2.0"\n'
+               '+#define ADDON_INSTANCE_VERSION_PVR       "9.3.0"\n')
+        python = ('-<addon id="xbmc.python" version="3.1.3" provider-name="Team">\n'
+                  '+<addon id="xbmc.python" version="3.1.4" provider-name="Team">\n')
+        files = [{"filename": "addons/xbmc.gui/addon.xml", "patch": gui},
+                 {"filename": "xbmc/addons/kodi-dev-kit/include/kodi/versions.h", "patch": pvr},
+                 {"filename": "addons/xbmc.python/addon.xml", "patch": python},
+                 {"filename": "xbmc/interfaces/json-rpc/schema/version.txt",
+                  "patch": "-JSONRPC_VERSION 14.2.0\n+JSONRPC_VERSION 14.3.0\n"}]
+        with mock.patch.object(review, "changed_files", return_value=files):
+            self.assertEqual(review.compat_status({}), [
+                "Skins: xbmc.gui compatibility version 5.17.0 to 5.20.0, skins built for older "
+                "versions stop loading",
+                "Skins: xbmc.gui version 5.19.0 to 5.20.0, skins that import it need this build "
+                "or later",
+                "Binary add-ons: kodi.binary.instance.pvr minimum 9.2.0 to 9.3.0, each add-on of "
+                "that type needs a rebuild"])
+        major = [{"filename": "xbmc/interfaces/json-rpc/schema/version.txt",
+                  "patch": "-JSONRPC_VERSION 14.2.0\n+JSONRPC_VERSION 15.0.0\n"}]
+        with mock.patch.object(review, "changed_files", return_value=major):
+            self.assertEqual(review.compat_status({}),
+                             ["JSON-RPC clients: version 14.2.0 to 15.0.0, a new major version"])
+
     def test_label_suggestions(self):
         """Suggested labels join the rule problems, limited to the choices and not repeated."""
         status = {"label_problems": ["no milestone"],

@@ -296,7 +296,7 @@ jobs:
             git diff "$BASE_SHA" "$HEAD_SHA" "${limit[@]}" > .kodi-review-run/raw.diff
             python3 "$BOT/addon.py" prep
             cp "$BOT/ADDON.md" "$RUNNER_TEMP/instructions.md"
-            schema=$(jq -c 'del(.properties.kodi22, .properties.kodi22_reason)
+            schema=$(jq -c 'del(.properties.kodi22, .properties.kodi22_reason, .properties.breaks)
               | .required -= ["kodi22", "kodi22_reason"]' "$BOT/schema.json")
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
