@@ -171,7 +171,7 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   return addonRepo ? null : replyRuns(event, payload, get);
 }
 
-/** Store bot notes; close or reopen marks findings and drops waits, a push drops the builds one. */
+/** Store bot notes, moved summaries; close/reopen mark findings, drop waits; push drops builds. */
 export async function track(event, payload, allowed, db) {
   const repo = payload.repository?.full_name;
   const comment = payload.comment;
@@ -189,8 +189,10 @@ export async function track(event, payload, allowed, db) {
     return true;
   }
   const reviewedSha = FINISHED_SUMMARY.exec(comment?.body || "")?.[1];
-  if (event === "issue_comment" && payload.action === "created" && comment?.user?.login === BOT
-      && reviewedSha !== undefined && payload.issue?.pull_request) {
+  const moved = payload.action === "edited"
+    && FINISHED_SUMMARY.exec(payload.changes?.body?.from || "")?.[1] !== reviewedSha;
+  if (event === "issue_comment" && (payload.action === "created" || moved)
+      && comment?.user?.login === BOT && reviewedSha !== undefined && payload.issue?.pull_request) {
     const number = payload.issue.number;
     await db.batch([
       db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)").bind(repo, number),
@@ -250,11 +252,12 @@ function buildsQuery(count) {
   return `query(${params.join(", ")}) { ${fields.join(" ")} }`;
 }
 
-/** Whether every test build of a commit has finished; false when it has no checks. */
+/** Whether a commit's test builds have all finished; false until one has reported. */
 function buildsFinished(rollup) {
-  return Boolean(rollup) && rollup.contexts.nodes.every((check) =>
-    NOT_BUILDS.test(check.name ?? check.context)
-    || (check.context ? !BUILDS_UNFINISHED.has(check.state) : check.status === "COMPLETED"));
+  const builds = (rollup?.contexts.nodes || [])
+    .filter((check) => !NOT_BUILDS.test(check.name ?? check.context));
+  return builds.length > 0 && builds.every((check) =>
+    check.context ? !BUILDS_UNFINISHED.has(check.state) : check.status === "COMPLETED");
 }
 
 /** Refresh each summary whose pending test builds have finished; drop it once the run starts. */

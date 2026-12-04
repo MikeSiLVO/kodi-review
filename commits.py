@@ -4,10 +4,10 @@ import os
 import sys
 
 from review import (COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, FORMATTING_CHECK,
-                    MARKER, REPO, WITHHELD, capped, commits_findings, findings_mark,
-                    finished_summary, format_comments, format_folds, format_marker,
-                    hide_summaries, load_format, plural, push_format_due, refreshed_commits,
-                    request, unlinked)
+                    MARKER, REPO, WITHHELD, capped, code_unchanged, commits_findings,
+                    findings_mark, finished_summary, format_comments, format_folds,
+                    format_marker, hide_summaries, load_format, moved_summary, plural,
+                    push_format_due, refreshed_commits, request, unlinked)
 
 
 def commits_text(facts, head):
@@ -32,11 +32,13 @@ def formatting_text(rows, facts):
 
 
 def refresh_summary(facts, head):
-    """Refresh newest finished summary's commits check line, wait, Next if its commit is head."""
+    """Refresh newest finished summary with head's code: move to head, commits line, wait, Next."""
     summary = finished_summary() if "rows" in facts else None
-    if not summary or not (marker := MARKER.match(summary["body"])) or marker[1] != head:
+    if not summary or not (marker := MARKER.match(summary["body"])) or not marker[1]:
         return
-    body = refreshed_commits(summary["body"], facts)
+    if marker[1] != head and not code_unchanged(marker[1]):
+        return
+    body = refreshed_commits(moved_summary(summary["body"], head), facts)
     if body != summary["body"]:
         request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
 

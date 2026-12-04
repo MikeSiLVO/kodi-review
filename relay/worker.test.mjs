@@ -550,7 +550,7 @@ test("a summary's pending builds refresh it once they finish, until a push or ne
     const jenkins = (state) => ({ context: "default", state });
     const run = (name, status) => ({ name, status });
     for (const next of [[jenkins("PENDING"), run("rules", "COMPLETED")], [jenkins("EXPECTED")],
-      null, [jenkins("FAILURE"), run("Build", "IN_PROGRESS")],
+      null, [run("CodeQL", "COMPLETED")], [jenkins("FAILURE"), run("Build", "IN_PROGRESS")],
       [jenkins("FAILURE"), run("Analyze (c-cpp)", "IN_PROGRESS")], [jenkins("SUCCESS")]]) {
       checks = next;
       accept = next?.[0].state === "SUCCESS";
@@ -568,6 +568,27 @@ test("a summary's pending builds refresh it once they finish, until a push or ne
       await track(event, payload, REPOS, db);
       assert.deepEqual(rows(), [], payload.action);
     }
+  });
+
+test("a summary moved to a new head waits on that head's builds; other edits change nothing",
+  async () => {
+    const db = store();
+    const [old, head] = ["a".repeat(40), "b".repeat(40)];
+    const summary = (sha, builds) => `<!-- kodi-review sha=${sha} -->\n### Ready to merge\n\n`
+      + `**Where it stands**\n- **Test builds:** ${builds}\n`;
+    const edit = (from, body) => ({ ...botNote(body), action: "edited",
+      changes: { body: { from } } });
+    const rows = () => db.sqlite.prepare("SELECT sha FROM builds").all().map((r) => r.sha);
+    await track("issue_comment", botNote(summary(old, "pending (Jenkins)")), REPOS, db);
+    await track("issue_comment", edit(summary(old, "pending (Jenkins)"), summary(old, "passing")),
+      REPOS, db);
+    assert.deepEqual(rows(), [old]);
+    await track("issue_comment", edit(summary(old, "passing"), summary(head, "pending (Jenkins)")),
+      REPOS, db);
+    assert.deepEqual(rows(), [head]);
+    await track("issue_comment", edit(summary(head, "pending (Jenkins)"),
+      summary("c".repeat(40), "passing")), REPOS, db);
+    assert.deepEqual(rows(), []);
   });
 
 test("a limit note stores its pull request until the review is due, and starts it then",

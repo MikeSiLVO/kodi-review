@@ -2196,7 +2196,7 @@ class FollowUpTests(unittest.TestCase):
         self.assertIn(f"after {room:%H:%M} UTC on {room:%B} {room.day}.", text)
 
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
-        """An auto review repo rechecks new code after a review, findings open or not."""
+        """An auto review repo rechecks new code after a review; kept code refreshes the summary."""
         once = [{"created_at": datetime.now(timezone.utc).isoformat()}]
         for unchanged in (False, True):
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
@@ -2205,11 +2205,13 @@ class FollowUpTests(unittest.TestCase):
                     mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
                     mock.patch.object(review, "code_unchanged", return_value=unchanged), \
                     mock.patch.object(review, "counted_lines", return_value=10), \
+                    mock.patch.object(review, "refresh_kept_code") as refresh, \
                     mock.patch.dict(os.environ, {"SOURCE": "push"}):
                 if unchanged:
                     self.assert_skips_push()
                 else:
                     review.cmd_trigger()
+            self.assertEqual(refresh.call_args_list, [mock.call("a" * 40)] if unchanged else [])
 
     def test_code_unchanged_ignores_a_rebase_only(self):
         """Same edits at new line numbers count as unchanged; an edit, error or no commit do not."""
@@ -2568,6 +2570,64 @@ class RefreshTests(unittest.TestCase):
                                                  "links": {"Jenkins": "https://j/1"}})
         self.assertIn("- **Test builds:** failing ([Jenkins](https://j/1))\n", failed)
         self.assertIn("### Ready to merge once the test builds pass\n", failed)
+
+    def kept(self, body, pr, builds, reviewed="a" * 40):
+        """Return the body a kept-code refresh patches onto the summary, or None if none."""
+        def answer(method, _path, data=None):
+            return data if method == "PATCH" else pr
+        with mock.patch.object(review, "finished_summary",
+                               return_value={"id": 1, "body": body}), \
+                mock.patch.object(review, "request", side_effect=answer) as request, \
+                mock.patch.object(review, "rule_problems", return_value=[]), \
+                mock.patch.object(review, "build_status", return_value=builds), \
+                mock.patch.object(review.time, "sleep"), \
+                mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            review.refresh_kept_code(reviewed)
+        patches = [c.args[2]["body"] for c in request.call_args_list if c.args[0] == "PATCH"]
+        return patches[0] if patches else None
+
+    def test_kept_code_moves_the_summary_to_the_head(self):
+        """A push keeping the code moves the summary to the head with its builds and conflicts."""
+        body = self.summary("### Ready to merge once the conflicts are resolved", "").replace(
+            "sha= ", f"sha={'a' * 40} ").replace(
+            "- **Test builds:** pending (Jenkins)\n",
+            "- **Test builds:** passing\n- **Conflicts:** yes, needs a rebase onto master\n")
+        head = {"sha": "b" * 40}
+        pr = {"title": "Fix", "labels": [], "head": head, "base": {"ref": "master"},
+              "mergeable": None}
+        settled = dict(pr, mergeable=True, mergeable_state="clean")
+        unsure = self.kept(body, pr, {"count": 0, "failing": [], "pending": []})
+        assert unsure is not None
+        self.assertIn("### Ready to merge once the test builds pass and the conflicts are "
+                      "resolved\n", unsure)
+        self.assertIn("- **Test builds:** pending (Jenkins)\n- **Conflicts:** yes", unsure)
+        with mock.patch.object(review, "MERGEABLE_TRIES", 2):
+            moved = self.kept(body, settled, {"count": 0, "failing": [], "pending": []})
+        assert moved is not None
+        self.assertTrue(moved.startswith(f"<!-- kodi-review sha={'b' * 40} -->\n"
+                                         "### Ready to merge once the test builds pass\n"))
+        self.assertIn("- **Test builds:** pending (Jenkins)\n- **Size:**", moved)
+        dirty = dict(settled, mergeable=False, mergeable_state="dirty")
+        clean = body.replace("- **Conflicts:** yes, needs a rebase onto master\n", "").replace(
+            " once the conflicts are resolved", "")
+        again = self.kept(clean, dirty, {"count": 1, "failing": [], "pending": []})
+        assert again is not None
+        self.assertIn("### Ready to merge once the conflicts are resolved\n", again)
+        self.assertIn("- **Test builds:** passing\n- **Conflicts:** yes, needs a rebase onto "
+                      "master\n- **Size:**", again)
+        self.assertIsNone(self.kept(body, settled, {"count": 1}, reviewed="c" * 40))
+
+    def test_conflicts_wait_while_github_works_them_out(self):
+        """Mergeability is asked again while GitHub has none, and stays unknown after the tries."""
+        unknown = {"mergeable": None}
+        for answers, conflicts in (([unknown, {"mergeable": False, "mergeable_state": "dirty"}],
+                                    True), ([unknown] * 9, None)):
+            with mock.patch.object(review, "request", side_effect=answers) as request, \
+                    mock.patch.object(review.time, "sleep") as sleep, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                self.assertEqual(review.known_conflicts(unknown), conflicts)
+            self.assertEqual(sleep.call_count, request.call_count)
+        self.assertEqual(request.call_count, review.MERGEABLE_TRIES - 1)
 
     def test_builds_refresh_only_at_the_reviewed_commit(self):
         """A summary of an older commit keeps its builds wait, since the builds are the head's."""

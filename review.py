@@ -117,6 +117,11 @@ AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Conflicts|Labels|
                           r"|Next)\b", re.M)
 COMMITS_LINE = re.compile(r"^- \*\*(?:Formatting|Commits check):\*\* .*\n(?:(?:  .*)?\n)*", re.M)
 AFTER_COMMITS = re.compile(r"^- \*\*(?:Conflicts|Labels|Size|Kodi 22|Next)\b", re.M)
+CONFLICTS_LINE = re.compile(r"^- \*\*Conflicts:\*\* .*\n", re.M)
+AFTER_CONFLICTS = re.compile(r"^- \*\*(?:Labels|Size|Kodi 22|Next)\b", re.M)
+CONFLICTS_TEXT = "**Conflicts:** yes, needs a rebase onto {}"
+MERGEABLE_TRIES = 5
+MERGEABLE_WAIT = 3
 NEXT_LINE = re.compile(r"^- \*\*Next:\*\* (?:The author (?:applies the formatting patch(?: above)?"
                        r"(?: and rebases to drop the merge commits?)?|rebases to drop the merge "
                        r"commits?)\. )?", re.M)
@@ -1351,7 +1356,7 @@ def status_lines(status, result):
         lines.append(checked + "".join(f"\n  {line}" if line else "\n"
                                        for line in details.splitlines()))
     if status.get("conflicts"):
-        lines.append(f"**Conflicts:** yes, needs a rebase onto {status['base']}")
+        lines.append(CONFLICTS_TEXT.format(status["base"]))
     choices = status.get("label_choices") or []
     suggested = [name for name in dict.fromkeys(result.get("labels") or []) if name in choices]
     if labels := labels_text(status.get("label_problems") or [], suggested):
@@ -1859,13 +1864,14 @@ def room_at(summaries):
 
 
 def check_recheck():
-    """Check push may review: new code, open findings or auto repo, room, size; notes said once."""
+    """Check push may review: new code, open findings or auto repo, room, size; notes said once.
+    A push that keeps the code moves the summary to the new head instead."""
     summaries = summary_comments()
     if (summaries and REPO not in AUTO_REVIEW_REPOS
             and not any(f["status"] == "open" for f in earlier_findings(review_threads()))):
         skip_run("No open findings on this pull request, so a push needs no recheck.")
-    if summaries and code_unchanged(reviewed_sha()):
-        skip_run("The push changes no code since the last review.")
+    if summaries:
+        skip_kept_code()
     if room := room_at(summaries):
         say_once(f"limit until={room:%Y-%m-%dT%H:%M:%SZ}", LIMIT_NOTE.format(
             limit=RECHECK_LIMIT, time=f"{room:%H:%M}", day=f"{room:%B} {room.day}"))
@@ -2445,6 +2451,18 @@ def refreshed_builds(body, builds):
     return with_waits(body, {BUILDS_WAIT: bool(builds.get("failing") or builds.get("pending"))})
 
 
+def refreshed_conflicts(body, conflicts, base):
+    """Return the summary with its Conflicts line and conflicts wait refreshed."""
+    line = CONFLICTS_TEXT.format(base) if conflicts else ""
+    body = with_status_line(body, CONFLICTS_LINE, AFTER_CONFLICTS, line)
+    return with_waits(body, {CONFLICTS_WAIT: conflicts})
+
+
+def moved_summary(body, head):
+    """Return the summary marked as covering the head commit."""
+    return MARKER.sub(f"<!-- kodi-review sha={head} -->", body, count=1)
+
+
 def with_status_line(body, pattern, after, line):
     """Return the summary with one status line replaced, inserted before a later one, or dropped."""
     found = pattern.search(body)
@@ -2491,6 +2509,49 @@ def cmd_refresh():
         print("The summary already fits the pull request.")
         return
     request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+
+
+def skip_kept_code():
+    """Skip a push that keeps the reviewed code, first moving its summary to the new head."""
+    if code_unchanged(reviewed := reviewed_sha()):
+        refresh_kept_code(reviewed)
+        skip_run("The push changes no code since the last review.")
+
+
+def known_conflicts(pr):
+    """Whether the PR conflicts with its base, asking again while GitHub has no answer, or None."""
+    for attempt in range(MERGEABLE_TRIES):
+        if attempt:
+            time.sleep(MERGEABLE_WAIT)
+            pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+        if pr.get("mergeable") is not None:
+            return pr["mergeable_state"] == "dirty"
+    return None
+
+
+def refresh_kept_code(reviewed):
+    """Move newest finished summary to a head with its code; refresh status, labels off add-ons."""
+    summary = finished_summary()
+    marker = MARKER.match(summary["body"]) if summary else None
+    if not summary or not marker or not marker[1]:
+        return
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    head = pr["head"]["sha"]
+    if marker[1] not in (reviewed, head):
+        return
+    old = summary["body"]
+    body = moved_summary(old, head)
+    if REPO not in ADDON_REPOS:
+        body = refreshed_summary(body, rule_problems(pr), [label["name"] for label in pr["labels"]])
+    builds = build_status(pr)
+    # a new head's builds can take a minute to report
+    if not builds["count"] and BUILDS_LINE.search(body):
+        builds = dict(builds, count=1, pending=sorted(set(BUILD_NAMES.values())))
+    body = refreshed_builds(body, builds)
+    if (conflicts := known_conflicts(pr)) is not None:
+        body = refreshed_conflicts(body, conflicts, pr["base"]["ref"])
+    if body != old:
+        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
 
 
 def cmd_feedback():
