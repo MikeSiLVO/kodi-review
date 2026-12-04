@@ -16,7 +16,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments,
+from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments, bot_row,
                     hide_summaries, joined, paged, pull_mark, request, unlinked)
 from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, REPORT_LIMIT, SEVERITY_WORDS, USER_AGENT,
                   OutOfScope, SkinError, check_public, check_sandbox, code, commits_checked,
@@ -79,13 +79,6 @@ VERSION_ORDER = ("import sys; from kdk.addoncheck.versions import parse; "
                  "a, b = (parse(v) for v in sys.argv[1:]); "
                  "print('' if a is None or b is None else int(a > b))")
 FACTS_FILE = Path(__file__).resolve().parent / "ADDON_FACTS.md"
-
-
-def bot_row(check, rule, severity, message, file="", see=""):
-    """Return a finding the bot makes itself, shaped like a new row of kdk compare."""
-    return {"check": check, "rule": rule, "subject": "", "severity": severity, "file": file,
-            "line": 0, "message": message, "muted": False, "reason": "", "status": "new",
-            "count": 1, "see": see}
 
 
 def pull_request():

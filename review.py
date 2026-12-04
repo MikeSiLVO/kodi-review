@@ -26,6 +26,15 @@ MARKER = re.compile(r"<!-- kodi-review sha=([0-9a-f]{40}|) -->")
 FORMAT_MARKER = re.compile(r"<!-- kodi-review format sha=([0-9a-f]{40}) -->")
 FORMAT_CHANGES = "would change"
 FORMAT_CHECKED = re.compile(r"<sub>Checked up to [0-9a-f]{12}\.</sub>$")
+COMMITS_TITLE = "Commits check"
+COMMITS_CLEAN = "No problems."
+FORMATTING_CHECK = "Formatting"
+COMMITS_CHECK = "Commits"
+COMMIT_RULES = {"format.head": "Changed lines need clang-format",
+                "format.commit": "Commit not clang-formatted on its own",
+                "pr.merge-commit": "Merge commit in the pull request",
+                "pr.commit-subject": "Commit subject has no [Component] prefix"}
+SUBJECT_PREFIX = re.compile(r'(?:Revert ")?\[[^\]\n]+\]')
 SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
 SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
@@ -82,15 +91,22 @@ DISCUSSION_LIMIT = 25_000
 REQUIRED = ("summary", "verdict", "kodi22", "kodi22_reason", "next_step", "findings")
 BLOCKING_LABEL = re.compile(r"^(Don't merge|On hold|Jenkins: Ignore|RFC|WIP)$", re.I)
 NO_AREA = "no Component or Platform label"
-FORMAT_WAIT = "formatted"
+FORMAT_WAIT = "formatted"  # deprecated
+COMMITS_WAIT = "the commits check passes"
 BUILDS_WAIT = "the test builds pass"
 CONFLICTS_WAIT = "the conflicts are resolved"
 RULES_WAIT = "the pull request rules are met"
-WAIT_ORDER = (FORMAT_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT)
+WAIT_ORDER = (COMMITS_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT)
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
 AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next)\b", re.M)
 BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n", re.M)
-AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Conflicts|Labels|Size|Kodi 22|Next)\b", re.M)
+AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Conflicts|Labels|Size|Kodi 22"
+                          r"|Next)\b", re.M)
+COMMITS_LINE = re.compile(r"^- \*\*(?:Formatting|Commits check):\*\* .*\n(?:(?:  .*)?\n)*", re.M)
+AFTER_COMMITS = re.compile(r"^- \*\*(?:Conflicts|Labels|Size|Kodi 22|Next)\b", re.M)
+NEXT_LINE = re.compile(r"^- \*\*Next:\*\* (?:The author (?:applies the formatting patch(?: above)?"
+                       r"(?: and rebases to drop the merge commits?)?|rebases to drop the merge "
+                       r"commits?)\. )?", re.M)
 READY_HEADING = re.compile(r"^### Ready to merge(?: once (.*))?$", re.M)
 SUGGESTED_LABEL = re.compile(
     r"^(Component|Platform|API change): |^(Wiki: Needed|Type: Breaking change)$")
@@ -173,7 +189,7 @@ TEAM_LABEL = " (team)"
 MERGE_EVENTS = 300
 PRIOR_LIMIT = 600
 REVIEW_ASK = re.compile(r"[\s,:.!]*(?:review\b|$)", re.I)
-FORMAT_ASK = re.compile(r"[\s,:.!]*(?:clang-format|clang|format)[\s,:.!]*$", re.I)
+FORMAT_ASK = re.compile(r"[\s,:.!]*(?:clang-format|clang|format|commits)[\s,:.!]*$", re.I)
 HELP_ASK = re.compile(r"[\s,:.!]*help[\s,:.!?]*$", re.I)
 SKIN_ASK = re.compile(r"[\s,:.!]*skin\b", re.I)
 ADDON_ASK = re.compile(r"[\s,:.!]*addon\b", re.I)
@@ -656,8 +672,48 @@ def format_commit(parent, sha):
     raise RuntimeError(done.stderr.strip() or done.stdout.strip() or f"exit {done.returncode}")
 
 
+def bot_row(check, rule, severity, message, file="", see=""):
+    """Return a finding the bot makes itself, shaped like a new row of kdk compare."""
+    return {"check": check, "rule": rule, "subject": "", "severity": severity, "file": file,
+            "line": 0, "message": message, "muted": False, "reason": "", "status": "new",
+            "count": 1, "see": see}
+
+
+def copies_original():
+    """Whether the PR is a backport with its master original's changes; True if lookup fails."""
+    try:
+        pr = request("GET", f"/repos/{UPSTREAM}/pulls/{os.environ['UPSTREAM_PR']}")
+        backport = backport_status(pr)
+    except urllib.error.URLError:
+        return True
+    return bool(backport and backport.get("original") and not backport["differs"])
+
+
+def commit_rows(commits, patched, apply, version, copied):
+    """Check merge commits, subject prefixes and formatting, per commit and at the head."""
+    rows = []
+    if apply:
+        places, files = format_spots({"commits": patched})
+        rows.append(bot_row(FORMATTING_CHECK, "format.head", "error",
+                            f"clang-format {version} {FORMAT_CHANGES} {plural(places, 'place')} "
+                            f"in {plural(files, 'file')}"))
+    elif patched and not copied():
+        rows += [bot_row(FORMATTING_CHECK, "format.commit", "warning",
+                         f"{p['sha'][:12]} is not clang-formatted on its own; a later commit "
+                         f"fixes it, so fold that fix into this commit") for p in patched]
+    for commit in commits:
+        sha, subject = commit["sha"][:12], commit["commit"]["message"].partition("\n")[0]
+        if len(commit["parents"]) > 1:
+            rows.append(bot_row(COMMITS_CHECK, "pr.merge-commit", "error",
+                                f"{sha} is a merge commit; rebase onto the target branch instead"))
+        elif not SUBJECT_PREFIX.match(subject):
+            rows.append(bot_row(COMMITS_CHECK, "pr.commit-subject", "warning",
+                                f"{sha} '{subject}' has no [Component] prefix"))
+    return rows
+
+
 def cmd_format():
-    """Use base clang-format files; write format.json, with patches only if head needs them."""
+    """Run the commits check with base clang-format files; write format.json, patches if needed."""
     base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
     try:
         version = subprocess.run([os.environ["CLANG_FORMAT"], "--version"], capture_output=True,
@@ -676,12 +732,13 @@ def cmd_format():
                 patched.append({"sha": commit["sha"], "patch": patch,
                                 "subject": commit["commit"]["message"].partition("\n")[0]})
         apply = format_commit(base, head) if patched else ""
-        # a later commit that fixes an earlier one leaves the head clean, which the team merges
-        facts = {"version": version.split("version", 1)[1].split()[0],
-                 "checked": len(commits), "commits": patched if apply else [], "apply": apply}
+        version = version.split("version", 1)[1].split()[0]
+        facts = {"version": version, "checked": len(commits),
+                 "commits": patched if apply else [], "apply": apply,
+                 "rows": commit_rows(commits, patched, apply, version, copies_original)}
     except (OSError, KeyError, IndexError, RuntimeError, subprocess.CalledProcessError,
             urllib.error.URLError) as err:
-        print(f"Formatting unavailable: {err}")
+        print(f"Commits check unavailable: {err}")
         facts = {"error": str(err)}
     (RUN_DIR / "format.json").write_text(json.dumps(facts, indent=1) + "\n")
 
@@ -1234,10 +1291,10 @@ def status_lines(status, result):
     if builds := builds_line(status.get("builds") or {}):
         lines.append(builds)
     facts = status.get("format") or {}
-    if formatting := format_line(facts):
-        details = "" if facts.get("posted") else format_folds(facts)
-        lines.append(formatting + "".join(f"\n  {line}" if line else "\n"
-                                          for line in details.splitlines()))
+    if checked := commits_line(facts):
+        details = "" if facts.get("posted") else commits_folds(facts)
+        lines.append(checked + "".join(f"\n  {line}" if line else "\n"
+                                       for line in details.splitlines()))
     if status.get("conflicts"):
         lines.append(f"**Conflicts:** yes, needs a rebase onto {status['base']}")
     choices = status.get("label_choices") or []
@@ -1249,16 +1306,14 @@ def status_lines(status, result):
     if "kodi22" in result:
         lines.append(f"**Kodi 22 (Piers):** {result['kodi22']}. {result['kodi22_reason']}"
                      + backport_text(status.get("backport")))
-    patch = "The author applies the formatting patch above. " if (
-        status.get("format") or {}).get("commits") else ""
-    lines.append(f"**Next:** {patch}{result['next_step']}")
+    lines.append(f"**Next:** {commits_next(facts)}{result['next_step']}")
     if status.get("unavailable"):
         lines.append("**Unavailable:** " + ", ".join(status["unavailable"]))
     return lines
 
 
 def load_format():
-    """Load the formatting check, or an empty dict when it wrote nothing usable."""
+    """Load the commits check, or an empty dict when it wrote nothing usable."""
     try:
         return json.loads((RUN_DIR / "format.json").read_text())
     except (OSError, json.JSONDecodeError):
@@ -1277,18 +1332,46 @@ def format_spots(facts):
     return places, len(files)
 
 
-def format_line(facts):
-    """Format the formatting check's Where it stands line, naming a posted patch; None if unrun."""
+def severity_counts(rows):
+    """Count rows per severity as phrases, errors first."""
+    return [plural(n, severity) for severity in ("error", "warning", "hint")
+            if (n := sum(r["severity"] == severity for r in rows))]
+
+
+def commits_errors(facts):
+    """Whether the commits check found an error a ready pull request waits on."""
+    return any(r["severity"] == "error" for r in facts.get("rows") or [])
+
+
+def commits_line(facts):
+    """Format the commits check's Where it stands line, naming a posted comment; None if unrun."""
     if not facts:
         return None
     if "error" in facts:
-        return "**Formatting:** not checked"
-    if not facts["commits"]:
-        return f"**Formatting:** matches clang-format {facts['version']}"
-    places, files = format_spots(facts)
-    where = ", patch in the formatting comment" if facts.get("posted") else ""
-    return (f"**Formatting:** clang-format {facts['version']} {FORMAT_CHANGES} {places} "
-            f"place{'s' if places != 1 else ''} in {files} file{'s' if files != 1 else ''}{where}")
+        return f"**{COMMITS_TITLE}:** not checked"
+    if not facts.get("rows"):
+        return f"**{COMMITS_TITLE}:** no problems"
+    where = f", see the {COMMITS_TITLE.lower()} comment" if facts.get("posted") else ""
+    return f"**{COMMITS_TITLE}:** {joined(severity_counts(facts['rows']))}{where}"
+
+
+def commits_folds(facts):
+    """Fold the commits check's findings and any formatting patch, for a summary without them."""
+    rows = facts.get("rows") or []
+    if not rows:
+        return ""
+    found = "\n".join(f"- `{r['rule']}` `{r['message'].replace("`", "'")}`" for r in rows)
+    listed = f"<details><summary>{COMMITS_TITLE} findings</summary>\n\n{found}\n\n</details>"
+    return "\n\n".join(part for part in (listed, format_folds(facts)) if part)
+
+
+def commits_next(facts):
+    """Open the Next line with what the commits check's errors ask of the author."""
+    rules = {r["rule"] for r in facts.get("rows") or [] if r["severity"] == "error"}
+    merges = sum(r["rule"] == "pr.merge-commit" for r in facts.get("rows") or [])
+    asks = ["applies the formatting patch"] * ("format.head" in rules)
+    asks += [f"rebases to drop the merge commit{'s' if merges > 1 else ''}"] * bool(merges)
+    return f"The author {' and '.join(asks)}. " if asks else ""
 
 
 def format_details(facts):
@@ -1345,63 +1428,38 @@ def format_comments():
             if c["user"]["type"] == "Bot" and FORMAT_MARKER.match(c["body"])]
 
 
-def format_text(facts, head):
-    """Format the comment a format request gets: its Where it stands line, any patch, the commit."""
-    parts = [format_line(facts) or "**Formatting:** not checked"]
-    details = format_folds(facts)
-    if details:
-        parts.append(details)
-    parts.append(f"<sub>Checked up to {head[:12]}.</sub>")
-    return "\n\n".join(parts)
+def asks_changes(body):
+    """Whether a commits check comment is anything but a clean pass."""
+    return COMMITS_CLEAN not in body
 
 
 def posted_format(facts, head):
-    """Return the formatting facts, marked posted when a formatting comment of the head has them."""
-    if not facts.get("commits"):
+    """Return the commits check facts, marked posted when a check comment of the head has them."""
+    if not facts.get("rows"):
         return facts
     posted = any((m := FORMAT_MARKER.match(c["body"])) and m[1] == head
-                 and FORMAT_CHANGES in c["body"] for c in format_comments())
+                 and asks_changes(c["body"]) for c in format_comments())
     return dict(facts, posted=True) if posted else facts
 
 
 def push_format_due(facts, earlier):
-    """Whether a push's check has news: changes, or a fix for a comment that asked for some."""
-    if "commits" not in facts:
+    """Whether a push's check has news: problems, or a fix for a comment that reported some."""
+    if "rows" not in facts:
         return False
-    return bool(facts["commits"]) or bool(earlier) and FORMAT_CHANGES in earlier[-1]["body"]
+    return bool(facts["rows"]) or bool(earlier) and asks_changes(earlier[-1]["body"])
+
+
+def refreshed_commits(body, facts):
+    """Return the summary with its commits check line, wait and Next opening refreshed."""
+    line = commits_line(dict(facts, posted=bool(facts.get("rows"))))
+    body = with_status_line(body, COMMITS_LINE, AFTER_COMMITS, line)
+    body = NEXT_LINE.sub(lambda _: f"- **Next:** {commits_next(facts)}", body, count=1)
+    return with_waits(body, {FORMAT_WAIT: False, COMMITS_WAIT: commits_errors(facts)})
 
 
 def without_commit(body):
-    """Return a formatting comment's patch and line, without the commit it names."""
+    """Return a commits check comment without its marker and the commit it names."""
     return FORMAT_CHECKED.sub("", FORMAT_MARKER.sub("", body)).strip()
-
-
-def cmd_format_render():
-    """Render the formatting comment without posting it."""
-    print(unlinked(format_text(load_format(), os.environ["HEAD_SHA"])))
-
-
-def cmd_format_post():
-    """Post formatting check, hiding earlier; push may edit or skip; exit 1 on a credential."""
-    head = os.environ["HEAD_SHA"]
-    earlier = format_comments()
-    facts = load_format()
-    push = os.environ.get("SOURCE") == "push"
-    if push and not push_format_due(facts, earlier):
-        print("Nothing to post: no changes needed, or none checked, and none asked for before.")
-        return
-    text = unlinked(format_text(facts, head))
-    withheld = bool(CREDENTIAL.search(text))
-    body = f"<!-- kodi-review format sha={head} -->\n{WITHHELD if withheld else text}"
-    if push and earlier and (not facts["commits"]
-                             or without_commit(earlier[-1]["body"]) == without_commit(body)):
-        request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
-    else:
-        request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments", {"body": body})
-        if earlier:
-            hide_summaries(earlier)
-    if withheld:
-        sys.exit(1)
 
 
 def linked_builds(names, links):
@@ -1426,13 +1484,18 @@ def joined(phrases):
     return " and ".join([", ".join(phrases[:-1]), phrases[-1]] if len(phrases) > 2 else phrases)
 
 
+def plural(count, word):
+    """Format a count with its noun, adding an s past one."""
+    return f"{count} {word}{'s' if count != 1 else ''}"
+
+
 def rule_blockers(problems):
     """Return the rule problems a ready pull request waits on; a missing area label is not one."""
     return [p for p in problems if p != NO_AREA]
 
 
 def settled_verdict(result, status):
-    """Return verdict fit to findings; ready waits on format, builds, conflicts, rules, original."""
+    """Return verdict fit to findings; ready waits on commits, builds, conflicts, rules, master."""
     verdict, findings = result["verdict"], result["findings"]
     if verdict == "Ready to merge" and findings:
         minor = all(f["severity"] == "Minor" for f in findings)
@@ -1443,7 +1506,7 @@ def settled_verdict(result, status):
         builds = status.get("builds") or {}
         backport = status.get("backport") or {}
         waits = [wait for wait, blocked in
-                 ((FORMAT_WAIT, (status.get("format") or {}).get("commits")),
+                 ((COMMITS_WAIT, commits_errors(status.get("format") or {})),
                   (BUILDS_WAIT, builds.get("failing") or builds.get("pending")),
                   (CONFLICTS_WAIT, status.get("conflicts")),
                   (RULES_WAIT, rule_blockers(status.get("label_problems") or [])),
@@ -1871,7 +1934,7 @@ def check_push():
 
 
 def check_format_recheck():
-    """Check a push may recheck formatting: skip it on a closed or draft PR, or a checked head."""
+    """Check a push may rerun the commits check: skip a closed or draft PR, or a checked head."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     if pr["state"] != "open":
         skip_run("The pull request is closed.")
@@ -1879,7 +1942,7 @@ def check_format_recheck():
         skip_run("The pull request is a draft.")
     head = pr["head"]["sha"]
     if any((m := FORMAT_MARKER.match(c["body"])) and m[1] == head for c in format_comments()):
-        skip_run(f"The formatting of {head[:12]} is already checked.")
+        skip_run(f"The commits of {head[:12]} are already checked.")
 
 
 def check_asks_here(comment, kind, mention, reply):
@@ -1940,12 +2003,12 @@ def refuse_checked(asked):
 
 
 def refuse_formatted():
-    """Refuse a formatting check already posted for the head."""
+    """Refuse a commits check already posted for the head."""
     head = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["head"]["sha"]
     posted = {m[1] for c in format_comments() if (m := FORMAT_MARKER.match(c["body"]))}
     if head in posted:
         refuse(f"format sha={head}",
-               f"The formatting check of `{head[:12]}` is already posted.")
+               f"The commits check of `{head[:12]}` is already posted.")
 
 
 def refuse_access(comment, asked, again, reply):
@@ -2302,23 +2365,29 @@ def with_waits(body, needed):
     return body[:heading.start()] + ready + body[heading.end():]
 
 
+def finished_summary():
+    """Return the newest summary comment that carries a verdict, or None."""
+    finished = [c for c in summary_comments()
+                if MARKER.sub("", c["body"]).strip().startswith("### ")]
+    return finished[-1] if finished else None
+
+
 def cmd_refresh():
     """Refresh newest finished summary's builds if its commit is head; labels off add-on repos."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
-    finished = [c for c in summary_comments()
-                if MARKER.sub("", c["body"]).strip().startswith("### ")]
-    if not finished:
+    summary = finished_summary()
+    if not summary:
         print("No finished review to update.")
         return
     labels = [label["name"] for label in pr["labels"]]
-    old = finished[-1]["body"]
+    old = summary["body"]
     body = old if REPO in ADDON_REPOS else refreshed_summary(old, rule_problems(pr), labels)
     if (marker := MARKER.match(old)) and marker[1] == pr["head"]["sha"]:
         body = refreshed_builds(body, build_status(pr))
     if body == old:
         print("The summary already fits the pull request.")
         return
-    request("PATCH", f"/repos/{REPO}/issues/comments/{finished[-1]['id']}", {"body": body})
+    request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
 
 
 def cmd_feedback():
@@ -2360,9 +2429,9 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "discussion": cmd_discussion, "post": cmd_post, "render": cmd_render,
             "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,
             "preload": cmd_preload, "keep": cmd_keep,
-            "usage": cmd_usage, "format": cmd_format, "format-post": cmd_format_post,
+            "usage": cmd_usage, "format": cmd_format,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
-            "format-render": cmd_format_render, "help": cmd_help, "resolve": cmd_resolve,
+            "help": cmd_help, "resolve": cmd_resolve,
             "feedback": cmd_feedback, "refresh": cmd_refresh}
 
 if __name__ == "__main__":

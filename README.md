@@ -23,7 +23,7 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
 
    The summary's last line names the commit reviewed and the model and effort the review ran with. Its status list sizes the pull request as small (under 50 changed lines), medium (under 500) or large, counted as for the size limit. The Labels line can also suggest area, `Wiki: Needed`, `API change:` and `Type: Breaking change` labels the pull request lacks. In xbmc/xbmc, when a label, the milestone or the title changes after a review, the newest summary's Labels line and its wait on the pull request rules are updated to match, with no new review. Test builds a summary lists as pending update its Test builds line and its wait on them within about a minute of finishing, while that summary's commit is still the head.
 3. After a review, each push that changes the code starts a re-review on its own: in the repos `AUTO_REVIEW_REPOS` lists unless the pull request is a draft, elsewhere only while findings are open. A push that leaves the changes as they were, such as a rebase, starts none. Once five reviews ran in the last day, a push gets a note saying when the next one is free instead, and the latest changes are reviewed then without another push. When a finding is fixed, withdrawn or accepted, the bot resolves its own thread where the App has Contents write access; where it hasn't, the bot tells anyone who replied under the finding that closing the thread is theirs.
-4. Each commit's changed lines are checked against the base branch's `.clang-format`, as the Jenkins build does, but with a newer clang-format. A commit's patch is shown only while the pull request's changes as a whole still need formatting, so a later commit that fixes an earlier one leaves no patch. The summary says whether they match and folds any patch under the status block, unless the formatting comment of that commit already holds it.
+4. The pull request's commits get the [commits check](#commits-check). The summary's Commits check line counts its findings and folds them, with any formatting patch, under the status block, unless the commits check comment of that commit already holds them.
 
 ## Asking questions
 
@@ -52,11 +52,22 @@ finding from someone without write access gets no answer.
 
 A comment, opening or push that GitHub fails to deliver to the bot is sent again within about 10 minutes, up to three tries in all, while it is under two hours old.
 
-## Formatting only
+## Commits check
 
-In xbmc/xbmc every pull request out of draft gets the formatting check when it opens, reopens, leaves draft, changes its target branch or takes a push. It posts a comment only when clang-format would change something. A later push with a different patch posts a new comment and hides the old one; one with the same patch, or with the formatting fixed, edits the last comment in place to name the new head or say the formatting matches.
+In xbmc/xbmc every pull request out of draft gets the commits check when it opens, reopens, leaves draft, changes its target branch or takes a push. No model runs. Formatting is checked against the base branch's `.clang-format`, as the Jenkins build does, but with a newer clang-format.
 
-`@kodi-review format`, `clang` or `clang-format`, alone after the mention, runs only the formatting check and posts it as its own comment, hiding the last one. Anyone can ask, since no model runs. A head that already has its check is not checked again. Dispatched by hand with `mode` set to `format` and a dry run, it writes the check to the run's summary page instead.
+| Rule | Severity | Finds |
+|---|---|---|
+| `format.head` | error | The pull request's changes as a whole need clang-format. The comment holds each commit's patch and one to apply. |
+| `pr.merge-commit` | error | A merge commit |
+| `format.commit` | warning | A commit not clang-formatted on its own that a later commit fixes. Not checked on a backport with the same changes as its master original. |
+| `pr.commit-subject` | warning | A commit subject with no `[Component]` prefix. A revert of one passes. |
+
+An error holds a Ready to merge verdict until the check passes. A warning is only listed.
+
+The check posts a comment only when it finds a problem. A later push with different findings posts a new comment and hides the old one; one with the same findings, or with all of them fixed, edits the last comment in place to name the new head or say there are no problems. Each run also updates the newest summary's Commits check line, its wait and the author's part of its Next line, while that summary's commit is still the head.
+
+`@kodi-review commits`, `format`, `clang` or `clang-format`, alone after the mention, runs only the commits check and posts it as its own comment, hiding the last one. Anyone can ask. A head that already has its check is not checked again. Dispatched by hand with `mode` set to `format` and a dry run, it writes the check to the run's summary page instead.
 
 ## Skin check
 
@@ -70,7 +81,7 @@ The comment has the skin check's layout: a line of counts, then the new errors, 
 
 ## Add-on review
 
-On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone with write access reviews the add-on's code as a review runs on xbmc/xbmc: findings as line comments, a summary at the end, and a re-review on each push while findings are open. It reads the pull request's changes to the add-on folder, without translations, binaries and bundled third-party code. It doesn't repeat what the add-on check reports, but the check's errors count in its verdict. Questions and replies under findings get no answer there, and there is no formatting check.
+On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone with write access reviews the add-on's code as a review runs on xbmc/xbmc: findings as line comments, a summary at the end, and a re-review on each push while findings are open. It reads the pull request's changes to the add-on folder, without translations, binaries and bundled third-party code. It doesn't repeat what the add-on check reports, but the check's errors count in its verdict. Questions and replies under findings get no answer there, and there is no commits check.
 
 ## Files
 
@@ -87,6 +98,8 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `test_skin.py` | Offline tests: `python3 -m unittest test_skin` |
 | `addon.py` | Fetches the add-on and its copy on the branch, runs kdk's add-on check in its sandbox, adds the pull request's own rules, posts the add-on check |
 | `test_addon.py` | Offline tests: `python3 -m unittest test_addon` |
+| `commits.py` | Posts the commits check and updates the summary's Commits check line |
+| `test_commits.py` | Offline tests: `python3 -m unittest test_commits` |
 | `redeliver.py` | Replays the App's webhook deliveries from the last two hours that never got through, run by `redeliver.yml`, which the relay starts every 10 minutes |
 | `test_redeliver.py` | Offline tests: `python3 -m unittest test_redeliver` |
 | `kdkcheck.py` | Tries a kdk build on pinned real skins through the skin check and diffs it with the last run: `python3 kdkcheck.py` |
@@ -109,7 +122,7 @@ The reviewer reads code and text written by strangers, so it gets as little as p
   mentioning the bot or replying under a finding, and only people with write access to this repo
   can dispatch one by hand. A push starts a re-review only after an earlier review: in the
   `AUTO_REVIEW_REPOS` repos when it changes the code, elsewhere only while findings are open.
-  A formatting request runs no model, so anyone may make it, once per head. None of it works
+  A commits check runs no model, so anyone may ask for one, once per head. None of it works
   outside the repos the relay lists.
 - A skin check reads strangers' files, so the job that fetches and checks them holds no App token;
   a separate job posts the result. A download must be https to a public address, under 200 MB,

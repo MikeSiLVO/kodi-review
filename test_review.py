@@ -291,8 +291,9 @@ class FormatTests(unittest.TestCase):
         """Return format.json facts with one patched commit per patch, applied as a whole."""
         commits = [{"sha": str(n) * 40, "subject": f"Commit {n}", "patch": patch}
                    for n, patch in enumerate(patches, 1)]
+        rows = [review.bot_row("Formatting", "format.head", "error", "x")] if patches else []
         return {"version": "23.1.3", "checked": checked, "commits": commits,
-                "apply": "\n".join(patches)}
+                "apply": "\n".join(patches), "rows": rows}
 
     def test_apply_block(self):
         """One commit gets apply, amend and push; several get fixup advice; a fence gets none."""
@@ -309,32 +310,54 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(review.apply_details({"commits": []}), "")
 
     def test_line(self):
-        """The line says not checked, matching, or how much clang-format would change."""
-        self.assertIsNone(review.format_line({}))
-        self.assertEqual(review.format_line({"error": "x"}), "**Formatting:** not checked")
-        self.assertEqual(review.format_line(self.facts()),
-                         "**Formatting:** matches clang-format 23.1.3")
-        self.assertEqual(review.format_line(self.facts(PATCH)),
-                         "**Formatting:** clang-format 23.1.3 would change 1 place in 1 file")
+        """The line says not checked, no problems, or the counts, naming a posted comment."""
+        self.assertIsNone(review.commits_line({}))
+        self.assertEqual(review.commits_line({"error": "x"}), "**Commits check:** not checked")
+        self.assertEqual(review.commits_line(self.facts()), "**Commits check:** no problems")
+        facts = self.facts(PATCH)
+        facts["rows"] += [review.bot_row("Commits", "pr.commit-subject", "warning", "y")] * 2
+        self.assertEqual(review.commits_line(facts),
+                         "**Commits check:** 1 error and 2 warnings")
+        self.assertEqual(review.commits_line(dict(facts, posted=True)),
+                         "**Commits check:** 1 error and 2 warnings, see the commits check comment")
+
+    def test_spots(self):
+        """Places and files are counted over every patched commit."""
         other = PATCH.replace("a.cpp", "b.cpp")
-        self.assertEqual(review.format_line(self.facts(PATCH, PATCH + other, checked=2)),
-                         "**Formatting:** clang-format 23.1.3 would change 3 places in 2 files")
+        self.assertEqual(review.format_spots(self.facts(PATCH, PATCH + other, checked=2)), (3, 2))
 
     def test_summary(self):
-        """The line follows the test builds; one commit's patch folds under it and opens Next."""
+        """The line follows the test builds; findings and patch fold under it and open Next."""
         status = {"builds": {"count": 1, "failing": [], "pending": []},
                   "format": self.facts(PATCH)}
-        self.assertEqual(block(status)[:2], [
-            "**Test builds:** passing",
-            "**Formatting:** clang-format 23.1.3 would change 1 place in 1 file"])
+        self.assertEqual(block(status)[:2], ["**Test builds:** passing",
+                                             "**Commits check:** 1 error"])
         text = review.summary_text(RESULT, status, "f" * 40, [], False)
-        self.assertIn("- **Next:** The author applies the formatting patch above. "
+        self.assertIn("- **Next:** The author applies the formatting patch. "
                       "A team member merges it.", text)
-        self.assertIn("1 file\n  <details><summary>clang-format changes</summary>\n\n"
+        self.assertIn("1 error\n  <details><summary>Commits check findings</summary>\n\n"
+                      "  - `format.head` `x`\n\n  </details>\n\n"
+                      "  <details><summary>clang-format changes</summary>\n\n"
                       "  ```diff\n  diff --git", text)
         self.assertIn("  </details>\n\n  <details><summary>Apply it</summary>", text)
         self.assertIn("  ```\n\n  </details>\n- **Kodi 22 (Piers):**", text)
         self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff.</sub>"))
+
+    def test_next_asks(self):
+        """Next opens with the formatting patch, the merge commits, both, or nothing."""
+        merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
+        cases = ((self.facts(PATCH), "The author applies the formatting patch. "),
+                 ({"rows": [merge, merge]}, "The author rebases to drop the merge commits. "),
+                 (dict(self.facts(PATCH), rows=self.facts(PATCH)["rows"] + [merge]),
+                  "The author applies the formatting patch and rebases to drop the merge "
+                  "commit. "),
+                 ({"rows": [review.bot_row("Commits", "pr.commit-subject", "warning", "s")]},
+                  ""))
+        for facts, opening in cases:
+            self.assertEqual(review.commits_next(facts), opening)
+            line = f"- **Next:** {opening}"
+            match = review.NEXT_LINE.match(f"{line}Rest")
+            self.assertEqual(match and match.end(), len(line))
 
     def test_labels_and_cut(self):
         """Several commits are labeled, and lines past the size limit are counted, not shown."""
@@ -350,75 +373,39 @@ class FormatTests(unittest.TestCase):
         self.assertIn(f"{len(PATCH.splitlines())} more lines not shown.", text)
         self.assertNotIn("```diff", text)
 
-    def test_post(self):
-        """A format request gets its own comment tagged with the head, hiding the earlier ones."""
-        earlier = [{"user": {"type": "Bot"}, "id": 1, "node_id": "N1",
-                    "body": f"<!-- kodi-review format sha={'b' * 40} -->"}]
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
-                mock.patch.object(review, "format_comments", return_value=earlier), \
-                mock.patch.object(review, "hide_summaries") as hide, \
-                mock.patch.object(review, "request") as request, \
-                mock.patch.dict(os.environ, {"HEAD_SHA": "a" * 40, "FORK_PR": "7"}):
-            Path(tmp, "format.json").write_text(json.dumps(self.facts()))
-            review.cmd_format_post()
-        self.assertEqual(request.call_args.args[2]["body"],
-                         f"<!-- kodi-review format sha={'a' * 40} -->\n"
-                         "**Formatting:** matches clang-format 23.1.3\n\n"
-                         "<sub>Checked up to aaaaaaaaaaaa.</sub>")
-        hide.assert_called_once_with(earlier)
-        self.assertTrue(review.format_text({}, "a" * 40).startswith("**Formatting:** not checked"))
-
-    def push_post(self, facts, earlier_body=None):
-        """Return a push's format post requests and whether it hid; one earlier comment or none."""
-        earlier = [{"user": {"type": "Bot"}, "id": 1, "node_id": "N1",
-                    "body": f"<!-- kodi-review format sha={'b' * 40} -->\n{earlier_body}"}]
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
-                mock.patch.object(review, "format_comments",
-                                  return_value=earlier if earlier_body else []), \
-                mock.patch.object(review, "hide_summaries") as hide, \
-                mock.patch.object(review, "request") as request, \
-                mock.patch.dict(os.environ, {"HEAD_SHA": "a" * 40, "FORK_PR": "7",
-                                             "SOURCE": "push"}):
-            Path(tmp, "format.json").write_text(json.dumps(facts))
-            review.cmd_format_post()
-        return ([(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list],
-                hide.called)
-
-    def test_push_posts_new_patches_and_edits_the_rest(self):
-        """A push posts a new patch, edits for the same patch or a fix, and is quiet otherwise."""
-        asked = review.format_line(self.facts(PATCH))
-        clean = "**Formatting:** matches clang-format 23.1.3"
-        for facts, earlier in ((self.facts(), None), (self.facts(), clean),
-                               ({"error": "x"}, asked), ({}, asked)):
-            self.assertEqual(self.push_post(facts, earlier), ([], False), (facts, earlier))
-        for earlier in (None, clean, asked):
-            [(method, path, body)], hidden = self.push_post(self.facts(PATCH), earlier)
-            self.assertEqual((method, path), ("POST", f"/repos/{review.REPO}/issues/7/comments"))
-            self.assertIn("clang-format changes", body)
-            self.assertEqual(hidden, earlier is not None)
-        same = review.unlinked(review.format_text(self.facts(PATCH), "b" * 40))
-        for earlier, line in ((same, asked), (asked, clean)):
-            facts = self.facts(PATCH) if earlier == same else self.facts()
-            [(method, path, body)], hidden = self.push_post(facts, earlier)
-            self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
-            self.assertTrue(body.startswith(f"<!-- kodi-review format sha={'a' * 40} -->\n{line}"))
-            self.assertTrue(body.endswith("<sub>Checked up to aaaaaaaaaaaa.</sub>"))
-            self.assertFalse(hidden)
-
-    def test_posted_patch_stays_in_its_comment(self):
-        """A summary names the patch a formatting comment of the head already holds."""
+    def test_posted_check_stays_in_its_comment(self):
+        """A summary points to the comment of the head that reports the same problems."""
         facts = self.facts(PATCH)
         comment = {"user": {"type": "Bot"},
-                   "body": f"<!-- kodi-review format sha={'a' * 40} -->\n"
-                           f"{review.format_line(facts)}"}
+                   "body": f"<!-- kodi-review format sha={'a' * 40} -->\n**Commits check** · x\n\n"
+                           "1 error."}
         with mock.patch.object(review, "format_comments", return_value=[comment]):
             self.assertTrue(review.posted_format(facts, "a" * 40)["posted"])
             self.assertNotIn("posted", review.posted_format(facts, "b" * 40))
         lines = review.status_lines({"format": dict(facts, posted=True)}, RESULT)
-        self.assertEqual(lines[0], "**Formatting:** clang-format 23.1.3 would change 1 place in "
-                                   "1 file, patch in the formatting comment")
+        self.assertEqual(lines[0], "**Commits check:** 1 error, see the commits check comment")
+
+    def test_refreshed_summary_line(self):
+        """A check rewrites the summary's line, Next opening and wait, old Formatting form too."""
+        old = ("<!-- kodi-review sha=" + "a" * 40 + " -->\n"
+               "### Ready to merge once formatted and the test builds pass\nText.\n\n---\n\n"
+               "**Where it stands**\n- **Test builds:** pending (Jenkins)\n"
+               "- **Formatting:** clang-format 23.1.5 would change 1 place in 1 file\n"
+               "  <details><summary>clang-format changes</summary>\n\n  x\n\n  </details>\n"
+               "- **Size:** small, 41 lines\n"
+               "- **Next:** The author applies the formatting patch above. A maintainer merges.\n")
+        clean = review.refreshed_commits(old, self.facts())
+        self.assertIn("### Ready to merge once the test builds pass\n", clean)
+        self.assertIn("- **Test builds:** pending (Jenkins)\n- **Commits check:** no problems\n"
+                      "- **Size:** small, 41 lines\n- **Next:** A maintainer merges.\n", clean)
+        merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
+        failing = review.refreshed_commits(clean, {"rows": [merge]})
+        self.assertIn("### Ready to merge once the commits check passes and the test builds "
+                      "pass\n", failing)
+        self.assertIn("- **Commits check:** 1 error, see the commits check comment\n", failing)
+        self.assertIn("- **Next:** The author rebases to drop the merge commit. A maintainer "
+                      "merges.\n", failing)
+        self.assertEqual(review.refreshed_commits(failing, self.facts()), clean)
 
     def test_push_check_skips_a_checked_head(self):
         """A push's formatting check skips a closed or draft PR, or a head already checked."""
@@ -467,14 +454,17 @@ class FormatTests(unittest.TestCase):
             review.cmd_format()
             facts = json.loads(Path(tmp, "format.json").read_text())
         self.assertEqual(git.call_args.args[4], f"https://github.com/{review.UPSTREAM}.git")
-        self.assertEqual(facts, {"version": "23.1.3", "checked": 1, "commits": [], "apply": ""})
+        self.assertEqual({k: v for k, v in facts.items() if k != "rows"},
+                         {"version": "23.1.3", "checked": 1, "commits": [], "apply": ""})
+        self.assertEqual([r["rule"] for r in facts["rows"]], ["pr.commit-subject"])
 
-    def test_later_commit_fixing_formatting_leaves_nothing(self):
-        """Per-commit patches are kept only while the head's changes as a whole still need one."""
+    def test_later_commit_fixing_formatting(self):
+        """A clean head drops the patches for a warning, skipped on a backport copying master."""
         commits = [{"sha": s * 40, "parents": [{"sha": p * 40}], "commit": {"message": m}}
-                   for s, p, m in (("b", "a", "Fix"), ("c", "b", "Apply code style"))]
+                   for s, p, m in (("b", "a", "[A] Fix"), ("c", "b", "[A] Apply code style"))]
         env = {"BASE_SHA": "a" * 40, "HEAD_SHA": "c" * 40, "CLANG_FORMAT": "cf"}
-        for whole, kept in (("", 0), (PATCH, 1)):
+        for whole, copied, kept, rules in (("", False, 0, ["format.commit"]), ("", True, 0, []),
+                                           (PATCH, False, 1, ["format.head"])):
             def patch(parent, sha, whole=whole):
                 return whole if parent == "a" * 40 and sha == "c" * 40 else \
                     PATCH if sha == "b" * 40 else ""
@@ -484,12 +474,26 @@ class FormatTests(unittest.TestCase):
                     mock.patch.object(review, "git"), \
                     mock.patch.object(review, "use_base_configs"), \
                     mock.patch.object(review, "format_commit", side_effect=patch), \
+                    mock.patch.object(review, "copies_original", return_value=copied), \
                     mock.patch.object(review.subprocess, "run") as run, \
                     mock.patch.dict(os.environ, env):
                 run.return_value.stdout = "clang-format version 23.1.3"
                 review.cmd_format()
                 facts = json.loads(Path(tmp, "format.json").read_text())
             self.assertEqual((len(facts["commits"]), facts["apply"]), (kept, whole))
+            self.assertEqual([r["rule"] for r in facts["rows"]], rules)
+
+    def test_commit_rules(self):
+        """Merge commits are errors; a subject with no [Component] prefix or revert is a warning."""
+        def commit(sha, message, parents=1):
+            return {"sha": sha * 40, "parents": [{}] * parents, "commit": {"message": message}}
+        commits = [commit("a", "[VideoPlayer] Fix\n\nbody"), commit("b", 'Revert "[GUI] X"'),
+                   commit("c", "Fix capture formatting"), commit("d", "Merge branch 'x'", 2)]
+        rows = review.commit_rows(commits, [], "", "23.1.3", lambda: False)
+        self.assertEqual([(r["rule"], r["severity"]) for r in rows],
+                         [("pr.commit-subject", "warning"), ("pr.merge-commit", "error")])
+        self.assertEqual(rows[0]["message"],
+                         "cccccccccccc 'Fix capture formatting' has no [Component] prefix")
 
     def test_base_configs(self):
         """The base branch's clang-format files replace the pull request's, and added ones go."""
@@ -673,16 +677,18 @@ class SettledVerdictTests(unittest.TestCase):
         self.assertEqual(self.settle("Merge after small fixes", ["Minor", "Moderate"]),
                          "Needs more work")
 
-    def test_ready_waits_on_formatting(self):
-        """Ready to merge waits on a formatting patch, named before failing builds."""
-        patched = {"commits": [{"sha": "a" * 40, "patch": "x"}]}
-        self.assertEqual(self.settle("Ready to merge", status={"format": patched}),
-                         "Ready to merge once formatted")
+    def test_ready_waits_on_commits_check_errors(self):
+        """Ready to merge waits on a commits check error, named before failing builds."""
+        error = {"rows": [review.bot_row("Commits", "pr.merge-commit", "error", "x")]}
+        warning = {"rows": [review.bot_row("Commits", "pr.commit-subject", "warning", "x")]}
+        self.assertEqual(self.settle("Ready to merge", status={"format": error}),
+                         "Ready to merge once the commits check passes")
         self.assertEqual(self.settle("Ready to merge", status={
-            "format": patched, "builds": {"failing": ["Jenkins"]}}),
-            "Ready to merge once formatted and the test builds pass")
-        self.assertEqual(self.settle("Ready to merge", status={"format": {"commits": []}}),
-                         "Ready to merge")
+            "format": error, "builds": {"failing": ["Jenkins"]}}),
+            "Ready to merge once the commits check passes and the test builds pass")
+        for facts in (warning, {"rows": []}):
+            self.assertEqual(self.settle("Ready to merge", status={"format": facts}),
+                             "Ready to merge")
 
     def test_ready_waits_on_builds(self):
         """Ready to merge waits on failing or pending builds; passing ones add nothing."""

@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from review import (AGAIN, CREDENTIAL, REPO, RUN_DIR, SKIN_ASK, WITHHELD, asks_again,
-                    hide_summaries, joined, paged, pull_mark, request, skin_build, skin_comments,
-                    tell, unlinked)
+                    hide_summaries, joined, paged, plural, pull_mark, request, skin_build,
+                    skin_comments, tell, unlinked)
 
 KODI_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
 GUI_RELEASES = {"5.17": "omega", "5.18": "piers", "5.19": "q"}
@@ -636,11 +636,6 @@ def nice(message):
         parts += [plain(text[pos:match.start()]), cell(match[1] or match[2] or match[3])]
         pos = match.end()
     return "".join(parts) + plain(text[pos:])
-
-
-def plural(count, word):
-    """Format a count with its noun, adding an s past one."""
-    return f"{count} {word}{'s' if count != 1 else ''}"
 
 
 def count(rows):

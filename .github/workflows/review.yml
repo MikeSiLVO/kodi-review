@@ -398,7 +398,7 @@ jobs:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: python3 "$BOT/review.py" usage "$EXECUTION_FILE" || true
 
-      - name: Check the formatting
+      - name: Run the commits check
         if: >-
           always() && steps.prep.outcome == 'success' && env.MODE != 'answer'
           && steps.refs.outputs.folder == ''
@@ -467,9 +467,9 @@ jobs:
           python3 bot/review.py render .kodi-review-run/status.json .kodi-review-run/result.json \
             >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Write the formatting check to the run summary
+      - name: Write the commits check to the run summary
         if: env.MODE == 'format' && inputs.dry_run
-        run: python3 bot/review.py format-render >> "$GITHUB_STEP_SUMMARY"
+        run: python3 bot/commits.py render >> "$GITHUB_STEP_SUMMARY"
 
       - name: Split the repository name
         id: target
@@ -510,7 +510,7 @@ jobs:
           CAN_RESOLVE: ${{ steps.resolver.outcome == 'success' }}
         run: |
           case "$MODE" in
-            format) python3 bot/review.py format-post ;;
+            format) python3 bot/commits.py post ;;
             answer) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py reply ;;
             *) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py post ;;
           esac

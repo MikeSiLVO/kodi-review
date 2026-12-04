@@ -77,11 +77,12 @@ test("a mention in a line comment names the review comment", () => {
     { pr: "8", repo: "xbmc/xbmc", comment: "review/5", mode: "answer", source: "mention" });
 });
 
-test("format, clang or clang-format alone asks for the formatting check, from anyone", () => {
+test("commits, format, clang or clang-format alone asks for the commits check, from anyone", () => {
   const base = issueComment();
-  const modes = [["@kodi-review format", "format"], ["@kodi-review: Clang-Format.", "format"],
+  const modes = [["@kodi-review commits", "format"], ["@kodi-review: Commits!", "format"],
+    ["@kodi-review format", "format"], ["@kodi-review: Clang-Format.", "format"],
     ["@kodi-review clang\n", "format"], ["@kodi-review format this?", "answer"],
-    ["@kodi-review formatting", "answer"]];
+    ["@kodi-review formatting", "answer"], ["@kodi-review commits look odd", "answer"]];
   for (const [body, mode] of modes) {
     const payload = issueComment({ comment: { ...base.comment, body } });
     assert.equal(trigger("issue_comment", payload, REPOS).mode, mode, body);
