@@ -1,5 +1,6 @@
 """Add-on check: kdk's add-on checker on a repo-scripts or repo-plugins PR, plus the bot's rules."""
 
+import base64
 import json
 import os
 import re
@@ -74,6 +75,9 @@ LEFT_OUT = re.compile(r"\.(po|pot|png|jpe?g|gif|webp|bmp|ico|tiff?|svg|ttf|otf|w
                       re.I)
 DIFF_SECTION = re.compile(r"^diff --git a/(\S+) b/(\S+)$", re.M)
 PATHS_LISTED = 40
+VERSION_ORDER = ("import sys; from kdk.addoncheck.versions import parse; "
+                 "a, b = (parse(v) for v in sys.argv[1:]); "
+                 "print('' if a is None or b is None else int(a > b))")
 FACTS_FILE = Path(__file__).resolve().parent / "ADDON_FACTS.md"
 
 
@@ -174,8 +178,28 @@ def folder_tree(sha, folder):
     return next((e["sha"] for e in entries if e["path"] == folder and e["type"] == "tree"), None)
 
 
-def older_branch_rows(meta, folder):
-    """Flag an open pull request to an older branch holding the same folder tree."""
+def addon_version(sha, folder):
+    """Return the version a folder's addon.xml gives at a commit, or None."""
+    path = f"/repos/{REPO}/contents/{urllib.parse.quote(folder)}/addon.xml?ref={sha}"
+    try:
+        root = addon_root(base64.b64decode(request("GET", path)["content"]))
+    except (urllib.error.HTTPError, KeyError, TypeError, ValueError):
+        return None
+    return None if root is None else root.get("version")
+
+
+def version_above(version, other, scratch):
+    """Whether a version is above another as kdk orders them, or None when unknown."""
+    try:
+        command = sandbox_command(scratch, scratch, "-c", VERSION_ORDER, version, other)
+        done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    except (OSError, KeyError, subprocess.TimeoutExpired):
+        return None
+    return {"1": True, "0": False}.get(done.stdout.strip())
+
+
+def older_branch_rows(meta, folder, version, scratch):
+    """Flag open pull requests to older branches with the same folder tree or version not below."""
     names = list(RELEASES)
     branch = meta["base"]["ref"]
     older = names[:names.index(branch)]
@@ -183,27 +207,41 @@ def older_branch_rows(meta, folder):
               if p["base"]["ref"] in older and p["number"] != meta["number"]
               and (m := RELEASE_TITLE.fullmatch((p["title"] or "").strip())) and m[1] == folder]
     own = folder_tree(meta["head"]["sha"], folder) if others else None
+    rows = []
     for other in others:
-        if own and folder_tree(other["head"]["sha"], folder) == own:
-            return [bot_row(PULL_CHECK, "pr.older-branch", "error",
-                            f"PR {other['number']} submits the same {folder} to "
-                            f"{other['base']['ref']}, which {RELEASES[branch]} installs also "
-                            f"get; submit to {branch} only when the code differs",
-                            see=f"PR {other['number']}")]
-    return []
+        number, where, sha = other["number"], other["base"]["ref"], other["head"]["sha"]
+        if own and folder_tree(sha, folder) == own:
+            rows.append(bot_row(PULL_CHECK, "pr.older-branch", "error",
+                                f"PR {number} submits the same {folder} to {where}, which "
+                                f"{RELEASES[branch]} installs also get; submit to {branch} only "
+                                f"when the code differs", see=f"PR {number}"))
+        elif (held := addon_version(sha, folder)) and version_above(version, held,
+                                                                    scratch) is False:
+            rows.append(bot_row(PULL_CHECK, "pr.older-branch", "warning",
+                                f"PR {number} submits version {held} to {where}, not below this "
+                                f"{version}, so users moving to {RELEASES[branch]} with that "
+                                f"build keep it", see=f"PR {number}"))
+    return rows
+
+
+def addon_root(data):
+    """Parse addon.xml bytes up to the size limit; None when they hold a DTD or don't parse."""
+    data = data[:ADDON_XML_LIMIT]
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        return None
+    try:
+        return ET.fromstring(data)
+    except ET.ParseError:
+        return None
 
 
 def metadata_links(path):
     """Return (tag, link) for each forum, source and website an addon.xml gives."""
     try:
-        data = path.read_bytes()[:ADDON_XML_LIMIT]
+        root = addon_root(path.read_bytes())
     except OSError:
         return []
-    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
-        return []
-    try:
-        root = ET.fromstring(data)
-    except ET.ParseError:
+    if root is None:
         return []
     return [(tag, e.text.strip()) for ext in root.iter("extension")
             if ext.get("point") in METADATA_POINTS
@@ -451,7 +489,8 @@ def check_addon_pr(scratch):
         extra += provider_rows(meta, result, result["base_facts"], folder, branch)
         result["rows"] += extra
         result["all"] += extra
-        facts["pull"] += title_rows(meta, commits, result) + older_branch_rows(meta, folder)
+        facts["pull"] += title_rows(meta, commits, result)
+        facts["pull"] += older_branch_rows(meta, folder, result["version"], scratch)
         facts["addons"].append(result)
     checked = [a["folder"] for a in facts["addons"]]
     based = any(not a["new"] for a in facts["addons"])
@@ -609,11 +648,10 @@ def review_diff(diff, folder, bundled):
 def manifest(path):
     """Return an addon.xml's name, extension points with their files and imports, or none."""
     try:
-        data = path.read_bytes()[:ADDON_XML_LIMIT]
-        if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
-            return None
-        root = ET.fromstring(data)
-    except (OSError, ET.ParseError):
+        root = addon_root(path.read_bytes())
+    except OSError:
+        return None
+    if root is None:
         return None
     points = [(e.get("point", ""), e.get("library", "")) for e in root.iter("extension")
               if e.get("point") not in METADATA_POINTS]

@@ -92,7 +92,7 @@ class PullShapeTests(unittest.TestCase):
                       rows[0]["message"])
 
     def test_older_branch(self):
-        """An identical folder open for an older branch is an error; other code is not."""
+        """Older branch: identical folder is an error, other code not below this version warns."""
         def pull(number, branch, title, head):
             return {"number": number, "base": {"ref": branch}, "title": title,
                     "head": {"sha": head}}
@@ -101,20 +101,40 @@ class PullShapeTests(unittest.TestCase):
         opened = [pull(7, "omega", "[script.test] 1.2.0", "o"),
                   pull(6, "q", "[script.test] 1.2.0", "n"),
                   pull(5, "nexus", "[script.other] 1.0.0", "n"), meta]
+        above = mock.Mock(return_value=False)
 
         def tree(sha, folder):
             return trees[sha] if folder == "script.test" else None
+
+        def check(pr=meta):
+            return addon.older_branch_rows(pr, "script.test", "1.2.0", Path("scratch"))
         with mock.patch.object(addon, "paged", return_value=opened), \
-                mock.patch.object(addon, "folder_tree", side_effect=tree):
-            rows = addon.older_branch_rows(meta, "script.test")
-            self.assertEqual(rules(rows), ["pr.older-branch"])
-            self.assertEqual(rows[0]["severity"], "error")
+                mock.patch.object(addon, "folder_tree", side_effect=tree), \
+                mock.patch.object(addon, "addon_version", return_value="1.2.0"), \
+                mock.patch.object(addon, "version_above", above):
+            rows = check()
+            self.assertEqual([(r["rule"], r["severity"]) for r in rows],
+                             [("pr.older-branch", "error")])
             self.assertIn("PR 7 submits the same script.test to omega, which Kodi 22 (Piers) "
                           "installs also get", rows[0]["message"])
             opened[0]["head"]["sha"] = "d"
-            self.assertEqual(addon.older_branch_rows(meta, "script.test"), [])
-            omega = pull(7, "omega", "[script.test] 1.2.0", "o")
-            self.assertEqual(addon.older_branch_rows(omega, "script.test"), [])
+            rows = check()
+            self.assertEqual([r["severity"] for r in rows], ["warning"])
+            self.assertIn("PR 7 submits version 1.2.0 to omega, not below this 1.2.0",
+                          rows[0]["message"])
+            for result in (True, None):
+                above.return_value = result
+                self.assertEqual(check(), [])
+            above.return_value = False
+            self.assertEqual(check(pull(7, "omega", "[script.test] 1.2.0", "o")), [])
+
+    def test_version_above(self):
+        """The sandbox's answer reads as above, not above, or unknown when it prints nothing."""
+        for printed, wanted in (("1\n", True), ("0\n", False), ("\n", None)):
+            done = mock.Mock(stdout=printed)
+            with mock.patch.object(addon.subprocess, "run", return_value=done), \
+                    mock.patch.object(addon, "sandbox_command", return_value=["x"]):
+                self.assertIs(addon.version_above("1.0.1", "1.0.0", Path("s")), wanted)
 
 
 class LinkTests(unittest.TestCase):
