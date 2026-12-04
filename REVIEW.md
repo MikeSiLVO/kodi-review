@@ -261,7 +261,7 @@ One finding per root cause: report it once and list the other places in `problem
   working.
 
 Readers see the `status.json` facts under your review. Use them for `verdict` and `next_step`,
-but do not restate them. Leave labels and the milestone out of `next_step`.
+but do not restate them. Leave labels, the milestone and test builds out of `next_step`.
 
 ## Writing
 
