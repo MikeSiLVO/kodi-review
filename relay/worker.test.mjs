@@ -60,7 +60,7 @@ test("skin asks a check from anyone, skin again only members; skin repos take on
   }
   assert.equal(trigger("issue_comment", ask("@kodi-review skin\nagain later"), repos, skins).mode,
     "skin");
-  for (const [body, changes] of [["@kodi-review", repoSkins], ["@kodi-review format", issue],
+  for (const [body, changes] of [["@kodi-review", repoSkins], ["@kodi-review commits", issue],
     ["@kodi-review skin", { issue: { number: 3, state: "open" } }],
     ["@kodi-review skin https://x.org/s.zip", { ...issue, issue: { number: 497,
       state: "closed" } }]]) {
@@ -77,19 +77,18 @@ test("a mention in a line comment names the review comment", () => {
     { pr: "8", repo: "xbmc/xbmc", comment: "review/5", mode: "answer", source: "mention" });
 });
 
-test("commits, format, clang or clang-format alone asks for the commits check, from anyone", () => {
+test("commit or commits alone asks for the commits check, from anyone", () => {
   const base = issueComment();
   const modes = [["@kodi-review commits", "format"], ["@kodi-review: Commits!", "format"],
-    ["@kodi-review format", "format"], ["@kodi-review: Clang-Format.", "format"],
-    ["@kodi-review clang\n", "format"], ["@kodi-review format this?", "answer"],
-    ["@kodi-review formatting", "answer"], ["@kodi-review commits look odd", "answer"]];
+    ["@kodi-review commit\n", "format"], ["@kodi-review format", "answer"],
+    ["@kodi-review clang-format", "answer"], ["@kodi-review commits look odd", "answer"]];
   for (const [body, mode] of modes) {
     const payload = issueComment({ comment: { ...base.comment, body } });
     assert.equal(trigger("issue_comment", payload, REPOS).mode, mode, body);
   }
   const stranger = (body) => issueComment({ comment: { ...base.comment, body,
     author_association: "NONE" } });
-  assert.equal(trigger("issue_comment", stranger("@kodi-review format"), REPOS).mode, "format");
+  assert.equal(trigger("issue_comment", stranger("@kodi-review commits"), REPOS).mode, "format");
   assert.equal(trigger("issue_comment", stranger("@kodi-review"), REPOS).mode, "refuse");
 });
 
@@ -368,7 +367,7 @@ test("a script repo pull request asks for an add-on check, and takes reviews, ad
     assert.equal(ask("@kodi-review"), "review");
     assert.equal(ask("@kodi-review review"), "review");
     assert.equal(ask("@kodi-review", "NONE"), "refuse");
-    for (const body of ["@kodi-review skin", "@kodi-review format",
+    for (const body of ["@kodi-review skin", "@kodi-review commits",
       "what does this do @kodi-review", "@kodi-review what does this do?"]) {
       assert.equal(ask(body), "refuse", body);
     }

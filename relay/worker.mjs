@@ -1,6 +1,6 @@
 const MENTION = /(?<![\w-])@kodi-review(?![\w-])/i;
 const REVIEW_ASK = /^[\s,:.!]*(?:review\b|$)/i;
-const FORMAT_ASK = /^[\s,:.!]*(?:clang-format|clang|format|commits)[\s,:.!]*$/i;
+const FORMAT_ASK = /^[\s,:.!]*commits?[\s,:.!]*$/i;
 const HELP_ASK = /^[\s,:.!]*help[\s,:.!?]*$/i;
 const SKIN_ASK = /^[\s,:.!]*skin\b/i;
 const ADDON_ASK = /^[\s,:.!]*addon\b/i;

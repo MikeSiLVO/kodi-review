@@ -1341,12 +1341,13 @@ class TriggerTests(unittest.TestCase):
             self.assertTrue(code, body)
             self.assertNotIn("POST", [method for method, _ in calls])
 
-    def test_format_alone_asks_for_formatting(self):
-        """Format, clang or clang-format alone asks for the formatting check; more is a question."""
-        for body, mode in (("@kodi-review format", "format"),
-                           ("@kodi-review: Clang-Format.", "format"),
-                           ("@kodi-review clang", "format"),
-                           ("@kodi-review format this?", "answer")):
+    def test_commits_alone_asks_for_the_commits_check(self):
+        """Commit or commits alone asks for the commits check; more, or format, is a question."""
+        for body, mode in (("@kodi-review commits", "format"),
+                           ("@kodi-review: Commit.", "format"),
+                           ("@kodi-review commits look odd", "answer"),
+                           ("@kodi-review format", "answer"),
+                           ("@kodi-review clang-format", "answer")):
             self.assertIsNone(self.run_trigger(self.comment(body=body), mode=mode)[1], body)
 
     def test_anyone_may_ask_for_help_and_gets_no_reaction(self):
@@ -1382,13 +1383,13 @@ class TriggerTests(unittest.TestCase):
                          ("POST", "/repos/xbmc/repo-skins/issues/497/comments", {"body": body}))
 
     def test_anyone_may_ask_for_formatting_once_per_head(self):
-        """A format request needs no write access, and is refused once the head has its check."""
-        calls, code = self.run_trigger(self.comment(body="@kodi-review format"), access="none",
+        """A commits request needs no write access, and is refused once the head has its check."""
+        calls, code = self.run_trigger(self.comment(body="@kodi-review commits"), access="none",
                                        mode="format", posted=["b" * 40])
         self.assertIsNone(code)
         self.assertFalse(any(path.endswith("/permission") for _, path in calls))
         self.assertEqual(calls[-1], ("POST", f"/repos/{review.REPO}/issues/comments/5/reactions"))
-        calls, code = self.run_trigger(self.comment(body="@kodi-review format"), access="none",
+        calls, code = self.run_trigger(self.comment(body="@kodi-review commits"), access="none",
                                        mode="format", posted=["a" * 40])
         self.assertIn("already posted", str(code))
         self.assertEqual(calls[-1], ("POST", f"/repos/{review.REPO}/issues/7/comments"))
@@ -1447,9 +1448,9 @@ class TriggerTests(unittest.TestCase):
                          rf"^kdk={re.escape(wheel.name.split('-')[1])} style=[0-9a-f]{{12}}$")
 
     def test_skin_repos_take_only_the_skin_check_and_help(self):
-        """On a skin repository a review or format ask is refused and told why, even a writer's."""
+        """On a skin repository a review or commits ask is refused and told why, even a writer's."""
         with mock.patch.object(review, "REPO", "xbmc/repo-skins"):
-            for body, mode in (("@kodi-review", "review"), ("@kodi-review format", "format")):
+            for body, mode in (("@kodi-review", "review"), ("@kodi-review commits", "format")):
                 calls, code = self.run_trigger(self.comment(body=body), mode=mode)
                 self.assertIn("Only `@kodi-review skin`", str(code))
                 self.assertEqual(calls[-1], ("POST", "/repos/xbmc/repo-skins/issues/7/comments"))
@@ -1457,11 +1458,11 @@ class TriggerTests(unittest.TestCase):
                 self.assertIsNone(self.run_trigger(self.comment(body=body), mode=mode)[1], body)
 
     def test_script_repos_take_only_reviews_the_addon_check_and_help(self):
-        """On repo-scripts, questions, format, skin and non-writers' review asks are refused."""
+        """On repo-scripts, questions, commits, skin and non-writers' review asks are refused."""
         with mock.patch.object(review, "REPO", "xbmc/repo-scripts"):
             for body, mode, said in (
                     ("@kodi-review what does this do?", "answer", "I don't reply to questions"),
-                    ("@kodi-review format", "format", "Only `@kodi-review` on its own,"),
+                    ("@kodi-review commits", "format", "Only `@kodi-review` on its own,"),
                     ("@kodi-review skin", "skin", "Only `@kodi-review` on its own,")):
                 calls, code = self.run_trigger(self.comment(body=body), mode=mode)
                 self.assertIn(said, str(code))
