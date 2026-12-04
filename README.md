@@ -36,7 +36,7 @@ to approve, merge or label, get a one-line reply saying so.
 Under a finding, a team member's reply needs no mention. A question or dispute gets an answer,
 and a reply that only agrees or says a fix is coming gets a 👍.
 
-A team member's 👎 on an open finding gets a reply under it within about a minute asking what's wrong, unless they already replied there or the repository is repo-scripts or repo-plugins. Their answer is handled like any reply under a finding. Each team 👎 also opens an issue in this repository, and other 👍 and 👎 reactions are only recorded.
+A team member's 👎 on an open finding gets a reply under it within about a minute asking what's wrong, unless they already replied there or the repository is repo-scripts or repo-plugins. Their answer is handled like any reply under a finding. Each team 👎 also opens an issue in this repository, and other 👍 and 👎 reactions are only recorded. A team 👎 on a commits check comment opens an issue quoting the check and posts nothing on the pull request.
 
 ## Help
 
@@ -103,7 +103,7 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `redeliver.py` | Replays the App's webhook deliveries from the last two hours that never got through, run by `redeliver.yml`, which the relay starts every 10 minutes |
 | `test_redeliver.py` | Offline tests: `python3 -m unittest test_redeliver` |
 | `kdkcheck.py` | Tries a kdk build on pinned real skins through the skin check and diffs it with the last run: `python3 kdkcheck.py` |
-| `relay/worker.mjs` | The Cloudflare Worker that turns a mention into a review run, starts the redelivery job every 10 minutes and starts `feedback.yml` for each new 👎 on a finding |
+| `relay/worker.mjs` | The Cloudflare Worker that turns a mention into a review run, starts the redelivery job every 10 minutes and starts `feedback.yml` for each new 👎 on a finding or commits check |
 | `relay/wrangler.toml` | The Worker's address and settings |
 | `relay/worker.test.mjs` | Worker tests: `node --test relay/worker.test.mjs` |
 | `vendor/` | bubblewrap and socat for Ubuntu 24.04, the kdk and lxml wheels, all checked against `SHA256SUMS` before install, and the hash-pinned clang-format wheels |

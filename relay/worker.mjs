@@ -20,6 +20,7 @@ const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
 const BOT = "kodi-review[bot]";
 const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
 const SUMMARY = /^<!-- kodi-review sha=/;
+const COMMITS_CHECK = /^<!-- kodi-review format sha=/;
 const FINISHED_SUMMARY = /^<!-- kodi-review sha=(\S*) -->\n### /;
 const PENDING_BUILDS = /^- \*\*Test builds:\*\* pending/m;
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
@@ -29,9 +30,12 @@ const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
 const LIMIT_NOTE = /^<!-- kodi-review refused limit until=(\S+) -->/;
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
-const REACTIONS_QUERY = `query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequestReviewComment {
+const REACTION_FIELDS = `
   down: reactions(content: THUMBS_DOWN, first: 50) { nodes { user { login } } }
-  up: reactions(content: THUMBS_UP, first: 50) { nodes { user { login } } } } } }`;
+  up: reactions(content: THUMBS_UP, first: 50) { nodes { user { login } } }`;
+const REACTIONS_QUERY = `query($ids: [ID!]!) { nodes(ids: $ids) {
+  ... on PullRequestReviewComment { ${REACTION_FIELDS} }
+  ... on IssueComment { ${REACTION_FIELDS} } } }`;
 
 /** Verify GitHub's HMAC signature of the raw request body. */
 export async function verify(secret, body, signature) {
@@ -177,6 +181,12 @@ export async function track(event, payload, allowed, db) {
       .bind(comment.node_id, comment.id, repo, payload.pull_request.number).run();
     return true;
   }
+  if (event === "issue_comment" && payload.action === "created" && comment?.user?.login === BOT
+      && COMMITS_CHECK.test(comment.body || "") && payload.issue?.pull_request) {
+    await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
+      .bind(comment.node_id, comment.id, repo, payload.issue.number).run();
+    return true;
+  }
   const reviewedSha = FINISHED_SUMMARY.exec(comment?.body || "")?.[1];
   if (event === "issue_comment" && payload.action === "created" && comment?.user?.login === BOT
       && reviewedSha !== undefined && payload.issue?.pull_request) {
@@ -263,7 +273,7 @@ export async function finishedBuilds(db, query, send) {
   }
 }
 
-/** Return people's reactions on open pull requests' findings that are not yet marked seen. */
+/** Return people's reactions on open PRs' findings and commits checks not yet marked seen. */
 export async function newReactions(db, query) {
   const { results: findings } = await db.prepare(
     "SELECT node, comment, repo, pr FROM findings WHERE closed = 0").all();
@@ -282,7 +292,8 @@ export async function newReactions(db, query) {
         for (const login of new Set(logins)) {
           if (seen.has(`${finding.comment} ${reaction} ${login}`)) continue;
           fresh.push({ repo: finding.repo, pr: String(finding.pr),
-            comment: String(finding.comment), login, reaction });
+            comment: String(finding.comment), login, reaction,
+            ...(finding.node.startsWith("IC_") ? { kind: "check" } : {}) });
         }
       }
     }

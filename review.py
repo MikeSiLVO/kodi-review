@@ -168,6 +168,7 @@ RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
 REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
 FEEDBACK_ASK = "@{} what's wrong with this finding? Reply here and I'll check it again."
+FEEDBACK_QUOTE_LIMIT = 60_000
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
 LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this pull "
@@ -2391,7 +2392,7 @@ def cmd_refresh():
 
 
 def cmd_feedback():
-    """Log a team 👎 as a bot repo issue; ask why if open, unreplied and not in an add-on repo."""
+    """Log a team 👎 as a bot repo issue; on a finding, ask why if open, unreplied, not add-on."""
     login, number, pr = os.environ["REACTOR"], int(os.environ["FINDING"]), os.environ["FORK_PR"]
     try:
         access = request("GET", f"/repos/{REPO}/collaborators/{login}/permission")["permission"]
@@ -2399,6 +2400,9 @@ def cmd_feedback():
         access = "none"
     if access not in CAN_ASK:
         skip_run(f"{login} has {access} access, so their 👎 is only recorded.")
+    if os.environ.get("FEEDBACK_KIND") == "check":
+        log_check_feedback(login, number, pr)
+        return
     try:
         body = request("GET", f"/repos/{REPO}/pulls/comments/{number}")["body"]
     except urllib.error.HTTPError:
@@ -2413,14 +2417,32 @@ def cmd_feedback():
     headline = unlinked((settled.group(2) if settled else body).split("\n", 1)[0])
     link = f"https://redirect.github.com/{REPO}/pull/{pr}#discussion_r{number}"
     title = REDIRECTED.sub(r"\1", headline).strip("*")
-    request("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/issues",
-            {"title": f"👎 from {login}: {title}"[:200],
-             "body": f"{login} gave 👎 to a finding on {REPO} PR {pr}. {note}\n\n{headline}\n\n"
-                     f"{link}"},
-            token=os.environ["ISSUE_TOKEN"])
+    log_feedback(f"👎 from {login}: {title}",
+                 f"{login} gave 👎 to a finding on {REPO} PR {pr}. {note}\n\n{headline}\n\n{link}")
     if not (settled or replied or REPO in ADDON_REPOS):
         request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies",
                 {"body": FEEDBACK_ASK.format(login)})
+
+
+def log_check_feedback(login, number, pr):
+    """Log a team 👎 on a commits check comment as an issue quoting the check, asking nothing."""
+    try:
+        body = request("GET", f"/repos/{REPO}/issues/comments/{number}")["body"]
+    except urllib.error.HTTPError:
+        skip_run("The check comment has been deleted.")
+    if not FORMAT_MARKER.match(body):
+        skip_run("The comment is not a commits check.")
+    check = FORMAT_MARKER.sub("", body).strip()[:FEEDBACK_QUOTE_LIMIT]
+    link = f"https://redirect.github.com/{REPO}/pull/{pr}#issuecomment-{number}"
+    log_feedback(f"👎 from {login}: {COMMITS_TITLE} on {REPO} PR {pr}",
+                 f"{login} gave 👎 to the {COMMITS_TITLE.lower()} on {REPO} PR {pr}.\n\n{check}"
+                 f"\n\n{link}")
+
+
+def log_feedback(title, body):
+    """Log the 👎 as an issue in the bot's own repository."""
+    request("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/issues",
+            {"title": title[:200], "body": body}, token=os.environ["ISSUE_TOKEN"])
 
 
 COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,

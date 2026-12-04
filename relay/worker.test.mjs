@@ -596,6 +596,21 @@ test("a limit note stores its pull request until the review is due, and starts i
     assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM waiting").get().n, 0);
   });
 
+test("the bot's commits checks are stored, and their reactions name the check", async () => {
+  const db = store();
+  const check = (body, issue) => ({ ...botNote(body, issue),
+    comment: { ...botNote(body).comment, id: 31, node_id: "IC_31" } });
+  const marker = `<!-- kodi-review format sha=${"a".repeat(40)} -->\n**Commits check** · 1 commit`;
+  assert.equal(await track("issue_comment", check(marker), REPOS, db), true);
+  assert.equal(await track("issue_comment", check(marker, { number: 8 }), REPOS, db), false);
+  await track("pull_request_review_comment", postedFinding(11), REPOS, db);
+  const query = reactionsOf({ IC_31: { down: by("dev"), up: by() },
+    N11: { down: by("dev"), up: by() } });
+  assert.deepEqual(await newReactions(db, query), [
+    { repo: "xbmc/xbmc", pr: "8", comment: "31", login: "dev", reaction: "down", kind: "check" },
+    { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev", reaction: "down" }]);
+});
+
 test("only people's reactions not yet seen are new", async () => {
   const db = store();
   await track("pull_request_review_comment", postedFinding(11), REPOS, db);

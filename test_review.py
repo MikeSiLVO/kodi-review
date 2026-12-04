@@ -2356,13 +2356,13 @@ class FeedbackTests(unittest.TestCase):
     """Logging a 👎 on a finding."""
 
     def run_feedback(self, access="write", body="**Minor: Leak in #30999**\n\nDetail.", thread=(),
-                     repo="xbmc/xbmc"):
+                     repo="xbmc/xbmc", kind=""):
         """Run the feedback command; return the requests with their tokens and the exit code."""
         def answer(method, path, _body=None, raw=False, token=None):
             return {"permission": access} if path.endswith("/permission") else {"body": body}
 
         env = {"REACTOR": "dev", "FINDING": "5", "FORK_PR": "7", "ISSUE_TOKEN": "issues",
-               "GITHUB_REPOSITORY": "MikeSiLVO/kodi-review"}
+               "GITHUB_REPOSITORY": "MikeSiLVO/kodi-review", "FEEDBACK_KIND": kind}
         code = None
         with mock.patch.object(review, "request", side_effect=answer) as request, \
                 mock.patch.object(review, "paged", return_value=list(thread)), \
@@ -2401,6 +2401,23 @@ class FeedbackTests(unittest.TestCase):
                                  (self.run_feedback(repo="xbmc/repo-plugins"), "didn't ask why")):
             self.assertEqual(len(calls), 3)
             self.assertIn(note, calls[-1][0][2]["body"])
+
+    def test_thumbs_down_on_a_commits_check_quotes_it_and_asks_nothing(self):
+        """A writer's 👎 on a check comment opens an issue quoting it; a non-check is skipped."""
+        check = f"<!-- kodi-review format sha={'a' * 40} -->\n**Commits check** · 2 commits"
+        calls, code = self.run_feedback(body=check, kind="check")
+        self.assertIsNone(code)
+        self.assertEqual(calls[1][0][:2], ("GET", "/repos/xbmc/xbmc/issues/comments/5"))
+        (method, path, issue), token = calls[2]
+        self.assertEqual((method, path, token), ("POST", "/repos/MikeSiLVO/kodi-review/issues",
+                                                 "issues"))
+        self.assertEqual(issue["title"], "👎 from dev: Commits check on xbmc/xbmc PR 7")
+        self.assertEqual(issue["body"], "dev gave 👎 to the commits check on xbmc/xbmc PR 7.\n\n"
+                                        "**Commits check** · 2 commits\n\nhttps://redirect.github"
+                                        ".com/xbmc/xbmc/pull/7#issuecomment-5")
+        self.assertEqual(len(calls), 3)
+        calls, code = self.run_feedback(kind="check")
+        self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 2))
 
 
 class RefreshTests(unittest.TestCase):

@@ -12,12 +12,16 @@ on:
         required: true
         type: string
       comment:
-        description: "Set by the relay: the finding's review comment id"
+        description: "Set by the relay: the finding's review comment id, or the check's comment id"
         required: true
         type: string
       login:
         description: "Set by the relay: who gave the finding 👎"
         required: true
+        type: string
+      kind:
+        description: "Set by the relay: check for a commits check comment, else a finding"
+        required: false
         type: string
 
 permissions: {}
@@ -28,6 +32,7 @@ env:
   FORK_PR: ${{ inputs.pr }}
   FINDING: ${{ inputs.comment }}
   REACTOR: ${{ inputs.login }}
+  FEEDBACK_KIND: ${{ inputs.kind }}
   ALLOWED_REPOS: >-
     xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-scripts MikeSiLVO/repo-scripts
     xbmc/repo-plugins MikeSiLVO/repo-plugins
