@@ -25,6 +25,7 @@ RUN_DIR = Path(".kodi-review-run")
 MARKER = re.compile(r"<!-- kodi-review sha=([0-9a-f]{40}|) -->")
 FORMAT_MARKER = re.compile(r"<!-- kodi-review format sha=([0-9a-f]{40}) -->")
 FORMAT_CHANGES = "would change"
+FORMAT_CHECKED = re.compile(r"<sub>Checked up to [0-9a-f]{12}\.</sub>$")
 SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
 SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
@@ -1369,13 +1370,18 @@ def push_format_due(facts, earlier):
     return bool(facts["commits"]) or bool(earlier) and FORMAT_CHANGES in earlier[-1]["body"]
 
 
+def without_commit(body):
+    """Return a formatting comment's patch and line, without the commit it names."""
+    return FORMAT_CHECKED.sub("", FORMAT_MARKER.sub("", body)).strip()
+
+
 def cmd_format_render():
     """Render the formatting comment without posting it."""
     print(unlinked(format_text(load_format(), os.environ["HEAD_SHA"])))
 
 
 def cmd_format_post():
-    """Post formatting check, hiding earlier; push edits newest or skips; exit 1 on a credential."""
+    """Post formatting check, hiding earlier; push may edit or skip; exit 1 on a credential."""
     head = os.environ["HEAD_SHA"]
     earlier = format_comments()
     facts = load_format()
@@ -1386,7 +1392,8 @@ def cmd_format_post():
     text = unlinked(format_text(facts, head))
     withheld = bool(CREDENTIAL.search(text))
     body = f"<!-- kodi-review format sha={head} -->\n{WITHHELD if withheld else text}"
-    if push and earlier:
+    if push and earlier and (not facts["commits"]
+                             or without_commit(earlier[-1]["body"]) == without_commit(body)):
         request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
     else:
         request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments", {"body": body})
@@ -1863,10 +1870,12 @@ def check_push():
 
 
 def check_format_recheck():
-    """Check a push may recheck formatting: skip it on a closed PR or a head already checked."""
+    """Check a push may recheck formatting: skip it on a closed or draft PR, or a checked head."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     if pr["state"] != "open":
         skip_run("The pull request is closed.")
+    if pr.get("draft"):
+        skip_run("The pull request is a draft.")
     head = pr["head"]["sha"]
     if any((m := FORMAT_MARKER.match(c["body"])) and m[1] == head for c in format_comments()):
         skip_run(f"The formatting of {head[:12]} is already checked.")

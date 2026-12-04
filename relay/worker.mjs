@@ -121,7 +121,11 @@ async function prRuns(payload, get, skinRepo, addonRepo, autoRepo, db) {
   const retargeted = payload.action === "edited" && Boolean(payload.changes?.base);
   const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
   if (skinRepo) return checked ? [run("skin")] : null;
-  const runs = checked ? [addonRepo ? "addon" : "format"] : [];
+  const runs = [];
+  if (addonRepo && checked) runs.push("addon");
+  if (!addonRepo && (checked && !pr.draft || payload.action === "ready_for_review")) {
+    runs.push("format");
+  }
   const ruled = RULE_ACTIONS.has(payload.action)
     || payload.action === "edited" && Boolean(payload.changes?.title);
   if (ruled && !addonRepo && db && await reviewed(db, repo, pr.number)) runs.push("refresh");

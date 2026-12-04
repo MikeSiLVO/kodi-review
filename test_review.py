@@ -370,7 +370,7 @@ class FormatTests(unittest.TestCase):
         self.assertTrue(review.format_text({}, "a" * 40).startswith("**Formatting:** not checked"))
 
     def push_post(self, facts, earlier_body=None):
-        """Return the requests a push's format post makes after an earlier comment or none."""
+        """Return a push's format post requests and whether it hid; one earlier comment or none."""
         earlier = [{"user": {"type": "Bot"}, "id": 1, "node_id": "N1",
                     "body": f"<!-- kodi-review format sha={'b' * 40} -->\n{earlier_body}"}]
         with tempfile.TemporaryDirectory() as tmp, \
@@ -383,25 +383,29 @@ class FormatTests(unittest.TestCase):
                                              "SOURCE": "push"}):
             Path(tmp, "format.json").write_text(json.dumps(facts))
             review.cmd_format_post()
-        hide.assert_not_called()
-        return [(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list]
+        return ([(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list],
+                hide.called)
 
-    def test_push_keeps_one_comment_current(self):
-        """A push posts only changes, edits its comment to new ones or to the fix, else is quiet."""
+    def test_push_posts_new_patches_and_edits_the_rest(self):
+        """A push posts a new patch, edits for the same patch or a fix, and is quiet otherwise."""
         asked = review.format_line(self.facts(PATCH))
         clean = "**Formatting:** matches clang-format 23.1.3"
         for facts, earlier in ((self.facts(), None), (self.facts(), clean),
                                ({"error": "x"}, asked), ({}, asked)):
-            self.assertEqual(self.push_post(facts, earlier), [], (facts, earlier))
-        [(method, path, body)] = self.push_post(self.facts(PATCH))
-        self.assertEqual((method, path), ("POST", f"/repos/{review.REPO}/issues/7/comments"))
-        self.assertIn(asked, body)
-        [(method, path, body)] = self.push_post(self.facts(), asked)
-        self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
-        self.assertTrue(body.startswith(f"<!-- kodi-review format sha={'a' * 40} -->\n{clean}"))
-        [(method, _, body)] = self.push_post(self.facts(PATCH), clean)
-        self.assertEqual(method, "PATCH")
-        self.assertIn("clang-format changes", body)
+            self.assertEqual(self.push_post(facts, earlier), ([], False), (facts, earlier))
+        for earlier in (None, clean, asked):
+            [(method, path, body)], hidden = self.push_post(self.facts(PATCH), earlier)
+            self.assertEqual((method, path), ("POST", f"/repos/{review.REPO}/issues/7/comments"))
+            self.assertIn("clang-format changes", body)
+            self.assertEqual(hidden, earlier is not None)
+        same = review.unlinked(review.format_text(self.facts(PATCH), "b" * 40))
+        for earlier, line in ((same, asked), (asked, clean)):
+            facts = self.facts(PATCH) if earlier == same else self.facts()
+            [(method, path, body)], hidden = self.push_post(facts, earlier)
+            self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
+            self.assertTrue(body.startswith(f"<!-- kodi-review format sha={'a' * 40} -->\n{line}"))
+            self.assertTrue(body.endswith("<sub>Checked up to aaaaaaaaaaaa.</sub>"))
+            self.assertFalse(hidden)
 
     def test_posted_patch_stays_in_its_comment(self):
         """A summary names the patch a formatting comment of the head already holds."""
@@ -417,11 +421,11 @@ class FormatTests(unittest.TestCase):
                                    "1 file, patch in the formatting comment")
 
     def test_push_check_skips_a_checked_head(self):
-        """A push's formatting check skips a closed PR or a head already checked."""
+        """A push's formatting check skips a closed or draft PR, or a head already checked."""
         comment = {"user": {"type": "Bot"}, "body": f"<!-- kodi-review format sha={'a' * 40} -->"}
-        for state, head, skips in (("open", "a", True), ("closed", "b", True),
-                                   ("open", "b", False)):
-            pr = {"state": state, "head": {"sha": head * 40}}
+        for state, head, draft, skips in (("open", "a", False, True), ("closed", "b", False, True),
+                                          ("open", "b", True, True), ("open", "b", False, False)):
+            pr = {"state": state, "head": {"sha": head * 40}, "draft": draft}
             with mock.patch.object(review, "request", return_value=pr), \
                     mock.patch.object(review, "format_comments", return_value=[comment]), \
                     mock.patch.dict(os.environ, {"FORK_PR": "7", "MODE": "format"}), \

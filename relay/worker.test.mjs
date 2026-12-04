@@ -229,18 +229,19 @@ function pushRun(mode, pr = "8", repo = "xbmc/xbmc") {
   return { pr, repo, comment: "", mode, source: "push" };
 }
 
-test("every code pull request gets a formatting check when opened, pushed or retargeted",
+test("a code pull request out of draft gets a formatting check when opened, pushed or ready",
   async () => {
     const event = (action, pr = {}) => ({ action, repository: { full_name: "xbmc/xbmc" },
       pull_request: { number: 8, state: "open", ...pr } });
     const none = lookup({});
-    for (const changed of [event("opened", { draft: true }), event("reopened"),
+    for (const changed of [event("opened"), event("reopened"), event("ready_for_review"),
       event("synchronize", { user: { type: "Bot" } })]) {
       assert.deepEqual(await followUp("pull_request", changed, REPOS, none), [pushRun("format")],
         changed.action);
     }
-    for (const action of ["ready_for_review", "labeled", "closed"]) {
-      assert.equal(await followUp("pull_request", event(action), REPOS, none), null, action);
+    for (const changed of [event("opened", { draft: true }),
+      event("synchronize", { draft: true }), event("labeled"), event("closed")]) {
+      assert.equal(await followUp("pull_request", changed, REPOS, none), null, changed.action);
     }
     const scripts = ["xbmc/repo-scripts"];
     const addon = { ...event("opened"), repository: { full_name: scripts[0] } };
@@ -254,14 +255,13 @@ test("an auto review repo reviews a pull request when it opens or leaves draft",
     pull_request: { number: 8, state: "open", user: { type: "User" }, ...pr } });
   const none = lookup({});
   for (const action of ["opened", "reopened", "ready_for_review"]) {
-    const format = action === "ready_for_review" ? [] : [pushRun("format")];
     assert.deepEqual(await followUp("pull_request", event(action), REPOS, none, [], [], auto),
-      [...format, pushRun("review")], action);
+      [pushRun("format"), pushRun("review")], action);
   }
-  for (const pr of [{ draft: true }, { user: { type: "Bot" } }]) {
-    assert.deepEqual(await followUp("pull_request", event("opened", pr), REPOS, none, [], [],
-      auto), [pushRun("format")]);
-  }
+  assert.equal(await followUp("pull_request", event("opened", { draft: true }), REPOS, none, [],
+    [], auto), null);
+  assert.deepEqual(await followUp("pull_request", event("opened", { user: { type: "Bot" } }),
+    REPOS, none, [], [], auto), [pushRun("format")]);
   assert.equal(await followUp("pull_request", event("labeled"), REPOS, none, [], [], auto), null);
   assert.deepEqual(await followUp("pull_request", event("opened"), REPOS, none),
     [pushRun("format")]);
@@ -276,8 +276,8 @@ test("an auto review repo rechecks a push after any review, unless the pull requ
     const clean = lookup({ [path]: [summary("Ready to merge")] });
     assert.deepEqual(await followUp("pull_request", push(), REPOS, clean, [], [], auto),
       [pushRun("format"), pushRun("review")]);
-    assert.deepEqual(await followUp("pull_request", push({ draft: true }), REPOS, clean, [], [],
-      auto), [pushRun("format")]);
+    assert.equal(await followUp("pull_request", push({ draft: true }), REPOS, clean, [], [],
+      auto), null);
     assert.deepEqual(await followUp("pull_request", push(), REPOS, lookup({ [path]: [] }), [], [],
       auto), [pushRun("format")]);
   });

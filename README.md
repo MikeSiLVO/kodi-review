@@ -54,7 +54,7 @@ A comment, opening or push that GitHub fails to deliver to the bot is sent again
 
 ## Formatting only
 
-In xbmc/xbmc every pull request, drafts included, gets the formatting check when it opens, reopens, changes its target branch or takes a push. It posts a comment only when clang-format would change something, and later pushes edit that comment in place: to the new patch, or to say the formatting matches once it does.
+In xbmc/xbmc every pull request out of draft gets the formatting check when it opens, reopens, leaves draft, changes its target branch or takes a push. It posts a comment only when clang-format would change something. A later push with a different patch posts a new comment and hides the old one; one with the same patch, or with the formatting fixed, edits the last comment in place to name the new head or say the formatting matches.
 
 `@kodi-review format`, `clang` or `clang-format`, alone after the mention, runs only the formatting check and posts it as its own comment, hiding the last one. Anyone can ask, since no model runs. A head that already has its check is not checked again. Dispatched by hand with `mode` set to `format` and a dry run, it writes the check to the run's summary page instead.
 
