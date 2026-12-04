@@ -54,7 +54,7 @@ A comment, opening or push that GitHub fails to deliver to the bot is sent again
 
 ## Commits check
 
-In xbmc/xbmc every pull request out of draft gets the commits check when it opens, reopens, leaves draft, changes its target branch or takes a push. No model runs. Formatting is checked against the base branch's `.clang-format`, as the Jenkins build does, but with a newer clang-format. Formatting is not checked on a pull request whose commits are all reverts.
+In xbmc/xbmc every pull request out of draft gets the commits check when it opens, reopens, leaves draft, changes its target branch or takes a push. No model runs. Formatting is checked against the base branch's `.clang-format`, as the Jenkins build does, but with a newer clang-format. Formatting is not checked on a pull request whose commits are all reverts, and a moved file is checked only on the lines changed along with the move.
 
 | Rule | Severity | Finds |
 |---|---|---|

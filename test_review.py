@@ -571,6 +571,34 @@ class FormatTests(unittest.TestCase):
             finally:
                 os.chdir(cwd)
 
+    def test_moved_parent(self):
+        """Files a commit renames already sit at their new paths in the parent; edits differ."""
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                review.git("init", "-q")
+                commit = ("-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false",
+                          "commit", "-qm")
+                body = "".join(f"int f{n}( int x ){{return x;}}\n" for n in range(20))
+                Path("a.cpp").write_text(body)
+                Path("b.cpp").write_text(body.replace("f", "g"))
+                review.git("add", "-A")
+                review.git(*commit, "base")
+                base = review.git("rev-parse", "HEAD").strip()
+                self.assertEqual(review.moved_parent(base, base), base)
+                Path("lib").mkdir()
+                review.git("mv", "a.cpp", "lib/a.cpp")
+                review.git("mv", "b.cpp", "c.cpp")
+                Path("c.cpp").write_text(body.replace("f", "g") + "int added( ){return 1;}\n")
+                review.git("add", "-A")
+                review.git(*commit, "move")
+                head = review.git("rev-parse", "HEAD").strip()
+                diff = review.git("diff", review.moved_parent(base, head), head)
+                self.assertEqual(review.changed_lines(diff), ["int added( ){return 1;}"])
+            finally:
+                os.chdir(cwd)
+
 
 VIDEO_KB = "\n".join((
     "---", "paths: xbmc/video/** xbmc/VideoDatabase*",

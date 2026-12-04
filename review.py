@@ -8,6 +8,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -656,9 +657,10 @@ def cmd_tests():
     (RUN_DIR / "tests.txt").write_text("\n".join(lines) + "\n" if lines else "")
 
 
-def git(*args):
+def git(*args, env=None):
     """Run git in the pull request checkout and return its output."""
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True,
+                          env=env).stdout
 
 
 def use_base_configs(base):
@@ -673,11 +675,29 @@ def use_base_configs(base):
         Path(path).write_text(git("show", f"{base}:{path}"))
 
 
+def moved_parent(parent, sha):
+    """Return the base as a new commit with the commit's renamed files moved; the base if none."""
+    fields = git("diff", "-M", "--name-status", "--diff-filter=R", "-z", parent, sha).split("\0")
+    moves = list(zip(fields[1::3], fields[2::3], strict=True))
+    if not moves:
+        return parent
+    env = dict(os.environ, GIT_INDEX_FILE=str(Path(tempfile.gettempdir(), "kodi-review-moved")))
+    git("read-tree", parent, env=env)
+    for old, new in moves:
+        mode, blob = git("ls-files", "-s", "--", old, env=env).split()[:2]
+        git("update-index", "--force-remove", "--", old, env=env)
+        git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{new}", env=env)
+    tree = git("write-tree", env=env).strip()
+    return git("-c", "user.name=kodi-review", "-c", "user.email=kodi-review@localhost", "-c",
+               "commit.gpgsign=false", "commit-tree", tree, "-p", parent, "-m", "Moved files",
+               env=env).strip()
+
+
 def format_commit(parent, sha):
-    """Return clang-format's patch for the lines one commit changed, empty when they comply."""
+    """Return clang-format's patch for lines one commit edited, not moved; empty if they comply."""
     done = subprocess.run([os.environ["GIT_CLANG_FORMAT"], "--binary", os.environ["CLANG_FORMAT"],
-                           "--diff", "--extensions", FORMAT_EXTENSIONS, parent, sha],
-                          capture_output=True, text=True, errors="replace")
+                           "--diff", "--extensions", FORMAT_EXTENSIONS, moved_parent(parent, sha),
+                           sha], capture_output=True, text=True, errors="replace")
     if done.returncode == 0:
         return ""
     if done.returncode == 1 and done.stdout.startswith("diff --git"):
