@@ -484,16 +484,24 @@ class FormatTests(unittest.TestCase):
             self.assertEqual([r["rule"] for r in facts["rows"]], rules)
 
     def test_commit_rules(self):
-        """Merge commits are errors; a subject with no [Component] prefix or revert is a warning."""
-        def commit(sha, message, parents=1):
-            return {"sha": sha * 40, "parents": [{}] * parents, "commit": {"message": message}}
+        """Merge commits are errors; a subject with no component prefix is a warning."""
+        def commit(sha, message, parents=1, login="dev"):
+            return {"sha": sha * 40, "parents": [{}] * parents, "commit": {"message": message},
+                    "author": {"login": login}}
         commits = [commit("a", "[VideoPlayer] Fix\n\nbody"), commit("b", 'Revert "[GUI] X"'),
-                   commit("c", "Fix capture formatting"), commit("d", "Merge branch 'x'", 2)]
+                   commit("c", "Fix capture formatting"), commit("d", "Merge branch 'x'", 2),
+                   commit("e", "windowing/gbm: move the atomic commit"),
+                   commit("f", "fixup! VAAPI: add hardware scaling"),
+                   commit("1", "Update translation files", login="weblate"),
+                   commit("2", "Bump action", login="dependabot[bot]"),
+                   commit("3", "Fix: the thing"), commit("4", "fixup! Fix it")]
         rows = review.commit_rows(commits, [], "", "23.1.3", lambda: False)
-        self.assertEqual([(r["rule"], r["severity"]) for r in rows],
-                         [("pr.commit-subject", "warning"), ("pr.merge-commit", "error")])
-        self.assertEqual(rows[0]["message"],
-                         "cccccccccccc 'Fix capture formatting' has no [Component] prefix")
+        self.assertEqual([(r["rule"], r["severity"], r["message"][:12]) for r in rows],
+                         [("pr.commit-subject", "warning", "c" * 12),
+                          ("pr.merge-commit", "error", "d" * 12),
+                          ("pr.commit-subject", "warning", "4" * 12)])
+        self.assertEqual(rows[0]["message"], "cccccccccccc 'Fix capture formatting' has no "
+                                             "component prefix, such as [Component] or Component:")
 
     def test_base_configs(self):
         """The base branch's clang-format files replace the pull request's, and added ones go."""

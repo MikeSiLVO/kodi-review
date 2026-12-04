@@ -33,8 +33,9 @@ COMMITS_CHECK = "Commits"
 COMMIT_RULES = {"format.head": "Changed lines need clang-format",
                 "format.commit": "Commit not clang-formatted on its own",
                 "pr.merge-commit": "Merge commit in the pull request",
-                "pr.commit-subject": "Commit subject has no [Component] prefix"}
-SUBJECT_PREFIX = re.compile(r'(?:Revert ")?\[[^\]\n]+\]')
+                "pr.commit-subject": "Commit subject has no component prefix"}
+SUBJECT_PREFIX = re.compile(r'(?:(?:fixup|squash|amend)! )*(?:Revert ")?'
+                            r'(?:\[[^\]\n]+\]|[\w.+#-]+(?:/[\w.+#-]+)*:\s)')
 SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
 SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
@@ -690,6 +691,12 @@ def copies_original():
     return bool(backport and backport.get("original") and not backport["differs"])
 
 
+def machine_commit(commit):
+    """Whether Weblate or a bot account wrote the commit, whose subject nobody can change."""
+    author = (commit.get("author") or {}).get("login") or ""
+    return author == "weblate" or author.endswith("[bot]")
+
+
 def commit_rows(commits, patched, apply, version, copied):
     """Check merge commits, subject prefixes and formatting, per commit and at the head."""
     rows = []
@@ -707,9 +714,10 @@ def commit_rows(commits, patched, apply, version, copied):
         if len(commit["parents"]) > 1:
             rows.append(bot_row(COMMITS_CHECK, "pr.merge-commit", "error",
                                 f"{sha} is a merge commit; rebase onto the target branch instead"))
-        elif not SUBJECT_PREFIX.match(subject):
+        elif not SUBJECT_PREFIX.match(subject) and not machine_commit(commit):
             rows.append(bot_row(COMMITS_CHECK, "pr.commit-subject", "warning",
-                                f"{sha} '{subject}' has no [Component] prefix"))
+                                f"{sha} '{subject}' has no component prefix, such as "
+                                f"[Component] or Component:"))
     return rows
 
 

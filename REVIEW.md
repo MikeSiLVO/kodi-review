@@ -103,7 +103,7 @@ skin variable, list the inputs that now reach a different branch and check each.
 Never report:
 - behavior that the description or a code comment states is wanted for that specific input; a
   general rule stated there does not cover inputs it does not name
-- style, formatting, line length, a missing `[Component]` prefix on a commit subject, the branch
+- style, formatting, line length, a missing component prefix on a commit subject, the branch
   containing merge commits, refactors, shared helpers for near-duplicates, "consider" ideas,
   extra tests, follow-up work
 - null, range, try/catch or retry guards for values the code already guarantees

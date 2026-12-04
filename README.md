@@ -61,7 +61,7 @@ In xbmc/xbmc every pull request out of draft gets the commits check when it open
 | `format.head` | error | The pull request's changes as a whole need clang-format. The comment holds each commit's patch and one to apply. |
 | `pr.merge-commit` | error | A merge commit |
 | `format.commit` | warning | A commit not clang-formatted on its own that a later commit fixes. Not checked on a backport with the same changes as its master original. |
-| `pr.commit-subject` | warning | A commit subject with no `[Component]` prefix. A revert of one passes. |
+| `pr.commit-subject` | warning | A commit subject with no component prefix, `[Component]` or `Component:` as xbmc's CONTRIBUTING.md asks. A revert or a `fixup!` of one passes, and commits by Weblate or a bot account are not checked. |
 
 An error holds a Ready to merge verdict until the check passes. A warning is only listed.
 
