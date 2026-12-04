@@ -657,7 +657,7 @@ def format_commit(parent, sha):
 
 
 def cmd_format():
-    """Use the base's clang-format files; write per-commit and whole patches to format.json."""
+    """Use base clang-format files; write format.json, with patches only if head needs them."""
     base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
     try:
         version = subprocess.run([os.environ["CLANG_FORMAT"], "--version"], capture_output=True,
@@ -675,9 +675,10 @@ def cmd_format():
             if patch:
                 patched.append({"sha": commit["sha"], "patch": patch,
                                 "subject": commit["commit"]["message"].partition("\n")[0]})
+        apply = format_commit(base, head) if patched else ""
+        # a later commit that fixes an earlier one leaves the head clean, which the team merges
         facts = {"version": version.split("version", 1)[1].split()[0],
-                 "checked": len(commits), "commits": patched,
-                 "apply": format_commit(base, head) if patched else ""}
+                 "checked": len(commits), "commits": patched if apply else [], "apply": apply}
     except (OSError, KeyError, IndexError, RuntimeError, subprocess.CalledProcessError,
             urllib.error.URLError) as err:
         print(f"Formatting unavailable: {err}")

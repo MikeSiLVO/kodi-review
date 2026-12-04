@@ -469,6 +469,28 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(git.call_args.args[4], f"https://github.com/{review.UPSTREAM}.git")
         self.assertEqual(facts, {"version": "23.1.3", "checked": 1, "commits": [], "apply": ""})
 
+    def test_later_commit_fixing_formatting_leaves_nothing(self):
+        """Per-commit patches are kept only while the head's changes as a whole still need one."""
+        commits = [{"sha": s * 40, "parents": [{"sha": p * 40}], "commit": {"message": m}}
+                   for s, p, m in (("b", "a", "Fix"), ("c", "b", "Apply code style"))]
+        env = {"BASE_SHA": "a" * 40, "HEAD_SHA": "c" * 40, "CLANG_FORMAT": "cf"}
+        for whole, kept in (("", 0), (PATCH, 1)):
+            def patch(parent, sha, whole=whole):
+                return whole if parent == "a" * 40 and sha == "c" * 40 else \
+                    PATCH if sha == "b" * 40 else ""
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "request", return_value={"commits": commits}), \
+                    mock.patch.object(review, "git"), \
+                    mock.patch.object(review, "use_base_configs"), \
+                    mock.patch.object(review, "format_commit", side_effect=patch), \
+                    mock.patch.object(review.subprocess, "run") as run, \
+                    mock.patch.dict(os.environ, env):
+                run.return_value.stdout = "clang-format version 23.1.3"
+                review.cmd_format()
+                facts = json.loads(Path(tmp, "format.json").read_text())
+            self.assertEqual((len(facts["commits"]), facts["apply"]), (kept, whole))
+
     def test_base_configs(self):
         """The base branch's clang-format files replace the pull request's, and added ones go."""
         cwd = os.getcwd()
