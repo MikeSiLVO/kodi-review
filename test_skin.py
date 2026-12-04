@@ -385,6 +385,25 @@ class RenderTests(unittest.TestCase):
                                       "releases/tag/v3.0.1) · checked aaaa against bbbb.</sub>"))
         self.assertNotIn("actions/runs", text)
 
+    def test_short_section_lists_its_findings(self):
+        """A section of up to three findings shows each kind's line over a line per finding."""
+        text = self.update()
+        self.assertIn("<dl><dd>\n\n<b>Variables</b> · A variable defined twice. <code>1</code> "
+                      "in 1 file\n- `vars.duplicate` · `xml/Colors.xml` line 140: "
+                      "`Duplicate variable 'c'`\n\n</dd></dl>", text)
+        self.assertIn("<b>Fonts</b> · A font nothing uses. <code>2</code> in 1 file\n"
+                      "- `fonts.unused` · `xml/Font.xml` line 9: `Unused font: b`\n"
+                      "- `fonts.unused` · `xml/Font.xml` line 10: `Unused font: d`", text)
+        self.assertNotIn("| Finding |", text)
+
+    def test_section_folds_past_three_findings(self):
+        """A fourth finding in a section folds every kind in it."""
+        rows = [("IDs", "error", "xml/a.xml", n, f"Window id: {n}") for n in range(1, 5)]
+        self.assertNotIn("<summary><b>IDs</b>",
+                         skin.skin_text(self.facts(None, run(*rows[:3]))))
+        self.assertIn("<summary><b>IDs</b>", skin.skin_text(self.facts(None, run(*rows))))
+
+    @mock.patch.object(skin, "UNFOLDED_UP_TO", 0)
     def test_kind_fold_holds_an_example_and_its_findings(self):
         """A kind folds its rule's description and count over an example and a finding table."""
         text = self.update()
@@ -471,6 +490,7 @@ class RenderTests(unittest.TestCase):
         self.assertIn("| `Window id: 0` | 40 | `xml/0.xml` 2, 4, 6, 8, 10, 12, 14, 16, 18, 20 "
                       "and 30 more |\n| `Window id: 7` | 1 | `xml/b.xml` 7 |", text)
 
+    @mock.patch.object(skin, "UNFOLDED_UP_TO", 0)
     def test_places_span_files_in_one_cell(self):
         """A row's places group by file, a file-level finding naming the file alone."""
         head = run(("IDs", "error", "xml/a.xml", 3, "Window id: 0"),
@@ -487,8 +507,11 @@ class RenderTests(unittest.TestCase):
         return self.facts(None, head, report)
 
     def test_language_rows_share_one_row(self):
-        """Translation files kdk folded share one table row naming each language with its line."""
-        text = skin.skin_text(self.language_facts("de_de", "en_gb"))
+        """Translation files kdk folded share one row or line naming each language with its line."""
+        self.assertIn("- `repo.po-parse` · `strings.po` de\\_de 9, en\\_gb 10: `Syntax error`",
+                      skin.skin_text(self.language_facts("de_de", "en_gb")))
+        with mock.patch.object(skin, "UNFOLDED_UP_TO", 0):
+            text = skin.skin_text(self.language_facts("de_de", "en_gb"))
         self.assertIn("| `Syntax error` | 2 | `strings.po` de\\_de 9, en\\_gb 10 |", text)
         self.assertIn("<code>2</code> in 2 files", text)
         self.assertIn("for example `language/resource.language.de_de/strings.po` line 9", text)
@@ -503,7 +526,9 @@ class RenderTests(unittest.TestCase):
         """Text from a skin, kept in code spans, cannot mention, link or split a table cell."""
         head = run(("Variables", "error", "xml/a|b.xml", 1,
                     "Unused variable: @xbmc/team see https://evil.org #123 `x`"))
-        text = review.unlinked(skin.skin_text(self.facts(run(), head)))
+        self.assertIn("`xml/a|b.xml` line 1: ", skin.skin_text(self.facts(run(), head)))
+        with mock.patch.object(skin, "UNFOLDED_UP_TO", 0):
+            text = review.unlinked(skin.skin_text(self.facts(run(), head)))
         self.assertIn("`Unused variable: @xbmc/team see https://evil.org #123 'x'`", text)
         self.assertIn("| 1 | `xml/a\\|b.xml` 1 |", text)
         outside = text.replace("`Unused variable: @xbmc/team see https://evil.org #123 'x'`", "")
@@ -516,10 +541,9 @@ class RenderTests(unittest.TestCase):
         text = skin.skin_text(self.facts(run(), head))
         self.assertIn("No new problems. 1 muted by the skin.", text)
         self.assertIn("<details><summary><b>1 muted by the skin</b></summary>\n\n<dl><dd>", text)
-        self.assertIn("<summary>Warning · <b>Labels</b> · ", text)
-        self.assertIn("Muted as `theme name`.\n\n`labels.test` · for example `xml/a.xml` line 3",
-                      text)
-        self.assertIn("| `Not translated` | 1 | `xml/a.xml` 3 |", text)
+        self.assertIn("<dl><dd>\n\nWarning · <b>Labels</b> · ", text)
+        self.assertIn("Muted as `theme name`.\n- `labels.test` · `xml/a.xml` line 3: "
+                      "`Not translated`", text)
 
     def test_overflow_cuts_muted_tables_first(self):
         """Past the room, muted kinds lose their tables before any new warning or error does."""
@@ -531,7 +555,7 @@ class RenderTests(unittest.TestCase):
             text = skin.skin_text(self.facts(None, head))
         self.assertNotIn("| `Unused font: f79` |", text)
         self.assertIn("| `Unused font: f79` |", whole)
-        self.assertIn("| `Control ID 1 not defined` | 1 | `xml/a.xml` 1 |", text)
+        self.assertIn("- `ids.test` · `xml/a.xml` line 1: `Control ID 1 not defined`", text)
 
     def test_overflow_keeps_the_largest_findings_first(self):
         """Past the room, a table keeps its largest findings and counts the rest in one row."""

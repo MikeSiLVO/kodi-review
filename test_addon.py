@@ -294,8 +294,8 @@ class RenderTests(unittest.TestCase):
                                         "1 new error and 2 new hints."))
         self.assertIn("⚪ <b>2 new hints, 2 kinds</b>", text)
         self.assertIn("<b>Pull request</b> · Pull request title is not \\[&lt;id&gt;\\] "
-                      "&lt;version&gt; <code>1</code></summary>\n\n`pr.title`\n\n"
-                      "- `The pull request title is 'Update', not '[script.test] 1.2.0'`", text)
+                      "&lt;version&gt; <code>1</code>\n- `pr.title` · "
+                      "`The pull request title is 'Update', not '[script.test] 1.2.0'`", text)
         self.assertTrue(text.endswith("<sub>[kdk 3.3.1+abc1234](https://github.com/MikeSiLVO/kdk/"
                                       "commit/abc1234) · checked `aaaaaaaaaaaa`.</sub>"))
 
@@ -313,7 +313,8 @@ class RenderTests(unittest.TestCase):
         older = addon.bot_row(addon.PULL_CHECK, "pr.older-branch", "error",
                               "PR 3007 submits it", see="PR 3007")
         text = review.unlinked(addon.addon_text(facts(pull=[older])))
-        self.assertIn("- `PR 3007 submits it` · [PR 3007](https://redirect.github.com/", text)
+        self.assertIn("- `pr.older-branch` · `PR 3007 submits it` · "
+                      "[PR 3007](https://redirect.github.com/", text)
 
     def test_not_checked(self):
         """A failed check states its reason."""
@@ -332,8 +333,8 @@ class RenderTests(unittest.TestCase):
         self.assertIn("1 new error. 1 already there before 1.2.0: 1 error.", text)
         self.assertIn("<details open><summary>🔴 <b>1 error already there, 1 kind</b></summary>",
                       text)
-        self.assertIn("| `no Kodi language is named prs` | 1 | "
-                      "`resources/language/resource.language.prs` 3 |", text)
+        self.assertIn("- `lang.code-unknown` · `resources/language/resource.language.prs` line 3: "
+                      "`no Kodi language is named prs`", text)
 
     def test_report(self):
         """The report gives each add-on's counts and the pull request's findings."""

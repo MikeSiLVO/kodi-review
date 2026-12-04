@@ -39,6 +39,7 @@ KDK_TIMEOUT = 900
 COMMENT_LIMIT = 60_000
 PLACES_SHOWN = 10
 ROWS_SHOWN = 25
+UNFOLDED_UP_TO = 3
 SECTION_ICONS = {"error": "🔴", "warning": "🟡", "hint": "⚪", "fixed": "✅"}
 SEVERITY_WORDS = {"error": "Error", "warning": "Warning", "hint": "Hint"}
 REPORT_LIMIT = 900_000
@@ -730,13 +731,38 @@ def fold(summary, body, opened=False, indent=False):
     return f"<details{attr}><summary>{summary}</summary>\n\n{body}\n\n</details>"
 
 
-def kind_fold(kind, rows, rules, rows_shown, table, muted=False):
-    """Format a kind's example or messages and table as a fold; muted, with severity and reasons."""
+def kind_summary(kind, rows, rules, muted=False):
+    """Name a kind by its check and description with its count and files; muted, with severity."""
     placed = [r for r in rows if r["file"] or r.get("files")]
     severity = f"{SEVERITY_WORDS.get(kind[2], kind[2])} · " if muted else ""
     spots = f" in {plural(spread(placed), 'file')}" if placed else ""
-    summary = (f"{severity}<b>{plain(kind[0])}</b> · {plain(problem_name(kind, rows, rules))} "
-               f"<code>{count(rows)}</code>{spots}")
+    return (f"{severity}<b>{plain(kind[0])}</b> · {plain(problem_name(kind, rows, rules))} "
+            f"<code>{count(rows)}</code>{spots}")
+
+
+def muted_as(rows):
+    """Say which mute reasons some rows were muted with."""
+    return f"Muted as {', '.join(code(r) for r in sorted({r['reason'] for r in rows}))}."
+
+
+def kind_list(kind, rows, rules, muted=False):
+    """Format a kind as its summary over a line per finding with its place, for a short section."""
+    rule = code(kind[1] or kind[0])
+    lines = []
+    for row in sorted(rows, key=lambda r: (r["file"], r["line"])):
+        place = where([row]) if row.get("files") else (
+            code(row["file"]) + (f" line {row['line']}" if row["line"] else ""))
+        see = f" · {row['see']}" if row.get("see") else ""
+        lines.append(f"- {rule} · {place + ': ' if place else ''}"
+                     f"{code(tidy(kind[0], row['message']))}{see}")
+    head = [kind_summary(kind, rows, rules, muted)] + ([muted_as(rows)] if muted else [])
+    return "\n\n".join(head) + "\n" + "\n".join(dict.fromkeys(lines))
+
+
+def kind_fold(kind, rows, rules, rows_shown, table, muted=False):
+    """Format a kind's example or messages and table as a fold; muted, with severity and reasons."""
+    placed = [r for r in rows if r["file"] or r.get("files")]
+    summary = kind_summary(kind, rows, rules, muted)
     if placed:
         body = example(kind, rows)
     else:
@@ -744,11 +770,18 @@ def kind_fold(kind, rows, rules, rows_shown, table, muted=False):
         body = "\n".join([code(kind[1] or kind[0]), "",
                           *(f"- {code(m)}" + (f" · {see}" if see else "") for m, see in messages)])
     if muted:
-        reasons = sorted({r["reason"] for r in rows})
-        body = f"Muted as {', '.join(code(r) for r in reasons)}.\n\n{body}"
+        body = f"{muted_as(rows)}\n\n{body}"
     if table and placed:
         body += "\n\n" + finding_table(kind, rows, rows_shown)
     return fold(summary, body)
+
+
+def section_kinds(kinds, rules, rows_shown, bare, tag, muted=False):
+    """Format a section's kinds as lines when it holds few rows, else as a fold each."""
+    if sum(len(rows) for _, rows in kinds) <= UNFOLDED_UP_TO:
+        return "\n\n".join(kind_list(k, rows, rules, muted) for k, rows in kinds)
+    return "\n".join(kind_fold(k, rows, rules, rows_shown, ((tag, *k) if tag else k) not in bare,
+                               muted) for k, rows in kinds)
 
 
 def severity_section(kinds, severity, rules, rows_shown, bare, prefix="", suffix="", tag=""):
@@ -759,16 +792,14 @@ def severity_section(kinds, severity, rules, rows_shown, bare, prefix="", suffix
     total = sum(count(r) for _, r in members)
     title = (f"{SECTION_ICONS[severity]} <b>{plural(total, prefix + severity)}{suffix}, "
              f"{plural(len(members), 'kind')}</b>")
-    inner = "\n".join(kind_fold(k, rows, rules, rows_shown, ((tag, *k) if tag else k) not in bare)
-                      for k, rows in members)
+    inner = section_kinds(members, rules, rows_shown, bare, tag)
     return fold(title, inner, opened=severity == "error", indent=True)
 
 
 def muted_section(kinds, rules, rows_shown, bare, noun):
     """Format the kinds the skin or add-on muted as a closed indented fold under their count."""
     total = sum(count(rows) for _, rows in kinds)
-    inner = "\n".join(kind_fold(k, rows, rules, rows_shown, ("muted", *k) not in bare, True)
-                      for k, rows in kinds)
+    inner = section_kinds(kinds, rules, rows_shown, bare, "muted", muted=True)
     return fold(f"<b>{total} muted by the {noun}</b>", inner, indent=True)
 
 
