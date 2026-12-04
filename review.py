@@ -1368,7 +1368,8 @@ def status_lines(status, result):
     """Format the Where it stands lines, skipping any with nothing to say."""
     lines = []
     if compat := (status.get("compat") or []) + (result.get("breaks") or []):
-        lines.append("**Compatibility:** " + "; ".join(compat))
+        lines.append("**Compatibility:**" + (f" {compat[0]}" if len(compat) == 1 else
+                                             "".join(f"\n  - {item}" for item in compat)))
     if status.get("reviews"):
         lines.append("**Reviews:** " + "; ".join(reviewer_text(r) for r in status["reviews"]))
     if builds := builds_line(status.get("builds") or {}):
@@ -1949,13 +1950,16 @@ def raised_values(patch, pattern, depth):
 
 
 def compat_status(pr):
-    """Return a line per raised version skins, add-ons and JSON-RPC clients rely on."""
+    """Return a line per raised version add-ons and clients rely on; a raised abi hides its bump."""
     marks = []
     for file in changed_files():
         for pattern, depth, text in COMPAT_MARKS.get(file["filename"], ()):
-            marks += [text.format(key="kodi.binary." + key.replace("_VERSION_", ".").lower(),
-                                  old=old, new=new)
-                      for key, old, new in raised_values(file.get("patch"), pattern, depth)]
+            found = [text.format(key="kodi.binary." + key.replace("_VERSION_", ".").lower(),
+                                 old=old, new=new)
+                     for key, old, new in raised_values(file.get("patch"), pattern, depth)]
+            marks += found
+            if found and pattern is ABI:
+                break  # a raised abi already covers what its version bump would say
     return marks
 
 

@@ -225,14 +225,17 @@ class RenderTests(unittest.TestCase):
             "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug."])
 
     def test_compatibility_line(self):
-        """Raised version markers and the review's breaks share the first status line."""
+        """Raised version markers and the review's breaks open the list, one inline, more nested."""
         result = dict(RESULT, breaks=["Skins: ListItem.Foo removed"])
         self.assertEqual(review.status_lines({"compat": ["JSON-RPC clients: x"]}, result)[0],
-                         "**Compatibility:** JSON-RPC clients: x; Skins: ListItem.Foo removed")
+                         "**Compatibility:**\n  - JSON-RPC clients: x\n"
+                         "  - Skins: ListItem.Foo removed")
+        self.assertEqual(review.status_lines({}, result)[0],
+                         "**Compatibility:** Skins: ListItem.Foo removed")
         self.assertNotIn("Compatibility", "".join(review.status_lines({}, RESULT)))
 
     def test_raised_markers(self):
-        """A raised skin, Python, binary or JSON-RPC major marker is named; others are not."""
+        """A raised skin, Python, binary or JSON-RPC major marker is named, abi over version."""
         gui = ('@@ -1,3 +1,3 @@\n-<addon id="xbmc.gui" version="5.19.0" provider-name="Team">\n'
                '-  <backwards-compatibility abi="5.17.0"/>\n'
                '+<addon id="xbmc.gui" version="5.20.0" provider-name="Team">\n'
@@ -256,17 +259,19 @@ class RenderTests(unittest.TestCase):
             self.assertEqual(review.compat_status({}), [
                 "Skins: xbmc.gui compatibility version 5.17.0 to 5.20.0, skins that import a "
                 "version below 5.20.0 stop loading",
-                "Skins: xbmc.gui version 5.19.0 to 5.20.0, existing skins still load and a skin "
-                "that imports 5.20.0 needs this build or later",
                 "Binary add-ons: kodi.binary.instance.pvr minimum 9.2.0 to 9.3.0, each add-on of "
                 "that type needs a rebuild",
                 "Python add-ons: xbmc.python compatibility version 3.0.0 to 3.1.0, add-ons that "
                 "import a version below 3.1.0 stop loading"])
-        major = [{"filename": "xbmc/interfaces/json-rpc/schema/version.txt",
+        same_abi = gui.replace('abi="5.20.0"', 'abi="5.17.0"')
+        bumps = [{"filename": "addons/xbmc.gui/addon.xml", "patch": same_abi},
+                 {"filename": "xbmc/interfaces/json-rpc/schema/version.txt",
                   "patch": "-JSONRPC_VERSION 14.2.0\n+JSONRPC_VERSION 15.0.0\n"}]
-        with mock.patch.object(review, "changed_files", return_value=major):
-            self.assertEqual(review.compat_status({}),
-                             ["JSON-RPC clients: version 14.2.0 to 15.0.0, a new major version"])
+        with mock.patch.object(review, "changed_files", return_value=bumps):
+            self.assertEqual(review.compat_status({}), [
+                "Skins: xbmc.gui version 5.19.0 to 5.20.0, existing skins still load and a skin "
+                "that imports 5.20.0 needs this build or later",
+                "JSON-RPC clients: version 14.2.0 to 15.0.0, a new major version"])
 
     def test_label_suggestions(self):
         """Suggested labels join the rule problems, limited to the choices and not repeated."""
