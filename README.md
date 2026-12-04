@@ -23,9 +23,7 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
 
    The summary's last line names the commit reviewed and the model and effort the review ran with. Its status list sizes the pull request as small (under 50 changed lines), medium (under 500) or large, counted as for the size limit. The Labels line can also suggest area, `Wiki: Needed`, `API change:` and `Type: Breaking change` labels the pull request lacks. In xbmc/xbmc, when a label, the milestone or the title changes after a review, the newest summary's Labels line and its wait on the pull request rules are updated to match, with no new review. Test builds a summary lists as pending update its Test builds line and its wait on them within about a minute of finishing, while that summary's commit is still the head.
 3. After a review, each push that changes the code starts a re-review on its own: in the repos `AUTO_REVIEW_REPOS` lists unless the pull request is a draft, elsewhere only while findings are open. A push that leaves the changes as they were, such as a rebase, starts none. Once five reviews ran in the last day, a push gets a note saying when the next one is free instead, and the latest changes are reviewed then without another push. When a finding is fixed, withdrawn or accepted, the bot resolves its own thread where the App has Contents write access; where it hasn't, the bot tells anyone who replied under the finding that closing the thread is theirs.
-4. Each commit's changed lines are checked against the base branch's `.clang-format`, as the
-   Jenkins build does, but with a newer clang-format. The summary says whether they match and
-   folds any patch under the status block.
+4. Each commit's changed lines are checked against the base branch's `.clang-format`, as the Jenkins build does, but with a newer clang-format. The summary says whether they match and folds any patch under the status block, unless the formatting comment of that commit already holds it.
 
 ## Asking questions
 
@@ -56,10 +54,9 @@ A comment, opening or push that GitHub fails to deliver to the bot is sent again
 
 ## Formatting only
 
-`@kodi-review format`, `clang` or `clang-format`, alone after the mention, runs only the
-formatting check and posts it as its own comment, hiding the last one. Anyone can ask, since no
-model runs. A head that already has its check is not checked again. Dispatched by hand with
-`mode` set to `format` and a dry run, it writes the check to the run's summary page instead.
+In xbmc/xbmc every pull request, drafts included, gets the formatting check when it opens, reopens, changes its target branch or takes a push. It posts a comment only when clang-format would change something, and later pushes edit that comment in place: to the new patch, or to say the formatting matches once it does.
+
+`@kodi-review format`, `clang` or `clang-format`, alone after the mention, runs only the formatting check and posts it as its own comment, hiding the last one. Anyone can ask, since no model runs. A head that already has its check is not checked again. Dispatched by hand with `mode` set to `format` and a dry run, it writes the check to the run's summary page instead.
 
 ## Skin check
 

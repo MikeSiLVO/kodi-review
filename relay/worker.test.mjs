@@ -212,15 +212,41 @@ test("a push after a summary with open problems asks for a recheck", async () =>
   const open = lookup({ [path]: [summary("Ready to merge"),
     summary("Merge after small fixes · 1 problem (Moderate)")] });
   assert.deepEqual(await followUp("pull_request", push, REPOS, open),
-    [{ pr: "8", repo: "xbmc/xbmc", comment: "", mode: "review", source: "push" }]);
+    [pushRun("format"), pushRun("review")]);
   const clean = lookup({ [path]: [summary("Merge after small fixes · 1 problem (Moderate)"),
     summary("Ready to merge")] });
-  assert.equal(await followUp("pull_request", push, REPOS, clean), null);
-  assert.equal(await followUp("pull_request", push, REPOS, lookup({ [path]: [] })), null);
-  assert.equal(await followUp("pull_request", { ...push, action: "opened" }, REPOS, open), null);
+  assert.deepEqual(await followUp("pull_request", push, REPOS, clean), [pushRun("format")]);
+  assert.deepEqual(await followUp("pull_request", push, REPOS, lookup({ [path]: [] })),
+    [pushRun("format")]);
+  assert.deepEqual(await followUp("pull_request", { ...push, action: "opened" }, REPOS, open),
+    [pushRun("format")]);
   const retarget = { ...push, action: "edited", changes: { base: { ref: { from: "master" } } } };
-  assert.equal(await followUp("pull_request", retarget, REPOS, open), null);
+  assert.deepEqual(await followUp("pull_request", retarget, REPOS, open), [pushRun("format")]);
 });
+
+/** Return the run a pull request event starts in the given mode. */
+function pushRun(mode, pr = "8", repo = "xbmc/xbmc") {
+  return { pr, repo, comment: "", mode, source: "push" };
+}
+
+test("every code pull request gets a formatting check when opened, pushed or retargeted",
+  async () => {
+    const event = (action, pr = {}) => ({ action, repository: { full_name: "xbmc/xbmc" },
+      pull_request: { number: 8, state: "open", ...pr } });
+    const none = lookup({});
+    for (const changed of [event("opened", { draft: true }), event("reopened"),
+      event("synchronize", { user: { type: "Bot" } })]) {
+      assert.deepEqual(await followUp("pull_request", changed, REPOS, none), [pushRun("format")],
+        changed.action);
+    }
+    for (const action of ["ready_for_review", "labeled", "closed"]) {
+      assert.equal(await followUp("pull_request", event(action), REPOS, none), null, action);
+    }
+    const scripts = ["xbmc/repo-scripts"];
+    const addon = { ...event("opened"), repository: { full_name: scripts[0] } };
+    assert.deepEqual(await followUp("pull_request", addon, scripts, none, [], scripts),
+      [pushRun("addon", "8", scripts[0])]);
+  });
 
 test("an auto review repo reviews a pull request when it opens or leaves draft", async () => {
   const auto = ["xbmc/xbmc"];
@@ -228,15 +254,17 @@ test("an auto review repo reviews a pull request when it opens or leaves draft",
     pull_request: { number: 8, state: "open", user: { type: "User" }, ...pr } });
   const none = lookup({});
   for (const action of ["opened", "reopened", "ready_for_review"]) {
+    const format = action === "ready_for_review" ? [] : [pushRun("format")];
     assert.deepEqual(await followUp("pull_request", event(action), REPOS, none, [], [], auto),
-      [{ pr: "8", repo: "xbmc/xbmc", comment: "", mode: "review", source: "push" }], action);
+      [...format, pushRun("review")], action);
   }
-  for (const [action, pr] of [["opened", { draft: true }], ["opened", { user: { type: "Bot" } }],
-    ["labeled", {}]]) {
-    assert.equal(await followUp("pull_request", event(action, pr), REPOS, none, [], [], auto),
-      null, action);
+  for (const pr of [{ draft: true }, { user: { type: "Bot" } }]) {
+    assert.deepEqual(await followUp("pull_request", event("opened", pr), REPOS, none, [], [],
+      auto), [pushRun("format")]);
   }
-  assert.equal(await followUp("pull_request", event("opened"), REPOS, none), null);
+  assert.equal(await followUp("pull_request", event("labeled"), REPOS, none, [], [], auto), null);
+  assert.deepEqual(await followUp("pull_request", event("opened"), REPOS, none),
+    [pushRun("format")]);
 });
 
 test("an auto review repo rechecks a push after any review, unless the pull request is a draft",
@@ -247,11 +275,11 @@ test("an auto review repo rechecks a push after any review, unless the pull requ
     const path = "/repos/xbmc/xbmc/issues/8/comments?per_page=100&page=1";
     const clean = lookup({ [path]: [summary("Ready to merge")] });
     assert.deepEqual(await followUp("pull_request", push(), REPOS, clean, [], [], auto),
-      [{ pr: "8", repo: "xbmc/xbmc", comment: "", mode: "review", source: "push" }]);
-    assert.equal(await followUp("pull_request", push({ draft: true }), REPOS, clean, [], [],
-      auto), null);
-    assert.equal(await followUp("pull_request", push(), REPOS, lookup({ [path]: [] }), [], [],
-      auto), null);
+      [pushRun("format"), pushRun("review")]);
+    assert.deepEqual(await followUp("pull_request", push({ draft: true }), REPOS, clean, [], [],
+      auto), [pushRun("format")]);
+    assert.deepEqual(await followUp("pull_request", push(), REPOS, lookup({ [path]: [] }), [], [],
+      auto), [pushRun("format")]);
   });
 
 /** Return a skin check comment by the bot with the given verdict line. */
@@ -269,13 +297,14 @@ test("a push to a pull request with a skin check asks for a skin recheck", async
   for (const verdict of ["2 new errors and 3 new warnings.", "No new problems.",
     "4 new warnings."]) {
     assert.deepEqual(await followUp("pull_request", push, REPOS,
-      lookup({ [path]: [skinCheck(verdict)] })), [run("skin")], verdict);
+      lookup({ [path]: [skinCheck(verdict)] })), [run("format"), run("skin")], verdict);
   }
-  assert.equal(await followUp("pull_request", push, REPOS, lookup({ [path]: [] })), null);
+  assert.deepEqual(await followUp("pull_request", push, REPOS, lookup({ [path]: [] })),
+    [run("format")]);
   const both = lookup({ [path]: [summary("Merge after small fixes · 1 problem (Moderate)"),
     skinCheck("2 new errors.")] });
   assert.deepEqual(await followUp("pull_request", push, REPOS, both),
-    [run("review"), run("skin")]);
+    [run("format"), run("review"), run("skin")]);
 });
 
 test("a skin repo pull request gets a skin check when opened, pushed or retargeted", async () => {
@@ -296,7 +325,6 @@ test("a skin repo pull request gets a skin check when opened, pushed or retarget
   }
   assert.equal(await followUp("pull_request", payload("synchronize", "closed"), repos, none,
     repos), null);
-  assert.equal(await followUp("pull_request", payload("opened"), repos, none), null);
 });
 
 test("a script repo pull request asks for an add-on check, and takes reviews, addon and help",
@@ -378,7 +406,8 @@ test("a push sends one dispatch per run", async (t) => {
     headers: { "x-github-event": "pull_request", "x-hub-signature-256": sign(body) } });
   assert.equal((await worker.fetch(request, ENV)).status, 202);
   const dispatched = calls.filter((c) => /review\.yml\/dispatches/.test(c.url));
-  assert.deepEqual(dispatched.map((c) => JSON.parse(c.init.body).inputs.mode), ["review", "skin"]);
+  assert.deepEqual(dispatched.map((c) => JSON.parse(c.init.body).inputs.mode),
+    ["format", "review", "skin"]);
 });
 
 test("a member's reply in an open finding's thread asks for an answer", async () => {

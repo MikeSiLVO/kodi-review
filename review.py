@@ -24,6 +24,7 @@ KODI = "xbmc/xbmc"
 RUN_DIR = Path(".kodi-review-run")
 MARKER = re.compile(r"<!-- kodi-review sha=([0-9a-f]{40}|) -->")
 FORMAT_MARKER = re.compile(r"<!-- kodi-review format sha=([0-9a-f]{40}) -->")
+FORMAT_CHANGES = "would change"
 SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
 SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
@@ -1230,9 +1231,9 @@ def status_lines(status, result):
         lines.append("**Reviews:** " + "; ".join(reviewer_text(r) for r in status["reviews"]))
     if builds := builds_line(status.get("builds") or {}):
         lines.append(builds)
-    formatting = format_line(status.get("format") or {})
-    if formatting:
-        details = format_folds(status.get("format") or {})
+    facts = status.get("format") or {}
+    if formatting := format_line(facts):
+        details = "" if facts.get("posted") else format_folds(facts)
         lines.append(formatting + "".join(f"\n  {line}" if line else "\n"
                                           for line in details.splitlines()))
     if status.get("conflicts"):
@@ -1275,7 +1276,7 @@ def format_spots(facts):
 
 
 def format_line(facts):
-    """Format the formatting check's Where it stands line, or None when it did not run."""
+    """Format the formatting check's Where it stands line, naming a posted patch; None if unrun."""
     if not facts:
         return None
     if "error" in facts:
@@ -1283,8 +1284,9 @@ def format_line(facts):
     if not facts["commits"]:
         return f"**Formatting:** matches clang-format {facts['version']}"
     places, files = format_spots(facts)
-    return (f"**Formatting:** clang-format {facts['version']} would change {places} "
-            f"place{'s' if places != 1 else ''} in {files} file{'s' if files != 1 else ''}")
+    where = ", patch in the formatting comment" if facts.get("posted") else ""
+    return (f"**Formatting:** clang-format {facts['version']} {FORMAT_CHANGES} {places} "
+            f"place{'s' if places != 1 else ''} in {files} file{'s' if files != 1 else ''}{where}")
 
 
 def format_details(facts):
@@ -1351,21 +1353,45 @@ def format_text(facts, head):
     return "\n\n".join(parts)
 
 
+def posted_format(facts, head):
+    """Return the formatting facts, marked posted when a formatting comment of the head has them."""
+    if not facts.get("commits"):
+        return facts
+    posted = any((m := FORMAT_MARKER.match(c["body"])) and m[1] == head
+                 and FORMAT_CHANGES in c["body"] for c in format_comments())
+    return dict(facts, posted=True) if posted else facts
+
+
+def push_format_due(facts, earlier):
+    """Whether a push's check has news: changes, or a fix for a comment that asked for some."""
+    if "commits" not in facts:
+        return False
+    return bool(facts["commits"]) or bool(earlier) and FORMAT_CHANGES in earlier[-1]["body"]
+
+
 def cmd_format_render():
     """Render the formatting comment without posting it."""
     print(unlinked(format_text(load_format(), os.environ["HEAD_SHA"])))
 
 
 def cmd_format_post():
-    """Post the formatting check, hiding the bot's earlier ones; exit 1 on a credential."""
+    """Post formatting check, hiding earlier; push edits newest or skips; exit 1 on a credential."""
     head = os.environ["HEAD_SHA"]
     earlier = format_comments()
-    text = unlinked(format_text(load_format(), head))
+    facts = load_format()
+    push = os.environ.get("SOURCE") == "push"
+    if push and not push_format_due(facts, earlier):
+        print("Nothing to post: no changes needed, or none checked, and none asked for before.")
+        return
+    text = unlinked(format_text(facts, head))
     withheld = bool(CREDENTIAL.search(text))
-    request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
-            {"body": f"<!-- kodi-review format sha={head} -->\n{WITHHELD if withheld else text}"})
-    if earlier:
-        hide_summaries(earlier)
+    body = f"<!-- kodi-review format sha={head} -->\n{WITHHELD if withheld else text}"
+    if push and earlier:
+        request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
+    else:
+        request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments", {"body": body})
+        if earlier:
+            hide_summaries(earlier)
     if withheld:
         sys.exit(1)
 
@@ -1580,7 +1606,7 @@ def cmd_post():
     inline, loose = place_findings(result["findings"], lines)
     rerun = (RUN_DIR / "new.diff").exists()
     still_open = [{"severity": severity} for severity in finding_spots(prior, fixed).values()]
-    status = dict(load_status(), format=load_format())
+    status = dict(load_status(), format=posted_format(load_format(), head))
     summary = unlinked(summary_text(result, status, head, loose, rerun, len(fixed), still_open))
     for comment in inline:
         comment["body"] = unlinked(comment["body"])
@@ -1824,14 +1850,26 @@ def refuse(key, text):
 
 
 def check_push():
-    """Check a push may recheck, by the run's mode: skins, the add-on or the code review."""
+    """Check a push may recheck, by the run's mode: skins, the add-on, formatting or the review."""
     mode = os.environ.get("MODE")
     if mode == "skin":
         check_skin_recheck()
     elif mode == "addon":
         check_addon_recheck()
+    elif mode == "format":
+        check_format_recheck()
     elif mode != "refresh":
         check_recheck()
+
+
+def check_format_recheck():
+    """Check a push may recheck formatting: skip it on a closed PR or a head already checked."""
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    if pr["state"] != "open":
+        skip_run("The pull request is closed.")
+    head = pr["head"]["sha"]
+    if any((m := FORMAT_MARKER.match(c["body"])) and m[1] == head for c in format_comments()):
+        skip_run(f"The formatting of {head[:12]} is already checked.")
 
 
 def check_asks_here(comment, kind, mention, reply):

@@ -369,6 +369,69 @@ class FormatTests(unittest.TestCase):
         hide.assert_called_once_with(earlier)
         self.assertTrue(review.format_text({}, "a" * 40).startswith("**Formatting:** not checked"))
 
+    def push_post(self, facts, earlier_body=None):
+        """Return the requests a push's format post makes after an earlier comment or none."""
+        earlier = [{"user": {"type": "Bot"}, "id": 1, "node_id": "N1",
+                    "body": f"<!-- kodi-review format sha={'b' * 40} -->\n{earlier_body}"}]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "format_comments",
+                                  return_value=earlier if earlier_body else []), \
+                mock.patch.object(review, "hide_summaries") as hide, \
+                mock.patch.object(review, "request") as request, \
+                mock.patch.dict(os.environ, {"HEAD_SHA": "a" * 40, "FORK_PR": "7",
+                                             "SOURCE": "push"}):
+            Path(tmp, "format.json").write_text(json.dumps(facts))
+            review.cmd_format_post()
+        hide.assert_not_called()
+        return [(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list]
+
+    def test_push_keeps_one_comment_current(self):
+        """A push posts only changes, edits its comment to new ones or to the fix, else is quiet."""
+        asked = review.format_line(self.facts(PATCH))
+        clean = "**Formatting:** matches clang-format 23.1.3"
+        for facts, earlier in ((self.facts(), None), (self.facts(), clean),
+                               ({"error": "x"}, asked), ({}, asked)):
+            self.assertEqual(self.push_post(facts, earlier), [], (facts, earlier))
+        [(method, path, body)] = self.push_post(self.facts(PATCH))
+        self.assertEqual((method, path), ("POST", f"/repos/{review.REPO}/issues/7/comments"))
+        self.assertIn(asked, body)
+        [(method, path, body)] = self.push_post(self.facts(), asked)
+        self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
+        self.assertTrue(body.startswith(f"<!-- kodi-review format sha={'a' * 40} -->\n{clean}"))
+        [(method, _, body)] = self.push_post(self.facts(PATCH), clean)
+        self.assertEqual(method, "PATCH")
+        self.assertIn("clang-format changes", body)
+
+    def test_posted_patch_stays_in_its_comment(self):
+        """A summary names the patch a formatting comment of the head already holds."""
+        facts = self.facts(PATCH)
+        comment = {"user": {"type": "Bot"},
+                   "body": f"<!-- kodi-review format sha={'a' * 40} -->\n"
+                           f"{review.format_line(facts)}"}
+        with mock.patch.object(review, "format_comments", return_value=[comment]):
+            self.assertTrue(review.posted_format(facts, "a" * 40)["posted"])
+            self.assertNotIn("posted", review.posted_format(facts, "b" * 40))
+        lines = review.status_lines({"format": dict(facts, posted=True)}, RESULT)
+        self.assertEqual(lines[0], "**Formatting:** clang-format 23.1.3 would change 1 place in "
+                                   "1 file, patch in the formatting comment")
+
+    def test_push_check_skips_a_checked_head(self):
+        """A push's formatting check skips a closed PR or a head already checked."""
+        comment = {"user": {"type": "Bot"}, "body": f"<!-- kodi-review format sha={'a' * 40} -->"}
+        for state, head, skips in (("open", "a", True), ("closed", "b", True),
+                                   ("open", "b", False)):
+            pr = {"state": state, "head": {"sha": head * 40}}
+            with mock.patch.object(review, "request", return_value=pr), \
+                    mock.patch.object(review, "format_comments", return_value=[comment]), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7", "MODE": "format"}), \
+                    mock.patch("builtins.print"):
+                if skips:
+                    with self.assertRaises(SystemExit):
+                        review.check_push()
+                else:
+                    review.check_push()
+
     def test_format_commit(self):
         """Exit 0 is clean, exit 1 with a diff is a patch, and anything else raises."""
         def ran(code, out="", err=""):
