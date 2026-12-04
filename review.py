@@ -25,7 +25,7 @@ RUN_DIR = Path(".kodi-review-run")
 MARKER = re.compile(r"<!-- kodi-review sha=([0-9a-f]{40}|) -->")
 FORMAT_MARKER = re.compile(r"<!-- kodi-review format sha=([0-9a-f]{40})"
                            r"(?: findings=([0-9a-f]{12}))? -->")
-SHORT_SHA = re.compile(r"\b[0-9a-f]{12}\b")
+COMMIT_SHA = re.compile(r"\b(?:[0-9a-f]{40}|[0-9a-f]{12})\b")
 PATCH_PLACE = re.compile(r"^(?:index \S+|@@ [^@\n]* @@)", re.M)
 FORMAT_CHANGES = "would change"
 FORMAT_CHECKED = re.compile(r"<sub>Checked up to [0-9a-f]{12}\.</sub>$")
@@ -709,27 +709,30 @@ def commit_rows(commits, patched, apply, version, copied):
                             f"in {plural(files, 'file')}"))
     elif patched and not copied():
         rows += [bot_row(FORMATTING_CHECK, "format.commit", "warning",
-                         f"`{p['sha'][:12]}` is not clang-formatted on its own; a later commit "
-                         f"fixes it, so fold that fix into this commit") for p in patched]
+                         f"{commit_link(p['sha'], p['subject'])} is not clang-formatted on its "
+                         f"own; a later commit fixes it, so fold that fix into this commit")
+                 for p in patched]
     for commit in commits:
-        sha, subject = commit["sha"][:12], commit["commit"]["message"].partition("\n")[0]
+        subject = commit["commit"]["message"].partition("\n")[0]
+        link = commit_link(commit["sha"], subject)
         if len(commit["parents"]) > 1:
             rows.append(bot_row(COMMITS_CHECK, "pr.merge-commit", "error",
-                                f"`{sha}` is a merge commit; rebase onto the target branch "
+                                f"{link} is a merge commit; rebase onto the target branch "
                                 f"instead"))
         elif not SUBJECT_PREFIX.match(subject) and not machine_commit(commit):
             rows.append(bot_row(COMMITS_CHECK, "pr.commit-subject", "warning",
-                                f"`{sha}`{subject_span(subject)} has no component prefix, such "
-                                f"as [Component] or Component:"))
+                                f"{link} has no component prefix, such as [Component] or "
+                                f"Component:"))
     return rows
 
 
-def subject_span(subject):
-    """Return a commit subject as a spaced code span, cut to length; empty for no subject."""
+def commit_link(sha, subject):
+    """Link a commit in the pull request's commits by its subject, cut to length, or short sha."""
     text = " ".join(subject.replace("`", "'").split())
     if len(text) > SUBJECT_SHOWN:
         text = text[:SUBJECT_SHOWN - 3].rstrip() + "..."
-    return f" `{text}`" if text else ""
+    url = f"https://redirect.github.com/{UPSTREAM}/pull/{os.environ.get('UPSTREAM_PR', '')}"
+    return f"[`{text or sha[:12]}`]({url}/commits/{sha})"
 
 
 def cmd_format():
@@ -1418,7 +1421,7 @@ def format_details(facts):
         left += len(lines) - len(shown)
         if not shown:
             continue
-        label = (f"`{commit['sha'][:12]}`{subject_span(commit['subject'])}\n\n"
+        label = (f"{commit_link(commit['sha'], commit['subject'])}\n\n"
                  if facts["checked"] > 1 else "")
         parts.append(label + "```diff\n" + "\n".join(shown) + "\n```")
     if left:
@@ -1468,7 +1471,7 @@ def findings_mark(facts):
     """Fingerprint findings and patches, ignoring shas and patch places; None if unchecked."""
     if "rows" not in facts:
         return None
-    found = sorted((r["rule"], SHORT_SHA.sub("", r["message"])) for r in facts["rows"])
+    found = sorted((r["rule"], COMMIT_SHA.sub("", r["message"])) for r in facts["rows"])
     patches = [facts.get("apply") or ""] + [c["patch"] for c in facts.get("commits") or []]
     places = [PATCH_PLACE.sub("", patch) for patch in patches]
     return hashlib.sha256(json.dumps([found, places]).encode()).hexdigest()[:12]

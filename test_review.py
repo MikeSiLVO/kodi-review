@@ -363,7 +363,8 @@ class FormatTests(unittest.TestCase):
         """Several commits are labeled, and lines past the size limit are counted, not shown."""
         with mock.patch.object(review, "FORMAT_CHAR_LIMIT", len(PATCH) + 10):
             text = review.format_details(self.facts(PATCH, PATCH, checked=2))
-        self.assertIn("`111111111111` `Commit 1`\n\n```diff\n", text)
+        self.assertIn(f"[`Commit 1`](https://redirect.github.com/{review.UPSTREAM}/pull//commits/"
+                      f"{'1' * 40})\n\n```diff\n", text)
         self.assertNotIn("Commit 2", text)
         self.assertIn(f"\n\n{len(PATCH.splitlines())} more lines not shown.\n\n</details>", text)
 
@@ -514,24 +515,29 @@ class FormatTests(unittest.TestCase):
                    commit("7", "CFileItemList::Remove: replace loop"),
                    commit("8", "Game API v7.2.0: Allow setting game FPS"),
                    commit("9", "Don't spin a core when paused"), commit("0", ""),
-                   commit("5" * 2, "@team `x` <b>" + "y" * 200)]
-        rows = review.commit_rows(commits, [], "", "23.1.3", lambda: False)
-        self.assertEqual([(r["rule"], r["severity"], r["message"][1:13]) for r in rows],
+                   commit("5" * 2, "@team `x` <b>](https://e) " + "y" * 200)]
+        with mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
+            rows = review.commit_rows(commits, [], "", "23.1.3", lambda: False)
+        linked = [re.findall(r"/pull/7/commits/(\w+)\)", r["message"])[0][:12] for r in rows]
+        self.assertEqual([(r["rule"], r["severity"], sha)
+                          for r, sha in zip(rows, linked, strict=True)],
                          [("pr.commit-subject", "warning", "c" * 12),
                           ("pr.merge-commit", "error", "d" * 12),
                           ("pr.commit-subject", "warning", "4" * 12),
                           ("pr.commit-subject", "warning", "9" * 12),
                           ("pr.commit-subject", "warning", "0" * 12),
                           ("pr.commit-subject", "warning", "5" * 12)])
-        self.assertEqual(rows[0]["message"], "`cccccccccccc` `Fix capture formatting` has no "
+        url = f"https://redirect.github.com/{review.UPSTREAM}/pull/7/commits/{'c' * 40}"
+        self.assertEqual(rows[0]["message"], f"[`Fix capture formatting`]({url}) has no "
                                              "component prefix, such as [Component] or Component:")
-        self.assertEqual(rows[4]["message"], "`000000000000` has no component prefix, such as "
-                                             "[Component] or Component:")
+        self.assertTrue(rows[4]["message"].startswith("[`000000000000`](https://"))
         hostile = rows[5]["message"]
-        self.assertTrue(hostile.startswith("`555555555555` `@team 'x' <b>yyy"))
-        self.assertIn("y...` has no component prefix", hostile)
-        self.assertEqual(hostile.count("`"), 4)
-        self.assertEqual(len(hostile.split("`")[3]), review.SUBJECT_SHOWN)
+        self.assertTrue(hostile.startswith("[`@team 'x' <b>](https://e) yyy"))
+        self.assertIn("y...`](https://", hostile)
+        self.assertEqual(hostile.count("`"), 2)
+        self.assertEqual(len(hostile.split("`")[1]), review.SUBJECT_SHOWN)
+        messages = [r["message"] for r in rows]
+        self.assertEqual([review.unlinked(m) for m in messages], messages)
 
     def test_base_configs(self):
         """The base branch's clang-format files replace the pull request's, and added ones go."""
