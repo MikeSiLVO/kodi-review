@@ -1888,8 +1888,7 @@ def room_at(summaries):
 
 
 def check_recheck():
-    """Check push may review: new code, open findings or auto repo, room, size; notes said once.
-    A push that keeps the code moves the summary to the new head instead."""
+    """Check a push may review; kept code moves the summary, limit and size get one note each."""
     summaries = summary_comments()
     if (summaries and REPO not in AUTO_REVIEW_REPOS
             and not any(f["status"] == "open" for f in earlier_findings(review_threads()))):
@@ -1900,7 +1899,10 @@ def check_recheck():
         say_once(f"limit until={room:%Y-%m-%dT%H:%M:%SZ}", LIMIT_NOTE.format(
             limit=RECHECK_LIMIT, time=f"{room:%H:%M}", day=f"{room:%B} {room.day}"))
         skip_run(f"{RECHECK_LIMIT} reviews in the last day; the next waits until {room:%H:%M} UTC.")
-    if refusal := size_refusal():
+    lines = counted_lines()
+    if not lines:
+        skip_run("Only docs, Markdown or translations change, so no automatic review.")
+    if refusal := size_refusal(lines):
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
 
@@ -1963,9 +1965,8 @@ def compat_status(pr):
     return marks
 
 
-def size_refusal():
+def size_refusal(lines):
     """Return why the pull request is too large for one model run, or an empty string."""
-    lines = counted_lines()
     if lines <= SIZE_LIMIT:
         return ""
     return (f"This pull request changes {lines:,} lines, over my limit of {SIZE_LIMIT:,} for one "
@@ -2224,7 +2225,7 @@ def cmd_trigger():
     refuse_unneeded(comment, asked, reply)
     if mode == "refuse":
         sys.exit("Refused by the relay, but this run finds nothing to refuse.")
-    if mode in ("review", "answer") and (refusal := size_refusal()):
+    if mode in ("review", "answer") and (refusal := size_refusal(counted_lines())):
         refuse("size", refusal)
     if reply or asked == "help":
         return
