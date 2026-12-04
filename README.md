@@ -1,40 +1,27 @@
 # kodi-review
 
-A pull request reviewer for Kodi ([xbmc/xbmc](https://github.com/xbmc/xbmc)), run with Claude
-Code on GitHub Actions. It reports only problems that should block a merge, proves each one from
-the code, and adds a status block.
+A pull request reviewer for Kodi ([xbmc/xbmc](https://github.com/xbmc/xbmc)), run with Claude Code on GitHub Actions. It reports only problems that should block a merge, proves each one from the code, and adds a status block.
 
-Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) GitHub App. To use it on a repo, install the App there with its permissions: Pull requests (read and write), Issues (read and write, for skin checks and help on issues) and, optionally, Contents (read and write), which GitHub requires for resolving review threads; the bot uses it only to resolve its own threads once their findings are settled. Mentions only work in xbmc/xbmc, xbmc/repo-skins, xbmc/repo-scripts and my test forks of them; repo-skins takes only the skin check and help, and repo-scripts takes the add-on review, the add-on check and help.
+Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) GitHub App. To use it on a repo, install the App there with its permissions: Pull requests (read and write), Issues (read and write, for skin checks and help on issues) and, optionally, Contents (read and write), which GitHub requires for resolving review threads; the bot uses it only to resolve its own threads once their findings are settled. Mentions only work in xbmc/xbmc, xbmc/repo-skins, xbmc/repo-scripts, xbmc/repo-plugins and my test forks of them; repo-skins takes only the skin check and help, and repo-scripts and repo-plugins take the add-on review, the add-on check and help.
 
 ## How a review runs
 
-1. Someone with write access to the repo comments `@kodi-review` alone on an open pull request
-   (`@kodi-review review` works too). The comment gets a 👀 reaction and the review starts. A
-   mention inside code, a quote or an HTML comment does not count, and a command counts only
-   when the mention opens the comment. A pull request that changes more than 15,000 lines, not counting docs, Markdown and translations, gets a reply saying so instead of a review, and a question on it gets the same reply.
+1. Someone with write access to the repo comments `@kodi-review` alone on an open pull request (`@kodi-review review` works too). The comment gets a 👀 reaction and the review starts. A mention inside code, a quote or an HTML comment does not count, and a command counts only when the mention opens the comment. A pull request that changes more than 15,000 lines, not counting docs, Markdown and translations, gets a reply saying so instead of a review, and a question on it gets the same reply.
 
    In the repos the relay's `AUTO_REVIEW_REPOS` lists, a pull request also gets a review without a mention when it opens, reopens or leaves draft, unless a bot opened it. One already reviewed goes by the push rule in step 3, and one over the size limit gets a single note saying so instead of a review.
 
    `review.yml` can also be dispatched by hand with a pull request number. Optional inputs: the repository (xbmc/xbmc by default), the effort level (xhigh by default), a dry run that writes the review to the run's summary page instead of posting it, and a commit for a blind replay, which reviews the pull request as it stood then, without its discussion or status, and also posts nothing. With the asking comment named, `force` runs its ask even when its author lacks write access, and the comment gets the 👀 as for any mention.
-2. Each finding is posted as a line comment, and the summary is posted at the end of the
-   conversation, hiding the earlier ones as outdated. A later run reviews only what changed since
-   the last review, even after a force push, marks the findings the code has fixed, and does not
-   repeat ones still open.
+2. Each finding is posted as a line comment, and the summary is posted at the end of the conversation, hiding the earlier ones as outdated. A later run reviews only what changed since the last review, even after a force push, marks the findings the code has fixed, and does not repeat ones still open.
 
    The summary's last line names the commit reviewed and the model and effort the review ran with. Its status list sizes the pull request as small (under 50 changed lines), medium (under 500) or large, counted as for the size limit. The Labels line can also suggest area, `Wiki: Needed`, `API change:` and `Type: Breaking change` labels the pull request lacks. In xbmc/xbmc, when a label, the milestone or the title changes after a review, the newest summary's Labels line and its wait on the pull request rules are updated to match, with no new review. Test builds a summary lists as pending update its Test builds line and its wait on them within about a minute of finishing, while that summary's commit is still the head.
 3. After a review, each push that changes the code starts a re-review on its own: in the repos `AUTO_REVIEW_REPOS` lists unless the pull request is a draft, elsewhere only while findings are open. A push that leaves the changes as they were, such as a rebase, starts none. Once five reviews ran in the last day, a push gets a note saying when the next one is free instead, and the latest changes are reviewed then without another push. When a finding is fixed, withdrawn or accepted, the bot resolves its own thread where the App has Contents write access; where it hasn't, the bot tells anyone who replied under the finding that closing the thread is theirs.
-4. The pull request's commits get the [commits check](#commits-check). The summary's Commits check line counts its findings and folds them, with any formatting patch, under the status block, unless the commits check comment of that commit already holds them. With no findings there is no line.
+4. In xbmc/xbmc the pull request's commits get the [commits check](#commits-check). The summary's Commits check line counts its findings and folds them, with any formatting patch, under the status block, unless the commits check comment of that commit already holds them. With no findings there is no line.
 
 ## Asking questions
 
-Any other comment that mentions `@kodi-review` is a question about the pull request. The answer
-goes in the same thread, or quotes the question in the main conversation. A comment that asks
-nothing, such as thanks, gets a 👍 instead. In a finding's thread, a reply showing the finding is
-wrong gets agreement and marks the finding withdrawn. Questions about anything else, or requests
-to approve, merge or label, get a one-line reply saying so.
+Any other comment that mentions `@kodi-review` is a question about the pull request. The answer goes in the same thread, or quotes the question in the main conversation. A comment that asks nothing, such as thanks, gets a 👍 instead. In a finding's thread, a reply showing the finding is wrong gets agreement and marks the finding withdrawn. Questions about anything else, or requests to approve, merge or label, get a one-line reply saying so.
 
-Under a finding, a team member's reply needs no mention. A question or dispute gets an answer,
-and a reply that only agrees or says a fix is coming gets a 👍.
+Under a finding, a team member's reply needs no mention. A question or dispute gets an answer, and a reply that only agrees or says a fix is coming gets a 👍.
 
 A team member's 👎 on an open finding gets a reply under it within about a minute asking what's wrong, unless they already replied there or the repository is repo-scripts or repo-plugins. Their answer is handled like any reply under a finding. Each team 👎 also opens an issue in this repository, and other 👍 and 👎 reactions are only recorded. A team 👎 on a commits check comment opens an issue quoting the check and posts nothing on the pull request.
 
@@ -44,11 +31,7 @@ A team member's 👎 on an open finding gets a reply under it within about a min
 
 ## When nothing runs
 
-An ask that won't run gets a reply saying why: the pull request or issue is closed, it was asked
-on an issue rather than a pull request, the command doesn't run in that repository, it needs write
-access, or that commit is already checked.
-Each reason is given once per thread; asking again gets a 😕 reaction instead. A reply under a
-finding from someone without write access gets no answer.
+An ask that won't run gets a reply saying why: the pull request or issue is closed, it was asked on an issue rather than a pull request, the command doesn't run in that repository, it needs write access, or that commit is already checked. Each reason is given once per thread; asking again gets a 😕 reaction instead. A reply under a finding from someone without write access gets no answer.
 
 A comment, opening or push that GitHub fails to deliver to the bot is sent again within about 10 minutes, up to three tries in all, while it is under two hours old.
 
@@ -58,14 +41,14 @@ In xbmc/xbmc every pull request out of draft gets the commits check when it open
 
 | Rule | Severity | Finds |
 |---|---|---|
-| `format.head` | error | The pull request's changes as a whole need clang-format. The comment holds each commit's patch and one to apply. |
+| `format.head` | error | The pull request's changes as a whole need clang-format. The comment folds the patch, split by commit when several need it, and a block that applies it. When the patch is too large to paste, the `git clang-format` command that makes the same changes replaces the block. |
 | `pr.merge-commit` | error | A merge commit |
 | `format.commit` | warning | A commit not clang-formatted on its own that a later commit fixes. Not checked on a backport with the same changes as its master original. |
 | `pr.commit-subject` | warning | A commit subject with no component prefix, `[Component]` or `Component:` as xbmc's CONTRIBUTING.md asks. A revert or a `fixup!` of one passes, and commits by Weblate or a bot account are not checked. |
 
 An error holds a Ready to merge verdict until the check passes. A warning is only listed.
 
-The check posts a comment only when it finds a problem. A later push with different findings posts a new comment and hides the old one; one with the same findings, or with all of them fixed, edits the last comment in place to name the new head or say there are no problems. Each run also updates the newest summary's Commits check line, its wait and the author's part of its Next line, while that summary's commit is still the head.
+A check nobody asked for posts a comment only when it finds a problem. A later push with different findings posts a new comment and hides the old one; one with the same findings, or with all of them fixed, edits the last comment in place to name the new head or say there are no problems. Each run also updates the newest summary's Commits check line, its wait and the author's part of its Next line, while that summary's commit is still the head.
 
 `@kodi-review commits` or `commit`, alone after the mention, runs only the commits check and posts it as its own comment, hiding the last one. Anyone can ask. A head that already has its check is not checked again. Dispatched by hand with `mode` set to `format` and a dry run, it writes the check to the run's summary page instead.
 
@@ -91,8 +74,11 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `schema.json` | The result Claude returns |
 | `ANSWER.md` | The instructions for answering a question, read before `REVIEW.md` |
 | `answer.json` | The answer Claude returns |
-| `HELP.md` | The list of commands posted for `@kodi-review help` |
-| `review.py` | Prepares the inputs, posts the review, prints each run's token use |
+| `ADDON.md` | The add-on reviewer's instructions |
+| `ADDON_FACTS.md` | Facts about Kodi's Python API and add-on runtime that the add-on reviewer reads |
+| `knowledge/` | Facts about Kodi's code by area, loaded into a review when the pull request changes that area |
+| `HELP.md`, `HELP_SKINS.md`, `HELP_ADDONS.md` | The lists of commands posted for `@kodi-review help` |
+| `review.py` | Prepares the inputs, runs the commits check, posts the review, prints each run's token use |
 | `test_review.py` | Offline tests: `python3 -m unittest test_review` |
 | `skin.py` | Fetches the skin, runs kdk in its sandbox, posts the skin check |
 | `test_skin.py` | Offline tests: `python3 -m unittest test_skin` |
@@ -103,31 +89,22 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `redeliver.py` | Replays the App's webhook deliveries from the last two hours that never got through, run by `redeliver.yml`, which the relay starts every 10 minutes |
 | `test_redeliver.py` | Offline tests: `python3 -m unittest test_redeliver` |
 | `kdkcheck.py` | Tries a kdk build on pinned real skins through the skin check and diffs it with the last run: `python3 kdkcheck.py` |
-| `relay/worker.mjs` | The Cloudflare Worker that turns a mention into a review run, starts the redelivery job every 10 minutes and starts `feedback.yml` for each new 👎 on a finding or commits check |
+| `relay/worker.mjs` | The Cloudflare Worker that turns mentions, replies, openings, pushes and label changes into runs, refreshes a summary when its test builds finish, starts waiting reviews when they are due, starts the redelivery job every 10 minutes and starts `feedback.yml` for each new 👎 on a finding or commits check |
 | `relay/wrangler.toml` | The Worker's address and settings |
+| `relay/schema.sql` | The Worker's D1 tables |
 | `relay/worker.test.mjs` | Worker tests: `node --test relay/worker.test.mjs` |
-| `vendor/` | bubblewrap and socat for Ubuntu 24.04, the kdk and lxml wheels, all checked against `SHA256SUMS` before install, and the hash-pinned clang-format wheels |
+| `.github/workflows/` | `review.yml` runs every review, check and answer, `feedback.yml` handles a 👎, `redeliver.yml` replays missed deliveries, `tests.yml` runs the tests and `packages.yml` compares the pinned packages with Ubuntu's each week |
+| `vendor/` | bubblewrap and socat for Ubuntu 24.04 and the kdk and lxml wheels, all checked against `SHA256SUMS` before install, and the hash pins for the clang-format and git-clang-format wheels |
 
 ## Security
 
 The reviewer reads code and text written by strangers, so it gets as little as possible to misuse.
 
 - Read, Grep and Glob only, limited to the workspace. No shell, web or edit tools.
-- `/proc`, `/sys`, `~/.claude` and `.git` are denied, which keeps the Claude token and the GitHub
-  token out of reach.
-- `CLAUDE.md`, `AGENTS.md`, `.claude` and `.mcp.json` are removed from the checkout, so a pull
-  request cannot give the reviewer its own instructions, hooks or tools.
+- `/proc`, `/sys`, `~/.claude` and `.git` are denied, which keeps the Claude token and the GitHub token out of reach.
+- `CLAUDE.md`, `AGENTS.md`, `.claude` and `.mcp.json` are removed from the checkout, so a pull request cannot give the reviewer its own instructions, hooks or tools.
 - Output that looks like a credential is withheld. Mentions are unlinked before posting, and pull request and issue references are linked through `redirect.github.com`, which opens them without adding a reference to their page.
-- Only people with write access to the reviewed repo can start a review or an answer by
-  mentioning the bot or replying under a finding, and only people with write access to this repo
-  can dispatch one by hand. A push starts a re-review only after an earlier review: in the
-  `AUTO_REVIEW_REPOS` repos when it changes the code, elsewhere only while findings are open.
-  A commits check runs no model, so anyone may ask for one, once per head. None of it works
-  outside the repos the relay lists.
-- A skin check reads strangers' files, so the job that fetches and checks them holds no App token;
-  a separate job posts the result. A download must be https to a public address, under 200 MB,
-  and unpack to under 600 MB and 30,000 files with no links or paths outside its folder.
-- kdk runs in bubblewrap with no network, no environment, a read-only skin and one writable
-  folder for its report, and ignores config files in the skin. If the sandbox cannot start,
-  nothing is checked. Text from the skin is posted inside code spans.
+- Only people with write access to the reviewed repo can start a review or an answer by mentioning the bot or replying under a finding, and only people with write access to this repo can dispatch one by hand. A push starts a re-review only after an earlier review: in the `AUTO_REVIEW_REPOS` repos when it changes the code, elsewhere only while findings are open. A commits check runs no model, so anyone may ask for one, once per head. None of it works outside the repos the relay lists.
+- A skin check reads strangers' files, so the job that fetches and checks them holds no App token; a separate job posts the result. A download must be https to a public address, under 200 MB, and unpack to under 600 MB and 30,000 files with no links or paths outside its folder.
+- kdk runs in bubblewrap with no network, no environment, a read-only skin and one writable folder for its report, and ignores config files in the skin. If the sandbox cannot start, nothing is checked. Text from the skin is posted inside code spans.
 - The redelivery job holds the App's key, runs only this repo's own code on a schedule, and reads nothing but the App's list of deliveries: ids, events and status codes, no pull request content.
