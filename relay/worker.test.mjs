@@ -534,11 +534,12 @@ test("a summary's pending builds refresh it once they finish, until a push or ne
       .map((r) => `${r.repo}#${r.pr} ${r.sha}`);
     await track("issue_comment", botNote(pending), REPOS, db);
     assert.deepEqual(rows(), [`xbmc/xbmc#8 ${sha}`]);
-    let state = "PENDING";
+    let checks = null;
     const asked = [];
     const query = async (_query, variables) => {
       asked.push(variables);
-      return { b0: state ? { object: { statusCheckRollup: { state } } } : null };
+      return { b0: checks ? { object: { statusCheckRollup: { contexts: { nodes: checks } } } }
+        : null };
     };
     const sent = [];
     let accept = false;
@@ -546,9 +547,13 @@ test("a summary's pending builds refresh it once they finish, until a push or ne
       sent.push(inputs);
       return { ok: accept, status: 500 };
     };
-    for (const next of ["PENDING", "EXPECTED", null, "FAILURE", "SUCCESS", "SUCCESS"]) {
-      state = next;
-      accept = next === "SUCCESS";
+    const jenkins = (state) => ({ context: "default", state });
+    const run = (name, status) => ({ name, status });
+    for (const next of [[jenkins("PENDING"), run("rules", "COMPLETED")], [jenkins("EXPECTED")],
+      null, [jenkins("FAILURE"), run("Build", "IN_PROGRESS")],
+      [jenkins("FAILURE"), run("Analyze (c-cpp)", "IN_PROGRESS")], [jenkins("SUCCESS")]]) {
+      checks = next;
+      accept = next?.[0].state === "SUCCESS";
       await finishedBuilds(db, query, send);
     }
     assert.deepEqual(asked[0], { o0: "xbmc", n0: "xbmc", s0: sha });

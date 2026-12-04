@@ -24,6 +24,7 @@ const COMMITS_CHECK = /^<!-- kodi-review format sha=/;
 const FINISHED_SUMMARY = /^<!-- kodi-review sha=(\S*) -->\n### /;
 const PENDING_BUILDS = /^- \*\*Test builds:\*\* pending/m;
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
+const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$/;
 const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestoned"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
@@ -239,13 +240,21 @@ export async function resumeWaiting(db, send, now = Date.now()) {
   }
 }
 
-/** Return a query for the combined check state of several commits, one alias per commit. */
+/** Return a query for the checks and statuses of several commits, one alias per commit. */
 function buildsQuery(count) {
   const ids = [...Array(count).keys()];
   const params = ids.map((i) => `$o${i}: String!, $n${i}: String!, $s${i}: GitObjectID!`);
   const fields = ids.map((i) => `b${i}: repository(owner: $o${i}, name: $n${i}) `
-    + `{ object(oid: $s${i}) { ... on Commit { statusCheckRollup { state } } } }`);
+    + `{ object(oid: $s${i}) { ... on Commit { statusCheckRollup { contexts(first: 100) { nodes `
+    + "{ ... on CheckRun { name status } ... on StatusContext { context state } } } } } } }");
   return `query(${params.join(", ")}) { ${fields.join(" ")} }`;
+}
+
+/** Whether every test build of a commit has finished; false when it has no checks. */
+function buildsFinished(rollup) {
+  return Boolean(rollup) && rollup.contexts.nodes.every((check) =>
+    NOT_BUILDS.test(check.name ?? check.context)
+    || (check.context ? !BUILDS_UNFINISHED.has(check.state) : check.status === "COMPLETED"));
 }
 
 /** Refresh each summary whose pending test builds have finished; drop it once the run starts. */
@@ -259,8 +268,7 @@ export async function finishedBuilds(db, query, send) {
     }));
     const data = await query(buildsQuery(batch.length), variables);
     for (const [i, row] of batch.entries()) {
-      const state = data?.[`b${i}`]?.object?.statusCheckRollup?.state;
-      if (!state || BUILDS_UNFINISHED.has(state)) continue;
+      if (!buildsFinished(data?.[`b${i}`]?.object?.statusCheckRollup)) continue;
       const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "",
         mode: "refresh", source: "push" });
       if (reply.ok) {
