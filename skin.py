@@ -745,8 +745,9 @@ def kind_fold(kind, rows, rules, rows_shown, table, muted=False):
     if placed:
         body = example(kind, rows)
     else:
-        messages = sorted({tidy(kind[0], r["message"]) for r in rows})
-        body = "\n".join([code(kind[1] or kind[0]), "", *(f"- {code(m)}" for m in messages)])
+        messages = sorted({(tidy(kind[0], r["message"]), r.get("see", "")) for r in rows})
+        body = "\n".join([code(kind[1] or kind[0]), "",
+                          *(f"- {code(m)}" + (f" · {see}" if see else "") for m, see in messages)])
     if muted:
         reasons = sorted({r["reason"] for r in rows})
         body = f"Muted as {', '.join(code(r) for r in reasons)}.\n\n{body}"

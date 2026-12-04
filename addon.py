@@ -77,11 +77,11 @@ PATHS_LISTED = 40
 FACTS_FILE = Path(__file__).resolve().parent / "ADDON_FACTS.md"
 
 
-def bot_row(check, rule, severity, message, file=""):
+def bot_row(check, rule, severity, message, file="", see=""):
     """Return a finding the bot makes itself, shaped like a new row of kdk compare."""
     return {"check": check, "rule": rule, "subject": "", "severity": severity, "file": file,
             "line": 0, "message": message, "muted": False, "reason": "", "status": "new",
-            "count": 1}
+            "count": 1, "see": see}
 
 
 def pull_request():
@@ -188,7 +188,8 @@ def older_branch_rows(meta, folder):
             return [bot_row(PULL_CHECK, "pr.older-branch", "error",
                             f"PR {other['number']} submits the same {folder} to "
                             f"{other['base']['ref']}, which {RELEASES[branch]} installs also "
-                            f"get; submit to {branch} only when the code differs")]
+                            f"get; submit to {branch} only when the code differs",
+                            see=f"PR {other['number']}")]
     return []
 
 

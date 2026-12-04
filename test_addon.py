@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import addon
+import review
 import skin
 
 ADDON = {"id": "script.test", "version": "1.2.0", "provider": "someone"}
@@ -278,6 +279,13 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(text.startswith("**Add-on check** · the pull request into master\n\n"
                                         "1 error."))
         self.assertIn("no add-on checked", text)
+
+    def test_reference_follows_the_message(self):
+        """A finding's reference sits after its message, outside code, where it gets linked."""
+        older = addon.bot_row(addon.PULL_CHECK, "pr.older-branch", "error",
+                              "PR 3007 submits it", see="PR 3007")
+        text = review.unlinked(addon.addon_text(facts(pull=[older])))
+        self.assertIn("- `PR 3007 submits it` · [PR 3007](https://redirect.github.com/", text)
 
     def test_not_checked(self):
         """A failed check states its reason."""
