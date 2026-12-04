@@ -197,13 +197,13 @@ class RenderTests(unittest.TestCase):
             "**Test builds:** failing ([Jenkins](https://jenkins.kodi.tv/job/1/))",
             "**Conflicts:** yes, needs a rebase onto master",
             "**Labels:** no milestone",
-            "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug. Backport: none yet.",
-            "**Next:** A team member merges it."])
+            "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug. Backport: none yet."])
         text = review.summary_text(RESULT, status, "f" * 40, [], False)
         self.assertTrue(text.startswith("### Ready to merge once the test builds pass, the "
                                         "conflicts are resolved and the pull request rules "
                                         "are met\n"
-                                        "Fixes the crash.\n\n---\n\n"))
+                                        "Fixes the crash.\n\n**Next:** A team member merges it."
+                                        "\n\n---\n\n"))
         self.assertIn("**Where it stands**\n- **Reviews:**", text)
         self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff.</sub>"))
 
@@ -222,8 +222,7 @@ class RenderTests(unittest.TestCase):
                   "builds": {"count": 1, "failing": [], "pending": []}, "backport": None}
         self.assertEqual(block(status), [
             "**Test builds:** passing",
-            "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug.",
-            "**Next:** A team member merges it."])
+            "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug."])
 
     def test_label_suggestions(self):
         """Suggested labels join the rule problems, limited to the choices and not repeated."""
@@ -277,10 +276,9 @@ class RenderTests(unittest.TestCase):
                          " Original master PR not found.")
 
     def test_missing_status(self):
-        """Without status facts only the model's lines and the unavailable note remain."""
+        """Without status facts only the model's Kodi 22 line and the unavailable note remain."""
         self.assertEqual(block({"unavailable": ["pull request"]}), [
             "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug.",
-            "**Next:** A team member merges it.",
             "**Unavailable:** pull request"])
 
 
@@ -344,8 +342,8 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(block(status)[:2], ["**Test builds:** passing",
                                              "**Commits check:** 1 error"])
         text = review.summary_text(RESULT, status, "f" * 40, [], False)
-        self.assertIn("- **Next:** The author applies the formatting patch. "
-                      "A team member merges it.", text)
+        self.assertIn("\n\n**Next:** The author applies the formatting patch. "
+                      "A team member merges it.\n\n---\n\n", text)
         self.assertIn("1 error\n  <details><summary>Commits check findings</summary>\n\n"
                       "  - x\n\n  </details>\n\n"
                       "  <details><summary>clang-format changes</summary>\n\n"
@@ -429,6 +427,19 @@ class FormatTests(unittest.TestCase):
         self.assertIn("- **Next:** The author rebases to drop the merge commit. A maintainer "
                       "merges.\n", failing)
         self.assertEqual(review.refreshed_commits(failing, self.facts()), clean)
+
+    def test_refreshed_summary_with_next_above(self):
+        """Next above the separator is rewritten in place; a line with no later one goes last."""
+        status = {"builds": {"count": 1, "failing": [], "pending": []}}
+        clean = review.summary_text(RESULT, status, "f" * 40, [], False)
+        merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
+        failing = review.refreshed_commits(clean, {"rows": [merge]})
+        self.assertIn("\n\n**Next:** The author rebases to drop the merge commit. A team member "
+                      "merges it.\n\n---\n\n", failing)
+        self.assertEqual(review.refreshed_commits(failing, self.facts()), clean)
+        last = review.with_status_line(clean, review.CONFLICTS_LINE, re.compile("(?!)"),
+                                       "**Conflicts:** yes")
+        self.assertIn("Piers has the same bug.\n- **Conflicts:** yes\n\n<sub>", last)
 
     def test_push_check_skips_a_checked_head(self):
         """A push's commits check skips a closed or draft PR, or a head already checked."""

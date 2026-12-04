@@ -111,20 +111,21 @@ CONFLICTS_WAIT = "the conflicts are resolved"
 RULES_WAIT = "the pull request rules are met"
 WAIT_ORDER = (COMMITS_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT)
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
-AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next)\b", re.M)
+AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next|Unavailable)\b", re.M)
 BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n", re.M)
 AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Conflicts|Labels|Size|Kodi 22"
-                          r"|Next)\b", re.M)
+                          r"|Next|Unavailable)\b", re.M)
 COMMITS_LINE = re.compile(r"^- \*\*(?:Formatting|Commits check):\*\* .*\n(?:(?:  .*)?\n)*", re.M)
-AFTER_COMMITS = re.compile(r"^- \*\*(?:Conflicts|Labels|Size|Kodi 22|Next)\b", re.M)
+AFTER_COMMITS = re.compile(r"^- \*\*(?:Conflicts|Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
 CONFLICTS_LINE = re.compile(r"^- \*\*Conflicts:\*\* .*\n", re.M)
-AFTER_CONFLICTS = re.compile(r"^- \*\*(?:Labels|Size|Kodi 22|Next)\b", re.M)
+AFTER_CONFLICTS = re.compile(r"^- \*\*(?:Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
+STATUS_END = re.compile(r"(?<=\n)(?=\n<sub>Reviewed up to )")
 CONFLICTS_TEXT = "**Conflicts:** yes, needs a rebase onto {}"
 MERGEABLE_TRIES = 5
 MERGEABLE_WAIT = 3
-NEXT_LINE = re.compile(r"^- \*\*Next:\*\* (?:The author (?:applies the formatting patch(?: above)?"
-                       r"(?: and rebases to drop the merge commits?)?|rebases to drop the merge "
-                       r"commits?)\. )?", re.M)
+NEXT_LINE = re.compile(r"^(- )?\*\*Next:\*\* (?:The author (?:applies the formatting patch"
+                       r"(?: above)?(?: and rebases to drop the merge commits?)?|rebases to drop "
+                       r"the merge commits?)\. )?", re.M)
 READY_HEADING = re.compile(r"^### Ready to merge(?: once (.*))?$", re.M)
 SUGGESTED_LABEL = re.compile(
     r"^(Component|Platform|API change): |^(Wiki: Needed|Type: Breaking change)$")
@@ -1366,7 +1367,6 @@ def status_lines(status, result):
     if "kodi22" in result:
         lines.append(f"**Kodi 22 (Piers):** {result['kodi22']}. {result['kodi22_reason']}"
                      + backport_text(status.get("backport")))
-    lines.append(f"**Next:** {commits_next(facts)}{result['next_step']}")
     if status.get("unavailable"):
         lines.append("**Unavailable:** " + ", ".join(status["unavailable"]))
     return lines
@@ -1567,7 +1567,7 @@ def refreshed_commits(body, facts):
     """Return the summary with its commits check line, wait and Next opening refreshed."""
     line = commits_line(dict(facts, posted=bool(facts.get("rows"))))
     body = with_status_line(body, COMMITS_LINE, AFTER_COMMITS, line)
-    body = NEXT_LINE.sub(lambda _: f"- **Next:** {commits_next(facts)}", body, count=1)
+    body = NEXT_LINE.sub(lambda m: f"{m[1] or ''}**Next:** {commits_next(facts)}", body, count=1)
     return with_waits(body, {FORMAT_WAIT: False, COMMITS_WAIT: commits_errors(facts)})
 
 
@@ -1649,11 +1649,12 @@ def reviewer_model():
 
 
 def summary_text(result, status, head, loose, rerun, fixed=0, still_open=()):
-    """Format the summary comment, verdict as a heading and the Where it stands facts as a list."""
+    """Format the summary comment: verdict heading, Next, then Where it stands facts as a list."""
     counted = dict(result, findings=result["findings"] + list(still_open))
     parts = [f"### {verdict_line(counted, status)}\n{result['summary']}"]
     if loose:
         parts.append("Not on a changed line:\n\n" + "\n\n".join(loose))
+    parts.append(f"**Next:** {commits_next(status.get('format') or {})}{result['next_step']}")
     parts.append("---")
     lines = status_lines(status, result)
     parts.append("**Where it stands**\n" + "\n".join(f"- {line}" for line in lines))
@@ -2464,12 +2465,12 @@ def moved_summary(body, head):
 
 
 def with_status_line(body, pattern, after, line):
-    """Return the summary with one status line replaced, inserted before a later one, or dropped."""
+    """Return summary with a status line replaced, put before a later one or at list end, or cut."""
     found = pattern.search(body)
     new = f"- {line}\n" if line else ""
     if found:
         return body[:found.start()] + new + body[found.end():]
-    if new and (later := after.search(body)):
+    if new and (later := after.search(body) or STATUS_END.search(body)):
         return body[:later.start()] + new + body[later.start():]
     return body
 
