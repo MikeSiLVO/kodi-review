@@ -80,6 +80,8 @@ jobs:
     permissions:
       contents: read
       actions: write
+    outputs:
+      reaction: ${{ steps.mark.outputs.id }}
     steps:
       - name: Check out the review bot
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,6 +133,17 @@ jobs:
             sleep 60
           fi
           exit "$status"
+
+      - name: Mark the pull request as under review
+        id: mark
+        if: inputs.mode == 'review' && !inputs.dry_run && inputs.sha == ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          [[ "$UPSTREAM_PR" =~ ^[0-9]+$ ]] || exit 1
+          id=$(gh api "repos/$UPSTREAM/issues/$UPSTREAM_PR/reactions" -f content=eyes --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
       - name: Post the list of commands
         if: inputs.mode == 'help'
@@ -520,6 +533,37 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.resolver.outputs.token }}
         run: python3 bot/review.py resolve
+
+  unmark:
+    needs: [trigger, review, post]
+    if: ${{ always() && needs.trigger.outputs.reaction != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Split the repository name
+        id: target
+        run: |
+          echo "owner=${UPSTREAM%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${UPSTREAM#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Get an App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.KODI_REVIEW_CLIENT_ID }}
+          private-key: ${{ secrets.KODI_REVIEW_APP_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-pull-requests: write
+
+      - name: Remove the under review mark
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REACTION: ${{ needs.trigger.outputs.reaction }}
+        run: |
+          [[ "$UPSTREAM_PR" =~ ^[0-9]+$ && "$REACTION" =~ ^[0-9]+$ ]] || exit 1
+          gh api --method DELETE "repos/$UPSTREAM/issues/$UPSTREAM_PR/reactions/$REACTION"
 
   check:
     if: >-
