@@ -19,8 +19,9 @@ def facts(*rules, patch=""):
     """Return format.json facts with one row per rule, and a patch when the head needs one."""
     severities = {"format.head": "error", "pr.merge-commit": "error"}
     rows = [review.bot_row(review.FORMATTING_CHECK if rule.startswith("format.") else "Commits",
-                           rule, severities.get(rule, "warning"), f"{rule} found")
-            for rule in rules]
+                           rule, severities.get(rule, "warning"), f"{rule} found",
+                           subject=f"`commit {n}`")
+            for n, rule in enumerate(rules, 1)]
     patched = [{"sha": "1" * 40, "subject": "Commit 1", "patch": patch}] if patch else []
     return {"version": "23.1.3", "checked": 2, "commits": patched, "apply": patch, "rows": rows}
 
@@ -58,16 +59,18 @@ class TextTests(unittest.TestCase):
                       folded)
 
     def test_many_commits(self):
-        """Each kind of finding lists its first ten commits, then counts the rest."""
-        many = facts(*["pr.commit-subject"] * 25, *["format.commit"] * 12, "pr.merge-commit")
+        """Past four, a kind lists three and folds the rest under a count, naming up to twenty."""
+        many = facts(*["pr.commit-subject"] * 26, *["format.commit"] * 5, *["pr.merge-commit"] * 4)
         text = commits.commits_text(many, HEAD)
-        self.assertEqual(text.count("- pr.commit-subject found"), 10)
-        self.assertIn("- pr.commit-subject found\n- and 15 more like these\n\n---", text)
-        self.assertEqual(text.count("- format.commit found"), 10)
-        self.assertIn("- format.commit found\n- and 2 more like these\n\n<sub>", text)
-        mixed = review.commits_findings([*many["rows"], *facts("format.head")["rows"]])
-        self.assertIn("- pr.merge-commit found\n- format.head found\n\nAlso worth fixing:", mixed)
-        self.assertEqual(mixed.count("more like these"), 2)
+        self.assertEqual(text.count("- pr.merge-commit found"), 4)
+        self.assertIn("\n\nAlso worth fixing:\n" + "- pr.commit-subject found\n" * 3
+                      + "- <details><summary>23 more with no component prefix</summary>\n\n"
+                        "  - `commit 4`\n", text)
+        self.assertIn("  - `commit 23`\n  - and 3 more\n\n  </details>\n\n---", text)
+        self.assertNotIn("`commit 24`", text)
+        self.assertIn("- format.commit found\n- <details><summary>2 more not clang-formatted on "
+                      "their own</summary>\n\n  - `commit 30`\n  - `commit 31`\n\n  </details>",
+                      text)
         self.assertEqual(review.findings_mark(many),
                          review.findings_mark(dict(many, rows=many["rows"][::-1])))
 

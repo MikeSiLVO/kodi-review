@@ -296,16 +296,21 @@ class FormatTests(unittest.TestCase):
                 "apply": "\n".join(patches), "rows": rows}
 
     def test_apply_block(self):
-        """One commit gets apply, amend and push; several get fixup advice; a fence gets none."""
+        """A lone commit is amended, one of several gets a fixup, more get advice above folds."""
         single = review.apply_details(self.facts(PATCH))
         self.assertTrue(single.startswith("<details><summary>Apply it</summary>\n\nFrom the "
                                           "repository root:\n\n```bash\ngit apply --index <<'EOF'\n"
                                           "diff --git"))
         self.assertTrue(single.endswith("EOF\ngit commit --amend --no-edit\n"
                                         "git push --force-with-lease\n```\n\n</details>"))
-        several = review.apply_details(self.facts(PATCH, PATCH, checked=2))
-        self.assertNotIn("--amend", several)
-        self.assertIn("`git rebase -i --autosquash`.\n\n</details>", several)
+        one = review.apply_details(self.facts(PATCH, checked=3))
+        self.assertTrue(one.endswith(f"EOF\ngit commit --fixup={'1' * 40}\n"
+                                     f"git rebase -i --autosquash {'1' * 40}~1\n"
+                                     "git push --force-with-lease\n```\n\n</details>"))
+        several = self.facts(PATCH, PATCH, checked=2)
+        self.assertTrue(review.apply_details(several).endswith("EOF\n```\n\n</details>"))
+        self.assertTrue(review.format_folds(several).startswith(f"{review.FOLD_IN}\n\n<details>"))
+        self.assertNotIn(review.FOLD_IN, review.format_folds(self.facts(PATCH, checked=3)))
         self.assertEqual(review.apply_details(self.facts("```\n")), "")
         self.assertEqual(review.apply_details({"commits": []}), "")
 

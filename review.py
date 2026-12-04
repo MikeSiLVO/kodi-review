@@ -34,7 +34,15 @@ COMMITS_CLEAN = "No problems."
 FORMATTING_CHECK = "Formatting"
 COMMITS_CHECK = "Commits"
 SUBJECT_SHOWN = 100
-LISTED_PER_RULE = 10
+LISTED_PER_RULE = 3
+FOLDED_PER_RULE = 20
+MORE = {
+    "pr.merge-commit": "{} more merge commits",
+    "pr.commit-subject": "{} more with no component prefix",
+    "format.commit": "{} more not clang-formatted on their own",
+}
+FOLD_IN = ("Fold each change into the commit it belongs to, for example with `git commit --fixup` "
+           "and `git rebase -i --autosquash`.")
 REVERT = re.compile(r'(?:Revert|Reapply) "')
 SUBJECT_PREFIX = re.compile(r'(?:(?:fixup|squash|amend)! )*(?:(?:Revert|Reapply) ")*'
                             r'(?:\[[^\]\n]+\]|[\w.+#:-]+(?: [\w.+#:-]+){0,3}'
@@ -677,9 +685,9 @@ def format_commit(parent, sha):
     raise RuntimeError(done.stderr.strip() or done.stdout.strip() or f"exit {done.returncode}")
 
 
-def bot_row(check, rule, severity, message, file="", see=""):
+def bot_row(check, rule, severity, message, file="", see="", subject=""):
     """Return a finding the bot makes itself, shaped like a new row of kdk compare."""
-    return {"check": check, "rule": rule, "subject": "", "severity": severity, "file": file,
+    return {"check": check, "rule": rule, "subject": subject, "severity": severity, "file": file,
             "line": 0, "message": message, "muted": False, "reason": "", "status": "new",
             "count": 1, "see": see}
 
@@ -709,21 +717,22 @@ def commit_rows(commits, patched, apply, version, copied):
                             f"clang-format {version} {FORMAT_CHANGES} {plural(places, 'place')} "
                             f"in {plural(files, 'file')}"))
     elif patched and not copied():
-        rows += [bot_row(FORMATTING_CHECK, "format.commit", "warning",
-                         f"{commit_link(p['sha'], p['subject'])} is not clang-formatted on its "
-                         f"own; a later commit fixes it, so fold that fix into this commit")
-                 for p in patched]
+        for p in patched:
+            link = commit_link(p["sha"], p["subject"])
+            rows.append(bot_row(FORMATTING_CHECK, "format.commit", "warning",
+                                f"{link} is not clang-formatted on its own; a later commit "
+                                f"fixes it, so fold that fix into this commit", subject=link))
     for commit in commits:
         subject = commit["commit"]["message"].partition("\n")[0]
         link = commit_link(commit["sha"], subject)
         if len(commit["parents"]) > 1:
             rows.append(bot_row(COMMITS_CHECK, "pr.merge-commit", "error",
                                 f"{link} is a merge commit; rebase onto the target branch "
-                                f"instead"))
+                                f"instead", subject=link))
         elif not SUBJECT_PREFIX.match(subject) and not machine_commit(commit):
             rows.append(bot_row(COMMITS_CHECK, "pr.commit-subject", "warning",
                                 f"{link} has no component prefix, such as [Component] or "
-                                f"Component:"))
+                                f"Component:", subject=link))
     return rows
 
 
@@ -1397,13 +1406,20 @@ def commits_findings(rows):
 
 
 def capped(rows):
-    """Bullet each finding, up to a set number per rule, then a line counting that rule's rest."""
+    """Bullet each finding; past a few per rule, the rest fold under one count line."""
     lines = []
     for rule in dict.fromkeys(r["rule"] for r in rows):
-        found = [r["message"] for r in rows if r["rule"] == rule]
-        lines += [f"- {message}" for message in found[:LISTED_PER_RULE]]
-        if len(found) > LISTED_PER_RULE:
-            lines.append(f"- and {len(found) - LISTED_PER_RULE} more like these")
+        found = [r for r in rows if r["rule"] == rule]
+        if len(found) <= LISTED_PER_RULE + 1:
+            lines += [f"- {r['message']}" for r in found]
+            continue
+        lines += [f"- {r['message']}" for r in found[:LISTED_PER_RULE]]
+        rest = found[LISTED_PER_RULE:]
+        links = [f"  - {r['subject']}" for r in rest[:FOLDED_PER_RULE]]
+        if len(rest) > FOLDED_PER_RULE:
+            links.append(f"  - and {len(rest) - FOLDED_PER_RULE} more")
+        lines.append(f"- <details><summary>{MORE[rule].format(len(rest))}</summary>\n\n"
+                     + "\n".join(links) + "\n\n  </details>")
     return lines
 
 
@@ -1445,24 +1461,26 @@ def format_details(facts):
 
 
 def apply_details(facts):
-    """Fold a paste block applying the whole patch, amending a lone commit; empty if none fits."""
+    """Fold paste block applying patch, into the commit if only one needs it; empty if none fits."""
     patch = (facts.get("apply") or "").rstrip("\n")
     if not patch or "```" in patch or len(patch) > FORMAT_CHAR_LIMIT:
         return ""
-    single = facts.get("checked") == 1
+    shas = [commit["sha"] for commit in facts.get("commits") or []]
     steps = ["git apply --index <<'EOF'", patch, "EOF"]
-    if single:
+    if facts.get("checked") == 1:
         steps += ["git commit --amend --no-edit", "git push --force-with-lease"]
-    after = "" if single else ("\n\nThen fold each change into the commit it belongs to, for "
-                               "example with `git commit --fixup` and "
-                               "`git rebase -i --autosquash`.")
+    elif len(shas) == 1:
+        steps += [f"git commit --fixup={shas[0]}", f"git rebase -i --autosquash {shas[0]}~1",
+                  "git push --force-with-lease"]
     return ("<details><summary>Apply it</summary>\n\nFrom the repository root:\n\n```bash\n"
-            + "\n".join(steps) + "\n```" + after + "\n\n</details>")
+            + "\n".join(steps) + "\n```\n\n</details>")
 
 
 def format_folds(facts):
-    """Join the folded patch and its paste block, either of which may be absent."""
-    return "\n\n".join(part for part in (format_details(facts), apply_details(facts)) if part)
+    """Join the folded patch and paste block, under a fold-in line if several commits share it."""
+    hint = FOLD_IN if len(facts.get("commits") or []) > 1 else ""
+    return "\n\n".join(part for part in (hint, format_details(facts), apply_details(facts))
+                       if part)
 
 
 def format_comments():
