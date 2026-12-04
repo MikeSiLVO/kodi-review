@@ -65,20 +65,28 @@ class PullShapeTests(unittest.TestCase):
         self.assertIn("goes to xbmc/repo-plugins", rows[0]["message"])
 
     def test_wrong_repo_by_point(self):
-        """A weather point names the type over a plugin id; a script point does not."""
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(addon, "REPO", "xbmc/repo-plugins"):
+        """A weather point names the type over a plugin id in any repo; a script point does not."""
+        other = [addon.bot_row("Pull request", "pr.title", "hint", "t")]
+        with tempfile.TemporaryDirectory() as tmp:
             xml = Path(tmp) / "addon.xml"
             xml.write_text('<addon id="plugin.weather.a"><extension point="xbmc.addon.metadata"/>'
                            '<extension point="xbmc.python.weather" library="default.py"/></addon>')
-            rows = addon.point_rows("plugin.weather.a", xml)
-            self.assertEqual([(r["severity"], r["message"]) for r in rows],
-                             [("warning", "`plugin.weather.a` is a weather add-on "
-                               "(`xbmc.python.weather`), which goes to xbmc/repo-scripts")])
-            self.assertEqual(addon.point_rows("weather.a", xml), [])
+            with mock.patch.object(addon, "REPO", "xbmc/repo-plugins"):
+                rows = addon.point_rows("plugin.weather.a", xml, other)
+                self.assertEqual([(r["severity"], r["message"]) for r in rows[1:]],
+                                 [("warning", "`plugin.weather.a` is a weather add-on "
+                                   "(`xbmc.python.weather`), which goes to xbmc/repo-scripts")])
+                self.assertEqual(rows[0], other[0])
+                self.assertEqual(addon.point_rows("weather.a", xml, other), other)
+            with mock.patch.object(addon, "REPO", "xbmc/repo-scripts"):
+                pull = other + addon.repo_rows(["plugin.weather.a"])
+                self.assertEqual(len(pull), 2)
+                self.assertEqual(addon.point_rows("plugin.weather.a", xml, pull), other)
             xml.write_text('<addon id="plugin.a">'
                            '<extension point="xbmc.python.script" library="a.py"/></addon>')
-            self.assertEqual(addon.point_rows("plugin.a", xml), [])
+            with mock.patch.object(addon, "REPO", "xbmc/repo-scripts"):
+                pull = addon.repo_rows(["plugin.a"])
+                self.assertEqual(addon.point_rows("plugin.a", xml, pull), pull)
 
     def test_titles(self):
         """Subject and title read [<id>] <version>; v and @<target> pass, other branches do not."""

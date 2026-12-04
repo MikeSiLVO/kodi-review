@@ -140,14 +140,17 @@ def repo_rows(folders):
     return [row for folder in folders for row in wrong_repo(folder, folder.split(".")[0])]
 
 
-def point_rows(folder, xml):
-    """Check the first extension point's type where it differs from the id prefix."""
+def point_rows(folder, xml, pull):
+    """Return the rows with the first extension point's type judging the repo over the id prefix."""
     info = manifest(xml)
     point = info["points"][0][0] if info and info["points"] else ""
     kind = next((k for p, k in POINT_KINDS.items() if point == p or point.startswith(p + ".")), "")
-    if not kind or kind == folder.split(".")[0]:
-        return []
-    return wrong_repo(folder, kind, f" ({code(point)})")
+    prefix = folder.split(".")[0]
+    if not kind or kind == prefix:
+        return pull
+    by_prefix = wrong_repo(folder, prefix)
+    return [row for row in pull if row not in by_prefix] + wrong_repo(folder, kind,
+                                                                      f" ({code(point)})")
 
 
 def title_rows(meta, commits, addon):
@@ -475,7 +478,7 @@ def check_addon_pr(scratch):
                                              f"The pull request deletes {folder}; mark it broken "
                                              "in a version bump instead"))
             continue
-        facts["pull"] += point_rows(folder, head_tree / folder / "addon.xml")
+        facts["pull"] = point_rows(folder, head_tree / folder / "addon.xml", facts["pull"])
         result = addon_result(head_tree, base_tree if has_base else None, folder, branch)
         extra = [r for tag, link in metadata_links(head_tree / folder / "addon.xml")
                  for r in link_rows(tag, link)]
