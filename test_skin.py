@@ -374,13 +374,13 @@ class RenderTests(unittest.TestCase):
         return skin.skin_text(self.facts(base, head))
 
     def test_update_opens_with_title_verdict_and_open_errors(self):
-        """An update leads with its title and verdict, then the errors open and warnings closed."""
+        """An update opens with title and verdict, errors and a short warnings section expanded."""
         text = self.update()
         self.assertTrue(text.startswith(
             "**Skin check** · `skin.test` 1.2.0 against the version on Kodi 22 (Piers)"
             "\n\n1 new error and 2 new warnings. 1 fixed, 1 already there before 1.2.0.\n\n"
             "<details open><summary>🔴 <b>1 new error, 1 kind</b></summary>\n\n<dl><dd>"))
-        self.assertIn("<details><summary>🟡 <b>2 new warnings, 1 kind</b></summary>", text)
+        self.assertIn("<details open><summary>🟡 <b>2 new warnings, 1 kind</b></summary>", text)
         self.assertTrue(text.endswith("<sub>[kdk 3.0.1](https://github.com/MikeSiLVO/kdk/"
                                       "releases/tag/v3.0.1) · checked aaaa against bbbb.</sub>"))
         self.assertNotIn("actions/runs", text)
@@ -402,6 +402,16 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("<summary><b>IDs</b>",
                          skin.skin_text(self.facts(None, run(*rows[:3]))))
         self.assertIn("<summary><b>IDs</b>", skin.skin_text(self.facts(None, run(*rows))))
+
+    def test_warnings_open_up_to_three(self):
+        """A warnings section opens while it holds up to three findings; hints stay closed."""
+        rows = [("Fonts", "warning", "xml/Font.xml", n, f"Unused font: {n}") for n in range(1, 5)]
+        self.assertIn("<details open><summary>🟡 <b>3 warnings",
+                      skin.skin_text(self.facts(None, run(*rows[:3]))))
+        self.assertIn("<details><summary>🟡 <b>4 warnings",
+                      skin.skin_text(self.facts(None, run(*rows))))
+        hint = run(("Fonts", "hint", "xml/Font.xml", 1, "Unused font: a"))
+        self.assertIn("<details><summary>⚪ <b>1 hint", skin.skin_text(self.facts(None, hint)))
 
     @mock.patch.object(skin, "UNFOLDED_UP_TO", 0)
     def test_kind_fold_holds_an_example_and_its_findings(self):

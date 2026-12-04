@@ -336,6 +336,16 @@ class RenderTests(unittest.TestCase):
         self.assertIn("- `lang.code-unknown` · `resources/language/resource.language.prs` line 3: "
                       "`no Kodi language is named prs`", text)
 
+    def test_short_warnings_already_there_stay_closed(self):
+        """Warnings the branch's copy had too stay closed, however few."""
+        old = kdk_row("lang.code-unknown", "warning", "no Kodi language is named prs")
+        new = kdk_row("addon.schema", "error", "bad element")
+        result = {**facts()["addons"][0], "rows": [new], "all": [old, new]}
+        result["there"] = addon.unchanged(result["all"], result["rows"])
+        text = addon.addon_text(facts(addons=[result], pull=[]))
+        self.assertIn("<details><summary>🟡 <b>1 warning already there, 1 kind</b></summary>",
+                      text)
+
     def test_report(self):
         """The report gives each add-on's counts and the pull request's findings."""
         text = addon.report_text(facts())

@@ -776,16 +776,21 @@ def kind_fold(kind, rows, rules, rows_shown, table, muted=False):
     return fold(summary, body)
 
 
+def few(kinds):
+    """Whether some kinds hold few enough rows to show unfolded."""
+    return sum(len(rows) for _, rows in kinds) <= UNFOLDED_UP_TO
+
+
 def section_kinds(kinds, rules, rows_shown, bare, tag, muted=False):
     """Format a section's kinds as lines when it holds few rows, else as a fold each."""
-    if sum(len(rows) for _, rows in kinds) <= UNFOLDED_UP_TO:
+    if few(kinds):
         return "\n\n".join(kind_list(k, rows, rules, muted) for k, rows in kinds)
     return "\n".join(kind_fold(k, rows, rules, rows_shown, ((tag, *k) if tag else k) not in bare,
                                muted) for k, rows in kinds)
 
 
 def severity_section(kinds, severity, rules, rows_shown, bare, prefix="", suffix="", tag=""):
-    """Format one severity's kinds as an indented fold under its icon and counts, errors open."""
+    """Format a severity's kinds as indented fold under counts; errors, few new warnings open."""
     members = [(k, rows) for k, rows in kinds if k[2] == severity]
     if not members:
         return ""
@@ -793,7 +798,8 @@ def severity_section(kinds, severity, rules, rows_shown, bare, prefix="", suffix
     title = (f"{SECTION_ICONS[severity]} <b>{plural(total, prefix + severity)}{suffix}, "
              f"{plural(len(members), 'kind')}</b>")
     inner = section_kinds(members, rules, rows_shown, bare, tag)
-    return fold(title, inner, opened=severity == "error", indent=True)
+    opened = severity == "error" or severity == "warning" and not tag and few(members)
+    return fold(title, inner, opened=opened, indent=True)
 
 
 def muted_section(kinds, rules, rows_shown, bare, noun):
