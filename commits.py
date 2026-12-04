@@ -3,10 +3,10 @@
 import os
 import sys
 
-from review import (COMMIT_RULES, COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, MARKER, REPO,
-                    WITHHELD, finished_summary, format_comments, format_folds, hide_summaries,
-                    joined, load_format, plural, push_format_due, refreshed_commits, request,
-                    severity_counts, unlinked, without_commit)
+from review import (COMMIT_RULES, COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, MARKER,
+                    REPO, WITHHELD, findings_mark, finished_summary, format_comments,
+                    format_folds, format_marker, hide_summaries, joined, load_format, plural,
+                    push_format_due, refreshed_commits, request, severity_counts, unlinked)
 from skin import SEVERITY_WORDS, problems, severity_section
 
 
@@ -43,9 +43,9 @@ def post_check(facts, head, earlier, push):
     """Post the check, hiding earlier ones; a push edits the last for same problems or a fix."""
     text = unlinked(commits_text(facts, head))
     withheld = bool(CREDENTIAL.search(text))
-    body = f"<!-- kodi-review format sha={head} -->\n{WITHHELD if withheld else text}"
-    if push and earlier and (not facts["rows"]
-                             or without_commit(earlier[-1]["body"]) == without_commit(body)):
+    body = f"{format_marker(head, facts)}\n{WITHHELD if withheld else text}"
+    last = FORMAT_MARKER.match(earlier[-1]["body"]) if earlier else None
+    if push and earlier and (not facts["rows"] or last and last[2] == findings_mark(facts)):
         request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
     else:
         request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments", {"body": body})

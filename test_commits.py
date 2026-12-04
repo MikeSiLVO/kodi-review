@@ -52,14 +52,16 @@ class TextTests(unittest.TestCase):
 class PostTests(unittest.TestCase):
     """Posting the check: always on request; a push posts new problems, edits for same or a fix."""
 
-    def post(self, checked, earlier_body=None, source=""):
+    def post(self, checked, earlier_facts=None, source=""):
         """Return the requests a post makes and whether it hid; one earlier comment or none."""
+        old = "b" * 40
         earlier = [{"user": {"type": "Bot"}, "id": 1, "node_id": "N1",
-                    "body": f"<!-- kodi-review format sha={'b' * 40} -->\n{earlier_body}"}]
+                    "body": f"{review.format_marker(old, earlier_facts or {})}\n"
+                            f"{commits.commits_text(earlier_facts or {}, old)}"}]
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(commits, "format_comments",
-                                  return_value=earlier if earlier_body else []), \
+                                  return_value=earlier if earlier_facts else []), \
                 mock.patch.object(commits, "finished_summary", return_value=None), \
                 mock.patch.object(commits, "hide_summaries") as hide, \
                 mock.patch.object(commits, "request") as request, \
@@ -72,16 +74,15 @@ class PostTests(unittest.TestCase):
 
     def test_request(self):
         """A request gets its own comment tagged with the head, hiding the earlier ones."""
-        [(method, _, body)], hidden = self.post(facts(), "x")
+        [(method, _, body)], hidden = self.post(facts(), facts())
         self.assertEqual(method, "POST")
-        self.assertTrue(body.startswith(f"<!-- kodi-review format sha={HEAD} -->\n"
-                                        "**Commits check** · 2 commits"))
+        self.assertTrue(body.startswith(f"<!-- kodi-review format sha={HEAD} findings="))
+        self.assertIn(" -->\n**Commits check** · 2 commits", body)
         self.assertTrue(hidden)
 
     def test_push(self):
         """A push posts a new set, edits for the same set or a fix, and is quiet otherwise."""
-        clean = commits.commits_text(facts(), "b" * 40)
-        asked = commits.commits_text(facts("pr.merge-commit"), "b" * 40)
+        clean, asked = facts(), facts("pr.merge-commit")
         for checked, earlier in ((facts(), None), (facts(), clean), ({"error": "x"}, asked),
                                  ({}, asked)):
             self.assertEqual(self.post(checked, earlier, "push"), ([], False), (checked, earlier))
@@ -96,6 +97,22 @@ class PostTests(unittest.TestCase):
             self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
             self.assertTrue(body.endswith("<sub>Checked up to aaaaaaaaaaaa.</sub>"))
             self.assertFalse(hidden)
+
+    def test_push_keeps_a_set_whose_commits_moved(self):
+        """More commits, new shas or a patch at another place still edit the same comment."""
+        def subject(sha):
+            return review.bot_row("Commits", "pr.commit-subject", "warning",
+                                  f"{sha * 12} 'Fix it' has no component prefix")
+        moved = PATCH.replace("index 1..2", "index 3..4").replace("@@ -1 +1,4 @@",
+                                                                   "@@ -9 +9,4 @@")
+        earlier = dict(facts("format.head", patch=PATCH), rows=[subject("c")])
+        later = dict(facts("format.head", patch=moved), rows=[subject("d")], checked=5)
+        [(method, _, _)], hidden = self.post(later, earlier, "push")
+        self.assertEqual((method, hidden), ("PATCH", False))
+        changed = dict(later, apply=moved.replace("return x;", "return 0;"))
+        self.assertNotEqual(changed["apply"], moved)
+        [(method, _, _)], hidden = self.post(changed, earlier, "push")
+        self.assertEqual((method, hidden), ("POST", True))
 
 
 class RefreshTests(unittest.TestCase):

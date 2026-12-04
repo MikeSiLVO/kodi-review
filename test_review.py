@@ -376,12 +376,21 @@ class FormatTests(unittest.TestCase):
     def test_posted_check_stays_in_its_comment(self):
         """A summary points to the comment of the head that reports the same problems."""
         facts = self.facts(PATCH)
-        comment = {"user": {"type": "Bot"},
-                   "body": f"<!-- kodi-review format sha={'a' * 40} -->\n**Commits check** · x\n\n"
-                           "1 error."}
+        comment = {"user": {"type": "Bot"}, "body": review.format_marker("a" * 40, facts)}
         with mock.patch.object(review, "format_comments", return_value=[comment]):
             self.assertTrue(review.posted_format(facts, "a" * 40)["posted"])
             self.assertNotIn("posted", review.posted_format(facts, "b" * 40))
+        merge = dict(facts, rows=facts["rows"] + [
+            review.bot_row("Commits", "pr.merge-commit", "error", "m")])
+        others = [{"user": {"type": "Bot"}, "body": review.format_marker("a" * 40, f)}
+                  for f in ({"error": "x"}, facts)]
+        others.append({"user": {"type": "Bot"},
+                       "body": f"<!-- kodi-review format sha={'a' * 40} -->\n**Formatting:** x"})
+        with mock.patch.object(review, "format_comments", return_value=others):
+            self.assertNotIn("posted", review.posted_format(merge, "a" * 40))
+            self.assertEqual(review.checked_heads(), {"a" * 40})
+        with mock.patch.object(review, "format_comments", return_value=others[::2]):
+            self.assertEqual(review.checked_heads(), set())
         lines = review.status_lines({"format": dict(facts, posted=True)}, RESULT)
         self.assertEqual(lines[0], "**Commits check:** 1 error, see the commits check comment")
 
@@ -408,8 +417,8 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(review.refreshed_commits(failing, self.facts()), clean)
 
     def test_push_check_skips_a_checked_head(self):
-        """A push's formatting check skips a closed or draft PR, or a head already checked."""
-        comment = {"user": {"type": "Bot"}, "body": f"<!-- kodi-review format sha={'a' * 40} -->"}
+        """A push's commits check skips a closed or draft PR, or a head already checked."""
+        comment = {"user": {"type": "Bot"}, "body": review.format_marker("a" * 40, {"rows": []})}
         for state, head, draft, skips in (("open", "a", False, True), ("closed", "b", False, True),
                                           ("open", "b", True, True), ("open", "b", False, False)):
             pr = {"state": state, "head": {"sha": head * 40}, "draft": draft}
@@ -494,12 +503,17 @@ class FormatTests(unittest.TestCase):
                    commit("f", "fixup! VAAPI: add hardware scaling"),
                    commit("1", "Update translation files", login="weblate"),
                    commit("2", "Bump action", login="dependabot[bot]"),
-                   commit("3", "Fix: the thing"), commit("4", "fixup! Fix it")]
+                   commit("3", "Fix: the thing"), commit("4", "fixup! Fix it"),
+                   commit("5", 'Revert "Revert "[GUI] Fix""'), commit("6", 'Reapply "[GUI] Fix"'),
+                   commit("7", "CFileItemList::Remove: replace loop"),
+                   commit("8", "Game API v7.2.0: Allow setting game FPS"),
+                   commit("9", "Don't spin a core when paused")]
         rows = review.commit_rows(commits, [], "", "23.1.3", lambda: False)
         self.assertEqual([(r["rule"], r["severity"], r["message"][:12]) for r in rows],
                          [("pr.commit-subject", "warning", "c" * 12),
                           ("pr.merge-commit", "error", "d" * 12),
-                          ("pr.commit-subject", "warning", "4" * 12)])
+                          ("pr.commit-subject", "warning", "4" * 12),
+                          ("pr.commit-subject", "warning", "9" * 12)])
         self.assertEqual(rows[0]["message"], "cccccccccccc 'Fix capture formatting' has no "
                                              "component prefix, such as [Component] or Component:")
 
@@ -1231,8 +1245,8 @@ class TriggerTests(unittest.TestCase):
                 return [{"user": {"type": "Bot"}, "body": f"<!-- kodi-review refused {key} -->"}
                         for key in told]
             if "/issues/7/comments" in path:
-                return ([{"user": {"type": "Bot"}, "body": f"<!-- kodi-review format sha={sha} -->"}
-                         for sha in posted]
+                return ([{"user": {"type": "Bot"},
+                          "body": review.format_marker(sha, {"rows": []})} for sha in posted]
                         + [{"user": {"type": "Bot"},
                             "body": f"<!-- kodi-review skin sha={sha}@omega kdk=1 style=a -->"}
                            for sha in skins]

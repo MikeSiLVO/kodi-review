@@ -23,7 +23,10 @@ UPSTREAM = os.environ.get("UPSTREAM", "xbmc/xbmc")
 KODI = "xbmc/xbmc"
 RUN_DIR = Path(".kodi-review-run")
 MARKER = re.compile(r"<!-- kodi-review sha=([0-9a-f]{40}|) -->")
-FORMAT_MARKER = re.compile(r"<!-- kodi-review format sha=([0-9a-f]{40}) -->")
+FORMAT_MARKER = re.compile(r"<!-- kodi-review format sha=([0-9a-f]{40})"
+                           r"(?: findings=([0-9a-f]{12}))? -->")
+SHORT_SHA = re.compile(r"\b[0-9a-f]{12}\b")
+PATCH_PLACE = re.compile(r"^(?:index \S+|@@ [^@\n]* @@)", re.M)
 FORMAT_CHANGES = "would change"
 FORMAT_CHECKED = re.compile(r"<sub>Checked up to [0-9a-f]{12}\.</sub>$")
 COMMITS_TITLE = "Commits check"
@@ -34,8 +37,9 @@ COMMIT_RULES = {"format.head": "Changed lines need clang-format",
                 "format.commit": "Commit not clang-formatted on its own",
                 "pr.merge-commit": "Merge commit in the pull request",
                 "pr.commit-subject": "Commit subject has no component prefix"}
-SUBJECT_PREFIX = re.compile(r'(?:(?:fixup|squash|amend)! )*(?:Revert ")?'
-                            r'(?:\[[^\]\n]+\]|[\w.+#-]+(?:/[\w.+#-]+)*:\s)')
+SUBJECT_PREFIX = re.compile(r'(?:(?:fixup|squash|amend)! )*(?:(?:Revert|Reapply) ")*'
+                            r'(?:\[[^\]\n]+\]|[\w.+#:-]+(?: [\w.+#:-]+){0,3}'
+                            r'(?:/[\w.+#:-]+(?: [\w.+#:-]+){0,3})*:\s)')
 SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
 SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
@@ -1442,12 +1446,33 @@ def asks_changes(body):
     return COMMITS_CLEAN not in body
 
 
+def findings_mark(facts):
+    """Fingerprint findings and patch, ignoring commit shas and patch places; None if unchecked."""
+    if "rows" not in facts:
+        return None
+    found = sorted((r["rule"], SHORT_SHA.sub("", r["message"])) for r in facts["rows"])
+    patch = PATCH_PLACE.sub("", facts.get("apply") or "")
+    return hashlib.sha256(json.dumps([found, patch]).encode()).hexdigest()[:12]
+
+
+def format_marker(head, facts):
+    """Return the check comment's marker: the head, and the findings when it checked them."""
+    mark = findings_mark(facts)
+    return f"<!-- kodi-review format sha={head}{f' findings={mark}' if mark else ''} -->"
+
+
+def checked_heads():
+    """Return the heads that have a check comment from a run that checked them."""
+    return {m[1] for c in format_comments() if (m := FORMAT_MARKER.match(c["body"])) and m[2]}
+
+
 def posted_format(facts, head):
     """Return the commits check facts, marked posted when a check comment of the head has them."""
     if not facts.get("rows"):
         return facts
-    posted = any((m := FORMAT_MARKER.match(c["body"])) and m[1] == head
-                 and asks_changes(c["body"]) for c in format_comments())
+    mark = findings_mark(facts)
+    posted = any((m := FORMAT_MARKER.match(c["body"])) and m[1] == head and m[2] == mark
+                 for c in format_comments())
     return dict(facts, posted=True) if posted else facts
 
 
@@ -1464,11 +1489,6 @@ def refreshed_commits(body, facts):
     body = with_status_line(body, COMMITS_LINE, AFTER_COMMITS, line)
     body = NEXT_LINE.sub(lambda _: f"- **Next:** {commits_next(facts)}", body, count=1)
     return with_waits(body, {FORMAT_WAIT: False, COMMITS_WAIT: commits_errors(facts)})
-
-
-def without_commit(body):
-    """Return a commits check comment without its marker and the commit it names."""
-    return FORMAT_CHECKED.sub("", FORMAT_MARKER.sub("", body)).strip()
 
 
 def linked_builds(names, links):
@@ -1950,7 +1970,7 @@ def check_format_recheck():
     if pr.get("draft"):
         skip_run("The pull request is a draft.")
     head = pr["head"]["sha"]
-    if any((m := FORMAT_MARKER.match(c["body"])) and m[1] == head for c in format_comments()):
+    if head in checked_heads():
         skip_run(f"The commits of {head[:12]} are already checked.")
 
 
@@ -2014,8 +2034,7 @@ def refuse_checked(asked):
 def refuse_formatted():
     """Refuse a commits check already posted for the head."""
     head = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["head"]["sha"]
-    posted = {m[1] for c in format_comments() if (m := FORMAT_MARKER.match(c["body"]))}
-    if head in posted:
+    if head in checked_heads():
         refuse(f"format sha={head}",
                f"The commits check of `{head[:12]}` is already posted.")
 
