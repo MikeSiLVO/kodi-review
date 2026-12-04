@@ -134,13 +134,13 @@ BINARY_MIN = re.compile(r'#define ADDON_(?P<key>(?:GLOBAL|INSTANCE)_VERSION_\w+?
 JSONRPC_VERSION = re.compile(r"JSONRPC_VERSION (?P<value>[\d.]+)")
 COMPAT_MARKS = {
     "addons/xbmc.gui/addon.xml": (
-        (ABI, 3, "Skins: xbmc.gui compatibility version {old} to {new}, skins built for older "
-                 "versions stop loading"),
-        (ADDON_VERSION, 3, "Skins: xbmc.gui version {old} to {new}, skins that import it need "
-                           "this build or later")),
+        (ABI, 3, "Skins: xbmc.gui compatibility version {old} to {new}, skins that import a "
+                 "version below {new} stop loading"),
+        (ADDON_VERSION, 3, "Skins: xbmc.gui version {old} to {new}, existing skins still load "
+                           "and a skin that imports {new} needs this build or later")),
     "addons/xbmc.python/addon.xml": (
         (ABI, 3, "Python add-ons: xbmc.python compatibility version {old} to {new}, add-ons "
-                 "built for older versions stop loading"),),
+                 "that import a version below {new} stop loading"),),
     "xbmc/addons/kodi-dev-kit/include/kodi/versions.h": (
         (BINARY_MIN, 3, "Binary add-ons: {key} minimum {old} to {new}, each add-on of that type "
                         "needs a rebuild"),),

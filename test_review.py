@@ -244,7 +244,9 @@ class RenderTests(unittest.TestCase):
                '-#define ADDON_INSTANCE_VERSION_PVR       "9.2.0"\n'
                '+#define ADDON_INSTANCE_VERSION_PVR       "9.3.0"\n')
         python = ('-<addon id="xbmc.python" version="3.1.3" provider-name="Team">\n'
-                  '+<addon id="xbmc.python" version="3.1.4" provider-name="Team">\n')
+                  '-  <backwards-compatibility abi="3.0.0"/>\n'
+                  '+<addon id="xbmc.python" version="3.1.4" provider-name="Team">\n'
+                  '+  <backwards-compatibility abi="3.1.0"/>\n')
         files = [{"filename": "addons/xbmc.gui/addon.xml", "patch": gui},
                  {"filename": "xbmc/addons/kodi-dev-kit/include/kodi/versions.h", "patch": pvr},
                  {"filename": "addons/xbmc.python/addon.xml", "patch": python},
@@ -252,12 +254,14 @@ class RenderTests(unittest.TestCase):
                   "patch": "-JSONRPC_VERSION 14.2.0\n+JSONRPC_VERSION 14.3.0\n"}]
         with mock.patch.object(review, "changed_files", return_value=files):
             self.assertEqual(review.compat_status({}), [
-                "Skins: xbmc.gui compatibility version 5.17.0 to 5.20.0, skins built for older "
-                "versions stop loading",
-                "Skins: xbmc.gui version 5.19.0 to 5.20.0, skins that import it need this build "
-                "or later",
+                "Skins: xbmc.gui compatibility version 5.17.0 to 5.20.0, skins that import a "
+                "version below 5.20.0 stop loading",
+                "Skins: xbmc.gui version 5.19.0 to 5.20.0, existing skins still load and a skin "
+                "that imports 5.20.0 needs this build or later",
                 "Binary add-ons: kodi.binary.instance.pvr minimum 9.2.0 to 9.3.0, each add-on of "
-                "that type needs a rebuild"])
+                "that type needs a rebuild",
+                "Python add-ons: xbmc.python compatibility version 3.0.0 to 3.1.0, add-ons that "
+                "import a version below 3.1.0 stop loading"])
         major = [{"filename": "xbmc/interfaces/json-rpc/schema/version.txt",
                   "patch": "-JSONRPC_VERSION 14.2.0\n+JSONRPC_VERSION 15.0.0\n"}]
         with mock.patch.object(review, "changed_files", return_value=major):
