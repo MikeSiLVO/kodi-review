@@ -310,10 +310,10 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(review.apply_details({"commits": []}), "")
 
     def test_line(self):
-        """The line says not checked, no problems, or the counts, naming a posted comment."""
+        """The line says not checked or the counts, naming a posted comment; a pass gets none."""
         self.assertIsNone(review.commits_line({}))
         self.assertEqual(review.commits_line({"error": "x"}), "**Commits check:** not checked")
-        self.assertEqual(review.commits_line(self.facts()), "**Commits check:** no problems")
+        self.assertIsNone(review.commits_line(self.facts()))
         facts = self.facts(PATCH)
         facts["rows"] += [review.bot_row("Commits", "pr.commit-subject", "warning", "y")] * 2
         self.assertEqual(review.commits_line(facts),
@@ -336,7 +336,7 @@ class FormatTests(unittest.TestCase):
         self.assertIn("- **Next:** The author applies the formatting patch. "
                       "A team member merges it.", text)
         self.assertIn("1 error\n  <details><summary>Commits check findings</summary>\n\n"
-                      "  - `format.head` `x`\n\n  </details>\n\n"
+                      "  - x\n\n  </details>\n\n"
                       "  <details><summary>clang-format changes</summary>\n\n"
                       "  ```diff\n  diff --git", text)
         self.assertIn("  </details>\n\n  <details><summary>Apply it</summary>", text)
@@ -363,7 +363,7 @@ class FormatTests(unittest.TestCase):
         """Several commits are labeled, and lines past the size limit are counted, not shown."""
         with mock.patch.object(review, "FORMAT_CHAR_LIMIT", len(PATCH) + 10):
             text = review.format_details(self.facts(PATCH, PATCH, checked=2))
-        self.assertIn("`111111111111` Commit 1\n\n```diff\n", text)
+        self.assertIn("`111111111111` `Commit 1`\n\n```diff\n", text)
         self.assertNotIn("Commit 2", text)
         self.assertIn(f"\n\n{len(PATCH.splitlines())} more lines not shown.\n\n</details>", text)
 
@@ -405,13 +405,15 @@ class FormatTests(unittest.TestCase):
                "- **Next:** The author applies the formatting patch above. A maintainer merges.\n")
         clean = review.refreshed_commits(old, self.facts())
         self.assertIn("### Ready to merge once the test builds pass\n", clean)
-        self.assertIn("- **Test builds:** pending (Jenkins)\n- **Commits check:** no problems\n"
+        self.assertIn("- **Test builds:** pending (Jenkins)\n"
                       "- **Size:** small, 41 lines\n- **Next:** A maintainer merges.\n", clean)
         merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
         failing = review.refreshed_commits(clean, {"rows": [merge]})
         self.assertIn("### Ready to merge once the commits check passes and the test builds "
                       "pass\n", failing)
-        self.assertIn("- **Commits check:** 1 error, see the commits check comment\n", failing)
+        self.assertIn("- **Test builds:** pending (Jenkins)\n"
+                      "- **Commits check:** 1 error, see the commits check comment\n"
+                      "- **Size:**", failing)
         self.assertIn("- **Next:** The author rebases to drop the merge commit. A maintainer "
                       "merges.\n", failing)
         self.assertEqual(review.refreshed_commits(failing, self.facts()), clean)
@@ -468,12 +470,16 @@ class FormatTests(unittest.TestCase):
         self.assertEqual([r["rule"] for r in facts["rows"]], ["pr.commit-subject"])
 
     def test_later_commit_fixing_formatting(self):
-        """A clean head drops the patches for a warning, skipped on a backport copying master."""
-        commits = [{"sha": s * 40, "parents": [{"sha": p * 40}], "commit": {"message": m}}
-                   for s, p, m in (("b", "a", "[A] Fix"), ("c", "b", "[A] Apply code style"))]
+        """A clean head warns without patches, not on a master copy; all reverts skip formatting."""
         env = {"BASE_SHA": "a" * 40, "HEAD_SHA": "c" * 40, "CLANG_FORMAT": "cf"}
-        for whole, copied, kept, rules in (("", False, 0, ["format.commit"]), ("", True, 0, []),
-                                           (PATCH, False, 1, ["format.head"])):
+        for whole, copied, undo, kept, rules in (("", False, "", 0, ["format.commit"]),
+                                                 ("", True, "", 0, []),
+                                                 (PATCH, False, "", 1, ["format.head"]),
+                                                 (PATCH, False, 'Revert "', 0, [])):
+            commits = [{"sha": s * 40, "parents": [{"sha": p * 40}],
+                        "commit": {"message": undo + m}}
+                       for s, p, m in (("b", "a", "[A] Fix"), ("c", "b", "[A] Apply code style"))]
+
             def patch(parent, sha, whole=whole):
                 return whole if parent == "a" * 40 and sha == "c" * 40 else \
                     PATCH if sha == "b" * 40 else ""
@@ -489,7 +495,7 @@ class FormatTests(unittest.TestCase):
                 run.return_value.stdout = "clang-format version 23.1.3"
                 review.cmd_format()
                 facts = json.loads(Path(tmp, "format.json").read_text())
-            self.assertEqual((len(facts["commits"]), facts["apply"]), (kept, whole))
+            self.assertEqual((len(facts["commits"]), facts["apply"]), (kept, "" if undo else whole))
             self.assertEqual([r["rule"] for r in facts["rows"]], rules)
 
     def test_commit_rules(self):
@@ -507,15 +513,25 @@ class FormatTests(unittest.TestCase):
                    commit("5", 'Revert "Revert "[GUI] Fix""'), commit("6", 'Reapply "[GUI] Fix"'),
                    commit("7", "CFileItemList::Remove: replace loop"),
                    commit("8", "Game API v7.2.0: Allow setting game FPS"),
-                   commit("9", "Don't spin a core when paused")]
+                   commit("9", "Don't spin a core when paused"), commit("0", ""),
+                   commit("5" * 2, "@team `x` <b>" + "y" * 200)]
         rows = review.commit_rows(commits, [], "", "23.1.3", lambda: False)
-        self.assertEqual([(r["rule"], r["severity"], r["message"][:12]) for r in rows],
+        self.assertEqual([(r["rule"], r["severity"], r["message"][1:13]) for r in rows],
                          [("pr.commit-subject", "warning", "c" * 12),
                           ("pr.merge-commit", "error", "d" * 12),
                           ("pr.commit-subject", "warning", "4" * 12),
-                          ("pr.commit-subject", "warning", "9" * 12)])
-        self.assertEqual(rows[0]["message"], "cccccccccccc 'Fix capture formatting' has no "
+                          ("pr.commit-subject", "warning", "9" * 12),
+                          ("pr.commit-subject", "warning", "0" * 12),
+                          ("pr.commit-subject", "warning", "5" * 12)])
+        self.assertEqual(rows[0]["message"], "`cccccccccccc` `Fix capture formatting` has no "
                                              "component prefix, such as [Component] or Component:")
+        self.assertEqual(rows[4]["message"], "`000000000000` has no component prefix, such as "
+                                             "[Component] or Component:")
+        hostile = rows[5]["message"]
+        self.assertTrue(hostile.startswith("`555555555555` `@team 'x' <b>yyy"))
+        self.assertIn("y...` has no component prefix", hostile)
+        self.assertEqual(hostile.count("`"), 4)
+        self.assertEqual(len(hostile.split("`")[3]), review.SUBJECT_SHOWN)
 
     def test_base_configs(self):
         """The base branch's clang-format files replace the pull request's, and added ones go."""

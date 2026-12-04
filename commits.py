@@ -3,30 +3,20 @@
 import os
 import sys
 
-from review import (COMMIT_RULES, COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, MARKER,
-                    REPO, WITHHELD, findings_mark, finished_summary, format_comments,
-                    format_folds, format_marker, hide_summaries, joined, load_format, plural,
-                    push_format_due, refreshed_commits, request, severity_counts, unlinked)
-from skin import SEVERITY_WORDS, problems, severity_section
+from review import (COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, MARKER, REPO,
+                    WITHHELD, commits_findings, findings_mark, finished_summary, format_comments,
+                    format_folds, format_marker, hide_summaries, load_format, plural,
+                    push_format_due, refreshed_commits, request, unlinked)
 
 
 def commits_text(facts, head):
-    """Format the commits check comment: counts, findings by severity, any patch, the commit."""
+    """Format the commits check comment: findings, errors first, then any patch and the commit."""
     checked = f"<sub>Checked up to {head[:12]}.</sub>"
     if "rows" not in facts:
         return f"**{COMMITS_TITLE}** · not checked.\n\n{checked}"
-    rows = facts["rows"]
-    found = joined(severity_counts(rows))
-    parts = [f"**{COMMITS_TITLE}** · {plural(facts['checked'], 'commit')}, "
-             f"clang-format {facts['version']}",
-             f"{found[0].upper()}{found[1:]}." if found else COMMITS_CLEAN]
-    kinds = problems(rows)
-    parts += [part for severity in SEVERITY_WORDS
-              if (part := severity_section(kinds, severity, COMMIT_RULES, None, set()))]
-    if folds := format_folds(facts):
-        parts.append(folds)
-    parts.append(checked)
-    return "\n\n".join(parts)
+    parts = [f"**{COMMITS_TITLE}** · {plural(facts['checked'], 'commit')}",
+             commits_findings(facts["rows"]) or COMMITS_CLEAN, format_folds(facts), checked]
+    return "\n\n".join(part for part in parts if part)
 
 
 def refresh_summary(facts, head):

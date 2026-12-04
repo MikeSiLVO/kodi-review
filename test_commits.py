@@ -30,23 +30,34 @@ class TextTests(unittest.TestCase):
     def test_clean(self):
         """A clean or unchecked check says which and ends on the commit it checked."""
         self.assertEqual(commits.commits_text(facts(), HEAD),
-                         "**Commits check** · 2 commits, clang-format 23.1.3\n\nNo problems.\n\n"
+                         "**Commits check** · 2 commits\n\nNo problems.\n\n"
                          "<sub>Checked up to aaaaaaaaaaaa.</sub>")
         self.assertEqual(commits.commits_text({"error": "x"}, HEAD),
                          "**Commits check** · not checked.\n\n"
                          "<sub>Checked up to aaaaaaaaaaaa.</sub>")
 
     def test_findings(self):
-        """Errors open before warnings, each kind named by its rule, the patch folded after."""
-        text = commits.commits_text(facts("pr.commit-subject", "format.head", patch=PATCH), HEAD)
-        self.assertIn("\n\n1 error and 1 warning.\n\n", text)
-        self.assertLess(text.index("🔴"), text.index("🟡"))
-        self.assertIn(review.COMMIT_RULES["format.head"], text)
-        self.assertIn("- `format.head found`", text)
-        self.assertLess(text.index("🟡"), text.index("<summary>clang-format changes</summary>"))
-        self.assertTrue(text.endswith("<sub>Checked up to aaaaaaaaaaaa.</sub>"))
-        self.assertTrue(review.asks_changes(text))
-        self.assertFalse(review.asks_changes(commits.commits_text(facts(), HEAD)))
+        """Errors list first, warnings after a lead line only when both show, the patch after."""
+        both = commits.commits_text(facts("pr.commit-subject", "format.head", patch=PATCH), HEAD)
+        self.assertTrue(both.startswith("**Commits check** · 2 commits\n\n- format.head found\n\n"
+                                        "Also worth fixing:\n- pr.commit-subject found\n\n"
+                                        "<details><summary>clang-format changes</summary>"))
+        self.assertTrue(both.endswith("<sub>Checked up to aaaaaaaaaaaa.</sub>"))
+        self.assertNotIn("<b>", both)
+        warned = commits.commits_text(facts("pr.commit-subject", "format.commit"), HEAD)
+        self.assertIn("\n\n- pr.commit-subject found\n- format.commit found\n\n", warned)
+        self.assertNotIn("Also worth fixing", warned)
+
+    def test_asks_changes(self):
+        """Any check but a clean pass asks for changes, read from the marker when it has one."""
+        for checked, asks in ((facts(), False), (facts("pr.commit-subject"), True),
+                              ({"error": "x"}, True)):
+            body = f"{review.format_marker(HEAD, checked)}\n{commits.commits_text(checked, HEAD)}"
+            self.assertEqual(review.asks_changes(body), asks, checked)
+        subject = review.bot_row("Commits", "pr.commit-subject", "warning", "`x` `No problems.`")
+        tricky = dict(facts(), rows=[subject])
+        body = f"{review.format_marker(HEAD, tricky)}\n{commits.commits_text(tricky, HEAD)}"
+        self.assertTrue(review.asks_changes(body))
 
 
 class PostTests(unittest.TestCase):

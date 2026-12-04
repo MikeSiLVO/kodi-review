@@ -33,10 +33,8 @@ COMMITS_TITLE = "Commits check"
 COMMITS_CLEAN = "No problems."
 FORMATTING_CHECK = "Formatting"
 COMMITS_CHECK = "Commits"
-COMMIT_RULES = {"format.head": "Changed lines need clang-format",
-                "format.commit": "Commit not clang-formatted on its own",
-                "pr.merge-commit": "Merge commit in the pull request",
-                "pr.commit-subject": "Commit subject has no component prefix"}
+SUBJECT_SHOWN = 100
+REVERT = re.compile(r'(?:Revert|Reapply) "')
 SUBJECT_PREFIX = re.compile(r'(?:(?:fixup|squash|amend)! )*(?:(?:Revert|Reapply) ")*'
                             r'(?:\[[^\]\n]+\]|[\w.+#:-]+(?: [\w.+#:-]+){0,3}'
                             r'(?:/[\w.+#:-]+(?: [\w.+#:-]+){0,3})*:\s)')
@@ -711,18 +709,27 @@ def commit_rows(commits, patched, apply, version, copied):
                             f"in {plural(files, 'file')}"))
     elif patched and not copied():
         rows += [bot_row(FORMATTING_CHECK, "format.commit", "warning",
-                         f"{p['sha'][:12]} is not clang-formatted on its own; a later commit "
+                         f"`{p['sha'][:12]}` is not clang-formatted on its own; a later commit "
                          f"fixes it, so fold that fix into this commit") for p in patched]
     for commit in commits:
         sha, subject = commit["sha"][:12], commit["commit"]["message"].partition("\n")[0]
         if len(commit["parents"]) > 1:
             rows.append(bot_row(COMMITS_CHECK, "pr.merge-commit", "error",
-                                f"{sha} is a merge commit; rebase onto the target branch instead"))
+                                f"`{sha}` is a merge commit; rebase onto the target branch "
+                                f"instead"))
         elif not SUBJECT_PREFIX.match(subject) and not machine_commit(commit):
             rows.append(bot_row(COMMITS_CHECK, "pr.commit-subject", "warning",
-                                f"{sha} '{subject}' has no component prefix, such as "
-                                f"[Component] or Component:"))
+                                f"`{sha}`{subject_span(subject)} has no component prefix, such "
+                                f"as [Component] or Component:"))
     return rows
+
+
+def subject_span(subject):
+    """Return a commit subject as a spaced code span, cut to length; empty for no subject."""
+    text = " ".join(subject.replace("`", "'").split())
+    if len(text) > SUBJECT_SHOWN:
+        text = text[:SUBJECT_SHOWN - 3].rstrip() + "..."
+    return f" `{text}`" if text else ""
 
 
 def cmd_format():
@@ -736,9 +743,11 @@ def cmd_format():
         git("fetch", "-q", "--no-tags", f"--depth={len(commits) + 1}",
             f"https://github.com/{UPSTREAM}.git", head, base)
         use_base_configs(base)
+        # a pull request of only reverts restores code as it was reviewed
+        restores = all(REVERT.match(c["commit"]["message"]) for c in commits)
         patched = []
         for commit in commits:
-            if len(commit["parents"]) != 1:
+            if len(commit["parents"]) != 1 or restores:
                 continue
             patch = format_commit(commit["parents"][0]["sha"], commit["sha"])
             if patch:
@@ -1357,25 +1366,30 @@ def commits_errors(facts):
 
 
 def commits_line(facts):
-    """Format the commits check's Where it stands line, naming a posted comment; None if unrun."""
+    """Format the commits check's status line, naming a posted comment; None if unrun or clean."""
     if not facts:
         return None
     if "error" in facts:
         return f"**{COMMITS_TITLE}:** not checked"
     if not facts.get("rows"):
-        return f"**{COMMITS_TITLE}:** no problems"
+        return None
     where = f", see the {COMMITS_TITLE.lower()} comment" if facts.get("posted") else ""
     return f"**{COMMITS_TITLE}:** {joined(severity_counts(facts['rows']))}{where}"
 
 
 def commits_folds(facts):
     """Fold the commits check's findings and any formatting patch, for a summary without them."""
-    rows = facts.get("rows") or []
-    if not rows:
+    if not (found := commits_findings(facts.get("rows") or [])):
         return ""
-    found = "\n".join(f"- `{r['rule']}` `{r['message'].replace("`", "'")}`" for r in rows)
     listed = f"<details><summary>{COMMITS_TITLE} findings</summary>\n\n{found}\n\n</details>"
     return "\n\n".join(part for part in (listed, format_folds(facts)) if part)
+
+
+def commits_findings(rows):
+    """List findings as bullets, errors first, warnings under a lead line when both are there."""
+    errors = [f"- {r['message']}" for r in rows if r["severity"] == "error"]
+    warnings = [f"- {r['message']}" for r in rows if r["severity"] != "error"]
+    return "\n".join(errors + ["", "Also worth fixing:"] * bool(errors and warnings) + warnings)
 
 
 def commits_next(facts):
@@ -1404,7 +1418,8 @@ def format_details(facts):
         left += len(lines) - len(shown)
         if not shown:
             continue
-        label = f"`{commit['sha'][:12]}` {commit['subject']}\n\n" if facts["checked"] > 1 else ""
+        label = (f"`{commit['sha'][:12]}`{subject_span(commit['subject'])}\n\n"
+                 if facts["checked"] > 1 else "")
         parts.append(label + "```diff\n" + "\n".join(shown) + "\n```")
     if left:
         parts.append(f"{left} more line{'s' if left != 1 else ''} not shown.")
@@ -1443,16 +1458,20 @@ def format_comments():
 
 def asks_changes(body):
     """Whether a commits check comment is anything but a clean pass."""
+    marker = FORMAT_MARKER.match(body)
+    if marker and marker[2]:
+        return marker[2] != findings_mark({"rows": []})
     return COMMITS_CLEAN not in body
 
 
 def findings_mark(facts):
-    """Fingerprint findings and patch, ignoring commit shas and patch places; None if unchecked."""
+    """Fingerprint findings and patches, ignoring shas and patch places; None if unchecked."""
     if "rows" not in facts:
         return None
     found = sorted((r["rule"], SHORT_SHA.sub("", r["message"])) for r in facts["rows"])
-    patch = PATCH_PLACE.sub("", facts.get("apply") or "")
-    return hashlib.sha256(json.dumps([found, patch]).encode()).hexdigest()[:12]
+    patches = [facts.get("apply") or ""] + [c["patch"] for c in facts.get("commits") or []]
+    places = [PATCH_PLACE.sub("", patch) for patch in patches]
+    return hashlib.sha256(json.dumps([found, places]).encode()).hexdigest()[:12]
 
 
 def format_marker(head, facts):
