@@ -4,9 +4,10 @@ import os
 import sys
 
 from review import (COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, FORMATTING_CHECK,
-                    MARKER, REPO, WITHHELD, commits_findings, findings_mark, finished_summary,
-                    format_comments, format_folds, format_marker, hide_summaries, load_format,
-                    plural, push_format_due, refreshed_commits, request, unlinked)
+                    MARKER, REPO, WITHHELD, capped, commits_findings, findings_mark,
+                    finished_summary, format_comments, format_folds, format_marker,
+                    hide_summaries, load_format, plural, push_format_due, refreshed_commits,
+                    request, unlinked)
 
 
 def commits_text(facts, head):
@@ -25,9 +26,8 @@ def formatting_text(rows, facts):
     """Format the formatting findings as the format check shows them, any patch folded below."""
     if not rows:
         return ""
-    found = [r["message"] for r in rows]
-    line = ("**Formatting:** " + found[0] if len(found) == 1
-            else "**Formatting:**\n" + "\n".join(f"- {message}" for message in found))
+    line = ("**Formatting:** " + rows[0]["message"] if len(rows) == 1
+            else "**Formatting:**\n" + "\n".join(capped(rows)))
     return "\n\n".join(part for part in (line, format_folds(facts)) if part)
 
 

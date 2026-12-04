@@ -34,6 +34,7 @@ COMMITS_CLEAN = "No problems."
 FORMATTING_CHECK = "Formatting"
 COMMITS_CHECK = "Commits"
 SUBJECT_SHOWN = 100
+LISTED_PER_RULE = 10
 REVERT = re.compile(r'(?:Revert|Reapply) "')
 SUBJECT_PREFIX = re.compile(r'(?:(?:fixup|squash|amend)! )*(?:(?:Revert|Reapply) ")*'
                             r'(?:\[[^\]\n]+\]|[\w.+#:-]+(?: [\w.+#:-]+){0,3}'
@@ -1389,10 +1390,21 @@ def commits_folds(facts):
 
 
 def commits_findings(rows):
-    """List findings as bullets, errors first, warnings under a lead line when both are there."""
-    errors = [f"- {r['message']}" for r in rows if r["severity"] == "error"]
-    warnings = [f"- {r['message']}" for r in rows if r["severity"] != "error"]
+    """List findings as capped bullets, errors first, warnings under a lead line when both show."""
+    errors = capped([r for r in rows if r["severity"] == "error"])
+    warnings = capped([r for r in rows if r["severity"] != "error"])
     return "\n".join(errors + ["", "Also worth fixing:"] * bool(errors and warnings) + warnings)
+
+
+def capped(rows):
+    """Bullet each finding, up to a set number per rule, then a line counting that rule's rest."""
+    lines = []
+    for rule in dict.fromkeys(r["rule"] for r in rows):
+        found = [r["message"] for r in rows if r["rule"] == rule]
+        lines += [f"- {message}" for message in found[:LISTED_PER_RULE]]
+        if len(found) > LISTED_PER_RULE:
+            lines.append(f"- and {len(found) - LISTED_PER_RULE} more like these")
+    return lines
 
 
 def commits_next(facts):

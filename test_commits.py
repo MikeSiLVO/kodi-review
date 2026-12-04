@@ -57,6 +57,20 @@ class TextTests(unittest.TestCase):
         self.assertIn("\n\n**Formatting:**\n- format.commit found\n- format.commit found\n\n",
                       folded)
 
+    def test_many_commits(self):
+        """Each kind of finding lists its first ten commits, then counts the rest."""
+        many = facts(*["pr.commit-subject"] * 25, *["format.commit"] * 12, "pr.merge-commit")
+        text = commits.commits_text(many, HEAD)
+        self.assertEqual(text.count("- pr.commit-subject found"), 10)
+        self.assertIn("- pr.commit-subject found\n- and 15 more like these\n\n---", text)
+        self.assertEqual(text.count("- format.commit found"), 10)
+        self.assertIn("- format.commit found\n- and 2 more like these\n\n<sub>", text)
+        mixed = review.commits_findings([*many["rows"], *facts("format.head")["rows"]])
+        self.assertIn("- pr.merge-commit found\n- format.head found\n\nAlso worth fixing:", mixed)
+        self.assertEqual(mixed.count("more like these"), 2)
+        self.assertEqual(review.findings_mark(many),
+                         review.findings_mark(dict(many, rows=many["rows"][::-1])))
+
     def test_asks_changes(self):
         """Any check but a clean pass asks for changes, read from the marker when it has one."""
         for checked, asks in ((facts(), False), (facts("pr.commit-subject"), True),
