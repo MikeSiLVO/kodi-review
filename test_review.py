@@ -292,7 +292,7 @@ class FormatTests(unittest.TestCase):
         commits = [{"sha": str(n) * 40, "subject": f"Commit {n}", "patch": patch}
                    for n, patch in enumerate(patches, 1)]
         rows = [review.bot_row("Formatting", "format.head", "error", "x")] if patches else []
-        return {"version": "23.1.3", "checked": checked, "commits": commits,
+        return {"version": "23.1.3", "checked": checked, "base": "b" * 40, "commits": commits,
                 "apply": "\n".join(patches), "rows": rows}
 
     def test_apply_block(self):
@@ -311,6 +311,12 @@ class FormatTests(unittest.TestCase):
         self.assertTrue(review.apply_details(several).endswith("EOF\n```\n\n</details>"))
         self.assertTrue(review.format_folds(several).startswith(f"{review.FOLD_IN}\n\n<details>"))
         self.assertNotIn(review.FOLD_IN, review.format_folds(self.facts(PATCH, checked=3)))
+        self.assertNotIn("isn't shown", review.format_folds(several))
+        huge = self.facts(PATCH * (review.FORMAT_CHAR_LIMIT // len(PATCH) + 1))
+        self.assertEqual(review.apply_details(huge), "")
+        self.assertTrue(review.format_folds(huge).startswith(
+            "The full patch isn't shown here. Run `git clang-format bbbbbbbbbbbb` with "
+            "clang-format 23.1.3 to make the same changes.\n\n<details>"))
         self.assertEqual(review.apply_details(self.facts("```\n")), "")
         self.assertEqual(review.apply_details({"commits": []}), "")
 
@@ -472,7 +478,8 @@ class FormatTests(unittest.TestCase):
             facts = json.loads(Path(tmp, "format.json").read_text())
         self.assertEqual(git.call_args.args[4], f"https://github.com/{review.UPSTREAM}.git")
         self.assertEqual({k: v for k, v in facts.items() if k != "rows"},
-                         {"version": "23.1.3", "checked": 1, "commits": [], "apply": ""})
+                         {"version": "23.1.3", "checked": 1, "base": env["BASE_SHA"],
+                          "commits": [], "apply": ""})
         self.assertEqual([r["rule"] for r in facts["rows"]], ["pr.commit-subject"])
 
     def test_later_commit_fixing_formatting(self):

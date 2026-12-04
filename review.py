@@ -788,7 +788,7 @@ def cmd_format():
                                 "subject": commit["commit"]["message"].partition("\n")[0]})
         apply = format_commit(base, head) if patched else ""
         version = version.split("version", 1)[1].split()[0]
-        facts = {"version": version, "checked": len(commits),
+        facts = {"version": version, "checked": len(commits), "base": base,
                  "commits": patched if apply else [], "apply": apply,
                  "rows": commit_rows(commits, patched, apply, version, copies_original)}
     except (OSError, KeyError, IndexError, RuntimeError, subprocess.CalledProcessError,
@@ -1497,10 +1497,13 @@ def apply_details(facts):
 
 
 def format_folds(facts):
-    """Join the folded patch and paste block, under a fold-in line if several commits share it."""
+    """Join folded patch and paste block, or a command if it won't paste, and any fold-in line."""
+    paste = apply_details(facts)
+    unshown = (f"The full patch isn't shown here. Run `git clang-format {facts['base'][:12]}` "
+               f"with clang-format {facts['version']} to make the same changes."
+               if facts.get("apply") and not paste else "")
     hint = FOLD_IN if len(facts.get("commits") or []) > 1 else ""
-    return "\n\n".join(part for part in (hint, format_details(facts), apply_details(facts))
-                       if part)
+    return "\n\n".join(part for part in (unshown, hint, format_details(facts), paste) if part)
 
 
 def format_comments():

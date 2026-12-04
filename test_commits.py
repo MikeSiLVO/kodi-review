@@ -23,7 +23,8 @@ def facts(*rules, patch=""):
                            subject=f"`commit {n}`")
             for n, rule in enumerate(rules, 1)]
     patched = [{"sha": "1" * 40, "subject": "Commit 1", "patch": patch}] if patch else []
-    return {"version": "23.1.3", "checked": 2, "commits": patched, "apply": patch, "rows": rows}
+    return {"version": "23.1.3", "checked": 2, "base": "b" * 40, "commits": patched,
+            "apply": patch, "rows": rows}
 
 
 class TextTests(unittest.TestCase):
