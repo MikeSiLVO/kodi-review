@@ -18,7 +18,8 @@ HEAD = "a" * 40
 def facts(*rules, patch=""):
     """Return format.json facts with one row per rule, and a patch when the head needs one."""
     severities = {"format.head": "error", "pr.merge-commit": "error"}
-    rows = [review.bot_row("Commits", rule, severities.get(rule, "warning"), f"{rule} found")
+    rows = [review.bot_row(review.FORMATTING_CHECK if rule.startswith("format.") else "Commits",
+                           rule, severities.get(rule, "warning"), f"{rule} found")
             for rule in rules]
     patched = [{"sha": "1" * 40, "subject": "Commit 1", "patch": patch}] if patch else []
     return {"version": "23.1.3", "checked": 2, "commits": patched, "apply": patch, "rows": rows}
@@ -37,16 +38,24 @@ class TextTests(unittest.TestCase):
                          "<sub>Checked up to aaaaaaaaaaaa.</sub>")
 
     def test_findings(self):
-        """Errors list first, warnings after a lead line only when both show, the patch after."""
+        """Commit findings by severity, then formatting as in the format check, divided if both."""
         both = commits.commits_text(facts("pr.commit-subject", "format.head", patch=PATCH), HEAD)
-        self.assertTrue(both.startswith("**Commits check** · 2 commits\n\n- format.head found\n\n"
-                                        "Also worth fixing:\n- pr.commit-subject found\n\n"
+        self.assertTrue(both.startswith("**Commits check** · 2 commits\n\n"
+                                        "- pr.commit-subject found\n\n---\n\n"
+                                        "**Formatting:** format.head found\n\n"
                                         "<details><summary>clang-format changes</summary>"))
-        self.assertTrue(both.endswith("<sub>Checked up to aaaaaaaaaaaa.</sub>"))
-        self.assertNotIn("<b>", both)
-        warned = commits.commits_text(facts("pr.commit-subject", "format.commit"), HEAD)
-        self.assertIn("\n\n- pr.commit-subject found\n- format.commit found\n\n", warned)
-        self.assertNotIn("Also worth fixing", warned)
+        self.assertTrue(both.endswith("</details>\n\n<sub>Checked up to aaaaaaaaaaaa.</sub>"))
+        self.assertNotIn("Also worth fixing", both)
+        alone = commits.commits_text(facts("format.head", patch=PATCH), HEAD)
+        self.assertTrue(alone.startswith("**Commits check** · 2 commits\n\n"
+                                         "**Formatting:** format.head found\n\n<details>"))
+        self.assertNotIn("\n\n---\n\n", alone)
+        mixed = commits.commits_text(facts("pr.commit-subject", "pr.merge-commit"), HEAD)
+        self.assertIn("\n\n- pr.merge-commit found\n\nAlso worth fixing:\n"
+                      "- pr.commit-subject found\n\n<sub>", mixed)
+        folded = commits.commits_text(facts("format.commit", "format.commit"), HEAD)
+        self.assertIn("\n\n**Formatting:**\n- format.commit found\n- format.commit found\n\n",
+                      folded)
 
     def test_asks_changes(self):
         """Any check but a clean pass asks for changes, read from the marker when it has one."""

@@ -3,20 +3,32 @@
 import os
 import sys
 
-from review import (COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, MARKER, REPO,
-                    WITHHELD, commits_findings, findings_mark, finished_summary, format_comments,
-                    format_folds, format_marker, hide_summaries, load_format, plural,
-                    push_format_due, refreshed_commits, request, unlinked)
+from review import (COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, FORMATTING_CHECK,
+                    MARKER, REPO, WITHHELD, commits_findings, findings_mark, finished_summary,
+                    format_comments, format_folds, format_marker, hide_summaries, load_format,
+                    plural, push_format_due, refreshed_commits, request, unlinked)
 
 
 def commits_text(facts, head):
-    """Format the commits check comment: findings, errors first, then any patch and the commit."""
+    """Format the commits check comment: commit findings, then formatting, divided if both show."""
     checked = f"<sub>Checked up to {head[:12]}.</sub>"
     if "rows" not in facts:
         return f"**{COMMITS_TITLE}** · not checked.\n\n{checked}"
-    parts = [f"**{COMMITS_TITLE}** · {plural(facts['checked'], 'commit')}",
-             commits_findings(facts["rows"]) or COMMITS_CLEAN, format_folds(facts), checked]
-    return "\n\n".join(part for part in parts if part)
+    rows = facts["rows"]
+    found = commits_findings([r for r in rows if r["check"] != FORMATTING_CHECK])
+    formatting = formatting_text([r for r in rows if r["check"] == FORMATTING_CHECK], facts)
+    body = "\n\n---\n\n".join(part for part in (found, formatting) if part) or COMMITS_CLEAN
+    return f"**{COMMITS_TITLE}** · {plural(facts['checked'], 'commit')}\n\n{body}\n\n{checked}"
+
+
+def formatting_text(rows, facts):
+    """Format the formatting findings as the format check shows them, any patch folded below."""
+    if not rows:
+        return ""
+    found = [r["message"] for r in rows]
+    line = ("**Formatting:** " + found[0] if len(found) == 1
+            else "**Formatting:**\n" + "\n".join(f"- {message}" for message in found))
+    return "\n\n".join(part for part in (line, format_folds(facts)) if part)
 
 
 def refresh_summary(facts, head):
