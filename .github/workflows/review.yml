@@ -525,6 +525,10 @@ jobs:
           case "$MODE" in
             format) python3 bot/commits.py post ;;
             answer) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py reply ;;
+            review)
+              RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py post
+              # picks up labels set during the review; the relay refreshes only PRs already reviewed
+              python3 bot/review.py refresh || echo "Could not refresh the summary." ;;
             *) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py post ;;
           esac
 
