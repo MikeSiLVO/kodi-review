@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatch
 from pathlib import Path
@@ -25,7 +26,8 @@ KODI = "xbmc/xbmc"
 RUN_DIR = Path(".kodi-review-run")
 MARKER = re.compile(r"<!-- kodi-review sha=([0-9a-f]{40}|) -->")
 FORMAT_MARKER = re.compile(r"<!-- kodi-review format sha=([0-9a-f]{40})"
-                           r"(?: findings=([0-9a-f]{12}))? -->")
+                           r"(?: findings=([0-9a-f]{12}))?"
+                           r"(?: rules=([a-z.-]+:[a-z]+:\d+(?:,[a-z.-]+:[a-z]+:\d+)*))? -->")
 COMMIT_SHA = re.compile(r"\b(?:[0-9a-f]{40}|[0-9a-f]{12})\b")
 PATCH_PLACE = re.compile(r"^(?:index \S+|@@ [^@\n]* @@)", re.M)
 FORMAT_CHANGES = "would change"
@@ -1599,9 +1601,27 @@ def findings_mark(facts):
 
 
 def format_marker(head, facts):
-    """Return the check comment's marker: the head, and the findings when it checked them."""
+    """Return the check comment's marker: the head, plus the findings and rule counts if checked."""
     mark = findings_mark(facts)
-    return f"<!-- kodi-review format sha={head}{f' findings={mark}' if mark else ''} -->"
+    counts = Counter((r["rule"], r["severity"]) for r in facts.get("rows") or [])
+    rules = ",".join(f"{rule}:{severity}:{n}" for (rule, severity), n in counts.items())
+    return (f"<!-- kodi-review format sha={head}{f' findings={mark}' if mark else ''}"
+            f"{f' rules={rules}' if rules else ''} -->")
+
+
+def moved_commits(pr, moved):
+    """Return the commits check facts the summary shows at the head, or None to keep its line."""
+    head = pr["head"]["sha"]
+    marks = [m for c in format_comments() if (m := FORMAT_MARKER.match(c["body"])) and m[1] == head]
+    if not marks:
+        # a clean push check posts nothing, and one still running refreshes the summary itself
+        return {"rows": []} if moved and not pr.get("draft") else None
+    mark = marks[-1]
+    if mark[3]:
+        counts = [part.split(":") for part in mark[3].split(",")]
+        return {"rows": [{"rule": rule, "severity": severity}
+                         for rule, severity, n in counts for _ in range(int(n))]}
+    return {"rows": []} if mark[2] and mark[2] == findings_mark({"rows": []}) else None
 
 
 def checked_heads():
@@ -2708,6 +2728,8 @@ def refresh_kept_code(reviewed):
     body = moved_summary(old, head)
     if REPO not in ADDON_REPOS:
         body = refreshed_summary(body, rule_problems(pr), [label["name"] for label in pr["labels"]])
+        if (facts := moved_commits(pr, marker[1] != head)) is not None:
+            body = refreshed_commits(body, facts)
     builds = build_status(pr)
     # a new head's builds can take a minute to report
     if not builds["count"] and BUILDS_LINE.search(body):

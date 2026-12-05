@@ -2671,12 +2671,13 @@ class RefreshTests(unittest.TestCase):
         self.assertIn("- **Test builds:** failing ([Jenkins](https://j/1))\n", failed)
         self.assertIn("### Ready to merge once the test builds pass\n", failed)
 
-    def kept(self, body, pr, builds, reviewed="a" * 40):
+    def kept(self, body, pr, builds, reviewed="a" * 40, checks=()):
         """Return the body a kept-code refresh patches onto the summary, or None if none."""
         def answer(method, _path, data=None):
             return data if method == "PATCH" else pr
         with mock.patch.object(review, "finished_summary",
                                return_value={"id": 1, "body": body}), \
+                mock.patch.object(review, "format_comments", return_value=list(checks)), \
                 mock.patch.object(review, "request", side_effect=answer) as request, \
                 mock.patch.object(review, "rule_problems", return_value=[]), \
                 mock.patch.object(review, "build_status", return_value=builds), \
@@ -2716,6 +2717,39 @@ class RefreshTests(unittest.TestCase):
         self.assertIn("- **Test builds:** passing\n- **Conflicts:** yes, needs a rebase onto "
                       "master\n- **Size:**", again)
         self.assertIsNone(self.kept(body, settled, {"count": 1}, reviewed="c" * 40))
+
+    def test_kept_code_shows_the_commits_check_of_the_head(self):
+        """A summary moved to new commits takes the head's check, or drops the old commits line."""
+        body = self.summary("### Ready to merge once the commits check passes and the test builds "
+                            "pass", "").replace("sha= ", f"sha={'a' * 40} ").replace(
+            "- **Size:**", "- **Commits check:** 2 warnings\n  <details><summary>Commits check "
+            "findings</summary>\n\n  - x\n\n  </details>\n- **Size:**")
+        pr = {"title": "Fix", "labels": [], "head": {"sha": "b" * 40}, "base": {"ref": "master"},
+              "mergeable": True, "mergeable_state": "clean"}
+        builds = {"count": 1, "failing": [], "pending": ["Jenkins"]}
+
+        def check(facts, sha="b" * 40):
+            return {"user": {"type": "Bot"}, "body": review.format_marker(sha, facts) + "\nx"}
+
+        dropped = "### Ready to merge once the test builds pass\n"
+        for checks in ([check({"rows": []})], [], [check({"rows": []}, "a" * 40)]):
+            moved = self.kept(body, pr, builds, checks=checks)
+            assert moved is not None
+            self.assertIn(dropped, moved)
+            self.assertNotIn("Commits check", moved)
+        rows = [review.bot_row("Commits", "pr.merge-commit", "error", "m"),
+                review.bot_row("Commits", "pr.commit-subject", "warning", "s")]
+        failing = self.kept(body, pr, builds, checks=[check({"rows": rows})])
+        assert failing is not None
+        self.assertIn("- **Commits check:** 1 error and 1 warning, see the commits check "
+                      "comment\n- **Size:**", failing)
+        self.assertIn("- **Next:** The author rebases to drop the merge commit. Merge it.", failing)
+        unknown = {"user": {"type": "Bot"},
+                   "body": f"<!-- kodi-review format sha={'b' * 40} findings=0123456789ab -->"}
+        for kept in (self.kept(body, dict(pr, draft=True), builds),
+                     self.kept(body, pr, builds, checks=[unknown]),
+                     self.kept(body, dict(pr, head={"sha": "a" * 40}), builds)):
+            self.assertIn("- **Commits check:** 2 warnings\n", kept or body)
 
     def test_conflicts_wait_while_github_works_them_out(self):
         """Mergeability is asked again while GitHub has none, and stays unknown after the tries."""
