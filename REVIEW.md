@@ -273,12 +273,14 @@ One finding per root cause: report it once and list the other places in `problem
   builtin removed or renamed, or an existing one now returning a different name or format for
   the same thing, even as a fix (a correct value replacing a wrong one does not count); in a header
   under `xbmc/addons/kodi-dev-kit/include/kodi/c-api`, a struct member added or moved, an enum
-  value inserted before the end, or a function table changed, without that header's `_MIN`
+  value inserted before the end, or a function table entry removed, moved, inserted before the
+  end, or appended where Kodi calls it without checking it for null, without that header's `_MIN`
   raised in versions.h; a JSON-RPC method, parameter, property or enum value removed or renamed,
   its type changed, or a required parameter added; a Python API method removed, or an argument
   removed, renamed, retyped or added as required; a setting id removed or renamed with no
   settings migration. These don't: new info labels, builtins, methods, optional parameters or
-  settings, an enum value appended at the end, doc changes,
+  settings, an enum value appended at the end, a function table entry appended at the end that
+  Kodi checks for null before calling, doc changes,
   database version bumps, an xbmc.python version bump that leaves its compatibility version,
   internal C++ changes and build or platform
   minimums. Prove each from the diff, as for a finding; empty when nothing breaks. Listing a
