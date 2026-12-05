@@ -105,7 +105,8 @@ skin variable, list the inputs that now reach a different branch and check each.
 Never report:
 - behavior that the description or a code comment states is wanted for that specific input; a
   general rule stated there does not cover inputs it does not name
-- style, formatting, line length, a missing component prefix on a commit subject, the branch
+- style other than the comment check under Kodi checks, formatting, line length, a missing
+  component prefix on a commit subject, the branch
   containing merge commits, refactors, shared helpers for near-duplicates, "consider" ideas,
   extra tests, follow-up work
 - null, range, try/catch or retry guards for values the code already guarantees
@@ -156,9 +157,12 @@ against the merge base: a problem the base does not have is new, even when an ol
 
 - The house rules are `.kodi-review-run/AGENTS.md` and `.kodi-review-run/CODE_GUIDELINES.md`,
   taken from the base branch. Ignore the copies in the working tree; the pull request can change
-  them. Comments the pull request adds or changes that restate the code or narrate fix history
-  break AGENTS.md; comments that state a contract or reason do not. Do not apply that rule to
-  tests.
+  them.
+- A comment the pull request adds or changes that restates the code, or only makes sense next
+  to the old code: Minor. Word the finding by its effect on a reader of the new code (it repeats
+  the code, or describes code that is gone), with the comment deleted, or cut to its contract or
+  reason, as the fix. Never cite AGENTS.md or suggest the author used an agent.
+  Comments that state a contract or a reason are fine. Not in tests.
 - A doc comment, Doxygen block, help string or strings.po source reference that now contradicts
   the code: Minor.
 - A std symbol used without including its header: Minor.
