@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from email.message import Message
 from pathlib import Path
@@ -73,7 +74,9 @@ class ReferenceTests(unittest.TestCase):
         refusals = []
 
         def reply(method, path, body=None, raw=False):
-            """Answer as GitHub would for a merged PR, an open one, and an issue."""
+            """Answer as GitHub would for a merged PR, an open one, an issue and no backports."""
+            if path.startswith("/search/"):
+                return {"items": []}
             number = path.rsplit("/", 1)[1]
             if number == "29647":
                 refusals.append(urllib.error.HTTPError(path, 404, "Not Found", Message(), None))
@@ -95,7 +98,39 @@ class ReferenceTests(unittest.TestCase):
                                   "kodi22": True}])
         self.assertEqual([c.args[1] for c in request.call_args_list],
                          ["/repos/xbmc/xbmc/pulls/29647", "/repos/xbmc/xbmc/pulls/25630",
+                          "/search/issues?q=" + urllib.parse.quote(
+                              "repo:xbmc/xbmc is:pr is:merged base:Omega 25630") + "&per_page=20",
                           "/repos/xbmc/xbmc/pulls/26000"])
+
+    def test_a_merged_backport_counts_for_its_branch(self):
+        """A merged backport on a release branch counts; a mention or a failed search does not."""
+        searches = []
+
+        def reply(method, path, body=None, raw=False):
+            """Answer a merged PR, then each branch search with a mention or a backport."""
+            if not path.startswith("/search/"):
+                return {"title": "Apply the limit", "merge_commit_sha": "c" * 40,
+                        "merged_at": "2025-01-01T00:00:00Z"}
+            searches.append(urllib.parse.unquote(path))
+            if "base:Omega" in searches[-1]:
+                return {"items": [{"title": "Other fix", "body": "Unlike #29798, this keeps it."}]}
+            return {"items": [{"title": "[backport] Other title", "body": "Backport of #29798"}]}
+        releases = {"kodi21": {"compare": {"status": "DIVERGED"}},
+                    "kodi22": {"compare": {"status": "DIVERGED"}}}
+        with mock.patch.object(review, "request", side_effect=reply), \
+                mock.patch.object(review, "UPSTREAM", "fork/xbmc"), \
+                mock.patch.object(review, "graphql", return_value={"repository": releases}):
+            found = review.references({"title": "Fix", "body": "Needs #29798"})
+        self.assertEqual((found[0]["kodi21"], found[0]["kodi22"]), (False, True))
+        self.assertTrue(all("repo:xbmc/xbmc " in query for query in searches))
+        for items, has in (([{"title": "[backport] apply the limit ", "body": None}], True),
+                           ([{"title": "Apply the limit to Omega", "body": ""}], False)):
+            with mock.patch.object(review, "search", return_value=items):
+                self.assertEqual(review.backported("29798", "Apply the limit", "Piers"), has)
+        refused = urllib.error.HTTPError("/search", 403, "Forbidden", Message(), None)
+        with mock.patch.object(review, "search", side_effect=refused):
+            self.assertFalse(review.backported("29798", "Apply the limit", "Piers"))
+        refused.close()
 
     def test_piers_copies_from_kodi(self):
         """A fork's pull request still gets its Kodi 22 copies from xbmc/xbmc."""

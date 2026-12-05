@@ -158,6 +158,7 @@ KODI_REF = re.compile(r"(?:github\.com/xbmc/xbmc/(?:pull|issues)/|\bxbmc/xbmc#|(
                       r"(\d{3,})\b")
 REFERENCE_LIMIT = 5
 CONTAINED = ("BEHIND", "IDENTICAL")
+RELEASE_BRANCHES = {"kodi21": "Omega", "kodi22": "Piers"}
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.M)
 NOT_BUILDS = re.compile(r"CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\)")
 BUILD_NAMES = {"default": "Jenkins"}
@@ -889,9 +890,9 @@ def cmd_pr():
     (RUN_DIR / "pr.json").write_text(json.dumps(facts, indent=1) + "\n")
 
 
-def search(query):
-    """Search the upstream issues and pull requests, first page only."""
-    q = urllib.parse.quote(f"repo:{UPSTREAM} {query}")
+def search(query, repo=None):
+    """Search the upstream issues and pull requests, or another repository's, first page only."""
+    q = urllib.parse.quote(f"repo:{repo or UPSTREAM} {query}")
     return request("GET", f"/search/issues?q={q}&per_page=20")["items"]
 
 
@@ -1053,11 +1054,24 @@ def references(pr):
             continue
         if not ref.get("merged_at"):
             continue
-        repo = graphql(RELEASES_QUERY, sha=ref["merge_commit_sha"])["repository"]
-        has = {kodi: ((repo[kodi] or {}).get("compare") or {}).get("status") in CONTAINED
-               for kodi in ("kodi21", "kodi22")}
+        branches = graphql(RELEASES_QUERY, sha=ref["merge_commit_sha"])["repository"]
+        has = {kodi: ((branches[kodi] or {}).get("compare") or {}).get("status") in CONTAINED
+               or backported(number, ref["title"], branch)
+               for kodi, branch in RELEASE_BRANCHES.items()}
         found.append({"number": int(number), "title": ref["title"], **has})
     return found
+
+
+def backported(number, title, branch):
+    """Whether a merged backport carries a Kodi pull request to a release branch."""
+    try:
+        found = search(f"is:pr is:merged base:{branch} {number}", KODI)
+    except urllib.error.HTTPError:
+        return False
+    title = title.strip().casefold()
+    return any(str(number) in BACKPORT_OF.findall(f"{item['title']}\n{item.get('body') or ''}")
+               or BACKPORT_TAG.sub("", item["title"]).strip().casefold() == title
+               for item in found)
 
 
 def earlier_kodi22():
