@@ -309,3 +309,5 @@ Never write @names, links to GitHub, or #numbers. Write other pull requests as P
 that form for any whose number you read in the prepared files, the knowledge files or the tree,
 not "the separate fix".
 Do not say what you read or checked. Name a part you skipped only when the verdict depends on it.
+Readers never see the prepared files, so never name one or a field in it, such as the references
+list; state the fact itself.
