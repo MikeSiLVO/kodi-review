@@ -1,0 +1,2 @@
+# Jenkins' version, its own git-clang-format included; newer scripts pass flags 11 lacks
+clang-format==11.1.0 --hash=sha256:0da463012d74ad3335b6bccdb6f0721b12beac6acacc9694e2abcfc241695683

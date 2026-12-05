@@ -9,9 +9,12 @@ from review import (COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, FOR
                     format_marker, hide_summaries, load_format, moved_summary, plural,
                     push_format_due, refreshed_commits, request, unlinked)
 
+JENKINS_NOTE = ("Jenkins checks formatting with clang-format 11, which formats some lines in this "
+                "pull request differently from clang-format {}.")
+
 
 def commits_text(facts, head):
-    """Format the commits check comment: commit findings, then formatting, divided if both show."""
+    """Format the commits check comment: findings, formatting, divided if both, any Jenkins note."""
     checked = f"<sub>Checked up to {head[:12]}.</sub>"
     if "rows" not in facts:
         return f"**{COMMITS_TITLE}** · not checked.\n\n{checked}"
@@ -19,6 +22,8 @@ def commits_text(facts, head):
     found = commits_findings([r for r in rows if r["check"] != FORMATTING_CHECK])
     formatting = formatting_text([r for r in rows if r["check"] == FORMATTING_CHECK], facts)
     body = "\n\n---\n\n".join(part for part in (found, formatting) if part) or COMMITS_CLEAN
+    if facts.get("jenkins"):
+        body += "\n\n" + JENKINS_NOTE.format(facts["version"])
     return f"**{COMMITS_TITLE}** · {plural(facts['checked'], 'commit')}\n\n{body}\n\n{checked}"
 
 
