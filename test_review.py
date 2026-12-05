@@ -2606,6 +2606,31 @@ class FeedbackTests(unittest.TestCase):
         calls, code = self.run_feedback(kind="check")
         self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 3))
 
+    def test_thumbs_down_on_a_summary_quotes_it_and_asks_why_once(self):
+        """A 👎 on a summary opens an issue quoting it and asks once in the conversation."""
+        summary = f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine."
+        link = "https://redirect.github.com/xbmc/xbmc/pull/7#issuecomment-5"
+        calls, code = self.run_feedback(body=summary, kind="check")
+        self.assertIsNone(code)
+        (_, _, issue), _ = calls[4]
+        self.assertEqual(issue["title"], "👎 from dev: summary on xbmc/xbmc PR 7")
+        self.assertEqual(issue["body"], "<!-- feedback xbmc/xbmc#summary5 -->\n"
+                                        "dev gave 👎 to the summary on xbmc/xbmc PR 7. I asked "
+                                        f"them why in the conversation.\n\n### Ready to merge\n"
+                                        f"Fine.\n\n{link}")
+        ask = f"<!-- kodi-review feedback 5 -->\n{review.SUMMARY_ASK.format('dev', link)}"
+        self.assertEqual(calls[5], (("POST", "/repos/xbmc/xbmc/issues/7/comments",
+                                     {"body": ask}), None))
+        calls, _ = self.run_feedback(body=summary, kind="check", access="read", author="dev")
+        self.assertIn(review.SUMMARY_ASK_AUTHOR.format("dev", link), calls[-1][0][2]["body"])
+        asked = [{"user": {"login": review.BOT_LOGIN}, "body": ask}]
+        for (calls, _), note in ((self.run_feedback(body=summary, kind="check", thread=asked),
+                                  "already asked why"),
+                                 (self.run_feedback(body=summary, kind="check",
+                                                    repo="xbmc/repo-plugins"), "don't ask why")):
+            self.assertEqual(len(calls), 5)
+            self.assertIn(note, calls[-1][0][2]["body"])
+
 
 class RefreshTests(unittest.TestCase):
     """Fitting a posted summary to the labels, milestone and title now."""

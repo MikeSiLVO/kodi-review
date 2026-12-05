@@ -531,7 +531,7 @@ test("a label, milestone or title change on a reviewed pull request refreshes it
 /** Return the bot's issue comment event on pull request 8 with the given body. */
 function botNote(body, issue = { number: 8, pull_request: {} }) {
   return { action: "created", repository: { full_name: "xbmc/xbmc" }, issue,
-    comment: { id: 21, body, user: { login: "kodi-review[bot]", type: "Bot" } } };
+    comment: { id: 21, node_id: "IC_21", body, user: { login: "kodi-review[bot]", type: "Bot" } } };
 }
 
 test("a summary's pending builds refresh it once they finish, until a push or newer summary",
@@ -645,6 +645,22 @@ test("the bot's commits checks are stored, and their reactions name the check", 
   assert.deepEqual(await newReactions(db, query), [
     { repo: "xbmc/xbmc", pr: "8", comment: "31", login: "dev", reaction: "down", kind: "check" },
     { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev", reaction: "down" }]);
+});
+
+test("a finished summary is stored once, and its reactions go to the comment path", async () => {
+  const db = store();
+  const finished = `<!-- kodi-review sha=${"a".repeat(40)} -->\n### Ready to merge\nFine.`;
+  const moved = { ...botNote(finished.replace("a".repeat(40), "b".repeat(40))),
+    action: "edited", changes: { body: { from: finished } } };
+  assert.equal(await track("issue_comment", botNote("<!-- kodi-review sha= -->\nReviewing."),
+    REPOS, db), false);
+  assert.equal(await track("issue_comment", botNote(finished), REPOS, db), true);
+  assert.equal(await track("issue_comment", moved, REPOS, db), true);
+  assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM findings").get().n, 1);
+  const query = reactionsOf({ IC_21: { down: by("dev"), up: by("fan") } });
+  assert.deepEqual(await newReactions(db, query), [
+    { repo: "xbmc/xbmc", pr: "8", comment: "21", login: "dev", reaction: "down", kind: "check" },
+    { repo: "xbmc/xbmc", pr: "8", comment: "21", login: "fan", reaction: "up", kind: "check" }]);
 });
 
 test("only people's reactions not yet seen are new", async () => {

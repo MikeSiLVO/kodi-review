@@ -229,6 +229,11 @@ REVIEW_DUE = "Code pushed since your last review is waiting for a review of its 
 FEEDBACK_ASK = "@{} if you can share what doesn't look right here, reply and I'll check it again."
 FEEDBACK_ASK_AUTHOR = ("@{} if you can share what doesn't look right here, reply and I'll read it "
                        "at the next review.")
+SUMMARY_ASK = ("@{} if you can share what doesn't look right in [this review]({}), mention "
+               "`@kodi-review` in your reply and I'll look into it.")
+SUMMARY_ASK_AUTHOR = ("@{} if you can share what doesn't look right in [this review]({}), reply "
+                      "here and I'll read it at the next review.")
+SUMMARY_ASKED = "<!-- kodi-review feedback {} -->"
 FEEDBACK_QUOTE_LIMIT = 60_000
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
@@ -2742,7 +2747,7 @@ def refresh_kept_code(reviewed):
 
 
 def cmd_feedback():
-    """Log a team or author 👎 in an issue; ask why once on an open finding outside add-on repos."""
+    """Log a team or author 👎 in an issue; ask why once on open finding or summary, not add-ons."""
     login, number, pr = os.environ["REACTOR"], int(os.environ["FINDING"]), os.environ["FORK_PR"]
     try:
         access = request("GET", f"/repos/{REPO}/collaborators/{login}/permission")["permission"]
@@ -2754,7 +2759,7 @@ def cmd_feedback():
         skip_run(f"{login} has {access} access and did not open the pull request, so their 👎 "
                  f"is only recorded.")
     if os.environ.get("FEEDBACK_KIND") == "check":
-        log_check_feedback(login, number, pr)
+        log_comment_feedback(login, number, pr, team)
         return
     try:
         body = request("GET", f"/repos/{REPO}/pulls/comments/{number}")["body"]
@@ -2782,19 +2787,35 @@ def cmd_feedback():
                 {"body": (FEEDBACK_ASK if team else FEEDBACK_ASK_AUTHOR).format(login)})
 
 
-def log_check_feedback(login, number, pr):
-    """Log a team or author 👎 on a commits check in an issue quoting the check, asking nothing."""
+def log_comment_feedback(login, number, pr, team):
+    """Log a 👎 on a commits check or summary in an issue quoting it; ask why once on a summary."""
     try:
         body = request("GET", f"/repos/{REPO}/issues/comments/{number}")["body"]
     except urllib.error.HTTPError:
-        skip_run("The check comment has been deleted.")
-    if not FORMAT_MARKER.match(body):
-        skip_run("The comment is not a commits check.")
-    check = FORMAT_MARKER.sub("", body).strip()[:FEEDBACK_QUOTE_LIMIT]
+        skip_run("The comment has been deleted.")
     link = f"https://redirect.github.com/{REPO}/pull/{pr}#issuecomment-{number}"
-    log_feedback(f"👎 from {login}: {COMMITS_TITLE} on {REPO} PR {pr}",
-                 f"{login} gave 👎 to the {COMMITS_TITLE.lower()} on {REPO} PR {pr}.\n\n{check}"
-                 f"\n\n{link}", f"{REPO}#check{number}")
+    if FORMAT_MARKER.match(body):
+        check = FORMAT_MARKER.sub("", body).strip()[:FEEDBACK_QUOTE_LIMIT]
+        log_feedback(f"👎 from {login}: {COMMITS_TITLE} on {REPO} PR {pr}",
+                     f"{login} gave 👎 to the {COMMITS_TITLE.lower()} on {REPO} PR {pr}.\n\n"
+                     f"{check}\n\n{link}", f"{REPO}#check{number}")
+        return
+    if not MARKER.match(body):
+        skip_run("The comment is not a commits check or a summary.")
+    asked = any((c.get("user") or {}).get("login") == BOT_LOGIN
+                and (c.get("body") or "").startswith(SUMMARY_ASKED.format(number))
+                for c in paged(f"/repos/{REPO}/issues/{pr}/comments"))
+    note = ("I had already asked why in the conversation." if asked
+            else "I don't ask why in add-on repos." if REPO in ADDON_REPOS
+            else "I asked them why in the conversation.")
+    summary = MARKER.sub("", body).strip()[:FEEDBACK_QUOTE_LIMIT]
+    log_feedback(f"👎 from {login}: summary on {REPO} PR {pr}",
+                 f"{login} gave 👎 to the summary on {REPO} PR {pr}. {note}\n\n{summary}\n\n{link}",
+                 f"{REPO}#summary{number}")
+    if not (asked or REPO in ADDON_REPOS):
+        ask = (SUMMARY_ASK if team else SUMMARY_ASK_AUTHOR).format(login, link)
+        request("POST", f"/repos/{REPO}/issues/{pr}/comments",
+                {"body": f"{SUMMARY_ASKED.format(number)}\n{ask}"})
 
 
 def log_feedback(title, body, key):

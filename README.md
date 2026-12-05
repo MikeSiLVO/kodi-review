@@ -25,7 +25,7 @@ Any other comment that mentions `@kodi-review` is a question about the pull requ
 
 Under a finding, a team member's reply needs no mention. A question or dispute gets an answer, and a reply that only agrees or says a fix is coming gets a 👍.
 
-A 👎 from a team member or the pull request's author on an open finding gets a reply under it within about a minute asking what doesn't look right, unless they already replied there, the bot already asked there, or the repository is repo-scripts or repo-plugins. A team member's answer is handled like any reply under a finding; the author's is read at the next review. A 👎 on the bot's reply saying a resolved finding still stands counts as one on the finding. Each of these 👎 is logged in an issue in this repository, one issue per finding, and other 👍 and 👎 reactions are only recorded. A 👎 from either on a commits check comment is logged the same way, quoting the check, and posts nothing on the pull request.
+A 👎 from a team member or the pull request's author on an open finding gets a reply under it within about a minute asking what doesn't look right, unless they already replied there, the bot already asked there, or the repository is repo-scripts or repo-plugins. A team member's answer is handled like any reply under a finding; the author's is read at the next review. A 👎 on the bot's reply saying a resolved finding still stands counts as one on the finding. Each of these 👎 is logged in an issue in this repository, one issue per finding, and other 👍 and 👎 reactions are only recorded. A 👎 from either on a commits check comment is logged the same way, quoting the check, and posts nothing on the pull request. A 👎 from either on a summary is logged the same way, quoting the summary, and gets one reply in the conversation asking what doesn't look right, except in repo-scripts and repo-plugins. A team member answers by mentioning `@kodi-review`; the author's answer is read at the next review.
 
 ## Help
 
@@ -91,7 +91,7 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `redeliver.py` | Replays the App's webhook deliveries from the last two hours that never got through, run by `redeliver.yml`, which the relay starts every 10 minutes |
 | `test_redeliver.py` | Offline tests: `python3 -m unittest test_redeliver` |
 | `kdkcheck.py` | Tries a kdk build on pinned real skins through the skin check and diffs it with the last run: `python3 kdkcheck.py` |
-| `relay/worker.mjs` | The Cloudflare Worker that turns mentions, replies, openings, pushes and label changes into runs, refreshes a summary when its test builds finish, starts waiting reviews when they are due, starts the redelivery job every 10 minutes and starts `feedback.yml` for each new 👎 on a finding, its still-standing reply or a commits check |
+| `relay/worker.mjs` | The Cloudflare Worker that turns mentions, replies, openings, pushes and label changes into runs, refreshes a summary when its test builds finish, starts waiting reviews when they are due, starts the redelivery job every 10 minutes and starts `feedback.yml` for each new 👎 on a finding, its still-standing reply, a commits check or a summary |
 | `relay/wrangler.toml` | The Worker's address and settings |
 | `relay/schema.sql` | The Worker's D1 tables |
 | `relay/worker.test.mjs` | Worker tests: `node --test relay/worker.test.mjs` |

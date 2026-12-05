@@ -209,6 +209,8 @@ export async function track(event, payload, allowed, db) {
     const number = payload.issue.number;
     await db.batch([
       db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)").bind(repo, number),
+      db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
+        .bind(comment.node_id, comment.id, repo, number),
       PENDING_BUILDS.test(comment.body)
         ? db.prepare("INSERT OR REPLACE INTO builds (repo, pr, sha) VALUES (?, ?, ?)")
           .bind(repo, number, reviewedSha)
@@ -297,7 +299,7 @@ export async function finishedBuilds(db, query, send) {
   }
 }
 
-/** Return people's unseen reactions on open PRs' findings, still-stands replies and checks. */
+/** Return people's unseen reactions on open PRs' findings, stands replies, checks and summaries. */
 export async function newReactions(db, query) {
   const { results: findings } = await db.prepare(
     "SELECT node, comment, repo, pr, finding FROM findings WHERE closed = 0").all();
