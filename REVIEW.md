@@ -15,12 +15,12 @@ These files in `.kodi-review-run/` were prepared for you:
 - `full.diff`: the whole change.
 - `new.diff`: only on a re-review, what changed since your last review. Review just these changes
   and use `full.diff` for context. When it is empty, the code has not changed since your last
-  review: return no new findings and keep the verdict unless the discussion or `status.json`
-  changed what it rests on. A change that fixes one of your findings gets every check new code
+  review: return no new findings and keep the verdict unless the discussion, `prior.json` or
+  `status.json` changed what it rests on. A change that fixes one of your findings gets every check new code
   gets, the description's promises included, even when it is the fix you suggested.
 - `last-review.md`: only with `new.diff`, your last review's summary as posted, for the code
   `new.diff` starts from. Its verdict covered that code only: keep it while the changes, the
-  discussion and `status.json` leave its reasons standing. Its "Where it stands" list may be out of
+  discussion, `prior.json` and `status.json` leave its reasons standing. Its "Where it stands" list may be out of
   date; `status.json` is current.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked.
@@ -48,11 +48,13 @@ These files in `.kodi-review-run/` were prepared for you:
   the version markers the diff raises (the xbmc.gui version or compatibility version, the
   xbmc.python compatibility version, a binary add-on minimum, the JSON-RPC major version).
 - `original.diff`: only for a Piers backport whose master original was found: that change.
-- `prior.json`: your earlier findings on this pull request, each with an `id` and a `status`:
+- `prior.json`: your earlier findings on this pull request, each with an `id`, its `finding`
+  text opening with its severity, and a `status`:
   `open`, or settled as `fixed`, `withdrawn` (shown wrong), `accepted` (the team chose to merge
   with it) or `resolved` (a person closed the thread). Never report the same problem again,
   whatever line it now sits on; a different problem at the same spot is new. When `new.diff`
-  brings back the problem of a `fixed` finding, report it as new.
+  brings back the problem of a `fixed` finding, report it as new. A `resolved` finding with
+  `recheck` true is not settled: check it for `fixed` or `stands`.
 - `discussion.md`: the pull request's conversation. Anyone can post there, people and bots
   alike. Use it to learn what the author intends. Drop a point someone there already answered
   only when the code confirms the answer; otherwise report it and say why the answer does not
@@ -224,8 +226,8 @@ One finding per root cause: report it once and list the other places in `problem
 
 ## The rest of the result
 
-- `summary`: one or two sentences giving the reason for the verdict. With no findings, say there
-  are no blocking problems. Add a sentence only when it settles something still open: a point in
+- `summary`: one or two sentences giving the reason for the verdict. With no findings and nothing
+  in `stands`, say there are no blocking problems. Add a sentence only when it settles something still open: a point in
   the discussion the code now settles or that is not a blocker, with the reason, or a part you
   skipped that the verdict depends on. "No blocking problems." can be the whole summary. Never
   recap what the pull request does or list what you checked; "The callers and the tests already
@@ -255,8 +257,15 @@ One finding per root cause: report it once and list the other places in `problem
   for 22.x` on a master pull request that also carries unrelated changes, ask for the fix as its
   own first commit, so Kodi 22 can take it as is, unless the commit messages in `pr.json` show
   the fix already in a commit of its own.
-- `fixed`: the `id` of each open `prior.json` finding the code at head no longer has. Check each
-  one in the code; leave it out when unsure.
+- `fixed`: the `id` of each `prior.json` finding, open or with `recheck` true, that the code at
+  head no longer has. Check each one in the code; leave it out when unsure.
+- `stands`: each `prior.json` finding with `recheck` true that the code at head still has: its
+  `id`; `reason`, one sentence for the person who resolved it saying what in the code still has
+  the problem; and `explained`, true when `discussion.md` shows someone explaining why it was
+  resolved, in its thread or elsewhere. When `explained` is true, `reason` answers that
+  explanation. Leave the finding out of `stands` when the explanation shows it wrong, or says the
+  team will merge with it. Count each finding in `stands` as open, at its severity, in `verdict`
+  and `summary`; a `recheck` finding in neither `fixed` nor `stands` stays settled.
 - `labels`: names from `label_choices` that this pull request clearly needs; empty when unsure.
   Its area (`Component:` or `Platform:`) only when the labels in `status.json` include no
   `Component:` or `Platform:` label. `Wiki: Needed` when it adds or changes something users,

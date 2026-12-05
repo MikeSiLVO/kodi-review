@@ -16,6 +16,19 @@
     "kodi22_reason": {"type": "string"},
     "next_step": {"type": "string"},
     "fixed": {"type": "array", "items": {"type": "string"}},
+    "stands": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "reason", "explained"],
+        "properties": {
+          "id": {"type": "string"},
+          "reason": {"type": "string"},
+          "explained": {"type": "boolean"}
+        }
+      }
+    },
     "labels": {"type": "array", "items": {"type": "string"}},
     "breaks": {"type": "array", "items": {"type": "string"}},
     "findings": {

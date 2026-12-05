@@ -181,14 +181,32 @@ THREADS_QUERY = """query($owner: String!, $name: String!, $number: Int!, $after:
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     reviewThreads(first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
-      nodes { id isResolved path line
-        comments(first: 20) { nodes { databaseId author { login __typename } body } } }
+      nodes { id isResolved path line resolvedBy { login }
+        comments(first: 20) { nodes { databaseId author { login __typename } body createdAt } } }
 }}}}"""
 SHOWN_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on IssueComment { id isMinimized } } }"
 HIDE_MUTATION = """mutation($id: ID!) {
   minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { clientMutationId } }"""
 RESOLVE_MUTATION = """mutation($id: ID!) {
   resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"""
+UNRESOLVE_MUTATION = """mutation($id: ID!) {
+  unresolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"""
+# a person's resolve settles any finding posted before this
+RECHECK_FROM = "2026-12-05T04:00:00Z"
+STANDS_MARKER = "<!-- kodi-review stands -->"
+STANDS_UNSEEN = "I didn't see a reply explaining why it was resolved, and it still stands: {}"
+STANDS_ANSWERED = "The explanation given doesn't change it: {}"
+STANDS_REOPENED = (f"{STANDS_MARKER}\nI've reopened this once to ask for feedback. {{}} It counts "
+                   "until the code changes or the team accepts it. Please reply with why you "
+                   "closed it; I'll read it at the next review. If the finding is wrong, give this "
+                   "comment a 👎 and say why.")
+STANDS_TEAM = (f"{STANDS_MARKER}\n{{}} It counts until the code changes. If the team is merging "
+               "with it, reply saying so and I'll mark it accepted. If the finding is wrong, give "
+               "this comment a 👎 and say why.")
+STANDING_ONE = ("**Resolved, still standing:** {}. The code still has it; a maintainer can accept "
+                "it by replying in its thread that the team is merging with it.")
+STANDING_MANY = ("**Resolved, still standing:** the code still has these; a maintainer can accept "
+                 "one by replying in its thread that the team is merging with it.")
 BOT_ACTOR = "kodi-review"
 RELEASES_QUERY = """query($sha: String!) { repository(owner: "xbmc", name: "xbmc") {
   kodi21: ref(qualifiedName: "refs/heads/Omega") { compare(headRef: $sha) { status } }
@@ -207,6 +225,8 @@ RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
 REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
 FEEDBACK_ASK = "@{} what's wrong with this finding? Reply here and I'll check it again."
+FEEDBACK_ASK_AUTHOR = ("@{} what's wrong with this finding? Reply here and I'll read it at the "
+                       "next review.")
 FEEDBACK_QUOTE_LIMIT = 60_000
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
@@ -1096,13 +1116,17 @@ def team_logins(comments):
     """Return the commenters who merged an upstream pull request lately; none if lookup fails."""
     people = {c["user"]["login"] for c in comments
               if (c.get("user") or {}).get("type") == "User" and c["user"].get("login")}
+    return people & recent_mergers()
+
+
+def recent_mergers():
+    """Return who merged an upstream pull request lately; none if the lookup fails."""
     try:
         events = itertools.islice(paged(f"/repos/{UPSTREAM}/issues/events"), MERGE_EVENTS)
-        mergers = {(e.get("actor") or {}).get("login") for e in events
-                   if e.get("event") == "merged"}
+        return {(e.get("actor") or {}).get("login") for e in events
+                if e.get("event") == "merged"}
     except urllib.error.URLError:
         return set()
-    return people & mergers
 
 
 def kept_comments(comments, by_id):
@@ -1213,8 +1237,8 @@ def prior_text(body):
     return re.sub(r"\n{3,}", "\n\n", body.split("\n\n**Fix:**", 1)[0]).strip()[:PRIOR_LIMIT]
 
 
-def earlier_findings(threads):
-    """Return the bot's findings, open or settled, with their text and whether a person replied."""
+def earlier_findings(threads, author=None, author_team=False):
+    """Return the bot's findings, whether a person replied, and who resolved a rechecked one."""
     found = []
     for t in threads:
         comments = t["comments"]["nodes"]
@@ -1229,9 +1253,16 @@ def earlier_findings(threads):
         else:
             continue
         replied = any((c["author"] or {}).get("__typename") == "User" for c in comments[1:])
-        found.append({"id": t["id"], "comment": comments[0].get("databaseId"), "path": t["path"],
-                      "line": t["line"], "status": status, "finding": prior_text(finding),
-                      "replied": replied})
+        entry = {"id": t["id"], "comment": comments[0].get("databaseId"), "path": t["path"],
+                 "line": t["line"], "status": status, "finding": prior_text(finding),
+                 "replied": replied}
+        if status == "resolved" and (comments[0].get("createdAt") or "") >= RECHECK_FROM:
+            resolver = (t.get("resolvedBy") or {}).get("login")
+            entry.update(recheck=True, resolved_by=resolver,
+                         team=resolver != author or author_team,
+                         asked=any((c["author"] or {}).get("__typename") == "Bot"
+                                   and c["body"].startswith(STANDS_MARKER) for c in comments[1:]))
+        found.append(entry)
     return found
 
 
@@ -1252,8 +1283,12 @@ def review_threads():
 def cmd_prior():
     """Write the bot's findings on the pull request, open and settled, to prior.json."""
     RUN_DIR.mkdir(exist_ok=True)
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    author = (pr.get("user") or {}).get("login")
+    author_team = (pr.get("author_association") in ("MEMBER", "OWNER")
+                   or author in recent_mergers())
     (RUN_DIR / "prior.json").write_text(
-        json.dumps(earlier_findings(review_threads()), indent=1) + "\n")
+        json.dumps(earlier_findings(review_threads(), author, author_team), indent=1) + "\n")
 
 
 def cmd_last_review():
@@ -1372,6 +1407,9 @@ def status_lines(status, result):
     if compat := (status.get("compat") or []) + (result.get("breaks") or []):
         lines.append("**Compatibility:**" + (f" {compat[0]}" if len(compat) == 1 else
                                              "".join(f"\n  - {item}" for item in compat)))
+    if standing := status.get("standing") or []:
+        lines.append(STANDING_ONE.format(standing[0]) if len(standing) == 1 else
+                     STANDING_MANY + "".join(f"\n  - {item}" for item in standing))
     if status.get("reviews"):
         lines.append("**Reviews:** " + "; ".join(reviewer_text(r) for r in status["reviews"]))
     if builds := builds_line(status.get("builds") or {}):
@@ -1749,13 +1787,26 @@ def queue_resolve(comment):
     queue.write_text(json.dumps([*queued, comment]) + "\n")
 
 
-def cmd_resolve():
-    """Resolve the threads this run settled, when the bot started them and they are still open."""
+def queued_ids(name):
+    """Load a queue of ids this run wrote, or none."""
     try:
-        queued = set(json.loads((RUN_DIR / "resolve.json").read_text()))
+        return set(json.loads((RUN_DIR / name).read_text()))
     except (OSError, json.JSONDecodeError):
+        return set()
+
+
+def cmd_resolve():
+    """Resolve the bot's threads this run settled; reopen the one it asked feedback in."""
+    queued, reopen = queued_ids("resolve.json"), queued_ids("reopen.json")
+    if not (queued or reopen):
         return
     for thread in review_threads():
+        if thread["id"] in reopen and thread["isResolved"]:
+            try:
+                graphql(UNRESOLVE_MUTATION, id=thread["id"])
+            except (urllib.error.URLError, RuntimeError) as err:
+                print(f"Could not reopen {thread['id']}: {err}")
+            continue
         first = (thread["comments"]["nodes"] or [{}])[0]
         author = first.get("author") or {}
         if (first.get("databaseId") in queued and not thread["isResolved"]
@@ -1765,6 +1816,55 @@ def cmd_resolve():
                 graphql(RESOLVE_MUTATION, id=thread["id"])
             except (urllib.error.URLError, RuntimeError) as err:
                 print(f"Could not resolve {thread['id']}: {err}")
+
+
+def standing_findings(prior, result, fixed):
+    """Return each resolved finding the model rechecked and found still standing, with why."""
+    rechecked = {f.get("id"): f for f in prior if f.get("recheck")}
+    standing = {}
+    for item in result.get("stands") or []:
+        finding = rechecked.get(item.get("id"))
+        severity = finding and PRIOR_SEVERITY.match(finding["finding"])
+        if finding and severity and finding["id"] not in fixed:
+            reason = str(item.get("reason") or "").strip()
+            standing[finding["id"]] = dict(finding, severity=severity.group(1),
+                                           explained=bool(item.get("explained")),
+                                           reason=reason if reason.endswith(".") else reason + ".")
+    return list(standing.values())
+
+
+def standing_reply(standing):
+    """Return the lone unasked Serious or Moderate standing finding and its reply, or None."""
+    fresh = [f for f in standing if not f.get("asked") and f["severity"] != "Minor"]
+    # an author's reply says the thread was reopened, which takes the resolve step's token
+    if len(fresh) != 1 or not (fresh[0].get("team") or can_resolve()):
+        return None
+    finding = fresh[0]
+    lead = (STANDS_ANSWERED if finding["explained"] else STANDS_UNSEEN).format(finding["reason"])
+    return finding, unlinked((STANDS_TEAM if finding.get("team") else STANDS_REOPENED).format(lead))
+
+
+def post_standing_reply(finding, body):
+    """Reply in a standing finding's thread, queuing an author's resolved thread to reopen."""
+    try:
+        request("POST", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments/"
+                f"{finding['comment']}/replies", {"body": body})
+    except urllib.error.URLError as err:
+        print(f"Could not reply to {finding['id']}: {err}")
+        return
+    if not finding.get("team"):
+        queue = RUN_DIR / "reopen.json"
+        queue.write_text(json.dumps([finding["id"]]) + "\n")
+
+
+def standing_lines(standing):
+    """Link each standing finding by its title, for the summary."""
+    lines = []
+    for finding in standing:
+        title = REDIRECTED.sub(r"\1", finding["finding"].split("\n", 1)[0]).strip("*")
+        link = f"https://redirect.github.com/{REPO}/pull/{os.environ['FORK_PR']}"
+        lines.append(f"[{title}]({link}#discussion_r{finding['comment']})")
+    return lines
 
 
 def mark_fixed(prior, ids, head):
@@ -1801,8 +1901,9 @@ def cmd_post():
         post_summary(reviewed_sha(), WITHHELD, final=False)
         sys.exit(1)
     prior = load_prior()
-    listed = {f.get("id") for f in prior if f.get("status", "open") == "open"}
+    listed = {f.get("id") for f in prior if f.get("status", "open") == "open" or f.get("recheck")}
     fixed = [tid for tid in dict.fromkeys(result.get("fixed") or []) if tid in listed]
+    standing = standing_findings(prior, result, fixed)
     spots = finding_spots(prior, fixed, ("open", "withdrawn", "accepted", "resolved"))
     rank = SEVERITIES.index
     result = dict(result, findings=[
@@ -1812,11 +1913,15 @@ def cmd_post():
     inline, loose = place_findings(result["findings"], lines)
     rerun = (RUN_DIR / "new.diff").exists()
     still_open = [{"severity": severity} for severity in finding_spots(prior, fixed).values()]
-    status = dict(load_status(), format=posted_format(load_format(), head))
+    still_open += [{"severity": f["severity"]} for f in standing]
+    status = dict(load_status(), format=posted_format(load_format(), head),
+                  standing=standing_lines(standing))
     summary = unlinked(summary_text(result, status, head, loose, rerun, len(fixed), still_open))
     for comment in inline:
         comment["body"] = unlinked(comment["body"])
-    if any(CREDENTIAL.search(text) for text in [summary] + [c["body"] for c in inline]):
+    reply = standing_reply(standing)
+    texts = [summary] + [c["body"] for c in inline] + ([reply[1]] if reply else [])
+    if any(CREDENTIAL.search(text) for text in texts):
         post_summary(reviewed_sha(), WITHHELD, final=False)
         sys.exit(1)
     marked = mark_fixed(prior, fixed, head)
@@ -1825,6 +1930,8 @@ def cmd_post():
     if inline:
         request("POST", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/reviews",
                 {"commit_id": head, "event": "COMMENT", "comments": inline})
+    if reply:
+        post_standing_reply(*reply)
     post_summary(head, summary)
 
 
@@ -2613,14 +2720,17 @@ def refresh_kept_code(reviewed):
 
 
 def cmd_feedback():
-    """Log a team 👎 as a bot repo issue; on a finding, ask why if open, unreplied, not add-on."""
+    """Log a team or author 👎 in an issue; ask why once on an open finding outside add-on repos."""
     login, number, pr = os.environ["REACTOR"], int(os.environ["FINDING"]), os.environ["FORK_PR"]
     try:
         access = request("GET", f"/repos/{REPO}/collaborators/{login}/permission")["permission"]
     except urllib.error.HTTPError:
         access = "none"
-    if access not in CAN_ASK:
-        skip_run(f"{login} has {access} access, so their 👎 is only recorded.")
+    team = access in CAN_ASK
+    author = (request("GET", f"/repos/{REPO}/pulls/{pr}").get("user") or {}).get("login")
+    if not team and login != author:
+        skip_run(f"{login} has {access} access and did not open the pull request, so their 👎 "
+                 f"is only recorded.")
     if os.environ.get("FEEDBACK_KIND") == "check":
         log_check_feedback(login, number, pr)
         return
@@ -2629,24 +2739,29 @@ def cmd_feedback():
     except urllib.error.HTTPError:
         skip_run("The finding has been deleted.")
     settled = SETTLED.match(body)
-    replied = any(c.get("in_reply_to_id") == number and (c.get("user") or {}).get("login") == login
-                  for c in paged(f"/repos/{REPO}/pulls/{pr}/comments"))
+    thread = [c for c in paged(f"/repos/{REPO}/pulls/{pr}/comments")
+              if c.get("in_reply_to_id") == number]
+    replied = any((c.get("user") or {}).get("login") == login for c in thread)
+    asked = any((c.get("user") or {}).get("login") == BOT_LOGIN
+                and (c.get("body") or "").startswith(STANDS_MARKER) for c in thread)
     note = (f"The finding was already {SETTLED_STATUS[settled.group(1)]}." if settled
             else "They had already replied in the thread." if replied
+            else "I had already asked why in the thread." if asked
             else "Replies there get no answer, so I didn't ask why." if REPO in ADDON_REPOS
             else "I asked them why in the thread.")
     headline = unlinked((settled.group(2) if settled else body).split("\n", 1)[0])
     link = f"https://redirect.github.com/{REPO}/pull/{pr}#discussion_r{number}"
     title = REDIRECTED.sub(r"\1", headline).strip("*")
     log_feedback(f"👎 from {login}: {title}",
-                 f"{login} gave 👎 to a finding on {REPO} PR {pr}. {note}\n\n{headline}\n\n{link}")
-    if not (settled or replied or REPO in ADDON_REPOS):
+                 f"{login} gave 👎 to a finding on {REPO} PR {pr}. {note}\n\n{headline}\n\n{link}",
+                 f"{REPO}#{number}")
+    if not (settled or replied or asked or REPO in ADDON_REPOS):
         request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies",
-                {"body": FEEDBACK_ASK.format(login)})
+                {"body": (FEEDBACK_ASK if team else FEEDBACK_ASK_AUTHOR).format(login)})
 
 
 def log_check_feedback(login, number, pr):
-    """Log a team 👎 on a commits check comment as an issue quoting the check, asking nothing."""
+    """Log a team or author 👎 on a commits check in an issue quoting the check, asking nothing."""
     try:
         body = request("GET", f"/repos/{REPO}/issues/comments/{number}")["body"]
     except urllib.error.HTTPError:
@@ -2657,13 +2772,21 @@ def log_check_feedback(login, number, pr):
     link = f"https://redirect.github.com/{REPO}/pull/{pr}#issuecomment-{number}"
     log_feedback(f"👎 from {login}: {COMMITS_TITLE} on {REPO} PR {pr}",
                  f"{login} gave 👎 to the {COMMITS_TITLE.lower()} on {REPO} PR {pr}.\n\n{check}"
-                 f"\n\n{link}")
+                 f"\n\n{link}", f"{REPO}#check{number}")
 
 
-def log_feedback(title, body):
-    """Log the 👎 as an issue in the bot's own repository."""
-    request("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/issues",
-            {"title": title[:200], "body": body}, token=os.environ["ISSUE_TOKEN"])
+def log_feedback(title, body, key):
+    """Log the 👎 in the bot's own repository: on the open issue for its comment, or a new one."""
+    repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["ISSUE_TOKEN"]
+    marker = f"<!-- feedback {key} -->"
+    issues = request("GET", f"/repos/{repo}/issues?state=open&per_page=100", token=token)
+    issue = next((i for i in issues if marker in (i.get("body") or "")), None)
+    if issue:
+        request("POST", f"/repos/{repo}/issues/{issue['number']}/comments", {"body": body},
+                token=token)
+    else:
+        request("POST", f"/repos/{repo}/issues",
+                {"title": title[:200], "body": f"{marker}\n{body}"}, token=token)
 
 
 COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,

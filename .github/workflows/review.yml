@@ -309,8 +309,8 @@ jobs:
             git diff "$BASE_SHA" "$HEAD_SHA" "${limit[@]}" > .kodi-review-run/raw.diff
             python3 "$BOT/addon.py" prep
             cp "$BOT/ADDON.md" "$RUNNER_TEMP/instructions.md"
-            schema=$(jq -c 'del(.properties.kodi22, .properties.kodi22_reason, .properties.breaks)
-              | .required -= ["kodi22", "kodi22_reason"]' "$BOT/schema.json")
+            schema=$(jq -c 'del(.properties.kodi22, .properties.kodi22_reason, .properties.breaks,
+              .properties.stands) | .required -= ["kodi22", "kodi22_reason"]' "$BOT/schema.json")
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
           fi
@@ -528,8 +528,10 @@ jobs:
             *) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py post ;;
           esac
 
-      - name: Resolve the threads this run settled
-        if: ${{ steps.resolver.outcome == 'success' && hashFiles('.kodi-review-run/resolve.json') != '' }}
+      - name: Resolve the threads this run settled and reopen the one it asked feedback in
+        if: >-
+          ${{ steps.resolver.outcome == 'success' && hashFiles('.kodi-review-run/resolve.json',
+          '.kodi-review-run/reopen.json') != '' }}
         env:
           GH_TOKEN: ${{ steps.resolver.outputs.token }}
         run: python3 bot/review.py resolve

@@ -20,6 +20,7 @@ const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
 const WEBLATE = "weblate";
 const BOT = "kodi-review[bot]";
 const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
+const STANDS = /^<!-- kodi-review stands -->/;
 const SUMMARY = /^<!-- kodi-review sha=/;
 const COMMITS_CHECK = /^<!-- kodi-review format sha=/;
 const FINISHED_SUMMARY = /^<!-- kodi-review sha=(\S*) -->\n### /;
@@ -185,6 +186,15 @@ export async function track(event, payload, allowed, db) {
       .bind(comment.node_id, comment.id, repo, payload.pull_request.number).run();
     return true;
   }
+  if (event === "pull_request_review_comment" && payload.action === "created"
+      && comment?.user?.login === BOT && comment.in_reply_to_id
+      && STANDS.test(comment.body || "")) {
+    await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr, finding) "
+      + "VALUES (?, ?, ?, ?, ?)")
+      .bind(comment.node_id, comment.id, repo, payload.pull_request.number, comment.in_reply_to_id)
+      .run();
+    return true;
+  }
   if (event === "issue_comment" && payload.action === "created" && comment?.user?.login === BOT
       && COMMITS_CHECK.test(comment.body || "") && payload.issue?.pull_request) {
     await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
@@ -287,10 +297,10 @@ export async function finishedBuilds(db, query, send) {
   }
 }
 
-/** Return people's reactions on open PRs' findings and commits checks not yet marked seen. */
+/** Return people's unseen reactions on open PRs' findings, still-stands replies and checks. */
 export async function newReactions(db, query) {
   const { results: findings } = await db.prepare(
-    "SELECT node, comment, repo, pr FROM findings WHERE closed = 0").all();
+    "SELECT node, comment, repo, pr, finding FROM findings WHERE closed = 0").all();
   const { results: seenRows } = await db.prepare("SELECT s.comment, s.reaction, s.login "
     + "FROM seen s JOIN findings f ON f.comment = s.comment WHERE f.closed = 0").all();
   const seen = new Set(seenRows.map((r) => `${r.comment} ${r.reaction} ${r.login}`));
@@ -305,9 +315,11 @@ export async function newReactions(db, query) {
           .filter((login) => login && !login.endsWith("[bot]"));
         for (const login of new Set(logins)) {
           if (seen.has(`${finding.comment} ${reaction} ${login}`)) continue;
+          // a reply's reaction is the finding's feedback, kept seen under the reply
           fresh.push({ repo: finding.repo, pr: String(finding.pr),
-            comment: String(finding.comment), login, reaction,
-            ...(finding.node.startsWith("IC_") ? { kind: "check" } : {}) });
+            comment: String(finding.finding ?? finding.comment), login, reaction,
+            ...(finding.node.startsWith("IC_") ? { kind: "check" } : {}),
+            ...(finding.finding ? { seen: String(finding.comment) } : {}) });
         }
       }
     }
@@ -319,7 +331,7 @@ export async function newReactions(db, query) {
 function markSeen(db, reactions) {
   return reactions.length && db.batch(reactions.map((r) => db.prepare(
     "INSERT OR IGNORE INTO seen (comment, reaction, login) VALUES (?, ?, ?)")
-    .bind(Number(r.comment), r.reaction, r.login)));
+    .bind(Number(r.seen ?? r.comment), r.reaction, r.login)));
 }
 
 /** Query GitHub GraphQL; return its data, partial or whole, or null. */
@@ -344,10 +356,10 @@ async function pollReactions(env) {
   const fresh = await newReactions(env.DB,
     (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN));
   const seen = fresh.filter((r) => r.reaction === "up");
-  for (const { reaction, ...inputs } of fresh.filter((r) => r.reaction === "down")
-    .slice(0, POLL_DISPATCHES)) {
+  for (const down of fresh.filter((r) => r.reaction === "down").slice(0, POLL_DISPATCHES)) {
+    const { reaction: _reaction, seen: _seen, ...inputs } = down;
     const reply = await dispatch(env, "feedback.yml", inputs);
-    if (reply.ok) seen.push({ reaction, ...inputs });
+    if (reply.ok) seen.push(down);
     else console.log(`feedback job not started: ${reply.status} `
       + (await reply.text()).slice(0, 300));
   }

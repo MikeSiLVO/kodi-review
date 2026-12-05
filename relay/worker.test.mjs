@@ -699,6 +699,34 @@ test("the minute cron starts a review whose wait is over, and the other cron doe
     assert.equal(dispatched.filter((url) => url.includes("review.yml")).length, 1);
   });
 
+test("a 👎 on the bot's still-stands reply is feedback on its finding, sent once", async (t) => {
+  const db = store();
+  await track("pull_request_review_comment", postedFinding(11), REPOS, db);
+  const reply = (body) => ({ ...postedFinding(21, body),
+    comment: { ...postedFinding(21, body).comment, in_reply_to_id: 11 } });
+  assert.equal(await track("pull_request_review_comment",
+    reply("Fixed in `abc`."), REPOS, db), false);
+  assert.equal(await track("pull_request_review_comment",
+    reply("<!-- kodi-review stands -->\nI've reopened this once."), REPOS, db), true);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url, init });
+    return String(url).endsWith("/graphql")
+      ? Response.json({ data: { nodes: [{ down: by(), up: by() },
+        { down: by("author"), up: by() }] } })
+      : new Response(null, { status: 204 });
+  });
+  t.mock.method(console, "log", () => {});
+  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+  const dispatched = calls.filter((c) => /feedback\.yml\/dispatches/.test(c.url));
+  assert.equal(dispatched.length, 1);
+  assert.deepEqual(JSON.parse(dispatched[0].init.body), { ref: "main",
+    inputs: { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "author" } });
+  assert.deepEqual(db.sqlite.prepare("SELECT comment, login FROM seen").all()
+    .map((r) => ({ ...r })), [{ comment: 21, login: "author" }]);
+});
+
 test("a failed feedback dispatch is retried on the next minute", async (t) => {
   const db = store();
   await track("pull_request_review_comment", postedFinding(11), REPOS, db);

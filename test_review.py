@@ -2520,10 +2520,16 @@ class FeedbackTests(unittest.TestCase):
     """Logging a 👎 on a finding."""
 
     def run_feedback(self, access="write", body="**Minor: Leak in #30999**\n\nDetail.", thread=(),
-                     repo="xbmc/xbmc", kind=""):
+                     repo="xbmc/xbmc", kind="", author="someone", issues=()):
         """Run the feedback command; return the requests with their tokens and the exit code."""
         def answer(method, path, _body=None, raw=False, token=None):
-            return {"permission": access} if path.endswith("/permission") else {"body": body}
+            if path.endswith("/permission"):
+                return {"permission": access}
+            if path.endswith("/pulls/7"):
+                return {"user": {"login": author}}
+            if "/issues?" in path:
+                return list(issues)
+            return {"body": body}
 
         env = {"REACTOR": "dev", "FINDING": "5", "FORK_PR": "7", "ISSUE_TOKEN": "issues",
                "GITHUB_REPOSITORY": "MikeSiLVO/kodi-review", "FEEDBACK_KIND": kind}
@@ -2541,29 +2547,45 @@ class FeedbackTests(unittest.TestCase):
         """A writer's 👎 opens an unlinked issue in the bot repo and asks them in the thread."""
         calls, code = self.run_feedback()
         self.assertIsNone(code)
-        (method, path, issue), token = calls[2]
+        (method, path, issue), token = calls[4]
         self.assertEqual((method, path, token), ("POST", "/repos/MikeSiLVO/kodi-review/issues",
                                                  "issues"))
         self.assertEqual(issue["title"], "👎 from dev: Minor: Leak in PR 30999")
         self.assertIn("I asked them why", issue["body"])
         self.assertIn("https://redirect.github.com/xbmc/xbmc/pull/7#discussion_r5", issue["body"])
-        self.assertEqual(calls[3], (("POST", "/repos/xbmc/xbmc/pulls/7/comments/5/replies",
+        self.assertTrue(issue["body"].startswith("<!-- feedback xbmc/xbmc#5 -->\n"))
+        self.assertEqual(calls[5], (("POST", "/repos/xbmc/xbmc/pulls/7/comments/5/replies",
                                      {"body": review.FEEDBACK_ASK.format("dev")}), None))
 
-    def test_thumbs_down_without_write_access_is_only_recorded(self):
-        """A 👎 from someone without write access posts nothing."""
+    def test_the_authors_thumbs_down_counts_and_others_are_only_recorded(self):
+        """The PR author's 👎 is logged and asked about for the next review; others post nothing."""
+        calls, code = self.run_feedback(access="read", author="dev")
+        self.assertIsNone(code)
+        self.assertEqual(calls[-1][0][2], {"body": review.FEEDBACK_ASK_AUTHOR.format("dev")})
         calls, code = self.run_feedback(access="read")
-        self.assertEqual(code, review.SKIP_EXIT)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 2))
 
-    def test_no_ask_on_a_settled_or_answered_finding_or_an_addon_repo(self):
+    def test_a_second_thumbs_down_comments_on_the_findings_issue(self):
+        """A 👎 on a finding that already has an open issue adds to it instead of opening one."""
+        issues = [{"number": 3, "body": "<!-- feedback xbmc/xbmc#9 -->\nOther."},
+                  {"number": 4, "body": "<!-- feedback xbmc/xbmc#5 -->\nFirst."}]
+        calls, _ = self.run_feedback(issues=issues)
+        (method, path, comment), token = calls[4]
+        self.assertEqual((method, path, token),
+                         ("POST", "/repos/MikeSiLVO/kodi-review/issues/4/comments", "issues"))
+        self.assertIn("dev gave 👎", comment["body"])
+
+    def test_no_ask_on_a_settled_answered_or_asked_finding_or_an_addon_repo(self):
         """The issue says why no ask was posted when one would be pointless."""
         answered = [{"in_reply_to_id": 5, "user": {"login": "dev"}}]
+        asked = [{"in_reply_to_id": 5, "user": {"login": review.BOT_LOGIN},
+                  "body": f"{review.STANDS_MARKER}\nI've reopened this once."}]
         withdrawn = "**Withdrawn:** Freed.\n\n**Minor: Leak**\n\nDetail."
         for (calls, _), note in ((self.run_feedback(body=withdrawn), "already withdrawn"),
                                  (self.run_feedback(thread=answered), "already replied"),
+                                 (self.run_feedback(thread=asked), "already asked why"),
                                  (self.run_feedback(repo="xbmc/repo-plugins"), "didn't ask why")):
-            self.assertEqual(len(calls), 3)
+            self.assertEqual(len(calls), 5)
             self.assertIn(note, calls[-1][0][2]["body"])
 
     def test_thumbs_down_on_a_commits_check_quotes_it_and_asks_nothing(self):
@@ -2571,17 +2593,18 @@ class FeedbackTests(unittest.TestCase):
         check = f"<!-- kodi-review format sha={'a' * 40} -->\n**Commits check** · 2 commits"
         calls, code = self.run_feedback(body=check, kind="check")
         self.assertIsNone(code)
-        self.assertEqual(calls[1][0][:2], ("GET", "/repos/xbmc/xbmc/issues/comments/5"))
-        (method, path, issue), token = calls[2]
+        self.assertEqual(calls[2][0][:2], ("GET", "/repos/xbmc/xbmc/issues/comments/5"))
+        (method, path, issue), token = calls[4]
         self.assertEqual((method, path, token), ("POST", "/repos/MikeSiLVO/kodi-review/issues",
                                                  "issues"))
         self.assertEqual(issue["title"], "👎 from dev: Commits check on xbmc/xbmc PR 7")
-        self.assertEqual(issue["body"], "dev gave 👎 to the commits check on xbmc/xbmc PR 7.\n\n"
+        self.assertEqual(issue["body"], "<!-- feedback xbmc/xbmc#check5 -->\n"
+                                        "dev gave 👎 to the commits check on xbmc/xbmc PR 7.\n\n"
                                         "**Commits check** · 2 commits\n\nhttps://redirect.github"
                                         ".com/xbmc/xbmc/pull/7#issuecomment-5")
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 5)
         calls, code = self.run_feedback(kind="check")
-        self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 2))
+        self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 3))
 
 
 class RefreshTests(unittest.TestCase):
@@ -2721,3 +2744,126 @@ class RefreshTests(unittest.TestCase):
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 review.cmd_refresh()
             self.assertEqual(sum(c.args[0] == "PATCH" for c in request.call_args_list), edits)
+
+
+class StandingTests(unittest.TestCase):
+    """Findings a person resolved while the code still has them."""
+
+    def thread(self, tid, created, resolver="dev", replies=()):
+        """Return a resolved thread of a bot finding posted at the given time."""
+        comments = [{"databaseId": 11, "body": "**Moderate: Leak**\n\nDetail.",
+                     "createdAt": created, "author": {"login": "kodi-review", "__typename": "Bot"}}]
+        comments += [{"databaseId": 12, "body": body, "createdAt": created,
+                      "author": {"login": login, "__typename": kind}}
+                     for login, kind, body in replies]
+        return {"id": tid, "isResolved": True, "path": "a.cpp", "line": 3,
+                "resolvedBy": {"login": resolver}, "comments": {"nodes": comments}}
+
+    def standing(self, **extra):
+        """Return a rechecked Moderate finding the PR author resolved, as it stands."""
+        return dict({"id": "T1", "comment": 11, "finding": "**Moderate: Leak**",
+                     "status": "resolved", "recheck": True, "team": False, "asked": False,
+                     "severity": "Moderate", "explained": False,
+                     "reason": "The buffer is still never freed."}, **extra)
+
+    def test_only_findings_posted_since_the_cutoff_are_rechecked(self):
+        """A resolve settles an older finding; a newer one notes who resolved it and if asked."""
+        old, new = "2026-11-30T00:00:00Z", review.RECHECK_FROM
+        asked = [("kodi-review", "Bot", f"{review.STANDS_MARKER}\nIt still stands.")]
+        found = review.earlier_findings([self.thread("T1", old), self.thread("T2", new),
+                                         self.thread("T3", new, resolver="lead", replies=asked)],
+                                        author="dev")
+        self.assertNotIn("recheck", found[0])
+        self.assertEqual([(f["resolved_by"], f["team"], f["asked"]) for f in found[1:]],
+                         [("dev", False, False), ("lead", True, True)])
+        team_pr = review.earlier_findings([self.thread("T2", new)], "dev", author_team=True)
+        self.assertTrue(team_pr[0]["team"])
+
+    def test_stands_maps_onto_rechecked_unfixed_findings(self):
+        """Only a rechecked finding not marked fixed stands, its reason ending in a full stop."""
+        prior = [{"id": "T1", "comment": 11, "finding": "**Moderate: Leak**", "recheck": True},
+                 {"id": "T2", "comment": 12, "finding": "**Minor: Name**", "recheck": True},
+                 {"id": "T3", "comment": 13, "finding": "**Minor: Open**", "status": "open"}]
+        result = {"stands": [{"id": tid, "reason": "Still leaks", "explained": True}
+                             for tid in ("T1", "T2", "T3", "T9")]}
+        standing = review.standing_findings(prior, result, ["T2"])
+        self.assertEqual([(f["id"], f["severity"], f["reason"], f["explained"]) for f in standing],
+                         [("T1", "Moderate", "Still leaks.", True)])
+
+    def test_one_fresh_serious_or_moderate_finding_gets_a_reply(self):
+        """The author's resolve gets the reopen text, a team member's the accept text; else none."""
+        reason = "The buffer is still never freed."
+        with mock.patch.dict(os.environ, {"CAN_RESOLVE": "true"}):
+            reply = review.standing_reply([self.standing(), self.standing(id="T2",
+                                                                          severity="Minor")])
+            self.assertEqual(reply and (reply[0]["id"], reply[1]), ("T1", review.STANDS_REOPENED
+                             .format(review.STANDS_UNSEEN.format(reason))))
+            reply = review.standing_reply([self.standing(team=True, explained=True)])
+            self.assertEqual(reply and reply[1],
+                             review.STANDS_TEAM.format(review.STANDS_ANSWERED.format(reason)))
+            for standing in ([self.standing(severity="Minor")], [self.standing(asked=True)],
+                             [self.standing(), self.standing(id="T2")], []):
+                self.assertIsNone(review.standing_reply(standing))
+        with mock.patch.dict(os.environ, {"CAN_RESOLVE": "false"}):
+            self.assertIsNone(review.standing_reply([self.standing()]))
+            self.assertIsNotNone(review.standing_reply([self.standing(team=True)]))
+
+    def test_reply_queues_only_an_authors_thread_to_reopen(self):
+        """The reply goes in the thread; only a thread the author resolved is queued to reopen."""
+        for team, queued in ((False, ["T1"]), (True, None)):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "request") as request, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.post_standing_reply(self.standing(team=team), "Body")
+                path = Path(tmp) / "reopen.json"
+                self.assertEqual(json.loads(path.read_text()) if path.exists() else None, queued)
+            request.assert_called_once_with(
+                "POST", f"/repos/{review.REPO}/pulls/7/comments/11/replies", {"body": "Body"})
+
+    def test_post_counts_a_standing_finding_links_it_and_replies(self):
+        """A standing finding counts in the verdict, is linked in the summary and gets the reply."""
+        prior = [{"id": "T1", "comment": 11, "finding": "**Moderate: Leak in [PR 30999]"
+                  "(https://redirect.github.com/xbmc/xbmc/pull/30999)**", "status": "resolved",
+                  "recheck": True, "team": False, "asked": False}]
+        result = dict(RESULT, stands=[{"id": "T1", "reason": "Still leaks.", "explained": False}])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "summary_comments", return_value=[]), \
+                mock.patch.object(review, "changed_files", return_value=[]), \
+                mock.patch.object(review, "load_prior", return_value=prior), \
+                mock.patch.object(review, "request", return_value={}) as request, \
+                mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
+                                             "CAN_RESOLVE": "true",
+                                             "RESULT": json.dumps(result)}):
+            review.cmd_post()
+            queued = json.loads((Path(tmp) / "reopen.json").read_text())
+        reply = review.STANDS_REOPENED.format(review.STANDS_UNSEEN.format("Still leaks."))
+        self.assertIn(("POST", f"/repos/{review.REPO}/pulls/7/comments/11/replies",
+                       {"body": reply}), [c.args for c in request.call_args_list])
+        self.assertEqual(queued, ["T1"])
+        body = request.call_args.args[2]["body"]
+        self.assertIn("### Needs more work · 1 problem (Moderate)", body)
+        link = f"https://redirect.github.com/{review.REPO}/pull/7#discussion_r11"
+        self.assertIn(review.STANDING_ONE.format(f"[Moderate: Leak in PR 30999]({link})"), body)
+
+    def test_several_standing_findings_are_listed_under_one_line(self):
+        """Two standing findings get the plural line with one item each."""
+        lines = review.status_lines({"standing": ["[A](a)", "[B](b)"]}, RESULT)
+        self.assertEqual(lines[0], review.STANDING_MANY + "\n  - [A](a)\n  - [B](b)")
+
+    def test_resolve_step_reopens_only_the_queued_resolved_thread(self):
+        """A queued thread is reopened when resolved; an unqueued or open one is left alone."""
+        threads = [{"id": tid, "isResolved": resolved, "comments": {"nodes": [
+            {"databaseId": comment, "body": "**Moderate: Leak**",
+             "author": {"login": "kodi-review", "__typename": "Bot"}}]}}
+                   for tid, comment, resolved in (("T1", 1, True), ("T2", 2, True),
+                                                  ("T3", 3, False))]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "review_threads", return_value=threads), \
+                mock.patch.object(review, "graphql") as gql:
+            (Path(tmp) / "reopen.json").write_text(json.dumps(["T1", "T3"]))
+            review.cmd_resolve()
+        self.assertEqual([(c.args[0], c.kwargs["id"]) for c in gql.call_args_list],
+                         [(review.UNRESOLVE_MUTATION, "T1")])
