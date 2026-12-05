@@ -1950,6 +1950,23 @@ class PreloadTests(unittest.TestCase):
         self.assertNotIn("discussion.md " + mark, text)
         self.assertNotIn("full.diff " + mark, text)
 
+    def test_largest_left_out_past_cap(self):
+        """Over the input cap the largest file waits to be read and the rest still load."""
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp, ".kodi-review-run")
+            run.mkdir()
+            (run / "pr.json").write_text('{"title": "Fix"}\n')
+            (run / "knowledge.md").write_text("k\n" * 50_000)
+            (run / "full.diff").write_text('+x = "y";\n' * 3_000)
+            with mock.patch.object(review, "RUN_DIR", run), \
+                    mock.patch("builtins.print") as printed:
+                review.cmd_preload()
+        text = printed.call_args.args[0]
+        mark = text.split("<<<pr.json ", 1)[1].split(">>>", 1)[0]
+        self.assertNotIn("knowledge.md " + mark, text)
+        self.assertIn("full.diff " + mark, text)
+        self.assertLessEqual(len(json.dumps(text)), review.PRELOAD_JSON_LIMIT + 1_000)
+
     def test_nothing_to_load(self):
         """Without prepared files nothing is printed."""
         with tempfile.TemporaryDirectory() as tmp, \
