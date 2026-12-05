@@ -224,9 +224,9 @@ NO_ANSWER = "I could not finish an answer. Ask again."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
 REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
-FEEDBACK_ASK = "@{} what's wrong with this finding? Reply here and I'll check it again."
-FEEDBACK_ASK_AUTHOR = ("@{} what's wrong with this finding? Reply here and I'll read it at the "
-                       "next review.")
+FEEDBACK_ASK = "@{} if you can share what doesn't look right here, reply and I'll check it again."
+FEEDBACK_ASK_AUTHOR = ("@{} if you can share what doesn't look right here, reply and I'll read it "
+                       "at the next review.")
 FEEDBACK_QUOTE_LIMIT = 60_000
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
