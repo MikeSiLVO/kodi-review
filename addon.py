@@ -79,6 +79,8 @@ VERSION_ORDER = ("import sys; from kdk.addoncheck.versions import parse; "
                  "a, b = (parse(v) for v in sys.argv[1:]); "
                  "print('' if a is None or b is None else int(a > b))")
 FACTS_FILE = Path(__file__).resolve().parent / "ADDON_FACTS.md"
+FOOTER = re.compile(r"\n\n<sub>[^\n]*</sub>\Z")
+RUN_ID = re.compile(r"/actions/runs/\d+")
 
 
 def pull_request():
@@ -604,8 +606,13 @@ def cmd_render():
     print(unlinked(addon_text(load_facts())))
 
 
+def shown_result(text):
+    """Return a check's text without the footer and run ids, which every run changes."""
+    return RUN_ID.sub("/actions/runs/", FOOTER.sub("", text))
+
+
 def cmd_post():
-    """Post the check, hide earlier ones and skip an out-of-scope push; exit 1 on a credential."""
+    """Post the check, hide older ones; same-result push edits the last; exit 1 on a credential."""
     facts = load_facts()
     if facts.get("quiet"):
         print(f"Not posting: {facts['error']}")
@@ -613,11 +620,15 @@ def cmd_post():
     earlier = addon_comments()
     text = unlinked(addon_text(facts))
     withheld = bool(CREDENTIAL.search(text))
-    request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
-            {"body": f"<!-- kodi-review addon {facts['key']} {addon_build()} -->\n"
-                     f"{WITHHELD if withheld else text}"})
-    if earlier:
-        hide_summaries(earlier)
+    body = (f"<!-- kodi-review addon {facts['key']} {addon_build()} -->\n"
+            f"{WITHHELD if withheld else text}")
+    last = earlier[-1]["body"].partition("\n")[2] if earlier else None
+    if os.environ.get("SOURCE") == "push" and last and shown_result(last) == shown_result(text):
+        request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
+    else:
+        request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments", {"body": body})
+        if earlier:
+            hide_summaries(earlier)
     if withheld:
         sys.exit(1)
 

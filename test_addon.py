@@ -354,6 +354,51 @@ class RenderTests(unittest.TestCase):
         self.assertIn("### Pull request (1)", text)
 
 
+class PostTests(unittest.TestCase):
+    """Posting the check: a new comment hiding older ones; a push edits for the same result."""
+
+    def post(self, checked, earlier_facts, source):
+        """Return the requests a post makes and whether it hid; one earlier comment or none."""
+        earlier = [{"user": {"type": "Bot"}, "id": 1,
+                    "body": "<!-- kodi-review addon sha=b@omega kdk=1 style=1 -->\n"
+                            + review.unlinked(addon.addon_text(earlier_facts or {}))}]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(addon, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(addon, "addon_comments",
+                                  return_value=earlier if earlier_facts else []), \
+                mock.patch.object(addon, "addon_build", return_value="kdk=2 style=2"), \
+                mock.patch.object(addon, "hide_summaries") as hide, \
+                mock.patch.object(addon, "request") as request, \
+                mock.patch.dict(addon.os.environ, {"FORK_PR": "7", "SOURCE": source}):
+            Path(tmp, "addon.json").write_text(addon.json.dumps(checked))
+            addon.cmd_post()
+        return ([(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list],
+                hide.called)
+
+    def test_push_with_the_same_result_edits_the_last(self):
+        """A push differing in footer and run id alone edits the last comment to name the head."""
+        earlier = facts(checked="`bbbbbbbbbbbb`", run="https://github.com/a/b/actions/runs/1")
+        later = facts(run="https://github.com/a/b/actions/runs/2")
+        [(method, path, body)], hidden = self.post(later, earlier, "push")
+        self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
+        self.assertTrue(body.startswith("<!-- kodi-review addon sha=" + "a" * 40 + " kdk=2"))
+        self.assertTrue(body.endswith(" · checked `aaaaaaaaaaaa`.</sub>"))
+        self.assertFalse(hidden)
+        cut = "Some places are left out; the [run's summary](https://g/a/b/actions/runs/{})"
+        self.assertEqual(addon.shown_result(cut.format(1) + "\n\n<sub>one</sub>"),
+                         addon.shown_result(cut.format(2) + "\n\n<sub>two</sub>"))
+
+    def test_new_result_or_ask_posts_and_hides(self):
+        """A changed push result or any ask posts and hides the last; with none, posts alone."""
+        fixed = facts(pull=[])
+        for checked, source in ((fixed, "push"), (facts(), "comment")):
+            [(method, path, _)], hidden = self.post(checked, facts(), source)
+            self.assertEqual((method, path), ("POST", f"/repos/{review.REPO}/issues/7/comments"))
+            self.assertTrue(hidden)
+        [(method, _, _)], hidden = self.post(facts(), None, "push")
+        self.assertEqual((method, hidden), ("POST", False))
+
+
 class ResultTests(unittest.TestCase):
     """The head's findings compared with those of the copy on the branch."""
 
