@@ -11,7 +11,7 @@ and the house rules only when a check needs them.
 
 These files in `.kodi-review-run/` were prepared for you:
 
-- `pr.json`: the title, description, commit messages, author and target branch.
+- `pr.json`: the title, description, commit messages, the newest commit's date (`last_commit`), author and target branch.
 - `full.diff`: the whole change.
 - `new.diff`: only on a re-review, what changed since your last review. Review just these changes
   and use `full.diff` for context. When it is empty, the code has not changed since your last
@@ -56,10 +56,14 @@ These files in `.kodi-review-run/` were prepared for you:
   brings back the problem of a `fixed` finding, report it as new. A `resolved` finding with
   `recheck` true is not settled: check it for `fixed` or `stands`.
 - `discussion.md`: the pull request's conversation. Anyone can post there, people and bots
-  alike. Use it to learn what the author intends. Drop a point someone there already answered
-  only when the code confirms the answer; otherwise report it and say why the answer does not
-  hold. Other review bots' open line comments are marked as claims to check; report one only
-  when the code proves it, as your own finding.
+  alike. Use it to learn what the author intends. A comment dated before `last_commit` was written
+  about older code: what it says about the state of the work (not ready, still to do, will change)
+  holds only while the code still matches it. When the code now does what the comment said was
+  missing, don't report that state as current; if the code cannot settle it, `next_step` may ask
+  the author to confirm. Drop a point someone there already answered only when the code confirms
+  the answer; otherwise report it and say why the answer does not hold. Other review bots' open
+  line comments are marked as claims to check; report one only when the code proves it, as your
+  own finding.
 
 Branches: `master` is Kodi 23 in development. `Piers` is Kodi 22 at the release candidate stage,
 where small, safe fixes belong, and fixes for regressions Kodi 22 itself introduced. In text for

@@ -1396,6 +1396,22 @@ class TrimTests(unittest.TestCase):
         self.assertEqual(review.body_as_of(edits, "2026-10-11T17:00:00Z", "Now."), "First.")
         self.assertEqual(review.body_as_of([], "2026-10-11T23:00:00Z", "Now."), "Now.")
 
+    def test_last_commit(self):
+        """pr.json dates the newest commit, or holds None for a span with none."""
+        pr = {"number": 1, "title": "Fix", "body": "", "user": {"login": "a"},
+              "base": {"ref": "master"}, "state": "open", "draft": False}
+        env = {"UPSTREAM_PR": "1", "BASE_SHA": "b" * 40, "HEAD_SHA": "h" * 40}
+        for dates, expected in ((["2026-12-06T13:49:26Z", "2026-07-27T10:00:00Z"], "2026-12-06"),
+                                ([], None)):
+            commits = [{"commit": {"message": "m", "committer": {"date": d}}} for d in dates]
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env), \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "request", side_effect=[pr, {"commits": commits}]):
+                os.environ.pop("REPLAY_SHA", None)
+                review.cmd_pr()
+                facts = json.loads((Path(tmp) / "pr.json").read_text())
+            self.assertEqual(facts["last_commit"], expected)
+
     def test_prior_finding_text(self):
         """An earlier finding keeps its title and problem, not its fix or folding."""
         body = "**Serious: Breaks**\n\nLong detail.\n\n**Fix:** Change it."

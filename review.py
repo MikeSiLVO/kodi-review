@@ -911,6 +911,8 @@ def cmd_pr():
     commits = request("GET", f"/repos/{UPSTREAM}/compare/{span}")["commits"]
     facts = {"number": pr["number"], "title": pr["title"], "body": trimmed_body(body),
              "commits": [c["commit"]["message"].strip() for c in commits],
+             "last_commit": max((c["commit"]["committer"]["date"][:10] for c in commits),
+                                default=None),
              "author": pr["user"]["login"], "target": pr["base"]["ref"], "state": state,
              "draft": pr["draft"]}
     RUN_DIR.mkdir(exist_ok=True)
