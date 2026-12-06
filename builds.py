@@ -4,7 +4,7 @@ import json
 import re
 import urllib.request
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 JENKINS = "https://jenkins.kodi.tv/"
 PR_BUILD = re.compile(r"https://jenkins\.kodi\.tv/job/BuildMulti-PR/\d+/?")
@@ -12,8 +12,11 @@ PLATFORM_BUILD = re.compile(r"job/[\w.-]+/\d+/")
 FETCH_TIMEOUT = 60
 LOG_LIMIT = 96 * 1024 * 1024
 ERROR_WINDOW = 2000
+ERROR_CONTEXT = 12
+EXCERPT_LIMIT = 6000
 SHOWN_FILES = 3
 MESSAGE_LIMIT = 120
+TEST_FIELDS = "className,name,status,errorDetails,errorStackTrace"
 RERUN = ", a rerun may pass"
 TIMED_OUT = re.compile(r"^Build timed out \(after (\d+) minutes\)", re.M)
 INFRA = ((re.compile(r"No space left on device"), "the build machine ran out of disk space"),
@@ -30,11 +33,20 @@ LINK_ERROR = re.compile(r"undefined reference to|Undefined symbols for architect
                         r"|error LNK\d{4}|ld: error")
 CMAKE_ERROR = re.compile(r"^CMake Error at (\S+?):(\d+)")
 WORKSPACE = re.compile(r"^.*?workspace[/\\][^/\\]+[/\\]")
+WORKSPACE_ANY = re.compile(r"(?:[A-Za-z]:)?[/\\][^\s\[\]()]*?workspace[/\\][^/\\\s]+[/\\]")
 REPO_PATH = re.compile(r"^(?:xbmc|cmake|addons|system|lib|tools/(?!depends/(?:target|native)/"
                        r"[^/]+/[^/]+/))/")
 DEPENDENCY = re.compile(r"(?:^|[/\\])(?:build-([\w.+-]+?)(?:\.vcxproj)?|tools[/\\]depends[/\\]"
                         r"(?:target|native)[/\\]([\w.+-]+))(?:[/\\]|$)")
 TARBALL = re.compile(r"^(.+?)-\d")
+
+
+class Cause(NamedTuple):
+    """Why one platform failed, whether this PR's code caused it and the log text that shows it."""
+
+    text: str
+    code: bool
+    excerpt: str = ""
 
 
 def fetch(url, limit=None) -> bytes:
@@ -59,6 +71,7 @@ def failure_causes(url, files):
     if build.get("result") == "ABORTED":
         timed_out = TIMED_OUT.search(fetch(url + "consoleText", LOG_LIMIT).decode(errors="replace"))
     groups: dict[tuple[str, bool], dict[str, str]] = {}
+    excerpts: dict[tuple[str, bool], str] = {}
     for sub in build.get("subBuilds") or []:
         if not PLATFORM_BUILD.fullmatch(sub.get("url") or ""):
             continue
@@ -66,12 +79,14 @@ def failure_causes(url, files):
         if sub["result"] in ("FAILURE", "UNSTABLE"):
             cause = platform_cause(where, files)
         elif sub["result"] == "ABORTED" and timed_out:
-            cause = (f"timed out after {timed_out[1]} minutes{RERUN}", False)
+            cause = Cause(f"timed out after {timed_out[1]} minutes{RERUN}", False)
         else:
             continue
-        groups.setdefault(cause, {}).setdefault(sub["jobName"], where)
+        groups.setdefault(cause[:2], {}).setdefault(sub["jobName"], where)
+        excerpts.setdefault(cause[:2], cause.excerpt)
     return [{"platforms": [[name, link] for name, link in names.items()], "text": text,
-             "code": code} for (text, code), names in groups.items()]
+             "code": code, "excerpt": excerpts[text, code]}
+            for (text, code), names in groups.items()]
 
 
 def platform_cause(build, files):
@@ -82,26 +97,31 @@ def platform_cause(build, files):
                              files))
     except (OSError, ValueError, KeyError, TypeError) as err:
         print(f"No cause for {build}: {err!r}")
-        return ("", False)
+        return Cause("", False)
 
 
 def tests_cause(build, files):
     """Name the failed tests from the build's test report, or None without a report or failures."""
     try:
-        report = api(f"{build}testReport/api/json?tree=suites[cases[className,name,status]]")
+        report = api(f"{build}testReport/api/json?tree=suites[cases[{TEST_FIELDS}]]")
     except OSError:
         return None
-    failed = [(case["className"].rpartition(".")[2], case["name"])
-              for suite in report.get("suites") or [] for case in suite.get("cases") or []
+    failed = [case for suite in report.get("suites") or [] for case in suite.get("cases") or []
               if case["status"] in ("FAILED", "REGRESSION")]
     if not failed:
         return None
+    names = [(case["className"].rpartition(".")[2], case["name"]) for case in failed]
     stems = {PurePosixPath(path).stem for path in files}
-    touched = any(name in stems or name.removeprefix("Test") in stems for name, _ in failed)
-    text = f"`{failed[0][0]}.{failed[0][1]}` failed"
+    touched = any(name in stems or name.removeprefix("Test") in stems for name, _ in names)
+    text = f"`{names[0][0]}.{names[0][1]}` failed"
     if len(failed) > 1:
         text += f" with {len(failed) - 1} more"
-    return (text if touched else f"{text}, outside this PR's changes{RERUN}", touched)
+    if not touched:
+        return Cause(f"{text}, outside this PR's changes{RERUN}", False)
+    shown = "\n\n".join(f"{suite}.{name}\n{case.get('errorDetails') or ''}\n"
+                        f"{case.get('errorStackTrace') or ''}"
+                        for (suite, name), case in zip(names, failed, strict=True))
+    return Cause(text, True, excerpt(shown))
 
 
 def warnings_cause(build, files):
@@ -115,13 +135,16 @@ def warnings_cause(build, files):
         if (report.get("qualityGates") or {}).get("overallResult") != "FAILED":
             continue
         issues = api(f"{build}{tool['id']}/all/api/json").get("issues") or []
-        ours = [(path, issue["lineStart"]) for issue in issues
+        ours = [(path, issue) for issue in issues
                 if (path := WORKSPACE.sub("", issue["fileName"]).replace("\\", "/")) in files]
         if not ours:
-            return ("over the warning limit, with no warnings in this PR's files", False)
+            return Cause("over the warning limit, with no warnings in this PR's files", False)
         noun = f"{tool['id']} warning" + ("s" if len(ours) != 1 else "")
-        return (f"over the warning limit, with {len(ours)} {noun} in this PR's files: "
-                f"{spots_text(ours)}", True)
+        shown = "\n".join(f"{path}:{issue['lineStart']}: {issue.get('category') or ''}: "
+                          f"{issue.get('message') or ''}" for path, issue in ours)
+        return Cause(f"over the warning limit, with {len(ours)} {noun} in this PR's files: "
+                     f"{spots_text([(path, issue['lineStart']) for path, issue in ours])}",
+                     True, excerpt(shown))
     return None
 
 
@@ -140,7 +163,7 @@ def log_cause(text, files):
     """Say why a build failed from its console log, or empty when no known pattern fits."""
     for pattern, cause in INFRA:
         if pattern.search(text):
-            return (cause + RERUN, False)
+            return Cause(cause + RERUN, False)
     lines = text.splitlines()
     stop = next((n for n, line in enumerate(lines) if STOP.match(line)), len(lines))
     if stop < len(lines) and DOWNLOAD_STOP.search(lines[stop]):
@@ -150,30 +173,42 @@ def log_cause(text, files):
 
 def error_cause(lines, stop):
     """Name the first MSVC error, else the build error nearest the first failed target."""
-    for line in lines:
+    for n, line in enumerate(lines):
         if found := MSVC_ERROR.match(line):
-            return (error_text(found[1], found[2], f"{found[3]}: {found[4]}", found[5]), True)
-    for line in reversed(lines[max(0, stop - ERROR_WINDOW):stop]):
-        if found := COMPILER_ERROR.match(line) or CMAKE_ERROR.match(line):
+            return Cause(error_text(found[1], found[2], f"{found[3]}: {found[4]}", found[5]),
+                         True, around(lines, n))
+    start = max(0, stop - ERROR_WINDOW)
+    for n in range(stop - 1, start - 1, -1):
+        if found := COMPILER_ERROR.match(lines[n]) or CMAKE_ERROR.match(lines[n]):
             message = found[3] if found.re is COMPILER_ERROR else "CMake error"
-            return (error_text(found[1], found[2], message), True)
-        if LINK_ERROR.search(line):
-            return (f"link error: {code_span(line)}", True)
-    return ("", False)
+            return Cause(error_text(found[1], found[2], message), True, around(lines, n))
+        if LINK_ERROR.search(lines[n]):
+            return Cause(f"link error: {code_span(lines[n])}", True, around(lines, n))
+    return Cause("", False)
+
+
+def around(lines, n):
+    """Return the log lines around one, as an excerpt."""
+    return excerpt("\n".join(lines[max(0, n - ERROR_CONTEXT):n + ERROR_CONTEXT + 1]))
+
+
+def excerpt(text):
+    """Excerpt log text for the model up to a size cap, workspace paths cut to repository paths."""
+    return WORKSPACE_ANY.sub("", text)[:EXCERPT_LIMIT]
 
 
 def download_cause(lines, files):
     """Name the depends tarball that failed to download, noting when this PR bumps it."""
     tarball = next((found[1] for line in reversed(lines) if (found := DOWNLOAD.search(line))), "")
     if not tarball:
-        return (f"a depends download failed{RERUN}", False)
+        return Cause(f"a depends download failed{RERUN}", False)
     name = (TARBALL.match(tarball) or [tarball, tarball])[1]
     bumps = any(re.match(rf"tools/depends/(?:target|native)/(?:[\w.+-]+-)?{re.escape(name)}/",
                          path, re.I) for path in files)
     if bumps:
-        return (f"can't download `{tarball}`, which this PR bumps; it may not be on the mirror "
-                "yet", False)
-    return (f"can't download `{tarball}`{RERUN}", False)
+        return Cause(f"can't download `{tarball}`, which this PR bumps; it may not be on the "
+                     "mirror yet", False)
+    return Cause(f"can't download `{tarball}`{RERUN}", False)
 
 
 def error_text(path, line, message, project=None):

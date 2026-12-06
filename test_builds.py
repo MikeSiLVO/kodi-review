@@ -25,20 +25,20 @@ class LogTests(unittest.TestCase):
         """Disk space and a lost build machine are named with a rerun note."""
         full = "LLVM ERROR: IO failure on output stream: No space left on device\n"
         lost = "Caused: java.io.IOException: Backing channel 'OSX-M1' is disconnected.\n"
-        self.assertEqual(builds.log_cause(full, FILES),
-                         ("the build machine ran out of disk space, a rerun may pass", False))
-        self.assertEqual(builds.log_cause(lost, FILES),
-                         ("the build machine disconnected, a rerun may pass", False))
+        self.assertEqual(builds.log_cause(full, FILES), builds.Cause(
+            "the build machine ran out of disk space, a rerun may pass", False))
+        self.assertEqual(builds.log_cause(lost, FILES), builds.Cause(
+            "the build machine disconnected, a rerun may pass", False))
 
     def test_download_of_a_bumped_dependency(self):
         """A failed depends download names its tarball and notes when this PR bumps it."""
         log = ("download openssl-3.5.10.tar.gz attempt 1\nchecking for gcc... yes\n"
                "download openssl-3.5.10.tar.gz attempt 2\nmake[2]: *** [download] Error 1\n")
-        self.assertEqual(builds.log_cause(log, FILES), (
+        self.assertEqual(builds.log_cause(log, FILES), builds.Cause(
             "can't download `openssl-3.5.10.tar.gz`, which this PR bumps; it may not be on the "
             "mirror yet", False))
         self.assertEqual(builds.log_cause(log.replace("openssl", "xz"), FILES),
-                         ("can't download `xz-3.5.10.tar.gz`, a rerun may pass", False))
+                         builds.Cause("can't download `xz-3.5.10.tar.gz`, a rerun may pass", False))
 
     def test_compiler_error_at_a_repository_path(self):
         """The compiler error nearest the first failed target is named at its repository path."""
@@ -47,22 +47,27 @@ class LogTests(unittest.TestCase):
                + f"{CLANG}xbmc/utils/Foo.cpp:12:5: error: use of undeclared identifier 'x'\n"
                "make[2]: *** [build/utils/Foo.cpp.o] Error 1\n"
                f"{CLANG}xbmc/utils/Bar.cpp:3:1: error: later error\n")
-        self.assertEqual(builds.log_cause(log, FILES), (
+        cause = builds.log_cause(log, FILES)
+        self.assertEqual(cause[:2], (
             "build error at `xbmc/utils/Foo.cpp:12`: `use of undeclared identifier 'x'`", True))
+        self.assertIn("\nxbmc/utils/Foo.cpp:12:5: error: use of undeclared", cause.excerpt)
+        self.assertNotIn("workspace", cause.excerpt)
 
     def test_msvc_error_in_a_dependency(self):
         """An MSVC error outside the repository names the project it was building."""
         log = (r"C:\Program Files (x86)\Windows Kits\10\include\ucrt\stdio.h(1424): fatal error "
                "C1189: #error:  Macro definition of vsnprintf conflicts "
                r"[C:\jenkws\workspace\WIN-64\kodi-build.x64\build-libdvdread.vcxproj]" "\n")
-        self.assertEqual(builds.log_cause(log, FILES), (
+        cause = builds.log_cause(log, FILES)
+        self.assertEqual(cause[:2], (
             "build error in `libdvdread`: `C1189: #error: Macro definition of vsnprintf "
             "conflicts`", True))
+        self.assertIn("[kodi-build.x64\\build-libdvdread.vcxproj]", cause.excerpt)
 
     def test_unknown_log(self):
         """A log matching no known pattern gives no cause."""
         log = "Build step 'Execute shell' marked build as failure\nFinished: FAILURE\n"
-        self.assertEqual(builds.log_cause(log, FILES), ("", False))
+        self.assertEqual(builds.log_cause(log, FILES), builds.Cause("", False))
 
 
 class ReportTests(unittest.TestCase):
@@ -80,13 +85,16 @@ class ReportTests(unittest.TestCase):
     def test_failed_test_outside_the_change(self):
         """A failed test the PR doesn't touch asks for a rerun; one it touches is its code."""
         cases = {"suites": [{"cases": [
-            {"className": "TestTimer", "name": "Restart", "status": "FAILED"},
+            {"className": "TestTimer", "name": "Restart", "status": "FAILED",
+             "errorDetails": "Expected: true", "errorStackTrace": "TestTimer.cpp:40"},
             {"className": "TestUri", "name": "Parse", "status": "REGRESSION"},
             {"className": "TestUri", "name": "Ok", "status": "PASSED"}]}]}
         with self.report({"testReport/": cases}):
-            self.assertEqual(builds.tests_cause(OSX, FILES),
-                             ("`TestTimer.Restart` failed with 1 more", True))
-            self.assertEqual(builds.tests_cause(OSX, {"xbmc/Other.cpp"}), (
+            cause = builds.tests_cause(OSX, FILES)
+            self.assertEqual(cause and cause[:2], ("`TestTimer.Restart` failed with 1 more", True))
+            self.assertIn("TestTimer.Restart\nExpected: true\nTestTimer.cpp:40",
+                          cause and cause.excerpt or "")
+            self.assertEqual(builds.tests_cause(OSX, {"xbmc/Other.cpp"}), builds.Cause(
                 "`TestTimer.Restart` failed with 1 more, outside this PR's changes, a rerun "
                 "may pass", False))
         with mock.patch.object(builds, "api", side_effect=missing):
@@ -95,17 +103,21 @@ class ReportTests(unittest.TestCase):
     def test_warning_limit(self):
         """A failed warning limit lists the warnings in the PR's files, by file."""
         issues = {"issues": [
-            {"fileName": "xbmc/filesystem/BlurayDirectory.h", "lineStart": 44},
+            {"fileName": "xbmc/filesystem/BlurayDirectory.h", "lineStart": 44,
+             "category": "-Wdefaulted-function-deleted", "message": "move is deleted"},
             {"fileName": "xbmc/filesystem/BlurayDirectory.h", "lineStart": 45},
             {"fileName": "xbmc/pvr/addons/PVRClients.cpp", "lineStart": 1045}]}
         failed = {"qualityGates": {"overallResult": "FAILED"}}
         answers = {"warnings-ng/": {"tools": [{"id": "clang"}]}, "clang/all/": issues,
                    "clang/api/": failed}
         with self.report(answers):
-            self.assertEqual(builds.warnings_cause(OSX, FILES), (
+            cause = builds.warnings_cause(OSX, FILES)
+            self.assertEqual(cause and cause[:2], (
                 "over the warning limit, with 2 clang warnings in this PR's files: "
                 "`xbmc/filesystem/BlurayDirectory.h` lines 44, 45", True))
-            self.assertEqual(builds.warnings_cause(OSX, {"xbmc/Other.cpp"}), (
+            self.assertIn("xbmc/filesystem/BlurayDirectory.h:44: -Wdefaulted-function-deleted: "
+                          "move is deleted\n", cause and cause.excerpt or "")
+            self.assertEqual(builds.warnings_cause(OSX, {"xbmc/Other.cpp"}), builds.Cause(
                 "over the warning limit, with no warnings in this PR's files", False))
         with self.report(dict(answers, **{"clang/api/": {"qualityGates": {
                 "overallResult": "PASSED"}}})):
@@ -122,17 +134,18 @@ class BuildTests(unittest.TestCase):
             {"jobName": "OSX-ARM64", "result": "FAILURE", "url": "job/OSX-ARM64/2/"},
             {"jobName": "WIN-64", "result": "FAILURE", "url": "job/WIN-64/3/"},
             {"jobName": "LINUX", "result": "SUCCESS", "url": "job/LINUX/4/"}]}
-        warned = ("over the warning limit, with 1 clang warning in this PR's files", True)
-        causes = {"OSX": warned, "WIN": ("", False)}
+        warned = builds.Cause("over the warning limit, with 1 clang warning in this PR's files",
+                              True, "x.h:1: warning")
+        causes = {"OSX": warned, "WIN": builds.Cause("", False)}
         with mock.patch.object(builds, "api", return_value=build), \
                 mock.patch.object(builds, "platform_cause",
                                   side_effect=lambda url, _files: causes[url.split("/")[4][:3]]):
             self.assertEqual(builds.failure_causes(PR, FILES), [
                 {"platforms": [["OSX-64", "https://jenkins.kodi.tv/job/OSX-64/1/"],
                                ["OSX-ARM64", "https://jenkins.kodi.tv/job/OSX-ARM64/2/"]],
-                 "text": warned[0], "code": True},
+                 "text": warned.text, "code": True, "excerpt": "x.h:1: warning"},
                 {"platforms": [["WIN-64", "https://jenkins.kodi.tv/job/WIN-64/3/"]],
-                 "text": "", "code": False}])
+                 "text": "", "code": False, "excerpt": ""}])
 
     def test_timed_out_build(self):
         """A build aborted by its timeout names the platforms still running."""
@@ -157,7 +170,7 @@ class BuildTests(unittest.TestCase):
         """A platform whose log is gone gives no cause rather than failing the rest."""
         with mock.patch.object(builds, "api", side_effect=missing), \
                 mock.patch.object(builds, "fetch", side_effect=missing):
-            self.assertEqual(builds.platform_cause(OSX, FILES), ("", False))
+            self.assertEqual(builds.platform_cause(OSX, FILES), builds.Cause("", False))
 
 
 if __name__ == "__main__":

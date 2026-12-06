@@ -118,6 +118,10 @@ WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT)
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
 AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next|Unavailable)\b", re.M)
 BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n(?:  - .*\n)*", re.M)
+FAILING_BUILDS = re.compile(r"^- \*\*Test builds:\*\* failing", re.M)
+NAMED_PATH = re.compile(r"\b((?:xbmc|cmake|tools|addons|system|lib)/[\w./+-]+\.\w+)")
+EXPLAIN_PATCH_LIMIT = 60_000
+EXPLAIN_FILE_LINES = 3000
 AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Add-on check|Conflicts|Labels|Size"
                           r"|Kodi 22|Next|Unavailable)\b", re.M)
 COMMITS_LINE = re.compile(r"^- \*\*(?:Formatting|Commits check):\*\* .*\n(?:(?:  .*)?\n)*", re.M)
@@ -2812,7 +2816,7 @@ def finished_summary():
 
 
 def cmd_refresh():
-    """Refresh newest finished summary's builds if its commit is head; labels off add-on repos."""
+    """Refresh summary builds at head, labels off add-ons; first code failure writes explain.md."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     summary = finished_summary()
     if not summary:
@@ -2822,11 +2826,91 @@ def cmd_refresh():
     old = summary["body"]
     body = old if REPO in ADDON_REPOS else refreshed_summary(old, rule_problems(pr), labels)
     if (marker := MARKER.match(old)) and marker[1] == pr["head"]["sha"]:
-        body = refreshed_builds(body, build_status(pr))
+        builds = build_status(pr)
+        body = refreshed_builds(body, builds)
+        if not FAILING_BUILDS.search(old):
+            write_explain_inputs(pr["head"]["sha"], builds)
     if body == old:
         print("The summary already fits the pull request.")
         return
     request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+
+
+def write_explain_inputs(head, builds):
+    """Write explain.md and the head to explain.json when a failed build has a cause in code."""
+    causes = [cause for cause in builds.get("causes") or [] if cause.get("code")]
+    if not causes:
+        return
+    files = changed_files()
+    RUN_DIR.mkdir(exist_ok=True)
+    (RUN_DIR / "explain.md").write_text(explain_text(head, causes, files))
+    (RUN_DIR / "explain.json").write_text(json.dumps({"head": head}) + "\n")
+
+
+def explain_text(head, causes, files):
+    """Format explain.md: each code cause and its log text, the changes, then the files named."""
+    parts = [f"# Why the Jenkins build of {head[:12]} failed"]
+    for cause in causes:
+        platforms = ", ".join(name for name, _ in cause["platforms"])
+        parts.append(f"## {platforms}: {cause['text']}\n\n```text\n{cause['excerpt']}\n```")
+    told = "\n".join(f"{cause['text']}\n{cause['excerpt']}" for cause in causes)
+    named = [f for f in files if f["filename"] in told]
+    parts.append("# The pull request's changes, the files the failure names first")
+    size = 0
+    for file in named + [f for f in files if f not in named]:
+        patch = file.get("patch") or "(no text diff)"
+        if size + len(patch) > EXPLAIN_PATCH_LIMIT:
+            parts.append(f"## {file['filename']}\n\n(left out for size)")
+            continue
+        size += len(patch)
+        parts.append(f"## {file['filename']}\n\n```diff\n{patch}\n```")
+    parts.append("# The files the failure names, at the head commit, with line numbers")
+    for path in dict.fromkeys([f["filename"] for f in named] + NAMED_PATH.findall(told)):
+        if text := head_file(path, head):
+            numbered = "\n".join(f"{n:5} | {line}" for n, line in
+                                 enumerate(text.splitlines()[:EXPLAIN_FILE_LINES], 1))
+            parts.append(f"## {path}\n\n```\n{numbered}\n```")
+    return "\n\n".join(parts) + "\n"
+
+
+def head_file(path, head):
+    """Return a file's text at the head commit, or empty when it is missing or not text."""
+    try:
+        data = request("GET", f"/repos/{UPSTREAM}/contents/{urllib.parse.quote(path)}?ref={head}",
+                       raw=True)
+        return data.decode() if isinstance(data, bytes) else ""
+    except (urllib.error.HTTPError, UnicodeDecodeError):
+        return ""
+
+
+def cmd_explain():
+    """Post build failure findings inline or in one comment while head; exit 1 on a credential."""
+    head = json.loads((RUN_DIR / "explain.json").read_text())["head"]
+    try:
+        result = json.loads((RUN_DIR / "result.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        result = {}
+    findings = result.get("findings") if isinstance(result, dict) else None
+    if not findings:
+        print("No build failure finding to post.")
+        return
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    if pr["head"]["sha"] != head:
+        print(f"The pull request moved past {head[:12]}.")
+        return
+    lines = {f["filename"]: attachable_lines(f.get("patch")) for f in changed_files()}
+    inline, loose = place_findings(findings, lines)
+    if any(CREDENTIAL.search(text) for text in [c["body"] for c in inline] + loose):
+        print("Not posting: a finding holds a credential.")
+        sys.exit(1)
+    for comment in inline:
+        comment["body"] = unlinked(comment["body"])
+    if inline:
+        request("POST", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/reviews",
+                {"commit_id": head, "event": "COMMENT", "comments": inline})
+    if loose:
+        request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
+                {"body": unlinked("\n\n".join(loose))})
 
 
 def skip_kept_code():
@@ -3080,7 +3164,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "usage": cmd_usage, "format": cmd_format,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
             "help": cmd_help, "resolve": cmd_resolve,
-            "feedback": cmd_feedback, "refresh": cmd_refresh}
+            "feedback": cmd_feedback, "refresh": cmd_refresh, "explain": cmd_explain}
 
 if __name__ == "__main__":
     COMMANDS[sys.argv[1]]()

@@ -3031,6 +3031,75 @@ class RefreshTests(unittest.TestCase):
         edited = next(c.args[2]["body"] for c in request.call_args_list if c.args[0] == "PATCH")
         self.assertNotIn("Test builds", edited)
 
+    def test_first_failure_with_a_code_cause_is_explained(self):
+        """Builds turning failing with a code cause write the model's inputs, once."""
+        head = "a" * 40
+        pending = self.summary("### Ready to merge once the test builds pass", "").replace(
+            "sha= ", f"sha={head} ")
+        cause = {"platforms": [["OSX-64", "https://j/2"]], "text": "build error at `xbmc/A.h:3`",
+                 "code": True, "excerpt": "xbmc/A.h:3:1: error: no type"}
+        builds = {"count": 1, "failing": ["Jenkins"], "pending": [], "links": {}, "causes": [cause]}
+        pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
+              "milestone": {"title": "Piers 22.0"}, "head": {"sha": head}}
+        files = [{"filename": "xbmc/B.cpp", "status": "modified", "patch": "@@ -1 +1 @@\n+b"},
+                 {"filename": "xbmc/A.h", "status": "modified", "patch": "@@ -1 +1 @@\n+a"}]
+        for body, written in ((pending, True), (review.refreshed_builds(pending, builds), False)):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "request", return_value=pr), \
+                    mock.patch.object(review, "paged", side_effect=[
+                        [{"id": 1, "body": body, "user": {"type": "Bot"}}], []]), \
+                    mock.patch.object(review, "build_status", return_value=builds), \
+                    mock.patch.object(review, "changed_files", return_value=files), \
+                    mock.patch.object(review, "head_file", return_value="int a;\nstruct A;\n"), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.cmd_refresh()
+                explain = Path(tmp) / "explain.md"
+                self.assertEqual(explain.exists(), written)
+                if written:
+                    text = explain.read_text()
+                    self.assertIn("## OSX-64: build error at `xbmc/A.h:3`\n\n```text\n"
+                                  "xbmc/A.h:3:1: error: no type\n```", text)
+                    self.assertLess(text.index("## xbmc/A.h\n\n```diff"),
+                                    text.index("## xbmc/B.cpp\n\n```diff"))
+                    self.assertIn("## xbmc/A.h\n\n```\n    1 | int a;\n    2 | struct A;\n```",
+                                  text)
+                    self.assertEqual(json.loads((Path(tmp) / "explain.json").read_text()),
+                                     {"head": head})
+
+    def explain(self, result, head="a" * 40):
+        """Run the explain post on a model result; return the POST calls."""
+        finding = {"severity": "Serious", "title": "Breaks the macOS build", "problem": "P.",
+                   "fix": "F."}
+        result = {"findings": [dict(finding, **spot) for spot in result]}
+        files = [{"filename": "xbmc/A.h", "patch": "@@ -1,0 +2,1 @@\n+a"}]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "request",
+                                  return_value={"head": {"sha": head}}) as request, \
+                mock.patch.object(review, "changed_files", return_value=files), \
+                mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            (Path(tmp) / "explain.json").write_text(json.dumps({"head": "a" * 40}))
+            (Path(tmp) / "result.json").write_text(json.dumps(result))
+            review.cmd_explain()
+        return [c.args for c in request.call_args_list if c.args[0] == "POST"]
+
+    def test_explanations_post_on_their_lines(self):
+        """A finding on a changed line posts as a review comment, another as a PR comment."""
+        posts = self.explain([{"path": "xbmc/A.h", "line": 2}, {"path": "xbmc/C.h", "line": 9}])
+        self.assertEqual(posts[0][1], f"/repos/{review.REPO}/pulls/7/reviews")
+        self.assertEqual(posts[0][2]["commit_id"], "a" * 40)
+        self.assertEqual(posts[0][2]["comments"], [{
+            "path": "xbmc/A.h", "line": 2, "side": "RIGHT",
+            "body": "**Serious: Breaks the macOS build**\n\nP.\n\n**Fix:** F."}])
+        self.assertEqual(posts[1][1], f"/repos/{review.REPO}/issues/7/comments")
+        self.assertTrue(posts[1][2]["body"].startswith("`xbmc/C.h:9`\n**Serious:"))
+
+    def test_no_explanation_after_a_push_or_without_findings(self):
+        """Nothing posts once the PR moved past the failed build, or when the model found none."""
+        self.assertEqual(self.explain([{"path": "xbmc/A.h", "line": 2}], head="b" * 40), [])
+        self.assertEqual(self.explain([]), [])
+
 
 class StandingTests(unittest.TestCase):
     """Findings a person resolved while the code still has them."""
