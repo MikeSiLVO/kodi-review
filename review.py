@@ -1002,7 +1002,9 @@ def review_status(pr):
 
 
 def build_status(pr):
-    """Return the head commit's test builds, naming the failing and pending ones with links."""
+    """Return head commit's test builds, failing and pending ones linked; none on add-on repos."""
+    if REPO in ADDON_REPOS:
+        return {"count": 0, "failing": [], "pending": [], "links": {}}
     head = pr["head"]["sha"]
     runs = request("GET", f"/repos/{UPSTREAM}/commits/{head}/check-runs?per_page=100")
     states = {run["name"]: (run["conclusion"] or "pending", run.get("details_url"))
@@ -2827,7 +2829,7 @@ def refresh_kept_code(reviewed):
             body = refreshed_commits(body, facts)
     builds = build_status(pr)
     # a new head's builds can take a minute to report
-    if not builds["count"] and BUILDS_LINE.search(body):
+    if not builds["count"] and BUILDS_LINE.search(body) and REPO not in ADDON_REPOS:
         builds = dict(builds, count=1, pending=sorted(set(BUILD_NAMES.values())))
     body = refreshed_builds(body, builds)
     if (conflicts := known_conflicts(pr)) is not None:

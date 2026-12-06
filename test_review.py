@@ -214,6 +214,13 @@ class LabelTests(unittest.TestCase):
                 "count": 2, "failing": ["WIN-64"], "pending": ["Jenkins"],
                 "links": {"Jenkins": "u"}})
 
+    def test_addon_repos_have_no_builds(self):
+        """An add-on repo lists no test builds, without asking GitHub for its checks."""
+        with mock.patch.object(review, "REPO", "xbmc/repo-plugins"), \
+                mock.patch.object(review, "request") as request:
+            self.assertEqual(review.build_status({"head": {"sha": "a"}})["count"], 0)
+        request.assert_not_called()
+
 
 class RenderTests(unittest.TestCase):
     """The rendered summary comment."""
@@ -2971,6 +2978,21 @@ class RefreshTests(unittest.TestCase):
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 review.cmd_refresh()
             self.assertEqual(sum(c.args[0] == "PATCH" for c in request.call_args_list), edits)
+
+    def test_addon_refresh_drops_the_builds_line(self):
+        """An add-on summary's old Test builds line goes on refresh, not back to pending."""
+        body = self.summary("### Ready to merge once the test builds pass", "").replace(
+            "sha= ", f"sha={'a' * 40} ")
+        comments = [{"id": 1, "body": body, "user": {"type": "Bot"}}]
+        pr = {"head": {"sha": "a" * 40}, "base": {"ref": "matrix"}, "labels": []}
+        with mock.patch.object(review, "REPO", "xbmc/repo-plugins"), \
+                mock.patch.object(review, "request", return_value=pr) as request, \
+                mock.patch.object(review, "paged", side_effect=[comments, []]), \
+                mock.patch.object(review, "known_conflicts", return_value=None), \
+                mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            review.cmd_refresh()
+        edited = next(c.args[2]["body"] for c in request.call_args_list if c.args[0] == "PATCH")
+        self.assertNotIn("Test builds", edited)
 
 
 class StandingTests(unittest.TestCase):
