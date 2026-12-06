@@ -4,6 +4,7 @@ const FORMAT_ASK = /^[\s,:.!]*commits?[\s,:.!]*$/i;
 const HELP_ASK = /^[\s,:.!]*help[\s,:.!?]*$/i;
 const SKIN_ASK = /^[\s,:.!]*skin\b/i;
 const ADDON_ASK = /^[\s,:.!]*addon\b/i;
+const FEEDBACK_ASK = /^[\s,:.!]*feedback\b/i;
 const AGAIN = /\bagain\b/i;
 const QUOTED = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|<!--[\s\S]*?-->|^[ \t]*>[^\n]*/gm;
 
@@ -12,9 +13,9 @@ export function spoken(body) {
   return body.replace(QUOTED, " ");
 }
 const STRANGERS = new Set(["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]);
-const OPEN_MODES = new Set(["format", "skin", "addon", "help"]);
-const SKIN_REPO_MODES = new Set(["skin", "help"]);
-const ADDON_REPO_MODES = new Set(["review", "addon", "help"]);
+const OPEN_MODES = new Set(["format", "skin", "addon", "help", "feedback"]);
+const SKIN_REPO_MODES = new Set(["skin", "help", "feedback"]);
+const ADDON_REPO_MODES = new Set(["review", "addon", "help", "feedback"]);
 const CHECK_ACTIONS = new Set(["opened", "reopened", "synchronize"]);
 const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
 const WEBLATE = "weblate";
@@ -22,7 +23,7 @@ const BOT = "kodi-review[bot]";
 const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
 const STANDS = /^<!-- kodi-review stands -->/;
 const SUMMARY = /^<!-- kodi-review sha=/;
-const COMMITS_CHECK = /^<!-- kodi-review format sha=/;
+const CHECK_COMMENT = /^<!-- kodi-review (?:format sha=|skin |addon )/;
 const FINISHED_SUMMARY = /^<!-- kodi-review sha=(\S*) -->\n### /;
 const PENDING_BUILDS = /^- \*\*Test builds:\*\* pending/m;
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
@@ -52,7 +53,7 @@ export async function verify(secret, body, signature) {
 }
 
 const ASKS = [["format", FORMAT_ASK], ["help", HELP_ASK], ["skin", SKIN_ASK],
-  ["addon", ADDON_ASK], ["review", REVIEW_ASK]];
+  ["addon", ADDON_ASK], ["feedback", FEEDBACK_ASK], ["review", REVIEW_ASK]];
 
 /** Return the thread a comment event is on, the comment's kind and whether it is an issue. */
 function commentThread(event, payload) {
@@ -91,7 +92,8 @@ export function trigger(event, payload, allowed, skinRepos = [], addonRepos = []
   const mode = words.slice(0, at).trim() ? "answer" : askedCommand(after);
   const repo = payload.repository.full_name;
   const again = (mode === "skin" || mode === "addon") && AGAIN.test(after.split("\n", 1)[0]);
-  const refused = pr.state !== "open"
+  // feedback on a finding stays useful after the merge
+  const refused = pr.state !== "open" && mode !== "feedback"
     || repoRefuses(mode, onIssue, skinRepos.includes(repo), addonRepos.includes(repo))
     || ((!OPEN_MODES.has(mode) || again) && STRANGERS.has(comment.author_association));
   return { pr: String(pr.number), repo, comment: `${kind}/${comment.id}`,
@@ -175,38 +177,39 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   return addonRepo ? null : replyRuns(event, payload, get);
 }
 
-/** Store bot notes, moved summaries; close/reopen mark findings, drop waits; push drops builds. */
-export async function track(event, payload, allowed, db) {
-  const repo = payload.repository?.full_name;
+/** Store the bot's findings and its replies saying a resolved finding still stands. */
+async function trackReviewComment(payload, repo, db) {
   const comment = payload.comment;
-  if (!allowed.includes(repo)) return false;
-  if (event === "pull_request_review_comment" && payload.action === "created"
-      && comment?.user?.login === BOT && FINDING.test(comment.body || "")) {
+  if (payload.action !== "created" || comment?.user?.login !== BOT) return false;
+  const number = payload.pull_request.number;
+  if (FINDING.test(comment.body || "")) {
     await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
-      .bind(comment.node_id, comment.id, repo, payload.pull_request.number).run();
+      .bind(comment.node_id, comment.id, repo, number).run();
     return true;
   }
-  if (event === "pull_request_review_comment" && payload.action === "created"
-      && comment?.user?.login === BOT && comment.in_reply_to_id
-      && STANDS.test(comment.body || "")) {
-    await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr, finding) "
-      + "VALUES (?, ?, ?, ?, ?)")
-      .bind(comment.node_id, comment.id, repo, payload.pull_request.number, comment.in_reply_to_id)
-      .run();
-    return true;
-  }
-  if (event === "issue_comment" && payload.action === "created" && comment?.user?.login === BOT
-      && COMMITS_CHECK.test(comment.body || "") && payload.issue?.pull_request) {
+  if (!comment.in_reply_to_id || !STANDS.test(comment.body || "")) return false;
+  await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr, finding) "
+    + "VALUES (?, ?, ?, ?, ?)")
+    .bind(comment.node_id, comment.id, repo, number, comment.in_reply_to_id).run();
+  return true;
+}
+
+/** Store the bot's checks, its finished or moved summaries and its limit notes. */
+async function trackIssueComment(payload, repo, db) {
+  const comment = payload.comment;
+  if (comment?.user?.login !== BOT) return false;
+  const number = payload.issue.number;
+  const created = payload.action === "created";
+  if (created && CHECK_COMMENT.test(comment.body || "")) {
     await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
-      .bind(comment.node_id, comment.id, repo, payload.issue.number).run();
+      .bind(comment.node_id, comment.id, repo, number).run();
     return true;
   }
-  const reviewedSha = FINISHED_SUMMARY.exec(comment?.body || "")?.[1];
+  if (!payload.issue.pull_request) return false;
+  const reviewedSha = FINISHED_SUMMARY.exec(comment.body || "")?.[1];
   const moved = payload.action === "edited"
     && FINISHED_SUMMARY.exec(payload.changes?.body?.from || "")?.[1] !== reviewedSha;
-  if (event === "issue_comment" && (payload.action === "created" || moved)
-      && comment?.user?.login === BOT && reviewedSha !== undefined && payload.issue?.pull_request) {
-    const number = payload.issue.number;
+  if ((created || moved) && reviewedSha !== undefined) {
     await db.batch([
       db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)").bind(repo, number),
       db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
@@ -217,28 +220,38 @@ export async function track(event, payload, allowed, db) {
         : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number)]);
     return true;
   }
-  const due = LIMIT_NOTE.exec(comment?.body || "")?.[1];
-  if (event === "issue_comment" && payload.action === "created" && comment?.user?.login === BOT
-      && due && payload.issue?.pull_request) {
-    await db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
-      .bind(repo, payload.issue.number, due).run();
-    return true;
-  }
+  const due = LIMIT_NOTE.exec(comment.body || "")?.[1];
+  if (!created || !due) return false;
+  await db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
+    .bind(repo, number, due).run();
+  return true;
+}
+
+/** Drop builds on a push; on a close or reopen mark the thread's findings, drop builds and waits. */
+async function trackThread(event, payload, repo, db) {
   if (event === "pull_request" && payload.action === "synchronize") {
     await db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?")
       .bind(repo, payload.pull_request.number).run();
     return true;
   }
-  if (event === "pull_request" && ["closed", "reopened"].includes(payload.action)) {
-    const number = payload.pull_request.number;
-    const closed = payload.action === "closed" ? 1 : 0;
-    await db.batch([
-      db.prepare("UPDATE findings SET closed = ? WHERE repo = ? AND pr = ?")
-        .bind(closed, repo, number),
-      db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
-      db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)]);
-    return true;
-  }
+  if (!["closed", "reopened"].includes(payload.action)) return false;
+  const number = (event === "issues" ? payload.issue : payload.pull_request).number;
+  const closed = payload.action === "closed" ? 1 : 0;
+  await db.batch([
+    db.prepare("UPDATE findings SET closed = ? WHERE repo = ? AND pr = ?")
+      .bind(closed, repo, number),
+    db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
+    db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)]);
+  return true;
+}
+
+/** Store bot notes, checks and summaries; mark findings on a close or reopen; drop stale builds. */
+export async function track(event, payload, allowed, db) {
+  const repo = payload.repository?.full_name;
+  if (!allowed.includes(repo)) return false;
+  if (event === "pull_request_review_comment") return trackReviewComment(payload, repo, db);
+  if (event === "issue_comment") return trackIssueComment(payload, repo, db);
+  if (event === "pull_request" || event === "issues") return trackThread(event, payload, repo, db);
   return false;
 }
 
@@ -381,6 +394,13 @@ async function readGitHub(path, token) {
   return reply.ok ? reply.json() : null;
 }
 
+/** Return the workflow and inputs a run dispatches; a feedback command goes to the feedback job. */
+export function routed(run, payload) {
+  if (run.mode !== "feedback") return ["review.yml", run];
+  return ["feedback.yml", { repo: run.repo, pr: run.pr, comment: run.comment,
+    login: payload.comment.user.login, kind: "feedback" }];
+}
+
 /** Dispatch a bot repo workflow on main; return GitHub's reply. */
 function dispatch(env, workflow, inputs) {
   const url = `https://api.github.com/repos/${env.BOT_REPO}/actions/workflows/${workflow}`;
@@ -443,7 +463,7 @@ export default {
       console.log(`${label}: ignored`);
       return new Response("Ignored", { status: 202 });
     }
-    const replies = await Promise.all(runs.map((inputs) => dispatch(env, "review.yml", inputs)));
+    const replies = await Promise.all(runs.map((run) => dispatch(env, ...routed(run, payload))));
     const failed = replies.find((reply) => !reply.ok);
     const modes = runs.map((inputs) => inputs.mode).join(", ");
     console.log(failed ? `${label}: ${modes} not dispatched, ${failed.status} `

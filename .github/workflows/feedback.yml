@@ -12,15 +12,15 @@ on:
         required: true
         type: string
       comment:
-        description: "Set by the relay: the finding's review comment id, or the check's or summary's comment id"
+        description: "Set by the relay: the finding's review comment id, the check's or summary's comment id, or a feedback command as issue/ID or review/ID"
         required: true
         type: string
       login:
-        description: "Set by the relay: who gave the finding 👎"
+        description: "Set by the relay: who gave the 👎 or sent the feedback command"
         required: true
         type: string
       kind:
-        description: "Set by the relay: check for a commits check or summary comment, else a finding"
+        description: "Set by the relay: check for a check or summary comment, feedback for a feedback command, else a finding"
         required: false
         type: string
 
@@ -31,11 +31,13 @@ env:
   REVIEW_REPO: ${{ inputs.repo }}
   FORK_PR: ${{ inputs.pr }}
   FINDING: ${{ inputs.comment }}
+  COMMENT: ${{ inputs.comment }}
   REACTOR: ${{ inputs.login }}
   FEEDBACK_KIND: ${{ inputs.kind }}
   ALLOWED_REPOS: >-
-    xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-scripts MikeSiLVO/repo-scripts
-    xbmc/repo-plugins MikeSiLVO/repo-plugins
+    xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-skins MikeSiLVO/repo-skins
+    xbmc/repo-scripts MikeSiLVO/repo-scripts xbmc/repo-plugins MikeSiLVO/repo-plugins
+  SKIN_REPOS: xbmc/repo-skins MikeSiLVO/repo-skins
 
 jobs:
   feedback:
@@ -59,9 +61,13 @@ jobs:
             || { echo "Not an allowed repo: $UPSTREAM"; exit 1; }
           echo "owner=${UPSTREAM%%/*}" >> "$GITHUB_OUTPUT"
           echo "name=${UPSTREAM#*/}" >> "$GITHUB_OUTPUT"
+          skin=false
+          [[ " $SKIN_REPOS " == *" $UPSTREAM "* ]] && skin=true
+          echo "skin=$skin" >> "$GITHUB_OUTPUT"
 
       - name: Get an App token
         id: app
+        if: steps.target.outputs.skin != 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.KODI_REVIEW_CLIENT_ID }}
@@ -70,8 +76,21 @@ jobs:
           repositories: ${{ steps.target.outputs.name }}
           permission-pull-requests: write
 
-      - name: Log a team member's 👎 and ask them why
+      # skin checks also go on submission issues
+      - name: Get an App token for a skin repo
+        id: skin_app
+        if: steps.target.outputs.skin == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.KODI_REVIEW_CLIENT_ID }}
+          private-key: ${{ secrets.KODI_REVIEW_APP_KEY }}
+          owner: ${{ steps.target.outputs.owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-pull-requests: write
+          permission-issues: write
+
+      - name: Log a team or author 👎 or feedback command and ask them why
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || steps.skin_app.outputs.token }}
           ISSUE_TOKEN: ${{ github.token }}
         run: python3 bot/review.py feedback || [ $? = 3 ]

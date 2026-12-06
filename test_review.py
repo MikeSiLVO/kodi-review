@@ -1506,6 +1506,15 @@ class TriggerTests(unittest.TestCase):
                            ("@kodi-review clang-format", "answer")):
             self.assertIsNone(self.run_trigger(self.comment(body=body), mode=mode)[1], body)
 
+    def test_feedback_reads_as_the_relay_reads_it(self):
+        """Feedback opening a comment is the command, on one line or two; words before it ask."""
+        for body, asked in (("@kodi-review feedback the keys are public", "feedback"),
+                            ("@kodi-review feedback\nthe keys are public", "feedback"),
+                            ("About this, @kodi-review feedback wrong", "answer")):
+            said = review.spoken(body)
+            self.assertEqual(review.asked_command(said, review.BOT_MENTION.search(said)), asked,
+                             body)
+
     def test_anyone_may_ask_for_help_and_gets_no_reaction(self):
         """Help alone after the mention asks for the command list, from anyone, with no 👀."""
         for body in ("@kodi-review help", "@kodi-review: Help?"):
@@ -2573,22 +2582,27 @@ class RequestRetryTests(unittest.TestCase):
 
 
 class FeedbackTests(unittest.TestCase):
-    """Logging a 👎 on a finding."""
+    """Logging a 👎 or a feedback command."""
 
     def run_feedback(self, access="write", body="**Minor: Leak in #30999**\n\nDetail.", thread=(),
-                     repo="xbmc/xbmc", kind="", author="someone", issues=()):
+                     repo="xbmc/xbmc", kind="", author="someone", issues=(), pull=True,
+                     comment="5", comments=()):
         """Run the feedback command; return the requests with their tokens and the exit code."""
         def answer(method, path, _body=None, raw=False, token=None):
             if path.endswith("/permission"):
                 return {"permission": access}
-            if path.endswith("/pulls/7"):
-                return {"user": {"login": author}}
+            if path.endswith("/issues/7"):
+                return {"number": 7, "user": {"login": author},
+                        **({"pull_request": {}} if pull else {})}
             if "/issues?" in path:
                 return list(issues)
-            return {"body": body}
+            if path.endswith("/comments?per_page=100"):
+                return list(comments)
+            return {"body": body, "user": {"login": "dev"}}
 
-        env = {"REACTOR": "dev", "FINDING": "5", "FORK_PR": "7", "ISSUE_TOKEN": "issues",
-               "GITHUB_REPOSITORY": "MikeSiLVO/kodi-review", "FEEDBACK_KIND": kind}
+        env = {"REACTOR": "dev", "FINDING": comment, "COMMENT": comment, "FORK_PR": "7",
+               "ISSUE_TOKEN": "issues", "GITHUB_REPOSITORY": "MikeSiLVO/kodi-review",
+               "FEEDBACK_KIND": kind}
         code = None
         with mock.patch.object(review, "request", side_effect=answer) as request, \
                 mock.patch.object(review, "paged", return_value=list(thread)), \
@@ -2609,15 +2623,16 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(issue["title"], "👎 from dev: Minor: Leak in PR 30999")
         self.assertIn("I asked them why", issue["body"])
         self.assertIn("https://redirect.github.com/xbmc/xbmc/pull/7#discussion_r5", issue["body"])
-        self.assertTrue(issue["body"].startswith("<!-- feedback xbmc/xbmc#5 -->\n"))
+        self.assertTrue(issue["body"].startswith("<!-- feedback xbmc/xbmc#5 -->\n"
+                                                 "<!-- feedback-by xbmc/xbmc#7 dev -->\n"))
         self.assertEqual(calls[5], (("POST", "/repos/xbmc/xbmc/pulls/7/comments/5/replies",
-                                     {"body": review.FEEDBACK_ASK.format("dev")}), None))
+                                     {"body": review.FINDING_ASK.format("dev")}), None))
 
     def test_the_authors_thumbs_down_counts_and_others_are_only_recorded(self):
         """The PR author's 👎 is logged and asked about for the next review; others post nothing."""
         calls, code = self.run_feedback(access="read", author="dev")
         self.assertIsNone(code)
-        self.assertEqual(calls[-1][0][2], {"body": review.FEEDBACK_ASK_AUTHOR.format("dev")})
+        self.assertEqual(calls[-1][0][2], {"body": review.FINDING_ASK_AUTHOR.format("dev")})
         calls, code = self.run_feedback(access="read")
         self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 2))
 
@@ -2631,22 +2646,36 @@ class FeedbackTests(unittest.TestCase):
                          ("POST", "/repos/MikeSiLVO/kodi-review/issues/4/comments", "issues"))
         self.assertIn("dev gave 👎", comment["body"])
 
-    def test_no_ask_on_a_settled_answered_or_asked_finding_or_an_addon_repo(self):
+    def test_no_ask_on_a_settled_answered_or_asked_finding(self):
         """The issue says why no ask was posted when one would be pointless."""
         answered = [{"in_reply_to_id": 5, "user": {"login": "dev"}}]
         asked = [{"in_reply_to_id": 5, "user": {"login": review.BOT_LOGIN},
                   "body": f"{review.STANDS_MARKER}\nI've reopened this once."}]
+        commanded = [{"in_reply_to_id": 5, "user": {"login": review.BOT_LOGIN},
+                      "body": "<!-- kodi-review feedback 5 -->\nAsked."}]
         withdrawn = "**Withdrawn:** Freed.\n\n**Minor: Leak**\n\nDetail."
         for (calls, _), note in ((self.run_feedback(body=withdrawn), "already withdrawn"),
                                  (self.run_feedback(thread=answered), "already replied"),
                                  (self.run_feedback(thread=asked), "already asked why"),
-                                 (self.run_feedback(repo="xbmc/repo-plugins"), "didn't ask why")):
+                                 (self.run_feedback(thread=commanded, repo="xbmc/repo-plugins"),
+                                  "already asked why")):
             self.assertEqual(len(calls), 5)
             self.assertIn(note, calls[-1][0][2]["body"])
 
-    def test_thumbs_down_on_a_commits_check_quotes_it_and_asks_nothing(self):
-        """A writer's 👎 on a check comment opens an issue quoting it; a non-check is skipped."""
+    def test_an_addon_repo_finding_asks_for_the_feedback_command(self):
+        """A finding in an add-on repo gets an ask that points at the feedback command."""
+        calls, code = self.run_feedback(repo="xbmc/repo-plugins", access="read", author="dev")
+        self.assertIsNone(code)
+        self.assertIn("asked them in the thread to reply with the feedback command",
+                      calls[4][0][2]["body"])
+        self.assertEqual(calls[5], (("POST", "/repos/xbmc/repo-plugins/pulls/7/comments/5/replies",
+                                     {"body": "<!-- kodi-review feedback 5 -->\n"
+                                              + review.COMMAND_ASK.format("dev")}), None))
+
+    def test_thumbs_down_on_a_commits_check_quotes_it_and_asks_by_command(self):
+        """A 👎 on a check opens an issue quoting it and asks by command; a non-check is skipped."""
         check = f"<!-- kodi-review format sha={'a' * 40} -->\n**Commits check** · 2 commits"
+        link = "https://redirect.github.com/xbmc/xbmc/pull/7#issuecomment-5"
         calls, code = self.run_feedback(body=check, kind="check")
         self.assertIsNone(code)
         self.assertEqual(calls[2][0][:2], ("GET", "/repos/xbmc/xbmc/issues/comments/5"))
@@ -2655,12 +2684,32 @@ class FeedbackTests(unittest.TestCase):
                                                  "issues"))
         self.assertEqual(issue["title"], "👎 from dev: Commits check on xbmc/xbmc PR 7")
         self.assertEqual(issue["body"], "<!-- feedback xbmc/xbmc#check5 -->\n"
-                                        "dev gave 👎 to the commits check on xbmc/xbmc PR 7.\n\n"
-                                        "**Commits check** · 2 commits\n\nhttps://redirect.github"
-                                        ".com/xbmc/xbmc/pull/7#issuecomment-5")
-        self.assertEqual(len(calls), 5)
+                                        "<!-- feedback-by xbmc/xbmc#7 dev -->\n"
+                                        "dev gave 👎 to the commits check on xbmc/xbmc PR 7. I "
+                                        "asked them why in the conversation.\n\n"
+                                        f"**Commits check** · 2 commits\n\n{link}")
+        ask = review.COMMAND_ASK_LINKED.format("dev", "commits check", link)
+        self.assertEqual(calls[5], (("POST", "/repos/xbmc/xbmc/issues/7/comments",
+                                     {"body": f"<!-- kodi-review feedback 5 -->\n{ask}"}), None))
         calls, code = self.run_feedback(kind="check")
         self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 3))
+
+    def test_skin_and_addon_checks_name_themselves_on_an_issue_or_pr(self):
+        """A 👎 on a skin check on an issue links the issue; an add-on check names itself."""
+        skin = "<!-- kodi-review skin sha=abc kdk=3.4.0 style=x -->\n**Skin check** · 2 errors"
+        calls, code = self.run_feedback(body=skin, kind="check", repo="xbmc/repo-skins",
+                                        pull=False, access="read", author="dev")
+        self.assertIsNone(code)
+        issue = calls[4][0][2]
+        self.assertEqual(issue["title"], "👎 from dev: Skin check on xbmc/repo-skins issue 7")
+        self.assertIn("https://redirect.github.com/xbmc/repo-skins/issues/7#issuecomment-5",
+                      issue["body"])
+        self.assertIn("in [this skin check]", calls[5][0][2]["body"])
+        addon = "<!-- kodi-review addon sha=abc kdk=3.4.0 style=x -->\n**Add-on check** · 1 error"
+        calls, _ = self.run_feedback(body=addon, kind="check", repo="xbmc/repo-plugins")
+        self.assertEqual(calls[4][0][2]["title"],
+                         "👎 from dev: Add-on check on xbmc/repo-plugins PR 7")
+        self.assertIn("in [this add-on check]", calls[5][0][2]["body"])
 
     def test_thumbs_down_on_a_summary_quotes_it_and_asks_why_once(self):
         """A 👎 on a summary opens an issue quoting it and asks once in the conversation."""
@@ -2671,6 +2720,7 @@ class FeedbackTests(unittest.TestCase):
         (_, _, issue), _ = calls[4]
         self.assertEqual(issue["title"], "👎 from dev: summary on xbmc/xbmc PR 7")
         self.assertEqual(issue["body"], "<!-- feedback xbmc/xbmc#summary5 -->\n"
+                                        "<!-- feedback-by xbmc/xbmc#7 dev -->\n"
                                         "dev gave 👎 to the summary on xbmc/xbmc PR 7. I asked "
                                         f"them why in the conversation.\n\n### Ready to merge\n"
                                         f"Fine.\n\n{link}")
@@ -2680,12 +2730,46 @@ class FeedbackTests(unittest.TestCase):
         calls, _ = self.run_feedback(body=summary, kind="check", access="read", author="dev")
         self.assertIn(review.SUMMARY_ASK_AUTHOR.format("dev", link), calls[-1][0][2]["body"])
         asked = [{"user": {"login": review.BOT_LOGIN}, "body": ask}]
-        for (calls, _), note in ((self.run_feedback(body=summary, kind="check", thread=asked),
-                                  "already asked why"),
-                                 (self.run_feedback(body=summary, kind="check",
-                                                    repo="xbmc/repo-plugins"), "don't ask why")):
-            self.assertEqual(len(calls), 5)
-            self.assertIn(note, calls[-1][0][2]["body"])
+        calls, _ = self.run_feedback(body=summary, kind="check", thread=asked)
+        self.assertEqual(len(calls), 5)
+        self.assertIn("already asked why", calls[-1][0][2]["body"])
+        calls, _ = self.run_feedback(body=summary, kind="check", repo="xbmc/repo-plugins")
+        self.assertIn("in [this review]", calls[-1][0][2]["body"])
+        self.assertIn("`@kodi-review feedback`", calls[-1][0][2]["body"])
+
+    def test_the_feedback_command_adds_to_the_askers_issue_or_opens_one(self):
+        """The text after the command goes to the asker's newest issue for the PR, pings broken."""
+        said = "> @dev, what doesn't look right?\n\n@kodi-review feedback the keys are public @x"
+        mine = [{"number": 4, "body": "<!-- feedback xbmc/xbmc#5 -->\n"
+                                      "<!-- feedback-by xbmc/xbmc#7 other -->\nFirst."},
+                {"number": 3, "body": "<!-- feedback-by xbmc/xbmc#8 dev -->\nOther PR."}]
+        replies = [{"body": "<!-- feedback-by xbmc/xbmc#7 dev -->\ndev gave 👎."}]
+        calls, code = self.run_feedback(kind="feedback", comment="issue/5", body=said,
+                                        access="read", author="dev", issues=mine,
+                                        comments=replies)
+        self.assertIsNone(code)
+        posted = [c for c in calls if c[0][0] == "POST"]
+        self.assertEqual(posted[0][0][1], "/repos/MikeSiLVO/kodi-review/issues/4/comments")
+        self.assertEqual(posted[0][0][2]["body"],
+                         "<!-- feedback-by xbmc/xbmc#7 dev -->\ndev sent feedback on xbmc/xbmc PR "
+                         f"7.\n\n> the keys are public @{chr(0x200B)}x\n\nhttps://redirect.github.com/"
+                         "xbmc/xbmc/pull/7#issuecomment-5")
+        self.assertEqual(posted[1][0][1:], ("/repos/xbmc/xbmc/issues/comments/5/reactions",
+                                            {"content": "+1"}))
+        calls, _ = self.run_feedback(kind="feedback", comment="review/5", body=said)
+        posted = [c for c in calls if c[0][0] == "POST"]
+        self.assertEqual(posted[0][0][2]["title"], "Feedback from dev on xbmc/xbmc PR 7")
+        self.assertIn("pull/7#discussion_r5", posted[0][0][2]["body"])
+
+    def test_the_feedback_command_from_others_or_without_text_gets_a_confused_face(self):
+        """Someone neither team nor author, or a command with no text, gets 😕 and logs nothing."""
+        for access, body in (("read", "@kodi-review feedback wrong"),
+                             ("write", "@kodi-review feedback")):
+            calls, code = self.run_feedback(kind="feedback", comment="issue/5", body=body,
+                                            access=access)
+            self.assertEqual(code, review.SKIP_EXIT)
+            self.assertEqual(calls[-1][0][1:], ("/repos/xbmc/xbmc/issues/comments/5/reactions",
+                                                {"content": "confused"}))
 
 
 class RefreshTests(unittest.TestCase):

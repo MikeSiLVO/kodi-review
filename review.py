@@ -227,14 +227,22 @@ NO_ANSWER = "I could not finish an answer. Ask again."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
 REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
-FEEDBACK_ASK = "@{} if you can share what doesn't look right here, reply and I'll check it again."
-FEEDBACK_ASK_AUTHOR = ("@{} if you can share what doesn't look right here, reply and I'll read it "
-                       "at the next review.")
+FINDING_ASK = "@{} if you can share what doesn't look right here, reply and I'll check it again."
+FINDING_ASK_AUTHOR = ("@{} if you can share what doesn't look right here, reply and I'll read it "
+                      "at the next review.")
 SUMMARY_ASK = ("@{} if you can share what doesn't look right in [this review]({}), mention "
                "`@kodi-review` in your reply and I'll look into it.")
 SUMMARY_ASK_AUTHOR = ("@{} if you can share what doesn't look right in [this review]({}), reply "
                       "here and I'll read it at the next review.")
-SUMMARY_ASKED = "<!-- kodi-review feedback {} -->"
+COMMAND_ASK = ("@{}, what doesn't look right? Reply with `@kodi-review feedback` and why, and "
+               "I'll add it to the issue.")
+COMMAND_ASK_LINKED = ("@{}, what doesn't look right in [this {}]({})? Reply with "
+                      "`@kodi-review feedback` and why, and I'll add it to the issue.")
+FEEDBACK_ASKED = "<!-- kodi-review feedback {} -->"
+FEEDBACK_FOOTER = ("Disagree with a finding? Give it a 👎, or reply with `@kodi-review feedback` "
+                   "and why.")
+CHECK_FEEDBACK_FOOTER = ("Disagree with one of these? Give this comment a 👎, or reply with "
+                         "`@kodi-review feedback` and which one.")
 FEEDBACK_QUOTE_LIMIT = 60_000
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
@@ -261,6 +269,9 @@ FORMAT_ASK = re.compile(r"[\s,:.!]*commits?[\s,:.!]*$", re.I)
 HELP_ASK = re.compile(r"[\s,:.!]*help[\s,:.!?]*$", re.I)
 SKIN_ASK = re.compile(r"[\s,:.!]*skin\b", re.I)
 ADDON_ASK = re.compile(r"[\s,:.!]*addon\b", re.I)
+FEEDBACK_ASK = re.compile(r"[\s,:.!]*feedback\b", re.I)
+FEEDBACK_WORDS = re.compile(r"(?<![\w-])@kodi-review[\s,:.!]*feedback\b[\s,:.!]*", re.I)
+LEADING_QUOTES = re.compile(r"(?:[ \t]*(?:>[^\n]*)?\n)*")
 AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
@@ -1785,6 +1796,8 @@ def summary_text(result, status, head, loose, rerun, fixed=0, still_open=()):
     if still_open:
         footer += f" {len(still_open)} earlier finding{'s' if len(still_open) != 1 else ''}"
         footer += " still open."
+    if counted["findings"]:
+        footer += f" {FEEDBACK_FOOTER}"
     parts.append(f"<sub>{footer}</sub>")
     return "\n\n".join(parts)
 
@@ -2285,7 +2298,8 @@ def asked_command(body, mention):
     if not mention or body[:mention.start()].strip():
         return "answer"
     for asked, pattern in (("format", FORMAT_ASK), ("help", HELP_ASK), ("skin", SKIN_ASK),
-                           ("addon", ADDON_ASK), ("review", REVIEW_ASK)):
+                           ("addon", ADDON_ASK), ("feedback", FEEDBACK_ASK),
+                           ("review", REVIEW_ASK)):
         if pattern.match(body, mention.end()):
             return asked
     return "answer"
@@ -2306,15 +2320,15 @@ def refuse_repo(asked):
         refuse("script-question", "I don't reply to questions or comments on this repository. "
                "Anyone with write access can ask me for a code review with `@kodi-review` on its "
                "own, and anyone can ask for the add-on check with `@kodi-review addon`.")
-    if REPO in ADDON_REPOS and asked not in ("review", "addon", "help"):
-        refuse("script-repo", "Only `@kodi-review` on its own, `@kodi-review addon` and "
-               "`@kodi-review help` run on this repository.")
+    if REPO in ADDON_REPOS and asked not in ("review", "addon", "help", "feedback"):
+        refuse("script-repo", "Only `@kodi-review` on its own, `@kodi-review addon`, "
+               "`@kodi-review feedback` and `@kodi-review help` run on this repository.")
     if asked == "addon" and REPO not in ADDON_REPOS:
         refuse("addon-repo",
                "The add-on check runs on repo-scripts and repo-plugins pull requests.")
-    if REPO in SKIN_REPOS and asked not in ("skin", "help"):
-        refuse("skin-repo",
-               "Only `@kodi-review skin` and `@kodi-review help` run on this repository.")
+    if REPO in SKIN_REPOS and asked not in ("skin", "help", "feedback"):
+        refuse("skin-repo", "Only `@kodi-review skin`, `@kodi-review feedback` and "
+               "`@kodi-review help` run on this repository.")
 
 
 def refuse_checked(asked):
@@ -2361,7 +2375,7 @@ def refuse_unneeded(comment, asked, reply):
             refuse_checked(asked)
     elif asked == "format":
         refuse_formatted()
-    elif asked != "help" and os.environ.get("FORCE") != "1":
+    elif asked not in ("help", "feedback") and os.environ.get("FORCE") != "1":
         refuse_access(comment, asked, again, reply)
 
 
@@ -2777,20 +2791,48 @@ def refresh_kept_code(reviewed):
 
 
 def cmd_feedback():
-    """Log a team or author 👎 in an issue; ask why once on open finding or summary, not add-ons."""
-    login, number, pr = os.environ["REACTOR"], int(os.environ["FINDING"]), os.environ["FORK_PR"]
-    try:
-        access = request("GET", f"/repos/{REPO}/collaborators/{login}/permission")["permission"]
-    except urllib.error.HTTPError:
-        access = "none"
-    team = access in CAN_ASK
-    author = (request("GET", f"/repos/{REPO}/pulls/{pr}").get("user") or {}).get("login")
-    if not team and login != author:
-        skip_run(f"{login} has {access} access and did not open the pull request, so their 👎 "
-                 f"is only recorded.")
-    if os.environ.get("FEEDBACK_KIND") == "check":
-        log_comment_feedback(login, number, pr, team)
+    """Log a team or author 👎 or feedback command in an issue; ask why once after a 👎."""
+    if os.environ.get("FEEDBACK_KIND") == "feedback":
+        log_command_feedback()
         return
+    login, number = os.environ["REACTOR"], int(os.environ["FINDING"])
+    thread = request("GET", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}")
+    access = repo_access(login)
+    if access not in CAN_ASK and login != thread_author(thread):
+        skip_run(f"{login} has {access} access and did not open the {thread_noun(thread)}, so "
+                 f"their 👎 is only recorded.")
+    if os.environ.get("FEEDBACK_KIND") == "check":
+        log_comment_feedback(login, number, thread, access in CAN_ASK)
+    else:
+        log_finding_feedback(login, number, thread["number"], access in CAN_ASK)
+
+
+def repo_access(login):
+    """Return the person's permission on the repository, none when GitHub won't say."""
+    try:
+        return request("GET", f"/repos/{REPO}/collaborators/{login}/permission")["permission"]
+    except urllib.error.HTTPError:
+        return "none"
+
+
+def thread_author(thread):
+    """Return who opened the pull request or issue."""
+    return (thread.get("user") or {}).get("login")
+
+
+def thread_noun(thread):
+    """Return PR or issue, as the thread is."""
+    return "PR" if "pull_request" in thread else "issue"
+
+
+def thread_link(thread, anchor):
+    """Link a spot on the thread through GitHub's redirect, which leaves no backlink."""
+    kind = "pull" if "pull_request" in thread else "issues"
+    return f"https://redirect.github.com/{REPO}/{kind}/{thread['number']}#{anchor}"
+
+
+def log_finding_feedback(login, number, pr, team):
+    """Log a 👎 on a finding; ask why once in its thread, by feedback command in add-on repos."""
     try:
         body = request("GET", f"/repos/{REPO}/pulls/comments/{number}")["body"]
     except urllib.error.HTTPError:
@@ -2799,67 +2841,150 @@ def cmd_feedback():
     thread = [c for c in paged(f"/repos/{REPO}/pulls/{pr}/comments")
               if c.get("in_reply_to_id") == number]
     replied = any((c.get("user") or {}).get("login") == login for c in thread)
+    markers = (STANDS_MARKER, FEEDBACK_ASKED.format(number))
     asked = any((c.get("user") or {}).get("login") == BOT_LOGIN
-                and (c.get("body") or "").startswith(STANDS_MARKER) for c in thread)
-    note = (f"The finding was already {SETTLED_STATUS[settled.group(1)]}." if settled
-            else "They had already replied in the thread." if replied
-            else "I had already asked why in the thread." if asked
-            else "Replies there get no answer, so I didn't ask why." if REPO in ADDON_REPOS
-            else "I asked them why in the thread.")
+                and (c.get("body") or "").startswith(markers) for c in thread)
     headline = unlinked((settled.group(2) if settled else body).split("\n", 1)[0])
     link = f"https://redirect.github.com/{REPO}/pull/{pr}#discussion_r{number}"
     title = REDIRECTED.sub(r"\1", headline).strip("*")
+    note = finding_note(settled, replied, asked)
     log_feedback(f"👎 from {login}: {title}",
                  f"{login} gave 👎 to a finding on {REPO} PR {pr}. {note}\n\n{headline}\n\n{link}",
-                 f"{REPO}#{number}")
-    if not (settled or replied or asked or REPO in ADDON_REPOS):
-        request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies",
-                {"body": (FEEDBACK_ASK if team else FEEDBACK_ASK_AUTHOR).format(login)})
+                 f"{REPO}#{number}", login, pr)
+    if settled or replied or asked:
+        return
+    if REPO in ADDON_REPOS:
+        ask = f"{FEEDBACK_ASKED.format(number)}\n{COMMAND_ASK.format(login)}"
+    else:
+        ask = (FINDING_ASK if team else FINDING_ASK_AUTHOR).format(login)
+    request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies", {"body": ask})
 
 
-def log_comment_feedback(login, number, pr, team):
-    """Log a 👎 on a commits check or summary in an issue quoting it; ask why once on a summary."""
+def finding_note(settled, replied, asked):
+    """Say why the finding's thread got an ask or none, for the feedback issue."""
+    if settled:
+        return f"The finding was already {SETTLED_STATUS[settled.group(1)]}."
+    if replied:
+        return "They had already replied in the thread."
+    if asked:
+        return "I had already asked why in the thread."
+    if REPO in ADDON_REPOS:
+        return "I asked them in the thread to reply with the feedback command."
+    return "I asked them why in the thread."
+
+
+def feedback_comment(body):
+    """Return the marker and name of a check or summary comment, or None for another comment."""
+    for marker, name in ((FORMAT_MARKER, COMMITS_TITLE), (ADDON_MARKER, "Add-on check"),
+                         (SKIN_MARKER, "Skin check"), (MARKER, "summary")):
+        if marker.match(body):
+            return marker, name
+    return None
+
+
+def log_comment_feedback(login, number, thread, team):
+    """Log a 👎 on a check or summary in an issue quoting it; ask why once in the conversation."""
     try:
         body = request("GET", f"/repos/{REPO}/issues/comments/{number}")["body"]
     except urllib.error.HTTPError:
         skip_run("The comment has been deleted.")
-    link = f"https://redirect.github.com/{REPO}/pull/{pr}#issuecomment-{number}"
-    if FORMAT_MARKER.match(body):
-        check = FORMAT_MARKER.sub("", body).strip()[:FEEDBACK_QUOTE_LIMIT]
-        log_feedback(f"👎 from {login}: {COMMITS_TITLE} on {REPO} PR {pr}",
-                     f"{login} gave 👎 to the {COMMITS_TITLE.lower()} on {REPO} PR {pr}.\n\n"
-                     f"{check}\n\n{link}", f"{REPO}#check{number}")
-        return
-    if not MARKER.match(body):
-        skip_run("The comment is not a commits check or a summary.")
+    if not (found := feedback_comment(body)):
+        skip_run("The comment is not a check or a summary.")
+    marker, name = found
+    pr, noun = thread["number"], thread_noun(thread)
+    link = thread_link(thread, f"issuecomment-{number}")
     asked = any((c.get("user") or {}).get("login") == BOT_LOGIN
-                and (c.get("body") or "").startswith(SUMMARY_ASKED.format(number))
+                and (c.get("body") or "").startswith(FEEDBACK_ASKED.format(number))
                 for c in paged(f"/repos/{REPO}/issues/{pr}/comments"))
     note = ("I had already asked why in the conversation." if asked
-            else "I don't ask why in add-on repos." if REPO in ADDON_REPOS
             else "I asked them why in the conversation.")
-    summary = MARKER.sub("", body).strip()[:FEEDBACK_QUOTE_LIMIT]
-    log_feedback(f"👎 from {login}: summary on {REPO} PR {pr}",
-                 f"{login} gave 👎 to the summary on {REPO} PR {pr}. {note}\n\n{summary}\n\n{link}",
-                 f"{REPO}#summary{number}")
-    if not (asked or REPO in ADDON_REPOS):
+    quote = unlinked(marker.sub("", body, count=1).strip())[:FEEDBACK_QUOTE_LIMIT]
+    log_feedback(f"👎 from {login}: {name} on {REPO} {noun} {pr}",
+                 f"{login} gave 👎 to the {name.lower()} on {REPO} {noun} {pr}. {note}\n\n"
+                 f"{quote}\n\n{link}",
+                 f"{REPO}#{'summary' if marker is MARKER else 'check'}{number}", login, pr)
+    if asked:
+        return
+    if marker is MARKER and REPO not in ADDON_REPOS:
         ask = (SUMMARY_ASK if team else SUMMARY_ASK_AUTHOR).format(login, link)
-        request("POST", f"/repos/{REPO}/issues/{pr}/comments",
-                {"body": f"{SUMMARY_ASKED.format(number)}\n{ask}"})
+    else:
+        ask = COMMAND_ASK_LINKED.format(login, "review" if marker is MARKER else name.lower(), link)
+    request("POST", f"/repos/{REPO}/issues/{pr}/comments",
+            {"body": f"{FEEDBACK_ASKED.format(number)}\n{ask}"})
 
 
-def log_feedback(title, body, key):
-    """Log the 👎 in the bot's own repository: on the open issue for its comment, or a new one."""
+def command_text(body):
+    """Return the words after a feedback command, the quoted lines above it dropped."""
+    rest = LEADING_QUOTES.sub("", body, count=1)
+    words = FEEDBACK_WORDS.search(rest)
+    return rest[words.end():].strip() if words else ""
+
+
+def log_command_feedback():
+    """Log a feedback command's text on asker's newest issue for the thread, else a new one."""
+    kind, number = asking_comment()
+    path = f"/repos/{REPO}/{'issues' if kind == 'issue' else 'pulls'}/comments/{number}"
+    comment = fetch_comment(path)
+    login = (comment.get("user") or {}).get("login", "")
+    thread = request("GET", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}")
+    access = repo_access(login)
+    pr, noun = thread["number"], thread_noun(thread)
+    if access not in CAN_ASK and login != thread_author(thread):
+        skip_confused(path, f"{login} has {access} access and did not open the {noun}, so their "
+                            f"feedback is not logged.")
+    if not (text := command_text(comment.get("body") or "")):
+        skip_confused(path, "The feedback command has no text.")
+    anchor = f"issuecomment-{number}" if kind == "issue" else f"discussion_r{number}"
+    quote = "\n".join(f"> {line}" for line in unlinked(text)[:FEEDBACK_QUOTE_LIMIT].splitlines())
+    log_feedback(f"Feedback from {login} on {REPO} {noun} {pr}",
+                 f"{login} sent feedback on {REPO} {noun} {pr}.\n\n{quote}\n\n"
+                 f"{thread_link(thread, anchor)}",
+                 f"{REPO}#{pr}/{login}", login, pr, feedback_issue(login, pr))
+    thumbs_up({"kind": kind, "comment": number})
+
+
+def skip_confused(path, text) -> NoReturn:
+    """React 😕 to the asking comment and skip the run."""
+    request("POST", f"{path}/reactions", {"content": "confused"})
+    skip_run(text)
+
+
+def feedback_by(pr, login=""):
+    """Return the hidden line a logged entry carries for thread and sender, or its thread part."""
+    line = f"<!-- feedback-by {REPO}#{pr} "
+    return f"{line}{login} -->" if login else line
+
+
+def feedback_issue(login, pr):
+    """Return the person's newest open feedback issue for the thread, or None."""
+    repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["ISSUE_TOKEN"]
+    issues = request("GET", f"/repos/{repo}/issues?state=open&per_page=100", token=token)
+    mine = feedback_by(pr, login)
+    for issue in issues:
+        body = issue.get("body") or ""
+        if feedback_by(pr) not in body:
+            continue
+        if mine in body or any(mine in (c.get("body") or "") for c in request(
+                "GET", f"/repos/{repo}/issues/{issue['number']}/comments?per_page=100",
+                token=token)):
+            return issue
+    return None
+
+
+def log_feedback(title, body, key, login, pr, issue=None):
+    """Log feedback in the bot's own repository: on the given or keyed open issue, or a new one."""
     repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["ISSUE_TOKEN"]
     marker = f"<!-- feedback {key} -->"
-    issues = request("GET", f"/repos/{repo}/issues?state=open&per_page=100", token=token)
-    issue = next((i for i in issues if marker in (i.get("body") or "")), None)
+    entry = f"{feedback_by(pr, login)}\n{body}"
+    if issue is None:
+        issues = request("GET", f"/repos/{repo}/issues?state=open&per_page=100", token=token)
+        issue = next((i for i in issues if marker in (i.get("body") or "")), None)
     if issue:
-        request("POST", f"/repos/{repo}/issues/{issue['number']}/comments", {"body": body},
+        request("POST", f"/repos/{repo}/issues/{issue['number']}/comments", {"body": entry},
                 token=token)
     else:
         request("POST", f"/repos/{repo}/issues",
-                {"title": title[:200], "body": f"{marker}\n{body}"}, token=token)
+                {"title": title[:200], "body": f"{marker}\n{entry}"}, token=token)
 
 
 COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,

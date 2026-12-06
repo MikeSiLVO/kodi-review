@@ -10,6 +10,9 @@ Start a comment with one of these:
   [More](https://github.com/MikeSiLVO/kodi-review#skin-check)
 - `@kodi-review` and a question: an answer from the code. Needs write access.
   [More](https://github.com/MikeSiLVO/kodi-review#asking-questions)
+- `@kodi-review feedback` and why: when one of my findings or checks looks wrong, log it for
+  review. For the team and the pull request's author.
+  [More](https://github.com/MikeSiLVO/kodi-review#feedback)
 - `@kodi-review help`: this list. Anyone can ask.
 
 A reply under one of my findings needs no mention.

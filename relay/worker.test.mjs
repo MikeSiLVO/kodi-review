@@ -3,8 +3,8 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import worker, { finishedBuilds, followUp, newReactions, resumeWaiting, track, trigger, verify }
-  from "./worker.mjs";
+import worker, { finishedBuilds, followUp, newReactions, resumeWaiting, routed, track, trigger,
+  verify } from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
 const ENV = { WEBHOOK_SECRET: "s3cret", DISPATCH_TOKEN: "t", BOT_REPO: "MikeSiLVO/kodi-review",
@@ -638,13 +638,83 @@ test("the bot's commits checks are stored, and their reactions name the check", 
     comment: { ...botNote(body).comment, id: 31, node_id: "IC_31" } });
   const marker = `<!-- kodi-review format sha=${"a".repeat(40)} -->\n**Commits check** · 1 commit`;
   assert.equal(await track("issue_comment", check(marker), REPOS, db), true);
-  assert.equal(await track("issue_comment", check(marker, { number: 8 }), REPOS, db), false);
+  assert.equal(await track("issue_comment", { ...check(marker), action: "edited" }, REPOS, db),
+    false);
   await track("pull_request_review_comment", postedFinding(11), REPOS, db);
   const query = reactionsOf({ IC_31: { down: by("dev"), up: by() },
     N11: { down: by("dev"), up: by() } });
   assert.deepEqual(await newReactions(db, query), [
     { repo: "xbmc/xbmc", pr: "8", comment: "31", login: "dev", reaction: "down", kind: "check" },
     { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev", reaction: "down" }]);
+});
+
+test("add-on and skin checks are stored, a skin check on an issue too, until it closes",
+  async () => {
+    const db = store();
+    const addon = "<!-- kodi-review addon sha=abc kdk=3.4.0 style=x -->\n**Add-on check**";
+    const skin = "<!-- kodi-review skin sha=abc kdk=3.4.0 style=x -->\n**Skin check**";
+    assert.equal(await track("issue_comment", botNote(addon), REPOS, db), true);
+    const onIssue = { ...botNote(skin, { number: 497 }),
+      comment: { ...botNote(skin).comment, id: 41, node_id: "IC_41" } };
+    assert.equal(await track("issue_comment", onIssue, REPOS, db), true);
+    assert.equal(await track("issue_comment", botNote("<!-- kodi-review skin x -->", {
+      number: 9 }), [], db), false);
+    const open = () => db.sqlite.prepare("SELECT pr FROM findings WHERE closed = 0 ORDER BY pr")
+      .all().map((r) => r.pr);
+    assert.deepEqual(open(), [8, 497]);
+    const closing = (action) => ({ action, repository: { full_name: "xbmc/xbmc" },
+      issue: { number: 497 } });
+    assert.equal(await track("issues", closing("closed"), REPOS, db), true);
+    assert.deepEqual(open(), [8]);
+    await track("issues", closing("reopened"), REPOS, db);
+    assert.deepEqual(open(), [8, 497]);
+    assert.equal(await track("issues", closing("edited"), REPOS, db), false);
+  });
+
+test("feedback opening a comment is a command for anyone, closed threads and skin issues too",
+  () => {
+    const base = issueComment();
+    const skins = ["xbmc/repo-skins"];
+    const repos = [...REPOS, "xbmc/repo-skins", "xbmc/repo-plugins"];
+    const asked = (body, changes = {}) => trigger("issue_comment", issueComment({ ...changes,
+      comment: { ...base.comment, body, author_association: "NONE" } }), repos, skins,
+    ["xbmc/repo-plugins"]);
+    assert.equal(asked("@kodi-review feedback the keys are public").mode, "feedback");
+    assert.equal(asked("@kodi-review: Feedback, wrong rule").mode, "feedback");
+    assert.equal(asked("thanks @kodi-review feedback").mode, "refuse");
+    assert.equal(asked("@kodi-review feedbacks").mode, "refuse");
+    assert.equal(asked("@kodi-review feedback x", { issue: { number: 8, state: "closed",
+      pull_request: {} } }).mode, "feedback");
+    for (const repo of skins.concat("xbmc/repo-plugins")) {
+      assert.equal(asked("@kodi-review feedback x",
+        { repository: { full_name: repo } }).mode, "feedback", repo);
+    }
+    assert.equal(asked("@kodi-review feedback x", { repository: { full_name: "xbmc/repo-skins" },
+      issue: { number: 497, state: "open" } }).mode, "feedback");
+    for (const repo of ["xbmc/xbmc", "xbmc/repo-plugins"]) {
+      assert.equal(asked("@kodi-review feedback x", { repository: { full_name: repo },
+        issue: { number: 3, state: "open" } }).mode, "refuse", repo);
+    }
+  });
+
+test("feedback reads as review.py reads it, on one line or two; words before it ask", () => {
+  const base = issueComment();
+  for (const [body, mode] of [["@kodi-review feedback the keys are public", "feedback"],
+    ["@kodi-review feedback\nthe keys are public", "feedback"],
+    ["About this, @kodi-review feedback wrong", "answer"]]) {
+    const payload = issueComment({ comment: { ...base.comment, body } });
+    assert.equal(trigger("issue_comment", payload, REPOS).mode, mode, body);
+  }
+});
+
+test("a feedback command goes to the feedback job with ids and the asker, never the text", () => {
+  const payload = issueComment({ comment: { ...issueComment().comment, id: 77,
+    body: "@kodi-review feedback the keys are public", user: { login: "dev", type: "User" } } });
+  const run = trigger("issue_comment", payload, REPOS);
+  assert.deepEqual(routed(run, payload), ["feedback.yml",
+    { repo: "xbmc/xbmc", pr: "7", comment: "issue/77", login: "dev", kind: "feedback" }]);
+  const review = { ...run, mode: "review" };
+  assert.deepEqual(routed(review, payload), ["review.yml", review]);
 });
 
 test("a finished summary is stored once, and its reactions go to the comment path", async () => {

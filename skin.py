@@ -19,9 +19,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from review import (AGAIN, CREDENTIAL, REPO, RUN_DIR, SKIN_ASK, WITHHELD, asks_again,
-                    hide_summaries, joined, paged, plural, pull_mark, request, skin_build,
-                    skin_comments, tell, unlinked)
+from review import (AGAIN, CHECK_FEEDBACK_FOOTER, CREDENTIAL, REPO, RUN_DIR, SKIN_ASK, WITHHELD,
+                    asks_again, hide_summaries, joined, paged, plural, pull_mark, request,
+                    skin_build, skin_comments, tell, unlinked)
 
 KODI_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
 GUI_RELEASES = {"5.17": "omega", "5.18": "piers", "5.19": "q"}
@@ -938,8 +938,14 @@ def skin_text(facts):
     parts = [skin_part(skin, rules, room, facts.get("run", "")) for skin in facts["skins"]]
     versions = sorted({s["kdk"] for s in facts["skins"] if s["kdk"]})
     built = ", ".join(kdk_link(v) for v in versions) or "kdk unknown"
-    parts.append(f"<sub>{built} · checked {facts['checked']}.</sub>")
+    parts.append(f"<sub>{built} · checked {facts['checked']}."
+                 f"{feedback_line([r for s in facts['skins'] for r in s['rows']])}</sub>")
     return "\n\n".join(parts)
+
+
+def feedback_line(rows):
+    """Return the footer's feedback sentence when the check lists a finding other than a fix."""
+    return f" {CHECK_FEEDBACK_FOOTER}" if any(r["status"] != "fixed" for r in rows) else ""
 
 
 def report_rows(skin):

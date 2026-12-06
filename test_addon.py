@@ -297,7 +297,8 @@ class RenderTests(unittest.TestCase):
                       "&lt;version&gt; <code>1</code>\n- `pr.title` · "
                       "`The pull request title is 'Update', not '[script.test] 1.2.0'`", text)
         self.assertTrue(text.endswith("<sub>[kdk 3.3.1+abc1234](https://github.com/MikeSiLVO/kdk/"
-                                      "commit/abc1234) · checked `aaaaaaaaaaaa`.</sub>"))
+                                      "commit/abc1234) · checked `aaaaaaaaaaaa`. "
+                                      f"{review.CHECK_FEEDBACK_FOOTER}</sub>"))
 
     def test_pull_request_alone(self):
         """Without an add-on checked, the comment carries the pull request's findings alone."""
@@ -382,7 +383,8 @@ class PostTests(unittest.TestCase):
         [(method, path, body)], hidden = self.post(later, earlier, "push")
         self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
         self.assertTrue(body.startswith("<!-- kodi-review addon sha=" + "a" * 40 + " kdk=2"))
-        self.assertTrue(body.endswith(" · checked `aaaaaaaaaaaa`.</sub>"))
+        self.assertTrue(body.endswith(" · checked `aaaaaaaaaaaa`. "
+                                      f"{review.CHECK_FEEDBACK_FOOTER}</sub>"))
         self.assertFalse(hidden)
         cut = "Some places are left out; the [run's summary](https://g/a/b/actions/runs/{})"
         self.assertEqual(addon.shown_result(cut.format(1) + "\n\n<sub>one</sub>"),

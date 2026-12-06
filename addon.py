@@ -20,7 +20,8 @@ from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comm
                     hide_summaries, joined, paged, pull_mark, request, unlinked)
 from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, REPORT_LIMIT, SEVERITY_WORDS, USER_AGENT,
                   OutOfScope, SkinError, check_public, check_sandbox, code, commits_checked,
-                  compared, download, existing, findings, git_tree, kdk_link, plain, plural,
+                  compared, download, existing, feedback_line, findings, git_tree, kdk_link,
+                  plain, plural,
                   problems, report_rows, run_kdk, run_link, sandbox_command, severity_section,
                   skin_part, verdict)
 
@@ -549,10 +550,12 @@ def pull_part(facts, rules):
 
 
 def footer(facts):
-    """Name the kdk versions that checked and the commits checked."""
-    names = ", ".join(kdk_link(kdk) for kdk in sorted({a["kdk"] for a in facts.get("addons", [])
-                                                        if a["kdk"]}))
-    return f"<sub>{names or 'no add-on checked'} · checked {facts.get('checked', '')}.</sub>"
+    """Name the kdk versions that checked and the commits checked; ask for feedback on findings."""
+    addons = facts.get("addons", [])
+    names = ", ".join(kdk_link(kdk) for kdk in sorted({a["kdk"] for a in addons if a["kdk"]}))
+    rows = facts.get("pull", []) + [r for a in addons for r in a["rows"] + a.get("there", [])]
+    return (f"<sub>{names or 'no add-on checked'} · checked {facts.get('checked', '')}."
+            f"{feedback_line(rows)}</sub>")
 
 
 def addon_text(facts):

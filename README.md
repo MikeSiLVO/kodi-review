@@ -25,7 +25,11 @@ Any other comment that mentions `@kodi-review` is a question about the pull requ
 
 Under a finding, a team member's reply needs no mention. A question or dispute gets an answer, and a reply that only agrees or says a fix is coming gets a 👍.
 
-A 👎 from a team member or the pull request's author on an open finding gets a reply under it within about a minute asking what doesn't look right, unless they already replied there, the bot already asked there, or the repository is repo-scripts or repo-plugins. A team member's answer is handled like any reply under a finding; the author's is read at the next review. A 👎 on the bot's reply saying a resolved finding still stands counts as one on the finding. Each of these 👎 is logged in an issue in this repository, one issue per finding, and other 👍 and 👎 reactions are only recorded. A 👎 from either on a commits check comment is logged the same way, quoting the check, and posts nothing on the pull request. A 👎 from either on a summary is logged the same way, quoting the summary, and gets one reply in the conversation asking what doesn't look right, except in repo-scripts and repo-plugins. A team member answers by mentioning `@kodi-review`; the author's answer is read at the next review.
+A 👎 from a team member or the pull request's author on an open finding gets a reply under it within about a minute asking what doesn't look right, unless they already replied there or the bot already asked there. A team member's answer is handled like any reply under a finding; the author's is read at the next review. In repo-scripts and repo-plugins, where replies get no answer, the reply asks for the [feedback command](#feedback) instead. A 👎 on the bot's reply saying a resolved finding still stands counts as one on the finding. Each of these 👎 is logged in an issue in this repository, one issue per finding, and other 👍 and 👎 reactions are only recorded. A 👎 from either on a commits check, skin check or add-on check comment is logged the same way, quoting the check, and gets one reply in the conversation asking for the feedback command. A skin check on a repo-skins issue counts the issue's author as the author. A 👎 from either on a summary is logged the same way, quoting the summary, and gets one reply in the conversation asking what doesn't look right: a team member answers by mentioning `@kodi-review`, and the author's answer is read at the next review. In repo-scripts and repo-plugins that reply asks for the feedback command. A summary or check with findings ends its footer with a line saying how to give feedback.
+
+## Feedback
+
+`@kodi-review feedback` followed by text, at the start of a comment, adds the text to the asker's newest open feedback issue for that pull request or issue in this repository, or opens one. It works in every repository the bot runs in, on repo-skins issues, and after the pull request closes. Only team members and the pull request's or issue's author can use it; anyone else, or the command with no text, gets a 😕 reaction and nothing is logged. The copied text pings no one, and the issue links back to the comment. The comment gets a 👍 once it is logged.
 
 ## Help
 
@@ -91,11 +95,11 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `redeliver.py` | Replays the App's webhook deliveries from the last two hours that never got through, run by `redeliver.yml`, which the relay starts every 10 minutes |
 | `test_redeliver.py` | Offline tests: `python3 -m unittest test_redeliver` |
 | `kdkcheck.py` | Tries a kdk build on pinned real skins through the skin check and diffs it with the last run: `python3 kdkcheck.py` |
-| `relay/worker.mjs` | The Cloudflare Worker that turns mentions, replies, openings, pushes and label changes into runs, refreshes a summary when its test builds finish, starts waiting reviews when they are due, starts the redelivery job every 10 minutes and starts `feedback.yml` for each new 👎 on a finding, its still-standing reply, a commits check or a summary |
+| `relay/worker.mjs` | The Cloudflare Worker that turns mentions, replies, openings, pushes and label changes into runs, refreshes a summary when its test builds finish, starts waiting reviews when they are due, starts the redelivery job every 10 minutes and starts `feedback.yml` for each new 👎 on a finding, its still-standing reply, a check or a summary, and for each feedback command |
 | `relay/wrangler.toml` | The Worker's address and settings |
 | `relay/schema.sql` | The Worker's D1 tables |
 | `relay/worker.test.mjs` | Worker tests: `node --test relay/worker.test.mjs` |
-| `.github/workflows/` | `review.yml` runs every review, check and answer, `feedback.yml` handles a 👎, `redeliver.yml` replays missed deliveries, `tests.yml` runs the tests and `packages.yml` compares the pinned packages with Ubuntu's each week |
+| `.github/workflows/` | `review.yml` runs every review, check and answer, `feedback.yml` handles a 👎 or a feedback command, `redeliver.yml` replays missed deliveries, `tests.yml` runs the tests and `packages.yml` compares the pinned packages with Ubuntu's each week |
 | `vendor/` | bubblewrap and socat for Ubuntu 24.04 and the kdk and lxml wheels, all checked against `SHA256SUMS` before install, and the hash pins for the clang-format and git-clang-format wheels |
 
 ## Security

@@ -37,7 +37,7 @@ class TextTests(unittest.TestCase):
         for checked in (dict(facts(), jenkins=True),
                         dict(facts("format.head", patch=PATCH), jenkins=True)):
             text = commits.commits_text(checked, HEAD)
-            self.assertTrue(text.endswith(f"\n\n{note}\n\n<sub>Checked up to aaaaaaaaaaaa.</sub>"))
+            self.assertIn(f"\n\n{note}\n\n<sub>Checked up to aaaaaaaaaaaa.", text)
         self.assertNotIn("Jenkins", commits.commits_text(facts("format.head", patch=PATCH), HEAD))
 
     def test_clean(self):
@@ -56,7 +56,8 @@ class TextTests(unittest.TestCase):
                                         "- pr.commit-subject found\n\n---\n\n"
                                         "**Formatting:** format.head found\n\n"
                                         "<details><summary>clang-format changes</summary>"))
-        self.assertTrue(both.endswith("</details>\n\n<sub>Checked up to aaaaaaaaaaaa.</sub>"))
+        self.assertTrue(both.endswith("</details>\n\n<sub>Checked up to aaaaaaaaaaaa. "
+                                      f"{review.CHECK_FEEDBACK_FOOTER}</sub>"))
         self.assertNotIn("Also worth fixing", both)
         alone = commits.commits_text(facts("format.head", patch=PATCH), HEAD)
         self.assertTrue(alone.startswith("**Commits check** · 2 commits\n\n"
@@ -140,10 +141,12 @@ class PostTests(unittest.TestCase):
             self.assertEqual((method, path), ("POST", f"/repos/{review.REPO}/issues/7/comments"))
             self.assertIn("clang-format changes", body)
             self.assertEqual(hidden, earlier is not None)
-        for checked, earlier in ((facts("pr.merge-commit"), asked), (facts(), asked)):
+        for checked, earlier, end in (
+                (facts("pr.merge-commit"), asked, f" {review.CHECK_FEEDBACK_FOOTER}</sub>"),
+                (facts(), asked, "<sub>Checked up to aaaaaaaaaaaa.</sub>")):
             [(method, path, body)], hidden = self.post(checked, earlier, "push")
             self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
-            self.assertTrue(body.endswith("<sub>Checked up to aaaaaaaaaaaa.</sub>"))
+            self.assertTrue(body.endswith(end))
             self.assertFalse(hidden)
 
     def test_push_keeps_a_set_whose_commits_moved(self):

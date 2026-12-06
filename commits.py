@@ -3,18 +3,18 @@
 import os
 import sys
 
-from review import (COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, FORMATTING_CHECK,
-                    MARKER, REPO, WITHHELD, capped, code_unchanged, commits_findings,
-                    findings_mark, finished_summary, format_comments, format_folds,
-                    format_marker, hide_summaries, load_format, moved_summary, plural,
-                    push_format_due, refreshed_commits, request, unlinked)
+from review import (CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER,
+                    FORMATTING_CHECK, MARKER, REPO, WITHHELD, capped, code_unchanged,
+                    commits_findings, findings_mark, finished_summary, format_comments,
+                    format_folds, format_marker, hide_summaries, load_format, moved_summary,
+                    plural, push_format_due, refreshed_commits, request, unlinked)
 
 JENKINS_NOTE = ("Jenkins checks formatting with clang-format 11, which formats some lines in this "
                 "pull request differently from clang-format {}.")
 
 
 def commits_text(facts, head):
-    """Format the commits check comment: findings, formatting, divided if both, any Jenkins note."""
+    """Format the commits check: findings, formatting, any Jenkins note, a feedback ask if found."""
     checked = f"<sub>Checked up to {head[:12]}.</sub>"
     if "rows" not in facts:
         return f"**{COMMITS_TITLE}** · not checked.\n\n{checked}"
@@ -24,6 +24,8 @@ def commits_text(facts, head):
     body = "\n\n---\n\n".join(part for part in (found, formatting) if part) or COMMITS_CLEAN
     if facts.get("jenkins"):
         body += "\n\n" + JENKINS_NOTE.format(facts["version"])
+    if rows:
+        checked = f"<sub>Checked up to {head[:12]}. {CHECK_FEEDBACK_FOOTER}</sub>"
     return f"**{COMMITS_TITLE}** · {plural(facts['checked'], 'commit')}\n\n{body}\n\n{checked}"
 
 
