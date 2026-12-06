@@ -108,15 +108,16 @@ BLOCKING_LABEL = re.compile(r"^(Don't merge|On hold|Jenkins: Ignore|RFC|WIP)$", 
 NO_AREA = "no Component or Platform label"
 FORMAT_WAIT = "formatted"  # deprecated
 COMMITS_WAIT = "the commits check passes"
+ADDON_WAIT = "the add-on check passes"
 BUILDS_WAIT = "the test builds pass"
 CONFLICTS_WAIT = "the conflicts are resolved"
 RULES_WAIT = "the pull request rules are met"
-WAIT_ORDER = (COMMITS_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT)
+WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT)
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
 AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next|Unavailable)\b", re.M)
 BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n", re.M)
-AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Conflicts|Labels|Size|Kodi 22"
-                          r"|Next|Unavailable)\b", re.M)
+AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Add-on check|Conflicts|Labels|Size"
+                          r"|Kodi 22|Next|Unavailable)\b", re.M)
 COMMITS_LINE = re.compile(r"^- \*\*(?:Formatting|Commits check):\*\* .*\n(?:(?:  .*)?\n)*", re.M)
 AFTER_COMMITS = re.compile(r"^- \*\*(?:Conflicts|Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
 CONFLICTS_LINE = re.compile(r"^- \*\*Conflicts:\*\* .*\n", re.M)
@@ -1477,6 +1478,9 @@ def status_lines(status, result):
         lines.append("**Reviews:** " + "; ".join(reviewer_text(r) for r in status["reviews"]))
     lines.append(builds_line(status.get("builds") or {}))
     lines.append(commits_status(status.get("format") or {}))
+    if errors := (status.get("addon") or {}).get("errors"):
+        lines.append(f"**Add-on check:** {plural(errors, 'new error')}, "
+                     "see the add-on check comment")
     if status.get("conflicts"):
         lines.append(CONFLICTS_TEXT.format(status["base"]))
     lines.append(labels_line(status, result))
@@ -1520,6 +1524,14 @@ def load_format():
     """Load the commits check, or an empty dict when it wrote nothing usable."""
     try:
         return json.loads((RUN_DIR / "format.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def load_addon_check():
+    """Load the add-on check's new error count, or an empty dict when it did not run."""
+    try:
+        return json.loads((RUN_DIR / "addon-check.json").read_text())
     except (OSError, json.JSONDecodeError):
         return {}
 
@@ -1766,7 +1778,7 @@ def rule_blockers(problems):
 
 
 def settled_verdict(result, status):
-    """Return verdict fit to findings; ready waits on commits, builds, conflicts, rules, master."""
+    """Return verdict fit to findings; ready waits on checks, builds, conflicts, rules, master."""
     verdict, findings = result["verdict"], result["findings"]
     if verdict == "Ready to merge" and findings:
         minor = all(f["severity"] == "Minor" for f in findings)
@@ -1778,6 +1790,7 @@ def settled_verdict(result, status):
         backport = status.get("backport") or {}
         waits = [wait for wait, blocked in
                  ((COMMITS_WAIT, commits_errors(status.get("format") or {})),
+                  (ADDON_WAIT, (status.get("addon") or {}).get("errors")),
                   (BUILDS_WAIT, builds.get("failing") or builds.get("pending")),
                   (CONFLICTS_WAIT, status.get("conflicts")),
                   (RULES_WAIT, rule_blockers(status.get("label_problems") or [])),
@@ -2022,7 +2035,7 @@ def cmd_post():
     still_open = [{"severity": severity} for severity in finding_spots(prior, fixed).values()]
     still_open += [{"severity": f["severity"]} for f in standing]
     status = dict(load_status(), format=posted_format(load_format(), head),
-                  standing=standing_lines(standing))
+                  addon=load_addon_check(), standing=standing_lines(standing))
     summary = unlinked(summary_text(result, status, head, loose, rerun, len(fixed), still_open))
     for comment in inline:
         comment["body"] = unlinked(comment["body"])
@@ -2620,6 +2633,7 @@ def cmd_render():
     status_file, result_file = Path(sys.argv[2]), Path(sys.argv[3])
     status = json.loads(status_file.read_text()) if status_file.exists() else {}
     status["format"] = load_format()
+    status["addon"] = load_addon_check()
     try:
         result = json.loads(result_file.read_text())
     except (OSError, json.JSONDecodeError):

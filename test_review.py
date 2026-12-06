@@ -917,6 +917,17 @@ class SettledVerdictTests(unittest.TestCase):
         self.assertEqual(self.settle("Ready to merge", status={
             "builds": {"failing": [], "pending": []}}), "Ready to merge")
 
+    def test_ready_waits_on_new_addon_errors(self):
+        """Ready to merge waits on new add-on check errors, which get a line pointing at it."""
+        self.assertEqual(self.settle("Ready to merge", status={"addon": {"errors": 2}}),
+                         "Ready to merge once the add-on check passes")
+        self.assertIn("**Add-on check:** 2 new errors, see the add-on check comment",
+                      review.status_lines({"addon": {"errors": 2}}, {}))
+        for clean in ({"errors": 0}, {}):
+            self.assertEqual(self.settle("Ready to merge", status={"addon": clean}),
+                             "Ready to merge")
+            self.assertEqual(review.status_lines({"addon": clean}, {}), [])
+
     def test_ready_waits_on_rules(self):
         """Ready to merge waits on a broken rule, named after builds; an area label isn't one."""
         self.assertEqual(self.settle("Ready to merge", status={
