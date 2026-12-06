@@ -1289,29 +1289,44 @@ def earlier_findings(threads, author=None, author_team=False):
     """Return the bot's findings, whether a person replied, and who resolved a rechecked one."""
     found = []
     for t in threads:
+        opened = thread_finding(t)
+        if not opened:
+            continue
+        status, finding = opened
         comments = t["comments"]["nodes"]
-        if not comments or (comments[0]["author"] or {}).get("__typename") != "Bot":
-            continue
-        body = comments[0]["body"]
-        settled = SETTLED.match(body)
-        if settled:
-            status, finding = SETTLED_STATUS[settled.group(1)], settled.group(2)
-        elif PRIOR_SEVERITY.match(body):
-            status, finding = "resolved" if t["isResolved"] else "open", body
-        else:
-            continue
-        replied = any((c["author"] or {}).get("__typename") == "User" for c in comments[1:])
         entry = {"id": t["id"], "comment": comments[0].get("databaseId"), "path": t["path"],
                  "line": t["line"], "status": status, "finding": prior_text(finding),
-                 "replied": replied}
+                 "replied": any(written_by(c, "User") for c in comments[1:])}
         if status == "resolved" and (comments[0].get("createdAt") or "") >= RECHECK_FROM:
-            resolver = (t.get("resolvedBy") or {}).get("login")
-            entry.update(recheck=True, resolved_by=resolver,
-                         team=resolver != author or author_team,
-                         asked=any((c["author"] or {}).get("__typename") == "Bot"
-                                   and c["body"].startswith(STANDS_MARKER) for c in comments[1:]))
+            entry.update(recheck_facts(t, author, author_team))
         found.append(entry)
     return found
+
+
+def thread_finding(thread):
+    """Return the status and text of the finding a bot comment opens the thread with, or None."""
+    comments = thread["comments"]["nodes"]
+    if not comments or not written_by(comments[0], "Bot"):
+        return None
+    body = comments[0]["body"]
+    if settled := SETTLED.match(body):
+        return SETTLED_STATUS[settled.group(1)], settled.group(2)
+    if PRIOR_SEVERITY.match(body):
+        return ("resolved" if thread["isResolved"] else "open"), body
+    return None
+
+
+def recheck_facts(thread, author, author_team):
+    """Name who resolved the finding, if that counts as the team, and if the bot said it stands."""
+    resolver = (thread.get("resolvedBy") or {}).get("login")
+    return {"recheck": True, "resolved_by": resolver, "team": resolver != author or author_team,
+            "asked": any(written_by(c, "Bot") and c["body"].startswith(STANDS_MARKER)
+                         for c in thread["comments"]["nodes"][1:])}
+
+
+def written_by(comment, kind):
+    """Whether a GraphQL author of the given type, Bot or User, wrote the comment."""
+    return (comment["author"] or {}).get("__typename") == kind
 
 
 def review_threads():
@@ -1451,28 +1466,16 @@ def labels_text(problems, suggested):
 
 def status_lines(status, result):
     """Format the Where it stands lines, skipping any with nothing to say."""
-    lines = []
-    if compat := (status.get("compat") or []) + (result.get("breaks") or []):
-        lines.append("**Compatibility:**" + (f" {compat[0]}" if len(compat) == 1 else
-                                             "".join(f"\n  - {item}" for item in compat)))
-    if standing := status.get("standing") or []:
-        lines.append(STANDING_ONE.format(standing[0]) if len(standing) == 1 else
-                     STANDING_MANY + "".join(f"\n  - {item}" for item in standing))
+    compat = (status.get("compat") or []) + (result.get("breaks") or [])
+    lines = [listed("**Compatibility:** {}", "**Compatibility:**", compat),
+             listed(STANDING_ONE, STANDING_MANY, status.get("standing") or [])]
     if status.get("reviews"):
         lines.append("**Reviews:** " + "; ".join(reviewer_text(r) for r in status["reviews"]))
-    if builds := builds_line(status.get("builds") or {}):
-        lines.append(builds)
-    facts = status.get("format") or {}
-    if checked := commits_line(facts):
-        details = "" if facts.get("posted") else commits_folds(facts)
-        lines.append(checked + "".join(f"\n  {line}" if line else "\n"
-                                       for line in details.splitlines()))
+    lines.append(builds_line(status.get("builds") or {}))
+    lines.append(commits_status(status.get("format") or {}))
     if status.get("conflicts"):
         lines.append(CONFLICTS_TEXT.format(status["base"]))
-    choices = status.get("label_choices") or []
-    suggested = [name for name in dict.fromkeys(result.get("labels") or []) if name in choices]
-    if labels := labels_text(status.get("label_problems") or [], suggested):
-        lines.append("**Labels:** " + labels)
+    lines.append(labels_line(status, result))
     if size := status.get("size"):
         lines.append(size_text(size))
     if "kodi22" in result:
@@ -1480,7 +1483,33 @@ def status_lines(status, result):
                      + backport_text(status.get("backport")))
     if status.get("unavailable"):
         lines.append("**Unavailable:** " + ", ".join(status["unavailable"]))
-    return lines
+    return [line for line in lines if line]
+
+
+def listed(one, many, items):
+    """Format one item inline in its line, more as a list under it; empty when there are none."""
+    if not items:
+        return ""
+    if len(items) == 1:
+        return one.format(items[0])
+    return many + "".join(f"\n  - {item}" for item in items)
+
+
+def commits_status(facts):
+    """Fold the commits check's findings under its line unless a comment holds them."""
+    checked = commits_line(facts)
+    if not checked:
+        return ""
+    details = "" if facts.get("posted") else commits_folds(facts)
+    return checked + "".join(f"\n  {line}" if line else "\n" for line in details.splitlines())
+
+
+def labels_line(status, result):
+    """Format the Labels line from the label problems and the summary's labels the PR can take."""
+    choices = status.get("label_choices") or []
+    suggested = [name for name in dict.fromkeys(result.get("labels") or []) if name in choices]
+    labels = labels_text(status.get("label_problems") or [], suggested)
+    return "**Labels:** " + labels if labels else ""
 
 
 def load_format():
@@ -1870,20 +1899,26 @@ def cmd_resolve():
         return
     for thread in review_threads():
         if thread["id"] in reopen and thread["isResolved"]:
-            try:
-                graphql(UNRESOLVE_MUTATION, id=thread["id"])
-            except (urllib.error.URLError, RuntimeError) as err:
-                print(f"Could not reopen {thread['id']}: {err}")
-            continue
-        first = (thread["comments"]["nodes"] or [{}])[0]
-        author = first.get("author") or {}
-        if (first.get("databaseId") in queued and not thread["isResolved"]
-                and author.get("login") == BOT_ACTOR and author.get("__typename") == "Bot"
-                and SETTLED.match(first.get("body") or "")):
-            try:
-                graphql(RESOLVE_MUTATION, id=thread["id"])
-            except (urllib.error.URLError, RuntimeError) as err:
-                print(f"Could not resolve {thread['id']}: {err}")
+            mark_thread(UNRESOLVE_MUTATION, "reopen", thread["id"])
+        elif settled_here(thread, queued):
+            mark_thread(RESOLVE_MUTATION, "resolve", thread["id"])
+
+
+def settled_here(thread, queued):
+    """Whether the open thread starts with the bot's settled finding that this run queued."""
+    first = (thread["comments"]["nodes"] or [{}])[0]
+    author = first.get("author") or {}
+    return (first.get("databaseId") in queued and not thread["isResolved"]
+            and author.get("login") == BOT_ACTOR and author.get("__typename") == "Bot"
+            and bool(SETTLED.match(first.get("body") or "")))
+
+
+def mark_thread(mutation, verb, thread_id):
+    """Mark a thread resolved or reopened, printing a failure instead of raising it."""
+    try:
+        graphql(mutation, id=thread_id)
+    except (urllib.error.URLError, RuntimeError) as err:
+        print(f"Could not {verb} {thread_id}: {err}")
 
 
 def standing_findings(prior, result, fixed):
@@ -2426,28 +2461,12 @@ def review_due():
 def cmd_question():
     """Write the question and thread to question.md, its ids, asker and quote to question.json."""
     kind, number = asking_comment()
-    pr = os.environ["FORK_PR"]
-    thread, finding = [], None
     if kind == "issue":
         asked = fetch_comment(f"/repos/{REPO}/issues/comments/{number}")
-        where = "Asked in the main conversation, so leave withdraw and accept empty."
+        where, finding = "Asked in the main conversation, so leave withdraw and accept empty.", None
     else:
         asked = fetch_comment(f"/repos/{REPO}/pulls/comments/{number}")
-        top = asked.get("in_reply_to_id") or asked["id"]
-        thread = sorted((c for c in paged(f"/repos/{REPO}/pulls/{pr}/comments")
-                         if top in (c["id"], c.get("in_reply_to_id"))),
-                        key=lambda c: c["created_at"])
-        first = thread[0] if thread else {}
-        if ((first.get("user") or {}).get("type") == "Bot" and first.get("id") != asked["id"]
-                and PRIOR_SEVERITY.match(first.get("body") or "")):
-            finding = first["id"]
-        line = asked.get("line") or asked.get("original_line")
-        where = (f"Asked in the thread on {asked.get('path')}, line {line}. "
-                 + ("Its first comment is your finding; withdraw or accept only that one."
-                    if finding else "No finding of yours is open there, so leave withdraw and "
-                    "accept empty.")
-                 + (f" {REVIEW_DUE}" if finding and review_due() else "")
-                 + f"\n\nThe thread, oldest first:\n\n{thread_text(thread)}")
+        where, finding = thread_question(asked)
     login = (asked.get("user") or {}).get("login", "ghost")
     question = (asked.get("body") or "").strip()[:QUOTE_LIMIT]
     RUN_DIR.mkdir(exist_ok=True)
@@ -2457,6 +2476,31 @@ def cmd_question():
     (RUN_DIR / "question.json").write_text(json.dumps(
         {"kind": kind, "comment": int(number), "finding": finding, "asker": login,
          "quote": question.split("\n", 1)[0][:300]}) + "\n")
+
+
+def thread_question(asked):
+    """Describe where a review-thread question was asked, with the thread; return its finding."""
+    top = asked.get("in_reply_to_id") or asked["id"]
+    thread = sorted((c for c in paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments")
+                     if top in (c["id"], c.get("in_reply_to_id"))), key=lambda c: c["created_at"])
+    finding = opening_finding(thread, asked)
+    line = asked.get("line") or asked.get("original_line")
+    where = (f"Asked in the thread on {asked.get('path')}, line {line}. "
+             + ("Its first comment is your finding; withdraw or accept only that one."
+                if finding else "No finding of yours is open there, so leave withdraw and "
+                "accept empty.")
+             + (f" {REVIEW_DUE}" if finding and review_due() else "")
+             + f"\n\nThe thread, oldest first:\n\n{thread_text(thread)}")
+    return where, finding
+
+
+def opening_finding(thread, asked):
+    """Return the id of the bot finding that opens the thread, unless it is the asking comment."""
+    first = thread[0] if thread else {}
+    if ((first.get("user") or {}).get("type") == "Bot" and first.get("id") != asked["id"]
+            and PRIOR_SEVERITY.match(first.get("body") or "")):
+        return first["id"]
+    return None
 
 
 def reply_result():

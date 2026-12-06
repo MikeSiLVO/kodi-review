@@ -130,11 +130,7 @@ async function prRuns(payload, get, skinRepo, addonRepo, autoRepo, db) {
   const retargeted = payload.action === "edited" && Boolean(payload.changes?.base);
   const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
   if (skinRepo) return checked ? [run("skin")] : null;
-  const runs = [];
-  if (addonRepo && checked) runs.push("addon");
-  if (!addonRepo && (checked && !pr.draft || payload.action === "ready_for_review")) {
-    runs.push("format");
-  }
+  const runs = checkRuns(payload, addonRepo, checked);
   const ruled = RULE_ACTIONS.has(payload.action)
     || payload.action === "edited" && Boolean(payload.changes?.title);
   if (ruled && !addonRepo && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
@@ -142,13 +138,25 @@ async function prRuns(payload, get, skinRepo, addonRepo, autoRepo, db) {
   if (automatic && AUTO_ACTIONS.has(payload.action) && pr.user?.type !== "Bot") {
     runs.push("review");
   }
-  if (payload.action === "synchronize") {
-    const { summary, skin } = await latestChecks(repo, pr.number, get);
-    const auto = automatic && (summary || pr.user?.type !== "Bot");
-    if (auto || summary && OPEN_PROBLEMS.test(summary.body)) runs.push("review");
-    if (skin) runs.push("skin");
-  }
+  if (payload.action === "synchronize") runs.push(...await pushRuns(repo, pr, automatic, get));
   return runs.length ? runs.map(run) : null;
+}
+
+/** Return the check mode the event starts: the add-on check, or the commits check elsewhere. */
+function checkRuns(payload, addonRepo, checked) {
+  if (addonRepo) return checked ? ["addon"] : [];
+  const ready = checked && !payload.pull_request.draft || payload.action === "ready_for_review";
+  return ready ? ["format"] : [];
+}
+
+/** Return the review and skin modes a push starts, going by the bot's latest checks on the PR. */
+async function pushRuns(repo, pr, automatic, get) {
+  const { summary, skin } = await latestChecks(repo, pr.number, get);
+  const modes = [];
+  const auto = automatic && (summary || pr.user?.type !== "Bot");
+  if (auto || summary && OPEN_PROBLEMS.test(summary.body)) modes.push("review");
+  if (skin) modes.push("skin");
+  return modes;
 }
 
 /** Return the answer run for a non-stranger's reply to one of the bot's findings, else null. */
@@ -324,22 +332,27 @@ export async function newReactions(db, query) {
     const batch = findings.slice(start, start + 100);
     const data = await query(REACTIONS_QUERY, { ids: batch.map((f) => f.node) });
     for (const [index, node] of (data?.nodes || []).entries()) {
-      const finding = batch[index];
-      for (const reaction of ["down", "up"]) {
-        const logins = (node?.[reaction]?.nodes || []).map((r) => r.user?.login)
-          .filter((login) => login && !login.endsWith("[bot]"));
-        for (const login of new Set(logins)) {
-          if (seen.has(`${finding.comment} ${reaction} ${login}`)) continue;
-          // a reply's reaction is the finding's feedback, kept seen under the reply
-          fresh.push({ repo: finding.repo, pr: String(finding.pr),
-            comment: String(finding.finding ?? finding.comment), login, reaction,
-            ...(finding.node.startsWith("IC_") ? { kind: "check" } : {}),
-            ...(finding.finding ? { seen: String(finding.comment) } : {}) });
-        }
-      }
+      fresh.push(...unseenReactions(batch[index], node, seen));
     }
   }
   return fresh;
+}
+
+/** Return the 👎 and 👍 people left on one tracked comment that the store has not seen. */
+function unseenReactions(finding, node, seen) {
+  return ["down", "up"].flatMap((reaction) => [...reactors(node, reaction)]
+    .filter((login) => !seen.has(`${finding.comment} ${reaction} ${login}`))
+    // a reply's reaction is the finding's feedback, kept seen under the reply
+    .map((login) => ({ repo: finding.repo, pr: String(finding.pr),
+      comment: String(finding.finding ?? finding.comment), login, reaction,
+      ...(finding.node.startsWith("IC_") ? { kind: "check" } : {}),
+      ...(finding.finding ? { seen: String(finding.comment) } : {}) })));
+}
+
+/** Return the people, bots left out, who reacted to the node that way, each once. */
+function reactors(node, reaction) {
+  return new Set((node?.[reaction]?.nodes || []).map((r) => r.user?.login)
+    .filter((login) => login && !login.endsWith("[bot]")));
 }
 
 /** Mark the sent reactions seen in the store. */
