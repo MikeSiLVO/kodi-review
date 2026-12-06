@@ -19,7 +19,9 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, NoReturn
 
-API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+from builds import failure_causes
+
+API =os.environ.get("GITHUB_API_URL", "https://api.github.com")
 REPO = os.environ.get("REVIEW_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
 UPSTREAM = os.environ.get("UPSTREAM", "xbmc/xbmc")
 KODI = "xbmc/xbmc"
@@ -115,7 +117,7 @@ RULES_WAIT = "the pull request rules are met"
 WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT)
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
 AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next|Unavailable)\b", re.M)
-BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n", re.M)
+BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n(?:  - .*\n)*", re.M)
 AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Add-on check|Conflicts|Labels|Size"
                           r"|Kodi 22|Next|Unavailable)\b", re.M)
 COMMITS_LINE = re.compile(r"^- \*\*(?:Formatting|Commits check):\*\* .*\n(?:(?:  .*)?\n)*", re.M)
@@ -1003,7 +1005,7 @@ def review_status(pr):
 
 
 def build_status(pr):
-    """Return head commit's test builds, failing and pending ones linked; none on add-on repos."""
+    """Return head commit's test builds, links, Jenkins failure causes; none on add-on repos."""
     if REPO in ADDON_REPOS:
         return {"count": 0, "failing": [], "pending": [], "links": {}}
     head = pr["head"]["sha"]
@@ -1014,10 +1016,23 @@ def build_status(pr):
         states[status["context"]] = (status["state"], status.get("target_url"))
     builds = {BUILD_NAMES.get(name) or name: value for name, value in states.items()
               if not NOT_BUILDS.fullmatch(name)}
-    return {"count": len(builds),
-            "failing": sorted(n for n, (s, _) in builds.items() if s in FAILED),
-            "pending": sorted(n for n, (s, _) in builds.items() if s == "pending"),
-            "links": {n: url for n, (_, url) in builds.items() if url}}
+    status = {"count": len(builds),
+              "failing": sorted(n for n, (s, _) in builds.items() if s in FAILED),
+              "pending": sorted(n for n, (s, _) in builds.items() if s == "pending"),
+              "links": {n: url for n, (_, url) in builds.items() if url}}
+    if "Jenkins" in status["failing"] and "Jenkins" in status["links"]:
+        status["causes"] = jenkins_causes(pr, status["links"]["Jenkins"])
+    return status
+
+
+def jenkins_causes(pr, url):
+    """Return why each failed Jenkins platform failed; none if Jenkins or PR files can't be read."""
+    try:
+        files = {f["filename"] for f in paged(f"/repos/{UPSTREAM}/pulls/{pr['number']}/files")}
+        return failure_causes(url, files)
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        print(f"No Jenkins causes: {err!r}")
+        return []
 
 
 def normalized_patch(file):
@@ -1452,10 +1467,11 @@ def size_text(size):
 
 
 def builds_line(builds):
-    """Format the Test builds line, failing or pending ones linked; empty when there are none."""
+    """Format the Test builds line, failing ones with causes, pending ones linked; empty if none."""
     links = builds.get("links") or {}
     if builds.get("failing"):
-        return f"**Test builds:** failing ({linked_builds(builds['failing'], links)})"
+        causes = "".join(f"\n  - {cause_text(cause)}" for cause in builds.get("causes") or [])
+        return f"**Test builds:** failing ({linked_builds(builds['failing'], links)}){causes}"
     if builds.get("pending"):
         return f"**Test builds:** pending ({linked_builds(builds['pending'], links)})"
     return "**Test builds:** passing" if builds.get("count") else ""
@@ -1748,6 +1764,12 @@ def refreshed_commits(body, facts):
 def linked_builds(names, links):
     """Format build names, each linked to its job when the status gave one."""
     return ", ".join(f"[{name}]({links[name]})" if name in links else name for name in names)
+
+
+def cause_text(cause):
+    """Format one Jenkins failure cause: its platforms linked, then the cause when one was found."""
+    platforms = ", ".join(f"[{name}]({link})" for name, link in cause["platforms"])
+    return f"{platforms}: {cause['text']}" if cause["text"] else platforms
 
 
 def place_findings(findings, lines):

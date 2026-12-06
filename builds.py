@@ -1,0 +1,194 @@
+"""Find why a pull request's Jenkins build failed, from its platform builds' reports and logs."""
+
+import json
+import re
+import urllib.request
+from pathlib import PurePosixPath
+from typing import Any
+
+JENKINS = "https://jenkins.kodi.tv/"
+PR_BUILD = re.compile(r"https://jenkins\.kodi\.tv/job/BuildMulti-PR/\d+/?")
+PLATFORM_BUILD = re.compile(r"job/[\w.-]+/\d+/")
+FETCH_TIMEOUT = 60
+LOG_LIMIT = 96 * 1024 * 1024
+ERROR_WINDOW = 2000
+SHOWN_FILES = 3
+MESSAGE_LIMIT = 120
+RERUN = ", a rerun may pass"
+TIMED_OUT = re.compile(r"^Build timed out \(after (\d+) minutes\)", re.M)
+INFRA = ((re.compile(r"No space left on device"), "the build machine ran out of disk space"),
+         (re.compile(r"Backing channel '[^']*' is disconnected|ChannelClosedException"),
+          "the build machine disconnected"))
+STOP = re.compile(r"^(?:g?make(?:\[\d+\])?: \*\*\* \[|ninja: build stopped|\*\* BUILD FAILED \*\*"
+                  r"|Build step 'Execute shell' marked build as failure)")
+DOWNLOAD_STOP = re.compile(r"\*\*\* \[download\] Error")
+DOWNLOAD = re.compile(r"\bdownload (\S+?) attempt \d+")
+COMPILER_ERROR = re.compile(r"^\s*(\S.*?):(\d+)(?::\d+)?: (?:fatal )?error: (.+)$")
+MSVC_ERROR = re.compile(r"^\s*(.+?)\((\d+)(?:,\d+)?\): (?:fatal )?error (C\d{4}): (.+?)"
+                        r"(?: \[([^\]]+)\])?\s*$")
+LINK_ERROR = re.compile(r"undefined reference to|Undefined symbols for architecture"
+                        r"|error LNK\d{4}|ld: error")
+CMAKE_ERROR = re.compile(r"^CMake Error at (\S+?):(\d+)")
+WORKSPACE = re.compile(r"^.*?workspace[/\\][^/\\]+[/\\]")
+REPO_PATH = re.compile(r"^(?:xbmc|cmake|addons|system|lib|tools/(?!depends/(?:target|native)/"
+                       r"[^/]+/[^/]+/))/")
+DEPENDENCY = re.compile(r"(?:^|[/\\])(?:build-([\w.+-]+?)(?:\.vcxproj)?|tools[/\\]depends[/\\]"
+                        r"(?:target|native)[/\\]([\w.+-]+))(?:[/\\]|$)")
+TARBALL = re.compile(r"^(.+?)-\d")
+
+
+def fetch(url, limit=None) -> bytes:
+    """Fetch a Jenkins page's body, up to an optional byte cap."""
+    request = urllib.request.Request(url, headers={"User-Agent": "kodi-review"})
+    with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT) as reply:
+        return reply.read(limit) if limit else reply.read()
+
+
+def api(url) -> Any:
+    """Fetch a Jenkins JSON API answer."""
+    return json.loads(fetch(url))
+
+
+def failure_causes(url, files):
+    """Say why each failed platform of a PR build failed, platforms with one cause grouped."""
+    if not PR_BUILD.fullmatch(url):
+        return []
+    url = url.rstrip("/") + "/"
+    build = api(url + "api/json?tree=result,subBuilds[jobName,result,url]")
+    timed_out = None
+    if build.get("result") == "ABORTED":
+        timed_out = TIMED_OUT.search(fetch(url + "consoleText", LOG_LIMIT).decode(errors="replace"))
+    groups: dict[tuple[str, bool], dict[str, str]] = {}
+    for sub in build.get("subBuilds") or []:
+        if not PLATFORM_BUILD.fullmatch(sub.get("url") or ""):
+            continue
+        where = JENKINS + sub["url"]
+        if sub["result"] in ("FAILURE", "UNSTABLE"):
+            cause = platform_cause(where, files)
+        elif sub["result"] == "ABORTED" and timed_out:
+            cause = (f"timed out after {timed_out[1]} minutes{RERUN}", False)
+        else:
+            continue
+        groups.setdefault(cause, {}).setdefault(sub["jobName"], where)
+    return [{"platforms": [[name, link] for name, link in names.items()], "text": text,
+             "code": code} for (text, code), names in groups.items()]
+
+
+def platform_cause(build, files):
+    """Say why one platform build failed and whether this PR's code caused it; empty if unknown."""
+    try:
+        return (tests_cause(build, files) or warnings_cause(build, files)
+                or log_cause(fetch(build + "consoleText", LOG_LIMIT).decode(errors="replace"),
+                             files))
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        print(f"No cause for {build}: {err!r}")
+        return ("", False)
+
+
+def tests_cause(build, files):
+    """Name the failed tests from the build's test report, or None without a report or failures."""
+    try:
+        report = api(f"{build}testReport/api/json?tree=suites[cases[className,name,status]]")
+    except OSError:
+        return None
+    failed = [(case["className"].rpartition(".")[2], case["name"])
+              for suite in report.get("suites") or [] for case in suite.get("cases") or []
+              if case["status"] in ("FAILED", "REGRESSION")]
+    if not failed:
+        return None
+    stems = {PurePosixPath(path).stem for path in files}
+    touched = any(name in stems or name.removeprefix("Test") in stems for name, _ in failed)
+    text = f"`{failed[0][0]}.{failed[0][1]}` failed"
+    if len(failed) > 1:
+        text += f" with {len(failed) - 1} more"
+    return (text if touched else f"{text}, outside this PR's changes{RERUN}", touched)
+
+
+def warnings_cause(build, files):
+    """Say which warnings in this PR's files broke the warning limit, or None if it held."""
+    try:
+        tools = api(build + "warnings-ng/api/json").get("tools") or []
+    except OSError:
+        return None
+    for tool in tools:
+        report = api(f"{build}{tool['id']}/api/json")
+        if (report.get("qualityGates") or {}).get("overallResult") != "FAILED":
+            continue
+        issues = api(f"{build}{tool['id']}/all/api/json").get("issues") or []
+        ours = [(path, issue["lineStart"]) for issue in issues
+                if (path := WORKSPACE.sub("", issue["fileName"]).replace("\\", "/")) in files]
+        if not ours:
+            return ("over the warning limit, with no warnings in this PR's files", False)
+        noun = f"{tool['id']} warning" + ("s" if len(ours) != 1 else "")
+        return (f"over the warning limit, with {len(ours)} {noun} in this PR's files: "
+                f"{spots_text(ours)}", True)
+    return None
+
+
+def spots_text(spots):
+    """List warning spots by file, a few files at most."""
+    lines: dict[str, list[str]] = {}
+    for path, line in spots:
+        lines.setdefault(path, []).append(str(line))
+    shown = [f"`{path}` line{'s' if len(nums) > 1 else ''} {', '.join(nums)}"
+             for path, nums in list(lines.items())[:SHOWN_FILES]]
+    more = len(lines) - SHOWN_FILES
+    return "; ".join(shown) + (f"; {more} more file{'s' if more > 1 else ''}" if more > 0 else "")
+
+
+def log_cause(text, files):
+    """Say why a build failed from its console log, or empty when no known pattern fits."""
+    for pattern, cause in INFRA:
+        if pattern.search(text):
+            return (cause + RERUN, False)
+    lines = text.splitlines()
+    stop = next((n for n, line in enumerate(lines) if STOP.match(line)), len(lines))
+    if stop < len(lines) and DOWNLOAD_STOP.search(lines[stop]):
+        return download_cause(lines[:stop], files)
+    return error_cause(lines, stop)
+
+
+def error_cause(lines, stop):
+    """Name the first MSVC error, else the build error nearest the first failed target."""
+    for line in lines:
+        if found := MSVC_ERROR.match(line):
+            return (error_text(found[1], found[2], f"{found[3]}: {found[4]}", found[5]), True)
+    for line in reversed(lines[max(0, stop - ERROR_WINDOW):stop]):
+        if found := COMPILER_ERROR.match(line) or CMAKE_ERROR.match(line):
+            message = found[3] if found.re is COMPILER_ERROR else "CMake error"
+            return (error_text(found[1], found[2], message), True)
+        if LINK_ERROR.search(line):
+            return (f"link error: {code_span(line)}", True)
+    return ("", False)
+
+
+def download_cause(lines, files):
+    """Name the depends tarball that failed to download, noting when this PR bumps it."""
+    tarball = next((found[1] for line in reversed(lines) if (found := DOWNLOAD.search(line))), "")
+    if not tarball:
+        return (f"a depends download failed{RERUN}", False)
+    name = (TARBALL.match(tarball) or [tarball, tarball])[1]
+    bumps = any(re.match(rf"tools/depends/(?:target|native)/(?:[\w.+-]+-)?{re.escape(name)}/",
+                         path, re.I) for path in files)
+    if bumps:
+        return (f"can't download `{tarball}`, which this PR bumps; it may not be on the mirror "
+                "yet", False)
+    return (f"can't download `{tarball}`{RERUN}", False)
+
+
+def error_text(path, line, message, project=None):
+    """Format a build error at a repository path, or in the dependency it was building."""
+    relative = WORKSPACE.sub("", path).replace("\\", "/")
+    if relative != path.replace("\\", "/") and REPO_PATH.match(relative):
+        return f"build error at `{relative}:{line}`: {code_span(message)}"
+    found = DEPENDENCY.search(project or "") or DEPENDENCY.search(relative)
+    where = f" in `{found[1] or found[2]}`" if found else ""
+    return f"build error{where}: {code_span(message)}"
+
+
+def code_span(message):
+    """Return a log message as a short code span."""
+    message = " ".join(message.replace("`", "'").split())
+    if len(message) > MESSAGE_LIMIT:
+        message = message[:MESSAGE_LIMIT - 3].rstrip() + "..."
+    return f"`{message}`"

@@ -214,6 +214,17 @@ class LabelTests(unittest.TestCase):
                 "count": 2, "failing": ["WIN-64"], "pending": ["Jenkins"],
                 "links": {"Jenkins": "u"}})
 
+    def test_failing_jenkins_gets_causes(self):
+        """A failing Jenkins status is read for causes against the pull request's files."""
+        runs = {"check_runs": []}
+        statuses = {"statuses": [{"context": "default", "state": "failure", "target_url": "u"}]}
+        with mock.patch.object(review, "request", side_effect=[runs, statuses]), \
+                mock.patch.object(review, "paged", return_value=[{"filename": "a.cpp"}]), \
+                mock.patch.object(review, "failure_causes", return_value=["cause"]) as causes:
+            self.assertEqual(review.build_status({"head": {"sha": "a"}, "number": 7})["causes"],
+                             ["cause"])
+        causes.assert_called_once_with("u", {"a.cpp"})
+
     def test_addon_repos_have_no_builds(self):
         """An add-on repo lists no test builds, without asking GitHub for its checks."""
         with mock.patch.object(review, "REPO", "xbmc/repo-plugins"), \
@@ -2881,6 +2892,21 @@ class RefreshTests(unittest.TestCase):
                                                  "links": {"Jenkins": "https://j/1"}})
         self.assertIn("- **Test builds:** failing ([Jenkins](https://j/1))\n", failed)
         self.assertIn("### Ready to merge once the test builds pass\n", failed)
+
+    def test_failing_builds_list_their_causes(self):
+        """Each Jenkins cause gets a line under Test builds, replaced whole on the next refresh."""
+        causes = [{"platforms": [["OSX-64", "https://j/2"], ["OSX-ARM64", "https://j/3"]],
+                   "text": "over the warning limit", "code": True},
+                  {"platforms": [["WIN-64", "https://j/4"]], "text": "", "code": False}]
+        failing = {"count": 1, "failing": ["Jenkins"], "pending": [],
+                   "links": {"Jenkins": "https://j/1"}, "causes": causes}
+        failed = review.refreshed_builds(self.summary("### Ready to merge", ""), failing)
+        self.assertIn("- **Test builds:** failing ([Jenkins](https://j/1))\n"
+                      "  - [OSX-64](https://j/2), [OSX-ARM64](https://j/3): over the warning "
+                      "limit\n  - [WIN-64](https://j/4)\n- **", failed)
+        passed = review.refreshed_builds(failed, {"count": 1, "failing": [], "pending": []})
+        self.assertIn("- **Test builds:** passing\n- **", passed)
+        self.assertNotIn("WIN-64", passed)
 
     def kept(self, body, pr, builds, reviewed="a" * 40, checks=()):
         """Return the body a kept-code refresh patches onto the summary, or None if none."""

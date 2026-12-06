@@ -86,6 +86,8 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `HELP.md`, `HELP_SKINS.md`, `HELP_ADDONS.md` | The lists of commands posted for `@kodi-review help` |
 | `review.py` | Prepares the inputs, runs the commits check, posts the review, prints each run's token use |
 | `test_review.py` | Offline tests: `python3 -m unittest test_review` |
+| `builds.py` | Finds why a pull request's Jenkins build failed, from each platform's test report, warning report and console log |
+| `test_builds.py` | Offline tests: `python3 -m unittest test_builds` |
 | `skin.py` | Fetches the skin, runs kdk in its sandbox, posts the skin check |
 | `test_skin.py` | Offline tests: `python3 -m unittest test_skin` |
 | `addon.py` | Fetches the add-on and the copy its branch's users get now (the branch's own, else the newest older branch's), runs kdk's add-on check in its sandbox, adds the pull request's own rules, posts the add-on check |
