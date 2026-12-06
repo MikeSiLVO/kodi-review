@@ -14,7 +14,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments, bot_row,
                     hide_summaries, joined, paged, pull_mark, request, unlinked)
@@ -381,6 +381,41 @@ def own_copies(folder, branch):
     return copies
 
 
+class Copy(NamedTuple):
+    """An unpacked add-on copy, its commit, and the older branch it came from if not the target."""
+    tree: Path
+    sha: str
+    older: str | None
+
+
+def base_copy(base, folder, branch, scratch, index):
+    """Unpack the copy the branch's users get now: its own, else the newest older branch's."""
+    if addon_tree(base, folder, scratch / "base" / folder, index):
+        return Copy(scratch / "base" / folder, base, None)
+    names = list(RELEASES)
+    try:
+        for older in reversed(names[:names.index(branch)] if branch in names else []):
+            sha = held_copy(folder, older)
+            if sha and addon_tree(sha, folder, scratch / older / folder, index):
+                return Copy(scratch / older / folder, sha, older)
+    except urllib.error.URLError as err:
+        print(f"No older copy of {folder} looked up: {err!r}")
+    return None
+
+
+def held_copy(folder, branch):
+    """Return the branch's head commit when it holds the add-on folder, else None."""
+    try:
+        head = request("GET", f"/repos/{REPO}/branches/{urllib.parse.quote(branch)}")
+        sha = head["commit"]["sha"]
+        request("GET", f"/repos/{REPO}/contents/{urllib.parse.quote(folder)}?ref={sha}")
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return None
+        raise
+    return sha
+
+
 def addon_tree(sha, folder, tree, index):
     """Unpack an add-on folder at a commit, with its git file list and the indexes beside it."""
     if not git_tree(REPO, sha, [folder], tree):
@@ -430,11 +465,11 @@ def unchanged(head_rows, rows):
     return there
 
 
-def addon_result(head_tree, base_tree, folder, release):
+def addon_result(head_tree, copy, folder, release):
     """Run the add-on check on the head and any base copy; return facts for the comment."""
     out = head_tree.parent.parent / f"out-{folder}"
     head_run = validate(head_tree, folder, release, out / "head")
-    base_run = validate(base_tree, folder, release, out / "base") if base_tree else None
+    base_run = validate(copy.tree, folder, release, out / "base") if copy else None
     sides = ["/check/base/kdk.json"] * bool(base_run) + ["/check/head/kdk.json"]
     changes = run_kdk(out, out, "compare", *sides)
     # a partial head run skips checks; base findings it lacks are not fixes
@@ -445,6 +480,7 @@ def addon_result(head_tree, base_tree, folder, release):
     return {**report_facts(head_run, folder), "folder": folder, "release": release,
             "bundled": head_run.get("bundled") or [], "kdk": head_run.get("kdk_version", ""),
             "notices": head_run.get("notices") or [], "new": base_run is None,
+            "from_branch": copy.older if copy else None,
             "head": totals(head_run), "base": totals(base_run) if base_run else None,
             "base_facts": report_facts(base_run, folder) if base_run else None,
             "rows": rows, "existing": existing(head_rows, rows) if base_run else [],
@@ -453,7 +489,7 @@ def addon_result(head_tree, base_tree, folder, release):
 
 
 def check_addon_pr(scratch):
-    """Check a pull request and the first add-on it changes, against the copy on its branch."""
+    """Check a pull request and the first add-on it changes, against the copy its branch serves."""
     meta, base, files, commits = pull_request()
     head, branch = meta["head"]["sha"], meta["base"]["ref"]
     if branch in OLD_RELEASES:
@@ -471,21 +507,24 @@ def check_addon_pr(scratch):
         return facts
     index = scratch / "index"
     fetch_indexes(index)
+    against = base
     for folder in [f for f in folders if not f.startswith(".")][:1]:
         (index / "copies.json").write_text(json.dumps(own_copies(folder, branch)))
-        head_tree, base_tree = scratch / "head" / folder, scratch / "base" / folder
-        has_base = addon_tree(base, folder, base_tree, index)
+        copy = base_copy(base, folder, branch, scratch, index)
+        head_tree = scratch / "head" / folder
         if not addon_tree(head, folder, head_tree, index):
-            if has_base:
+            if copy and not copy.older:
                 facts["pull"].append(bot_row(PULL_CHECK, "pr.removal", "warning",
                                              f"The pull request deletes {folder}; mark it broken "
                                              "in a version bump instead"))
             continue
         facts["pull"] = point_rows(folder, head_tree / folder / "addon.xml", facts["pull"])
-        result = addon_result(head_tree, base_tree if has_base else None, folder, branch)
+        result = addon_result(head_tree, copy, folder, branch)
+        against = copy.sha if copy else base
         extra = [r for tag, link in metadata_links(head_tree / folder / "addon.xml")
                  for r in link_rows(tag, link)]
-        extra += provider_rows(meta, result, result["base_facts"], folder, branch)
+        extra += provider_rows(meta, result, result["base_facts"], folder,
+                               result["from_branch"] or branch)
         result["rows"] += extra
         result["all"] += extra
         facts["pull"] += title_rows(meta, commits, result)
@@ -493,7 +532,7 @@ def check_addon_pr(scratch):
         facts["addons"].append(result)
     checked = [a["folder"] for a in facts["addons"]]
     based = any(not a["new"] for a in facts["addons"])
-    facts["checked"] = commits_checked(head, base, checked, based)
+    facts["checked"] = commits_checked(head, against, checked, based)
     return facts
 
 
@@ -670,17 +709,27 @@ def manifest(path):
     return {"name": root.get("name", ""), "points": points, "imports": imports}
 
 
+def copy_line(result, branch):
+    """Name the copy the check compared with: the branch's own, an older branch's, or none."""
+    base = result.get("base_facts")
+    if not base:
+        return "- New to this branch"
+    version = base.get("version") or "?"
+    if result.get("from_branch"):
+        return (f"- New to {branch}, so full.diff holds every file; its users get version "
+                f"{version} from {result['from_branch']} now, which the add-on check compared with")
+    return f"- Update of version {version} on {branch}"
+
+
 def addon_facts_text(result, branch, head_tree, dropped, copies):
     """Format addon.md: the add-on's facts and what full.diff leaves out."""
     folder = result["folder"]
     info = manifest(head_tree / folder / "addon.xml") or {"name": "", "points": [], "imports": []}
-    base = result.get("base_facts")
     target = f"{branch}, {RELEASES.get(branch, branch)}, Python {PYTHONS.get(branch, '?')}"
     lines = [f"# {info['name'] or folder} ({result['id']}) {result['version']}", "",
              f"- Target: {target}",
              f"- Provider: {result.get('provider') or 'not given'}",
-             ("- Update of version " + (base.get("version") or "?") + f" on {branch}") if base
-             else "- New to this branch"]
+             copy_line(result, branch)]
     lines += [f"- Newer branch {name}, {RELEASES.get(name, name)}: " + (
               "has its own copy" if own else "has no copy, so its Kodi gets this one")
               for name, own in copies.items()]
@@ -729,18 +778,19 @@ def cmd_prep():
     fetch_indexes(index)
     copies = own_copies(folder, branch)
     (index / "copies.json").write_text(json.dumps(copies))
-    head_tree, base_tree = scratch / "head" / folder, scratch / "base" / folder
-    has_base = addon_tree(base, folder, base_tree, index)
+    copy = base_copy(base, folder, branch, scratch, index)
+    head_tree = scratch / "head" / folder
     if not addon_tree(head, folder, head_tree, index):
         raise SystemExit(f"{folder} is not in the head commit")
     try:
         check_sandbox(scratch / "probe")
-        result = addon_result(head_tree, base_tree if has_base else None, folder, branch)
+        result = addon_result(head_tree, copy, folder, branch)
         (RUN_DIR / "checks.md").write_text(checks_text(result))
     except (SkinError, subprocess.CalledProcessError, OSError, ValueError) as err:
         print(f"The add-on check did not run: {err!r}")
         result = {**report_facts({}, folder), "folder": folder, "bundled": [],
-                  "base_facts": {"version": ""} if has_base else None}
+                  "base_facts": {"version": ""} if copy else None,
+                  "from_branch": copy.older if copy else None}
         (RUN_DIR / "checks.md").write_text("# What the add-on check reports\n\nIt could not run "
                                            "here; its own comment on the pull request has it.\n")
     raw = RUN_DIR / "raw.diff"

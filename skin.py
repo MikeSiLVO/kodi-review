@@ -850,7 +850,11 @@ def headline(result, words):
     release = words["releases"].get(result["release"], result["release"])
     branch = result.get("branch")
     place = words["releases"].get(branch, plain(branch or "the base"))
-    if result["new"]:
+    if older := result.get("from_branch"):
+        held = (result.get("base_facts") or {}).get("version")
+        compared = (f", updates {plain(held) if held else 'the copy'} from "
+                    f"{words['releases'].get(older, plain(older))}, new to {release}")
+    elif result["new"]:
         compared = f", a new {words['noun']} · {release}"
     elif place == release:
         compared = f" against the version on {place}"

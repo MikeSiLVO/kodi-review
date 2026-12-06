@@ -88,7 +88,7 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `test_review.py` | Offline tests: `python3 -m unittest test_review` |
 | `skin.py` | Fetches the skin, runs kdk in its sandbox, posts the skin check |
 | `test_skin.py` | Offline tests: `python3 -m unittest test_skin` |
-| `addon.py` | Fetches the add-on and its copy on the branch, runs kdk's add-on check in its sandbox, adds the pull request's own rules, posts the add-on check |
+| `addon.py` | Fetches the add-on and the copy its branch's users get now (the branch's own, else the newest older branch's), runs kdk's add-on check in its sandbox, adds the pull request's own rules, posts the add-on check |
 | `test_addon.py` | Offline tests: `python3 -m unittest test_addon` |
 | `commits.py` | Posts the commits check and updates the summary's Commits check line |
 | `test_commits.py` | Offline tests: `python3 -m unittest test_commits` |

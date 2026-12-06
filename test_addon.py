@@ -219,6 +219,49 @@ class CopiesTests(unittest.TestCase):
             self.assertEqual(addon.own_copies("script.test", "q"), {})
 
 
+class BaseCopyTests(unittest.TestCase):
+    """The copy a submission is compared with: the branch's own, else an older branch's."""
+
+    def find(self, branch, own, held, fail=()):
+        """Find the base copy over stubbed GitHub APIs, with the paths it requested."""
+        asked = []
+
+        def answer(method, path):
+            """Stand in for the branches and contents APIs."""
+            asked.append(path)
+            name = path.split("/branches/")[-1] if "/branches/" in path else None
+            if name in fail:
+                raise urllib.error.HTTPError(path, 500, "Error", Message(), io.BytesIO())
+            if name:
+                return {"commit": {"sha": f"{name}-sha"}}
+            if path.split("ref=")[1].removesuffix("-sha") not in held:
+                raise urllib.error.HTTPError(path, 404, "Not Found", Message(), io.BytesIO())
+            return []
+        with mock.patch.object(addon, "addon_tree", side_effect=lambda sha, *_: sha != "base"
+                               or own), mock.patch.object(addon, "request", side_effect=answer):
+            return addon.base_copy("base", "script.test", branch, Path("s"), Path("i")), asked
+
+    def test_own_copy_first(self):
+        """The branch's own copy is used without asking about older branches."""
+        copy, asked = self.find("piers", True, {"omega"})
+        self.assertEqual(copy, addon.Copy(Path("s/base/script.test"), "base", None))
+        self.assertEqual(asked, [])
+
+    def test_newest_older_copy(self):
+        """Without one, the newest older branch holding the folder gives the copy."""
+        copy, asked = self.find("piers", False, {"nexus", "matrix"})
+        self.assertEqual(copy, addon.Copy(Path("s/nexus/script.test"), "nexus-sha", "nexus"))
+        self.assertEqual([p.split("/")[-1] for p in asked if "/branches/" in p], ["omega", "nexus"])
+
+    def test_none_or_unknown(self):
+        """No older copy, no older branch, or a failed lookup leaves the add-on new."""
+        self.assertIsNone(self.find("piers", False, set())[0])
+        self.assertIsNone(self.find("matrix", False, {"matrix"})[0])
+        copy, asked = self.find("piers", False, {"nexus"}, fail={"omega"})
+        self.assertIsNone(copy)
+        self.assertNotIn("nexus", " ".join(asked))
+
+
 class IndexTests(unittest.TestCase):
     """Add-on indexes fetched from the Kodi mirror."""
 
@@ -414,7 +457,8 @@ class ResultTests(unittest.TestCase):
         changes = {"rows": [{**fanart, "status": "fixed", "count": 1}]}
         with mock.patch.object(addon, "validate", side_effect=[head, base]), \
                 mock.patch.object(addon, "run_kdk", return_value=changes):
-            return addon.addon_result(Path("head/script.test"), Path("base/script.test"),
+            return addon.addon_result(Path("head/script.test"),
+                                      addon.Copy(Path("base/script.test"), "b1", None),
                                       "script.test", "omega")
 
     def test_partial_head_fixes_nothing(self):
@@ -469,6 +513,23 @@ class PrepTests(unittest.TestCase):
         self.assertIn("- xbmc.service: service.py", text)
         self.assertIn("- xbmc.python 3.0.1", text)
         self.assertIn("Left out of full.diff (1):\n- script.test/icon.png", text)
+
+    def test_copy_line(self):
+        """The facts name the copy compared with: the branch's own, an older branch's, or none."""
+        base = {"base_facts": {"version": "1.1.0"}}
+        self.assertEqual(addon.copy_line(base, "piers"), "- Update of version 1.1.0 on piers")
+        self.assertEqual(addon.copy_line({**base, "from_branch": "omega"}, "piers"),
+                         "- New to piers, so full.diff holds every file; its users get version "
+                         "1.1.0 from omega now, which the add-on check compared with")
+        self.assertEqual(addon.copy_line({"base_facts": None}, "piers"), "- New to this branch")
+
+    def test_headline_names_an_older_copy(self):
+        """A submission new to its branch names the older branch's version it updates."""
+        result = {**ADDON, "new": False, "release": "piers", "branch": "piers",
+                  "from_branch": "omega", "base_facts": {"version": "1.1.0"}}
+        self.assertEqual(skin.headline(result, addon.ADDON_WORDS),
+                         "**Add-on check** · `script.test` 1.2.0, updates 1.1.0 from "
+                         "Kodi 21 (Omega), new to Kodi 22 (Piers)")
 
     def test_checks_list_new_and_old_findings_from_the_repo_root(self):
         """The checks file lists new and already-there findings, errors first, one line each."""
