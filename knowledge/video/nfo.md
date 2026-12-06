@@ -1,7 +1,7 @@
 ---
 paths: xbmc/NfoFile* xbmc/video/VideoInfoTag* xbmc/utils/ScraperUrl* xbmc/addons/Scraper.cpp xbmc/utils/XMLUtils* xbmc/video/tags/* xbmc/video/SetInfoTag* xbmc/video/dialogs/GUIDialogVideoInfo*
 content: ParseNative|FindNFO|NfoUrl|episodeguide|ReadInfoTag|CNfoFile
-summary: Video NFO files: lookup, parsing and export, episode guides, user data round trips and the scraper URL search.
+summary: Video NFO files - lookup, parsing and export, episode guides, user data round trips and the scraper URL search.
 ---
 - convention: importwatchedstate and importresumepoint default to true, so a scan takes playcount, lastplayed and resume from an NFO, and CVideoInfoTag::Save writes all three back. | check: NFO load or save changes keep user data round-tripping | at: `xbmc/video/VideoInfoScanner.cpp:CVideoInfoScanner::ReadInfoTag`, `xbmc/video/VideoInfoTag.cpp:CVideoInfoTag::Save`
 - convention: Movie, show and music video scans and refreshes reset the tag before the NFO loader runs, so no earlier value survives; episode NFOs load without a reset, over the parsed season and episode. | check: parsing changes don't assume old library values survive, and exporters write every field to keep | at: `xbmc/video/VideoInfoScanner.cpp:CVideoInfoScanner::ReadInfoTag`

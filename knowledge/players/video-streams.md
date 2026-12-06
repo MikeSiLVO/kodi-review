@@ -1,7 +1,7 @@
 ---
 paths: xbmc/cores/VideoPlayer/DVDFileInfo* xbmc/utils/StreamDetails* xbmc/utils/StreamUtils* xbmc/video/VideoStreamSelect* xbmc/guilib/StereoscopicsManager*
-content: CStreamDetail|StreamUtils::
-summary: Stream details and selection: skin codec strings, best stream index, virtual HDR streams, flag-only ties.
+content: StreamUtils::|CStreamDetail
+summary: Stream details and selection - skin codec strings, best stream index, virtual HDR streams, flag-only ties.
 ---
 - convention: Skins build texture paths and conditions from ListItem.VideoCodec, AudioCodec, HdrType and StereoscopicMode values (`dts`, never FFmpeg's `dca`; `hdr10plus`; `mono` for a 2D item), so these strings are a skin contract. | check: renaming, normalizing or adding such a string is flagged as skin-visible; code testing for 3D treats empty and `mono` alike | at: `xbmc/utils/StreamUtils.cpp:StreamUtils::NormalizeAudioCodecName`, `xbmc/guilib/StereoscopicsManager.cpp:CStereoscopicsManager::NormalizeStereoMode`
 - convention: CStreamDetails index 0 is the stream DetermineBestStreams picks, ties keeping the first: most pixels; StreamUtils::CompareAudioQuality (surround first; codec rank before channels among surround, channels first at stereo or below); preferred subtitle language. Index N from 1 is the Nth stored stream. ListItem.AudioCodec, AudioChannels and AudioLanguage use GetDescribedAudioStreamIndex, set by videolibrary.languagedetails (player pick by default). | check: streamdetails reads say whether they want the best, the Nth or the described stream | at: `xbmc/utils/StreamDetails.cpp:CStreamDetails::DetermineBestStreams`

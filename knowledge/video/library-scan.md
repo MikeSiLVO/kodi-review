@@ -1,7 +1,7 @@
 ---
 paths: xbmc/video/VideoInfoScanner* xbmc/utils/EpisodeUtils* xbmc/video/FilenameAttributes* xbmc/video/VideoUtils* xbmc/video/VideoFileItemClassify* xbmc/filesystem/DiscDirectoryHelper* xbmc/filesystem/BlurayDirectory* xbmc/filesystem/bluray/* xbmc/video/jobs/VideoLibraryScanningJob* xbmc/video/EpisodeFileMap* xbmc/video/DiscPlaylist*
 content: CleanString|GetMatchingSource|GetPartNumberFromPath|GetMovieName|GetScraperForPath|m_tvshowEnumRegExps|m_videoCleanDateTimeRegExp|CFileItemList::Stack
-summary: Video library scanning: episode and title parsing, stacks, Blu-ray playlist choice, editions, extras, source and scraper lookup, season art.
+summary: Video library scanning - episode and title parsing, stacks, Blu-ray playlist choice, editions, extras, source and scraper lookup, season art.
 ---
 - convention: The default tvshowmatching list ends with a bare three-digit form (103 is S1E03) that also matches years, so it must stay last. | check: new or reordered default regexes keep it last and are tested on names with a year | at: `xbmc/settings/AdvancedSettings.cpp:CAdvancedSettings::Initialize`
 - trap: S05E03-E05, ep03-ep05 and 5x03-5x05 are ranges expanded to every episode, but S05E03-05 is a two-episode list; a range over 50 episodes, backwards or across seasons (S01E01-S02E05) adds neither end, and disableepisoderanges makes each range its two ends. | check: parsing changes keep range versus list, the cap and the setting | at: `xbmc/utils/EpisodeUtils.cpp:ProcessEpisodeRange`

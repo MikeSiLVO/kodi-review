@@ -1,7 +1,7 @@
 ---
 paths: xbmc/filesystem/NFS* xbmc/platform/posix/filesystem/SMB*
 content: CNfsConnection|CNFSFile|CSMBFile
-summary: SMB and NFS connections: read recovery, session limits, server caches, NFS contexts and locking.
+summary: SMB and NFS connections - read recovery, session limits, server caches, NFS contexts and locking.
 ---
 - scenario: SMB reads face a reset mid-read or during a seek, a failed but retryable reopen, zero bytes before the known end (invalid EOF) versus at it, SEEK_END after the file grew on the server, and a wrong positive seek result. Reconnectable errors are ENETRESET, ECONNRESET, ECONNABORTED, ENOTCONN, EPIPE, ETIMEDOUT, not EACCES, ENOENT, EINVAL; retry budgets must not refresh without read progress. | check: read or seek changes hold for these and an IPv6 host such as `[fd00::1]:445` | at: `xbmc/platform/posix/filesystem/SMBFile.cpp:CSMBFile::Read`, `xbmc/platform/posix/filesystem/SMBFile.cpp:CSMBFile::Seek`
 - external: A Windows desktop host allows about 20 SMB sessions per user and libsmbclient opens one per share, so scanning many shares on one server fails at the 21st. | check: SMB changes open no session per share or request outside Kodi's server cache | at: `xbmc/platform/posix/filesystem/SMBFile.cpp:CSMB::NewContext`

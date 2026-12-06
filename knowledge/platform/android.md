@@ -1,7 +1,7 @@
 ---
 paths: xbmc/platform/android/* xbmc/windowing/android/* tools/android/*
 content: TARGET_ANDROID|CJNI\w+|xbmc_jnienv|__system_property_get
-summary: Android platform code: JNI rules, display modes and refresh switching, storage, intents, the exported file provider, packaging and manifest.
+summary: Android platform code - JNI rules, display modes and refresh switching, storage, intents, the exported file provider, packaging and manifest.
 ---
 - convention: A Java exception left pending after a JNI call can abort the app on the next JNI call. Kodi runs ExceptionCheck() after each call that can throw, then describes, clears and bails out. | check: each new JNI call that can throw (system services, storage, intents, NsdManager) is followed by an exception check and clear | at: `xbmc/platform/android/storage/AndroidStorageProvider.cpp:CAndroidStorageProvider::GetRemovableDrives`
 - scenario: Some AdaptiveIconDrawable app icons (API 26+) report a zero or negative intrinsic size, and Bitmap.createBitmap() then throws. | check: Drawable to Bitmap code checks the intrinsic size first and returns an empty bitmap | at: `xbmc/platform/android/filesystem/AndroidAppFile.cpp:GetBitmapFromDrawable`

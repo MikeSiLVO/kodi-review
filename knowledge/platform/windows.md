@@ -1,7 +1,7 @@
 ---
 paths: xbmc/platform/win32/* xbmc/platform/win10/* xbmc/windowing/windows/* xbmc/windowing/win10/* xbmc/cores/DllLoader/**
 content: TARGET_WINDOWS|MoveFileEx|ConvertPathToWin32Form|TranslateDevicePath|dmDisplayFrequency|FileTimeToLocalFileTime|LocalFileTimeToFileTime|\bFromW\(|\bToW\(|DISPLAYCONFIG
-summary: Windows desktop and UWP platform code: file API differences from POSIX, long paths, drive paths, time zones, refresh rates, HDR detection, display changes, UWP sandbox and thread rules.
+summary: Windows desktop and UWP platform code - file API differences from POSIX, long paths, drive paths, time zones, refresh rates, HDR detection, display changes, UWP sandbox and thread rules.
 ---
 - convention: Win32 file and directory calls go through CWIN32Util::ConvertPathToWin32Form, which adds \\?\ (or \\?\UNC\ for smb:// and \\server paths) so paths past MAX_PATH work. Windows does not normalize prefixed paths, so the helper fixes forward and duplicate slashes and ".." itself; invalid UTF-8 returns an empty string. | check: new Windows file code passes paths through ConvertPathToWin32Form or the CFile layer, not a W API on a raw converted string, and handles the empty result | at: `xbmc/platform/win32/WIN32Util.cpp:CWIN32Util::ConvertPathToWin32Form`
 - trap: CWin32File never opens with FILE_SHARE_DELETE, so deleting or renaming a file Kodi still holds open fails where POSIX unlink succeeds. | check: delete, rename or replace logic closes every CFile handle on that path first | at: `xbmc/platform/win32/filesystem/Win32File.cpp:CWin32File::Open`

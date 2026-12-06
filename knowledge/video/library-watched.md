@@ -1,7 +1,7 @@
 ---
 paths: xbmc/video/VideoDatabase* xbmc/interfaces/json-rpc/VideoLibrary* xbmc/utils/SaveFileStateJob* xbmc/video/jobs/*
 content: SetPlayCount|UpdateLastPlayed|CleanDatabase
-summary: Video watched state: show playcount, SetPlayCount dates, lastplayed, resume, play state announcements.
+summary: Video watched state - show playcount, SetPlayCount dates, lastplayed, resume, play state announcements.
 ---
 - convention: A TV show has no files row: playcount is 1 only when watched episodes reach the episode count (a show with no episodes reads watched); lastplayed is the newest episode's, progress is watchedepisodes; seasons have no playcount setter. | check: a show's playcount is read as watched or not, never as a count | at: `xbmc/video/VideoDatabase.cpp:CVideoDatabase::GetDetailsForTvShow`
 - trap [22]: VideoLibrary.SetTVShowDetails accepts playcount and lastplayed and writes nothing for them. | check: a backport relying on show-level watched writes adds the episode update | at: `xbmc/interfaces/json-rpc/VideoLibrary.cpp:CVideoLibrary::SetTVShowDetails`

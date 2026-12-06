@@ -1,7 +1,7 @@
 ---
 paths: addons/skin.estuary/* xbmc/utils/StreamUtils.* xbmc/video/guilib/VideoStreamSelectHelper.*
 content: stream\.codec|dtshd_ma|truehd_atmos|eac3_ddp_atmos|hdr10plus|dolbyvision|view=dateadded|view=lastplayed|view=hidedisabled|recentlyaddedalbums|IsDefaultVideoVersionName
-summary: Estuary, the default skin: layout across resolutions, constants, maps keyed on core strings, Label2, and the core paths and properties it depends on.
+summary: Estuary, the default skin - layout across resolutions, constants, maps keyed on core strings, Label2, and the core paths and properties it depends on.
 ---
 - convention: Estuary declares eight resolutions, from 1920x1440 (4:3) to 2560x1080 (21:9), all using the one xml folder, so each window is laid out on coordinate spaces of different width and height. | check: new layout anchors with right, bottom or relative sizes instead of hardcoded 1920 or 1080 offsets and holds at 21:9 and 4:3 | at: `addons/skin.estuary/addon.xml:xbmc.gui.skin`
 - convention: Includes.xml loads Constants_720.xml when System.ScreenHeight is 720 or less and Constants_1080.xml otherwise, so a 720p display gets different list heights, offsets and borders from the same skin resolution. | check: a new or changed constant is defined in both files | at: `addons/skin.estuary/xml/Includes.xml:Constants_720.xml`

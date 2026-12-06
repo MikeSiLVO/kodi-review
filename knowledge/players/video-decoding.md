@@ -1,7 +1,7 @@
 ---
 paths: xbmc/cores/VideoPlayer/DVDDemuxers/* xbmc/cores/VideoPlayer/DVDCodecs/Video/* xbmc/cores/VideoPlayer/Buffers/* xbmc/cores/VideoPlayer/MediaPipelineWebOS* xbmc/cores/VideoPlayer/VideoRenderers/HwDecRender/VideoLayerBridge* xbmc/filesystem/bluray/* xbmc/utils/Mp4ChplReader* xbmc/utils/Bitstream* xbmc/utils/BitReader* xbmc/utils/HevcSei* xbmc/utils/DolbyVisionRpu* xbmc/cores/VideoPlayer/VideoHdrBitstream* xbmc/cores/VideoPlayer/VideoDecodeSession* xbmc/cores/FFmpeg*
 content: AVCodecContext|av_seek_frame|get_format|sw_pix_fmt|bits_per_raw_sample|AV_NOPTS_VALUE|CDemuxStream|MediaCodec|DmaBuf
-summary: Demuxing and decoding: hints, chapters, frame rates, seeks, discs, FFmpeg and hardware decoders.
+summary: Demuxing and decoding - hints, chapters, frame rates, seeks, discs, FFmpeg and hardware decoders.
 ---
 - scenario: For mpegts the demuxer probes only 500 ms; HEVC, VVC, DTS, TrueHD and HD audio force a full probe except on realtime inputs, so live TV can open with no frame rate, profile or pixel format. | check: code relying on stream hints at open handles them missing on the mpegts fast path and live TV | at: `xbmc/cores/VideoPlayer/DVDDemuxers/DVDDemuxFFmpeg.cpp:CDVDDemuxFFmpeg::Open`
 - invariant: The player reopens a codec only when a demux stream's changes counter moves, so CreateStreams carries the old counter plus one into rebuilt streams; mpegts H.264 extradata and size complete only while demuxing. | check: code recreating CDemuxStream objects, or a new demuxer, raises the counter across the rebuild | at: `xbmc/cores/VideoPlayer/DVDDemuxers/DVDDemuxFFmpeg.cpp:CDVDDemuxFFmpeg::CreateStreams`

@@ -1,7 +1,7 @@
 ---
 paths: xbmc/guilib/GUIIncludes.* xbmc/guilib/GUIControlFactory.* xbmc/guilib/SkinMapManager.* xbmc/guilib/guiinfo/GUIInfoLabel.* xbmc/guilib/guiinfo/GUIInfoColor.* xbmc/interfaces/info/* xbmc/addons/gui/skin/* xbmc/guilib/TextureBundle* xbmc/utils/XMLUtils.* addons/xbmc.gui/* xbmc/guilib/GUIAudioManager*
 content: CGUIIncludes|ResolveIncludes|InfoExpression|CGUIInfoLabel::Parse|GetConditionalVisibility|SetVisibleCondition|CSkinMapManager|XMLUtils::GetBoolean|LoadCustomWindows|IsNaturalNumber
-summary: Skin XML parsing: includes, variables, maps, conditions, labels, control values.
+summary: Skin XML parsing - includes, variables, maps, conditions, labels, control values.
 ---
 - convention: Includes, variables, constants, expressions and defaults register with try_emplace: the first definition in load order wins (a parent file before the files it includes), later duplicates drop silently, and one with no child content is not registered. `$EXP` bodies are stored bracketed so precedence survives substitution. | check: loader changes keep first-wins, the empty skip and the bracketing | at: `xbmc/guilib/GUIIncludes.cpp:CGUIIncludes::LoadIncludes`
 - convention: An include `<param>` value comes from its attribute or a text child, never markup; `<param name="x"/>` sets x empty over the target's default, and forwarding an undefined `$PARAM[x]` removes that `<param>` so the nested default applies. `$PARAM` is fixed text at insertion, the same for every list item. | check: param changes keep the empty, undefined-forward and text-only cases | at: `xbmc/guilib/GUIIncludes.cpp:CGUIIncludes::ResolveParametersForNode`

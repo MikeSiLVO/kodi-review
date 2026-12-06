@@ -1,7 +1,7 @@
 ---
 paths: xbmc/video/VideoDatabase* xbmc/dbwrappers/* xbmc/interfaces/json-rpc/VideoLibrary* xbmc/media/LibraryQuery* xbmc/video/VideoLibraryQuery* xbmc/DatabaseManager* xbmc/utils/DatabaseUtils* xbmc/video/VideoDbContentType* xbmc/video/VideoDbPaths* xbmc/video/VideoLibraryQueue* xbmc/video/VideoLibrary.* xbmc/video/jobs/* xbmc/video/dialogs/GUIDialogVideoManager* xbmc/video/VideoManagerTypes*
 content: AUTOINCREMENT|PrepareSQL|CleanDatabase
-summary: Video database: ids, user rating, refresh and link tables, actors, seasons, clean, SQL portability.
+summary: Video database - ids, user rating, refresh and link tables, actors, seasons, clean, SQL portability.
 ---
 - trap [22]: Video item tables use integer primary key without AUTOINCREMENT, so SQLite reuses a deleted row's id and a clean plus rescan gives old ids to other items. | check: a backport that keeps a dbid across a removal | at: `xbmc/video/VideoDatabaseDDL.cpp:CVideoDatabase::CreateTables`
 - invariant [23+]: Tables whose ids leave Kodi (movie, tvshow, seasons, episode, musicvideo, sets, genre, tag) declare AUTOINCREMENT, and the upgrade rebuilds old ones keeping rows. | check: a new or rebuilt table whose ids reach clients keeps the keyword | at: `xbmc/video/VideoDatabaseMigration.cpp:CVideoDatabase::UpdateTables`

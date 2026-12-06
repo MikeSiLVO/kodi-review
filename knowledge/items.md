@@ -1,7 +1,7 @@
 ---
 paths: xbmc/FileItem* xbmc/IFileItemListModifier.h xbmc/**/*FileItemClassify* xbmc/guilib/GUIListItem.* xbmc/utils/ItemProperties.h xbmc/media/MediaSection* xbmc/media/MediaStreams.h xbmc/test/TestFileItem*
 content: SetDynPath|HasDynPath|ClearItems\(|ClearSortState|SetPlayListOrder|SetProgramCount|MergeInfo\(|UpdateInfo\(|(Assign|Copy|Append)\([^)]*[Ii]tems|ITEM::PROPERTY::|IsParentFolder|FileItemListModif|OnPrepareFileItems|SetFromVideoInfoTag|SetSortLabel
-summary: CFileItem and CFileItemList: dyn path, copying, tag classification, sorting, clearing, sharing and property keys.
+summary: CFileItem and CFileItemList - dyn path, copying, tag classification, sorting, clearing, sharing and property keys.
 ---
 - invariant: A new CFileItem field goes in operator= (the copy constructor runs it) and in both Archive branches at one position, or copies and cached listings lose it; Archive already skips PVR, EPG, add-on and event-log tags and the album flag. | check: a new member appears in operator=, Archive store and Archive load | at: `xbmc/FileItem.cpp:CFileItem::Archive`
 - trap: A copy deep-copies music, video, picture and game tags but shares PVR, EPG, add-on and event-log tags by shared_ptr, and drops the cue document. | check: editing a PVR or EPG tag through a copied item also changes the original | at: `xbmc/FileItem.cpp:CFileItem::operator=`

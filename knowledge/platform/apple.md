@@ -1,7 +1,7 @@
 ---
 paths: xbmc/platform/darwin/* xbmc/windowing/osx/* xbmc/windowing/tvos/* xbmc/windowing/ios/* tools/darwin/**
 content: TARGET_DARWIN|NSWindow|NSScreen|dispatch_sync|\bmktime\b|\btimegm
-summary: macOS, iOS and tvOS platform code: AppKit main-thread rule, monitor selection, storage enumeration, tvOS persistence, pre-1900 dates.
+summary: macOS, iOS and tvOS platform code - AppKit main-thread rule, monitor selection, storage enumeration, tvOS persistence, pre-1900 dates.
 ---
 - external: AppKit objects such as NSWindow, NSScreen and view frames may only be touched on the main thread, while Kodi's render and app loop run on another. CWinSystemOSX wraps such access in dispatch_sync to the main queue; direct reads crash during live resize and moves. | check: macOS windowing code touching NSWindow, NSScreen or view state from Kodi threads hops to the main queue, and never dispatch_syncs to the main queue from the main thread itself | at: `xbmc/windowing/osx/WinSystemOSX.mm:CWinSystemOSX::OnMove`
 - convention: videoscreen.monitor ships as OUTPUT_NAME_DEFAULT, meaning screen 0, and most profiles keep it. Rewriting it to a real screen name at window creation calls SetVideoResolution before the render system exists, leaving the GL viewport unset and the GUI black on first launch. | check: monitor selection treats Default as valid, not a stale name to resolve, and triggers no resolution change before InitRenderSystem | at: `xbmc/windowing/osx/WinSystemOSX.mm:CWinSystemOSX::SynchronizeCurrentMonitor`

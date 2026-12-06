@@ -1,7 +1,7 @@
 ---
 paths: xbmc/guilib/GUIAction.* xbmc/utils/ExecString.* xbmc/interfaces/builtins/* xbmc/favourites/*
 content: SplitParams|Paramify|CExecString|ExecuteXBMCAction|ExecuteActions|GUI_MSG_EXECUTE
-summary: Skin action lists and builtin strings: when conditions and labels resolve, and how builtin parameters split and must be quoted.
+summary: Skin action lists and builtin strings - when conditions and labels resolve, and how builtin parameters split and must be quoted.
 ---
 - convention: CGUIAction::ExecuteActions evaluates every action's condition first, then runs all that passed in order, not first match; integer entries (navigation ids) are skipped. Each action's `$INFO` is expanded just before it runs, so a later SetProperty sees properties set by earlier ones in the same list, but the conditions do not. | check: batching, deferring or pre-resolving actions keeps conditions snapshotted up front and labels expanded per action, which skins use for read-modify-write property chains | at: `xbmc/guilib/GUIAction.cpp:CGUIAction::ExecuteActions`, `xbmc/application/Application.cpp:CApplication::ExecuteXBMCAction`
 - trap: ExecuteXBMCAction expands an action's labels with the list item only when the action came from a container item; otherwise it uses INFO::DEFAULT_CONTEXT and no item, so a bare ListItem.* in a button's onclick or a window's onload does not read the item the user was on. | check: changes to how actions carry items keep the clicked item for item actions and do not assume a bare ListItem elsewhere resolves to a given container | at: `xbmc/application/Application.cpp:CApplication::ExecuteXBMCAction`

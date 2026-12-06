@@ -1,7 +1,7 @@
 ---
 paths: xbmc/network/upnp/** lib/libUPnP/**
 content: CUPnP|PLT_\w+|SinkProtocolInfo|SetAVTransportURI
-summary: Kodi's UPnP server, client and renderer control: real client and renderer quirks, file server path safety, Platinum behavior and the vendored libUPnP.
+summary: Kodi's UPnP server, client and renderer control - real client and renderer quirks, file server path safety, Platinum behavior and the vendored libUPnP.
 ---
 - scenario: The UPnP file server must serve movie..part.mkv, ..hidden and nested/song.flac but reject ../, ..\, %2e%2e%2f, %2e%2e%5c, .%2e/, nested/../../, //etc/passwd, C:%5cWindows, UNC %5c%5cserver, a sibling root sharing a prefix (root vs root2), escaping or looping symlinks, and the same forms as browse object ids. It decodes once (%252e%252e%252f names a real file) and must not throw on %ff or %c3%28. Roots come with mixed separators, as a drive root, through symlinks, on case-insensitive filesystems. | check: path-to-file mapping changes are run against encoded traversal, prefix collision, double decoding and bad encoding, and still allow .. inside a name | at: `lib/libUPnP/Platinum/Source/Devices/MediaServer/PltFileMediaServer.cpp:PLT_ResolvePathWithinRoot`
 - external: Platinum parses dc:date into PLT_MediaObject::m_Date, never m_Description.date, and servers send it date-only (2021-03-04), as date-time with or without Z, empty or unparsable. FLAC arrives as audio/x-flac or audio/flac, with or without DLNA.ORG_PN, and one item can carry resources on several addresses. | check: UPnP metadata code reads a field FromDidl fills, and is tested with date-only and unparsable dates and both FLAC spellings | at: `xbmc/network/upnp/UPnPInternal.cpp:BuildObject`, `xbmc/network/upnp/UPnPInternal.cpp:AddAlternateMimeResources`

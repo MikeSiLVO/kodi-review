@@ -1,7 +1,7 @@
 ---
 paths: CMakeLists.txt cmake/modules/** cmake/scripts/** cmake/platform/** cmake/installdata/** tools/depends/** tools/android/packaging/** project/BuildDependencies/** docs/doxygen/** .github/workflows/** cmake/cpack/**
 content: APP_SCMID|core_find_git_rev|APP_PACKAGE|org\.xbmc\.kodi|enable-debug|\bRETURNING\b|DROP COLUMN|UPDATE\s.*\sFROM\b|\biif\(
-summary: Build-time facts: configure-time values, depends defaults, the Android package template, doxygen docs and the SQLite versions Kodi builds against.
+summary: Build-time facts - configure-time values, depends defaults, the Android package template, doxygen docs and the SQLite versions Kodi builds against.
 ---
 - trap: CMakeLists.txt resolves APP_SCMID with core_find_git_rev when CMake configures and bakes it into the generated build info, so the `Git:` hash in the startup log is the revision at the last configure, not the last build. | check: a change to version or revision generation states whether the value must refresh on build or only on configure | at: `CMakeLists.txt`, `cmake/scripts/common/Macros.cmake:core_find_git_rev`
 - convention: tools/depends/configure defaults to --enable-debug=yes, so a depends tree built without --enable-debug=no ships debug FFmpeg and other libraries, which skews load and decode timings against official builds. | check: a performance claim measured on a self-built depends tree says the dependencies were built without debug | at: `tools/depends/configure.ac`

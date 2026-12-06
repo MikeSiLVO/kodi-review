@@ -1,7 +1,7 @@
 ---
 paths: xbmc/interfaces/json-rpc/VideoLibrary* xbmc/interfaces/json-rpc/AudioLibrary* xbmc/interfaces/json-rpc/JSONUtils*
 content: CJSONRPCUtils|AnnounceUpdate|AnnounceRemove|ParameterNotNull
-summary: JSON-RPC library setters: lastplayed, ratings, resume, update messages, announcements, music fields.
+summary: JSON-RPC library setters - lastplayed, ratings, resume, update messages, announcements, music fields.
 ---
 - trap: `lastplayed` must be exactly `YYYY-MM-DD HH:MM:SS`; any other non-empty string keeps the old value and returns OK, while "" resets it on an item left unwatched (watched items: the [22] and [23+] entries below). | check: writers send the full form; parser changes affect every client | at: `xbmc/interfaces/json-rpc/JSONUtils.cpp:CJSONUtils::SetFromDBDateTime`
 - trap [22]: Video Set*Details with lastplayed "" on an item left watched answer OK, but SetPlayCount sets lastplayed to the current time instead. | check: a fix clearing lastplayed also clears playcount | at: `xbmc/video/VideoDatabase.cpp:CVideoDatabase::SetPlayCount`

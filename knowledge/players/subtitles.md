@@ -1,7 +1,7 @@
 ---
 paths: xbmc/cores/VideoPlayer/DVDSubtitles/* xbmc/cores/VideoPlayer/DVDCodecs/Overlay/* xbmc/cores/VideoPlayer/VideoRenderers/Overlay* xbmc/cores/VideoPlayer/VideoPlayerSubtitle* xbmc/language/LanguageTag* xbmc/utils/LanguageTag* xbmc/utils/LangCodeExpander* xbmc/video/PlayerControllerActions* xbmc/cores/VideoPlayer/DVDOverlayContainer* xbmc/video/dialogs/GUIDialogSubtitle*
-content: [Ss]ubtitle|ExternalStream|LanguageTag|LangCodeExpander|LanguageInTitle|libass|COverlay
-summary: Subtitles and stream languages: external file naming and matching, language tags, track actions, libass styling, overlay placement, and bitmap subtitle color, HDR and 3D handling.
+content: ExternalStream|[Ss]ubtitle|LanguageTag|LangCodeExpander|LanguageInTitle|libass|COverlay
+summary: Subtitles and stream languages - external file naming and matching, language tags, track actions, libass styling, overlay placement, and bitmap subtitle color, HDR and 3D handling.
 ---
 - convention: External stream names are `<video>.<tokens>.<ext>`, tokens split on space, dot and hyphen and read from the end: the first language token wins (`.en.fr.srt` is fr), `_` stands for the BCP 47 hyphen (`pt_BR`), alpha-3 becomes alpha-2 where one exists, only none, default, forced, original and impaired are flags (sdh, hi, cc join the name), and leftover tokens name the stream. | check: name parsing changes handle alpha-3, a `_` region, a flag before the language and two languages, and read no word as both flag and language | at: `xbmc/Util.cpp:CUtil::GetExternalStreamDetailsFromFilename`
 - scenario: A subtitle belongs to a video when its name without extension starts with the video's name, case-insensitive, encoded or decoded, so every subtitle of `Movie 2.mkv` also matches `Movie.mkv`. | check: associated-file matching (subtitles, external audio) handles one video name being a prefix of another | at: `xbmc/Util.cpp:CUtil::ScanPathsForAssociatedItems`

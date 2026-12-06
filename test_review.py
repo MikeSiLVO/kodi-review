@@ -758,6 +758,18 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(video["content"], "CVideoDatabase|int a")
         self.assertTrue(video["body"].startswith("- trap: Deleted ids come back."))
 
+    def test_real_headers_read_as_yaml(self):
+        """Every real header stays plain YAML that GitHub and the routing read alike."""
+        indicators = tuple("[]{}&*!|>'\"%@`#,?-")
+        for path in sorted(review.KNOWLEDGE_DIR.rglob("*.md")):
+            header = review.KNOWLEDGE_HEADER.match(path.read_text())
+            for line in header[1].splitlines() if header else []:
+                value = line.partition(": ")[2]
+                with self.subTest(file=path.name, line=line[:40]):
+                    self.assertNotIn(": ", value)
+                    self.assertNotIn(" #", value)
+                    self.assertFalse(value.endswith(":") or value.startswith(indicators))
+
     def test_matches(self):
         """A changed path and code in the changed lines each select a file; nothing else does."""
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,7 +1,7 @@
 ---
 paths: xbmc/interfaces/python/** xbmc/interfaces/generic/** xbmc/interfaces/legacy/**
 content: GuiLock|DelayedCallGuard|CPythonInvoker|CScriptInvocationManager|CLanguageInvokerThread|RetardedAsyncCallbackHandler|TMSG_GUI_PYTHON_DIALOG|reuselanguageinvoker
-summary: Python runtime: interpreters, stop, callbacks, GIL and GuiLock.
+summary: Python runtime - interpreters, stop, callbacks, GIL and GuiLock.
 ---
 - invariant: Without reuselanguageinvoker, each plugin, script and context menu run gets a new sub-interpreter (Py_NewInterpreter) with empty sys.modules; all share one process GIL, so concurrent runs serialize. A service keeps its interpreter until stopped. | check: invoker changes keep per-run isolation and service lifetime, judged with several plugin widgets starting at once | at: `xbmc/interfaces/python/PythonInvoker.cpp:CPythonInvoker::execute`
 - trap: After the main script returns, the invoker waits with no timeout for every other interpreter thread, so a leftover Timer delays the end of the call and blocks reuse. | check: invoker changes keep the sub-thread wait | at: `xbmc/interfaces/python/PythonInvoker.cpp:CPythonInvoker::execute`

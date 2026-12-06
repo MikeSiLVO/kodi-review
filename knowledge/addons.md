@@ -1,7 +1,7 @@
 ---
 paths: xbmc/addons/** xbmc/resources/** xbmc/utils/POUtils.* addons/resource.language.en_gb/** xbmc/filesystem/PluginDirectory.* xbmc/weather/WeatherJob.* xbmc/games/addons/disc/** xbmc/games/dialogs/disc/** system/addon-manifest* xbmc/ContextMenuManager* xbmc/ContextMenus* xbmc/programs/*
 content: CAddon::(Load|Save)Settings|LoadUserSettings|ReloadSettings|CSkinSettingUpdateHandler|CServiceAddonManager|LoadAddonStrings|CPODocument|pathSettings|IF_SLOW|CAddonVersion|HasParentSegment
-summary: Add-ons: settings, strings, services, versions, resources.
+summary: Add-ons - settings, strings, services, versions, resources.
 ---
 - trap: Skin setting changes are saved 500 ms later by a CTimer on a timer thread, while UnloadSkin saves the same settings.xml on the main thread at every skin reload and LoadSkin reads it back; nothing orders them. SaveSettings logs no failure and UnloadSkin ignores its result. | check: a new settings write or reload path: which threads touch the file, whether a failed write is logged | at: `xbmc/addons/Skin.cpp:CSkinSettingUpdateHandler::TriggerSave`, `xbmc/application/ApplicationSkinHandling.cpp:CApplicationSkinHandling::UnloadSkin`
 - trap: CAddon::LoadSettings drops the result of LoadUserSettings and returns true. A missing settings.xml counts as loaded with no user values and logs nothing; an unreadable one logs one error and the add-on runs on definition defaults. | check: load changes keep a failed read distinct from no file, and writes never delete then rename (a logged failure becomes a silent reset) | at: `xbmc/addons/Addon.cpp:CAddon::LoadSettings`, `xbmc/addons/Addon.cpp:CAddon::LoadUserSettings`

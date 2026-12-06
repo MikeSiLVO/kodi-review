@@ -1,7 +1,7 @@
 ---
 paths: xbmc/music/* xbmc/CueDocument* xbmc/filesystem/AudioBookFileDirectory* xbmc/filesystem/MusicDatabaseDirectory/* xbmc/cdrip/* xbmc/PartyMode*
 content: CCueDocument|MatroskaTagMapping|CTagLoaderTagLib|CMusicDatabase|m_musicItemSeparator
-summary: Music library: NFO files, tag keys and artist splitting, Matroska tag levels, CUE sheets, chaptered audiobooks, item classification and ids.
+summary: Music library - NFO files, tag keys and artist splitting, Matroska tag levels, CUE sheets, chaptered audiobooks, item classification and ids.
 ---
 - convention: Only artists and albums have NFOs; album.nfo is read from the album folder, artist.nfo first from the artist information folder setting, then from the common parent folder of the artist's files. | check: NFO changes cover both artist locations and an unset information folder | at: `xbmc/music/infoscanner/MusicInfoScanner.cpp:CMusicInfoScanner::DownloadArtistInfo`
 - scenario: One field comes under several keys (ALBUMARTIST, ALBUM_ARTIST, ALBUM ARTIST; DISC or DISCNUMBER), with bare years, non-numeric track numbers, ID3v1 numeric genres, padded genres and several MBIDs in one value. | check: mapping changes cover every spelling and these values | at: `xbmc/music/tags/MatroskaTagMapping.cpp:MatroskaTagMapping::MapTag`, `xbmc/music/tags/TagLoaderTagLib.cpp:CTagLoaderTagLib::SetGenre`

@@ -1,7 +1,7 @@
 ---
 paths: xbmc/interfaces/legacy/** xbmc/interfaces/swig/** xbmc/interfaces/python/test/** addons/xbmc.python/** cmake/modules/FindPython.cmake
 content: XBMCAddon::|%newobject|PY_VERSION_HEX|original_listitem_url|setMediaType|setIMDBNumber
-summary: Python API contracts add-ons depend on: SWIG ownership, subclassing and string conversion, API versioning, Python dialogs and controls, info tag setters and resolved plugin items.
+summary: Python API contracts add-ons depend on - SWIG ownership, subclassing and string conversion, API versioning, Python dialogs and controls, info tag setters and resolved plugin items.
 ---
 - invariant: A binding method returning a newly allocated AddonClass must be listed under %newobject or every call leaks it (Player.getVideoInfoTag allocates per call); one returning a pointer the C++ side still holds must not be, or it is freed twice. | check: a new or changed object-returning method has the matching ownership entry | at: `xbmc/interfaces/swig/kodi_addonclass.i`
 - invariant: Add-ons subclass binding classes with an __init__ that never calls super().__init__() or takes extra keywords for itself. The C++ object is built in tp_new, which on TypeError retries without keywords, then with no arguments, so a subclass must pass offscreen positionally. | check: every class stays subclassable and construction never depends on tp_init or forwarded arguments | at: `xbmc/interfaces/swig/kodi_construct.i:KodiSwig_tpNewCall`
