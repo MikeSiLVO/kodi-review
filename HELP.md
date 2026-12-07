@@ -2,8 +2,8 @@ Start a comment with one of these:
 
 - `@kodi-review` alone: review this pull request, or what changed since the last review.
   Needs write access. [More](https://github.com/MikeSiLVO/kodi-review#how-a-review-runs)
-- `@kodi-review commits`: check the commits for clang-format, merge commits and component
-  prefixes. Anyone can ask, once per commit.
+- `@kodi-review commits`: check the commits for clang-format, merge and fixup commits and
+  component prefixes. Anyone can ask, once per commit.
   [More](https://github.com/MikeSiLVO/kodi-review#commits-check)
 - `@kodi-review skin`: check the skin this pull request changes, or Estuary, with kdk. Anyone can
   ask; a commit already checked is checked again only after my checks are updated.

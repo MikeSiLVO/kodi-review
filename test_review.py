@@ -461,13 +461,18 @@ class FormatTests(unittest.TestCase):
         self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff.</sub>"))
 
     def test_next_asks(self):
-        """Next opens with the formatting patch, the merge commits, both, or nothing."""
+        """Next opens with the formatting patch, merge and fixup commits, any mix, or nothing."""
         merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
+        fixup = review.bot_row("Commits", "pr.fixup-commit", "error", "f")
         cases = ((self.facts(PATCH), "The author applies the formatting patch. "),
                  ({"rows": [merge, merge]}, "The author rebases to drop the merge commits. "),
+                 ({"rows": [fixup]}, "The author squashes the fixup commit. "),
                  (dict(self.facts(PATCH), rows=self.facts(PATCH)["rows"] + [merge]),
                   "The author applies the formatting patch and rebases to drop the merge "
                   "commit. "),
+                 (dict(self.facts(PATCH), rows=self.facts(PATCH)["rows"] + [merge, fixup, fixup]),
+                  "The author applies the formatting patch, rebases to drop the merge commit and "
+                  "squashes the fixup commits. "),
                  ({"rows": [review.bot_row("Commits", "pr.commit-subject", "warning", "s")]},
                   ""))
         for facts, opening in cases:
@@ -652,7 +657,7 @@ class FormatTests(unittest.TestCase):
             self.assertEqual([r["rule"] for r in facts["rows"]], rules)
 
     def test_commit_rules(self):
-        """Merge commits are errors; a subject with no component prefix is a warning."""
+        """Merge and fixup commits are errors; a subject with no component prefix is a warning."""
         def commit(sha, message, parents=1, login="dev"):
             return {"sha": sha * 40, "parents": [{}] * parents, "commit": {"message": message},
                     "author": {"login": login}}
@@ -665,6 +670,7 @@ class FormatTests(unittest.TestCase):
                    commit("3", "Fix: the thing"), commit("4", "fixup! Fix it"),
                    commit("5", 'Revert "Revert "[GUI] Fix""'), commit("6", 'Reapply "[GUI] Fix"'),
                    commit("7", "CFileItemList::Remove: replace loop"),
+                   commit("7" * 2, "squash! [GUI] Fix"),
                    commit("8", "Game API v7.2.0: Allow setting game FPS"),
                    commit("9", "Don't spin a core when paused"), commit("0", ""),
                    commit("5" * 2, "@team `x` <b>](https://e) " + "y" * 200)]
@@ -675,15 +681,20 @@ class FormatTests(unittest.TestCase):
                           for r, sha in zip(rows, linked, strict=True)],
                          [("pr.commit-subject", "warning", "c" * 12),
                           ("pr.merge-commit", "error", "d" * 12),
-                          ("pr.commit-subject", "warning", "4" * 12),
+                          ("pr.fixup-commit", "error", "f" * 12),
+                          ("pr.fixup-commit", "error", "4" * 12),
+                          ("pr.fixup-commit", "error", "7" * 12),
                           ("pr.commit-subject", "warning", "9" * 12),
                           ("pr.commit-subject", "warning", "0" * 12),
                           ("pr.commit-subject", "warning", "5" * 12)])
         url = f"https://redirect.github.com/{review.UPSTREAM}/pull/7/commits/{'c' * 40}"
         self.assertEqual(rows[0]["message"], f"[`Fix capture formatting`]({url}) has no "
                                              "component prefix, such as [Component] or Component:")
-        self.assertTrue(rows[4]["message"].startswith("[`000000000000`](https://"))
-        hostile = rows[5]["message"]
+        self.assertTrue(rows[2]["message"].endswith("is still to be squashed into the commit it "
+                                                    "fixes, for example with `git rebase -i "
+                                                    "--autosquash`"))
+        self.assertTrue(rows[6]["message"].startswith("[`000000000000`](https://"))
+        hostile = rows[7]["message"]
         self.assertTrue(hostile.startswith("[`@team 'x' <b>](https://e) yyy"))
         self.assertIn("y...`](https://", hostile)
         self.assertEqual(hostile.count("`"), 2)

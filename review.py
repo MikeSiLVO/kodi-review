@@ -43,13 +43,15 @@ LISTED_PER_RULE = 3
 FOLDED_PER_RULE = 20
 MORE = {
     "pr.merge-commit": "{} more merge commits",
+    "pr.fixup-commit": "{} more still to be squashed",
     "pr.commit-subject": "{} more with no component prefix",
     "format.commit": "{} more not clang-formatted on their own",
 }
 FOLD_IN = ("Fold each change into the commit it belongs to, for example with `git commit --fixup` "
            "and `git rebase -i --autosquash`.")
 REVERT = re.compile(r'(?:Revert|Reapply) "')
-SUBJECT_PREFIX = re.compile(r'(?:(?:fixup|squash|amend)! )*(?:(?:Revert|Reapply) ")*'
+FIXUP = re.compile(r"(?:fixup|squash|amend)! ")
+SUBJECT_PREFIX = re.compile(r'(?:(?:Revert|Reapply) ")*'
                             r'(?:\[[^\]\n]+\]|[\w.+#:-]+(?: [\w.+#:-]+){0,3}'
                             r'(?:/[\w.+#:-]+(?: [\w.+#:-]+){0,3})*:\s)')
 SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
@@ -132,9 +134,10 @@ STATUS_END = re.compile(r"(?<=\n)(?=\n<sub>Reviewed up to )")
 CONFLICTS_TEXT = "**Conflicts:** yes, needs a rebase onto {}"
 MERGEABLE_TRIES = 5
 MERGEABLE_WAIT = 3
-NEXT_LINE = re.compile(r"^(- )?\*\*Next:\*\* (?:The author (?:applies the formatting patch"
-                       r"(?: above)?(?: and rebases to drop the merge commits?)?|rebases to drop "
-                       r"the merge commits?)\. )?", re.M)
+AUTHOR_ASK = (r"(?:applies the formatting patch(?: above)?|rebases to drop the merge commits?"
+              r"|squashes the fixup commits?)")
+NEXT_LINE = re.compile(rf"^(- )?\*\*Next:\*\* (?:The author {AUTHOR_ASK}"
+                       rf"(?:(?:, | and ){AUTHOR_ASK})*\. )?", re.M)
 READY_HEADING = re.compile(r"^### Ready to merge(?: once (.*))?$", re.M)
 ABI = re.compile(r'<backwards-compatibility abi="(?P<value>[\d.]+)"')
 ADDON_VERSION = re.compile(r'<addon id="[\w.]+" version="(?P<value>[\d.]+)"')
@@ -817,7 +820,7 @@ def machine_commit(commit):
 
 
 def commit_rows(commits, patched, apply, version, copied):
-    """Check merge commits, subject prefixes and formatting, per commit and at the head."""
+    """Check merge and fixup commits, subject prefixes and formatting, per commit and at head."""
     rows = []
     if apply:
         places, files = format_spots({"commits": patched})
@@ -837,6 +840,10 @@ def commit_rows(commits, patched, apply, version, copied):
             rows.append(bot_row(COMMITS_CHECK, "pr.merge-commit", "error",
                                 f"{link} is a merge commit; rebase onto the target branch "
                                 f"instead", subject=link))
+        elif FIXUP.match(subject):
+            rows.append(bot_row(COMMITS_CHECK, "pr.fixup-commit", "error",
+                                f"{link} is still to be squashed into the commit it fixes, for "
+                                f"example with `git rebase -i --autosquash`", subject=link))
         elif not SUBJECT_PREFIX.match(subject) and not machine_commit(commit):
             rows.append(bot_row(COMMITS_CHECK, "pr.commit-subject", "warning",
                                 f"{link} has no component prefix, such as [Component] or "
@@ -1629,9 +1636,11 @@ def commits_next(facts):
     """Open the Next line with what the commits check's errors ask of the author."""
     rules = {r["rule"] for r in facts.get("rows") or [] if r["severity"] == "error"}
     merges = sum(r["rule"] == "pr.merge-commit" for r in facts.get("rows") or [])
+    fixups = sum(r["rule"] == "pr.fixup-commit" for r in facts.get("rows") or [])
     asks = ["applies the formatting patch"] * ("format.head" in rules)
     asks += [f"rebases to drop the merge commit{'s' if merges > 1 else ''}"] * bool(merges)
-    return f"The author {' and '.join(asks)}. " if asks else ""
+    asks += [f"squashes the fixup commit{'s' if fixups > 1 else ''}"] * bool(fixups)
+    return f"The author {joined(asks)}. " if asks else ""
 
 
 def format_details(facts):

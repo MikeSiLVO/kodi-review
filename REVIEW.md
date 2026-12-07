@@ -113,7 +113,7 @@ Never report:
   general rule stated there does not cover inputs it does not name
 - style other than the comment check under Kodi checks, formatting, line length, a missing
   component prefix on a commit subject, the branch
-  containing merge commits, refactors, shared helpers for near-duplicates, "consider" ideas,
+  containing merge or fixup commits, refactors, shared helpers for near-duplicates, "consider" ideas,
   extra tests, follow-up work
 - null, range, try/catch or retry guards for values the code already guarantees
 - performance, unless it is on a per-frame, per-item or per-query path and you can say roughly
@@ -301,8 +301,8 @@ One finding per root cause: report it once and list the other places in `problem
 
 Readers see the `status.json` facts under your review. Use them for `verdict` and `next_step`,
 but do not restate them. The posted review already shows test builds, conflicts, the pull request
-rules (labels and the milestone), formatting, merge commits and commit subjects, and makes `Ready
-to merge` wait on them. Leave them out of `next_step`, also as a condition such as "once the
+rules (labels and the milestone), formatting, merge and fixup commits and commit subjects, and
+makes `Ready to merge` wait on them. Leave them out of `next_step`, also as a condition such as "once the
 build passes", and choose `verdict` as if they were all in order (the other `status.json` facts
 still count); a build break you prove from the code is still a finding.
 
