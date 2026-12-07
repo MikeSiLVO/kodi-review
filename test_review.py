@@ -483,6 +483,7 @@ class FormatTests(unittest.TestCase):
         cases = ((self.facts(PATCH), "The author applies the formatting patch. "),
                  ({"rows": [merge, merge]}, "The author rebases to drop the merge commits. "),
                  ({"rows": [fixup]}, "The author squashes the fixup commit. "),
+                 ({"rows": [dict(fixup, count=3)]}, "The author squashes the fixup commits. "),
                  (dict(self.facts(PATCH), rows=self.facts(PATCH)["rows"] + [merge]),
                   "The author applies the formatting patch and rebases to drop the merge "
                   "commit. "),
@@ -720,6 +721,36 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(len(hostile.split("`")[1]), review.SUBJECT_SHOWN)
         messages = [r["message"] for r in rows]
         self.assertEqual([review.unlinked(m) for m in messages], messages)
+
+    def test_commits_sharing_a_subject_share_a_line(self):
+        """Commits breaking one rule under one subject get one line naming each by short sha."""
+        def commit(sha, message):
+            return {"sha": sha * 40, "parents": [{}], "commit": {"message": message},
+                    "author": {"login": "dev"}}
+
+        def rows(shas):
+            commits = [commit(shas[0], "fixup! [win10] Run"), commit(shas[1], "[win10] Run"),
+                       commit(shas[2], "fixup! [win10] Run"),
+                       commit(shas[3], "fixup! [win10] Stop"),
+                       commit(shas[4], "fixup! [win10] Run")]
+            with mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
+                return review.commit_rows(commits, [], "", "23.1.3", lambda: False)
+        found = rows("abcde")
+        url = f"https://redirect.github.com/{review.UPSTREAM}/pull/7/commits/"
+        self.assertEqual([(r["message"], r["count"]) for r in found], [
+            (f"`fixup! [win10] Run` (3 commits: [{'a' * 12}]({url}{'a' * 40}), "
+             f"[{'c' * 12}]({url}{'c' * 40}), [{'e' * 12}]({url}{'e' * 40})) are still to be "
+             "squashed into the commit they fix, for example with `git rebase -i --autosquash`",
+             3),
+            (f"[`fixup! [win10] Stop`]({url}{'d' * 40}) is still to be squashed into the commit "
+             "it fixes, for example with `git rebase -i --autosquash`", 1)])
+        self.assertEqual(review.findings_mark({"rows": found}),
+                         review.findings_mark({"rows": rows("56789")}))
+        self.assertTrue(review.format_marker("f" * 40, {"rows": found}).endswith(
+            " rules=pr.fixup-commit:error:4 -->"))
+        self.assertEqual(review.commits_line({"rows": found}), "**Commits check:** 4 errors")
+        self.assertEqual([review.unlinked(r["message"]) for r in found],
+                         [r["message"] for r in found])
 
     def test_base_configs(self):
         """The base branch's clang-format files replace the pull request's, and added ones go."""

@@ -49,6 +49,17 @@ MORE = {
     "pr.commit-subject": "{} more with no component prefix",
     "format.commit": "{} more not clang-formatted on their own",
 }
+COMMIT_FINDINGS = {
+    "pr.merge-commit": ("error", "{} is a merge commit; rebase onto the target branch instead",
+                        "{} are merge commits; rebase onto the target branch instead"),
+    "pr.fixup-commit": ("error", "{} is still to be squashed into the commit it fixes, for example "
+                                 "with `git rebase -i --autosquash`",
+                        "{} are still to be squashed into the commit they fix, for example with "
+                        "`git rebase -i --autosquash`"),
+    "pr.commit-subject": ("warning",
+                          "{} has no component prefix, such as [Component] or Component:",
+                          "{} have no component prefix, such as [Component] or Component:"),
+}
 FOLD_IN = ("Fold each change into the commit it belongs to, for example with `git commit --fixup` "
            "and `git rebase -i --autosquash`.")
 REVERT = re.compile(r'(?:Revert|Reapply) "')
@@ -825,7 +836,7 @@ def machine_commit(commit):
 
 
 def commit_rows(commits, patched, apply, version, copied):
-    """Check merge and fixup commits, subject prefixes and formatting, per commit and at head."""
+    """Check the commit rules, a row per rule and subject, and formatting at head or per commit."""
     rows = []
     if apply:
         places, files = format_spots({"commits": patched})
@@ -838,31 +849,57 @@ def commit_rows(commits, patched, apply, version, copied):
             rows.append(bot_row(FORMATTING_CHECK, "format.commit", "warning",
                                 f"{link} is not clang-formatted on its own; a later commit "
                                 f"fixes it, so fold that fix into this commit", subject=link))
+    shared = {}
     for commit in commits:
         subject = commit["commit"]["message"].partition("\n")[0]
-        link = commit_link(commit["sha"], subject)
-        if len(commit["parents"]) > 1:
-            rows.append(bot_row(COMMITS_CHECK, "pr.merge-commit", "error",
-                                f"{link} is a merge commit; rebase onto the target branch "
-                                f"instead", subject=link))
-        elif FIXUP.match(subject):
-            rows.append(bot_row(COMMITS_CHECK, "pr.fixup-commit", "error",
-                                f"{link} is still to be squashed into the commit it fixes, for "
-                                f"example with `git rebase -i --autosquash`", subject=link))
-        elif not SUBJECT_PREFIX.match(subject) and not machine_commit(commit):
-            rows.append(bot_row(COMMITS_CHECK, "pr.commit-subject", "warning",
-                                f"{link} has no component prefix, such as [Component] or "
-                                f"Component:", subject=link))
+        if rule := commit_rule(commit, subject):
+            key = (rule, shown_subject(subject) or commit["sha"])
+            shared.setdefault(key, []).append((commit["sha"], subject))
+    for (rule, _), found in shared.items():
+        severity, one, many = COMMIT_FINDINGS[rule]
+        link = commits_link([sha for sha, _ in found], found[0][1])
+        message = (many if len(found) > 1 else one).format(link)
+        rows.append(dict(bot_row(COMMITS_CHECK, rule, severity, message, subject=link),
+                         count=len(found)))
     return rows
+
+
+def commit_rule(commit, subject):
+    """Name the commit rule the commit breaks, if any."""
+    if len(commit["parents"]) > 1:
+        return "pr.merge-commit"
+    if FIXUP.match(subject):
+        return "pr.fixup-commit"
+    if not SUBJECT_PREFIX.match(subject) and not machine_commit(commit):
+        return "pr.commit-subject"
+    return None
+
+
+def shown_subject(subject):
+    """Return a commit subject as a link shows it: one line, no backticks, cut to length."""
+    text = " ".join(subject.replace("`", "'").split())
+    if len(text) > SUBJECT_SHOWN:
+        text = text[:SUBJECT_SHOWN - 3].rstrip() + "..."
+    return text
+
+
+def commit_url(sha):
+    """Return the commit's address in the pull request's commits."""
+    return (f"https://redirect.github.com/{UPSTREAM}/pull/{os.environ.get('UPSTREAM_PR', '')}"
+            f"/commits/{sha}")
 
 
 def commit_link(sha, subject):
     """Link a commit in the pull request's commits by its subject, cut to length, or short sha."""
-    text = " ".join(subject.replace("`", "'").split())
-    if len(text) > SUBJECT_SHOWN:
-        text = text[:SUBJECT_SHOWN - 3].rstrip() + "..."
-    url = f"https://redirect.github.com/{UPSTREAM}/pull/{os.environ.get('UPSTREAM_PR', '')}"
-    return f"[`{text or sha[:12]}`]({url}/commits/{sha})"
+    return f"[`{shown_subject(subject) or sha[:12]}`]({commit_url(sha)})"
+
+
+def commits_link(shas, subject):
+    """Link commits sharing a subject: one by its subject, several by the subject and short shas."""
+    if len(shas) == 1:
+        return commit_link(shas[0], subject)
+    links = ", ".join(f"[{sha[:12]}]({commit_url(sha)})" for sha in shas)
+    return f"`{shown_subject(subject)}` ({len(shas)} commits: {links})"
 
 
 def cmd_format():
@@ -1614,9 +1651,9 @@ def format_spots(facts):
 
 
 def severity_counts(rows):
-    """Count rows per severity as phrases, errors first."""
+    """Count findings per severity as phrases, errors first; a shared line counts its commits."""
     return [plural(n, severity) for severity in ("error", "warning", "hint")
-            if (n := sum(r["severity"] == severity for r in rows))]
+            if (n := sum(r["count"] for r in rows if r["severity"] == severity))]
 
 
 def commits_errors(facts):
@@ -1664,7 +1701,8 @@ def capped(rows):
         links = [f"  - {r['subject']}" for r in rest[:FOLDED_PER_RULE]]
         if len(rest) > FOLDED_PER_RULE:
             links.append(f"  - and {len(rest) - FOLDED_PER_RULE} more")
-        lines.append(f"- <details><summary>{MORE[rule].format(len(rest))}</summary>\n\n"
+        lines.append(f"- <details><summary>{MORE[rule].format(sum(r['count'] for r in rest))}"
+                     "</summary>\n\n"
                      + "\n".join(links) + "\n\n  </details>")
     return lines
 
@@ -1672,8 +1710,8 @@ def capped(rows):
 def commits_next(facts):
     """Open the Next line with what the commits check's errors ask of the author."""
     rules = {r["rule"] for r in facts.get("rows") or [] if r["severity"] == "error"}
-    merges = sum(r["rule"] == "pr.merge-commit" for r in facts.get("rows") or [])
-    fixups = sum(r["rule"] == "pr.fixup-commit" for r in facts.get("rows") or [])
+    merges = sum(r["count"] for r in facts.get("rows") or [] if r["rule"] == "pr.merge-commit")
+    fixups = sum(r["count"] for r in facts.get("rows") or [] if r["rule"] == "pr.fixup-commit")
     asks = ["applies the formatting patch"] * ("format.head" in rules)
     asks += [f"rebases to drop the merge commit{'s' if merges > 1 else ''}"] * bool(merges)
     asks += [f"squashes the fixup commit{'s' if fixups > 1 else ''}"] * bool(fixups)
@@ -1761,7 +1799,9 @@ def findings_mark(facts):
 def format_marker(head, facts):
     """Return the check comment's marker: the head, plus the findings and rule counts if checked."""
     mark = findings_mark(facts)
-    counts = Counter((r["rule"], r["severity"]) for r in facts.get("rows") or [])
+    counts = Counter()
+    for r in facts.get("rows") or []:
+        counts[(r["rule"], r["severity"])] += r["count"]
     rules = ",".join(f"{rule}:{severity}:{n}" for (rule, severity), n in counts.items())
     return (f"<!-- kodi-review format sha={head}{f' findings={mark}' if mark else ''}"
             f"{f' rules={rules}' if rules else ''} -->")
@@ -1777,7 +1817,7 @@ def moved_commits(pr, moved):
     mark = marks[-1]
     if mark[3]:
         counts = [part.split(":") for part in mark[3].split(",")]
-        return {"rows": [{"rule": rule, "severity": severity}
+        return {"rows": [{"rule": rule, "severity": severity, "count": 1}
                          for rule, severity, n in counts for _ in range(int(n))]}
     return {"rows": []} if mark[2] and mark[2] == findings_mark({"rows": []}) else None
 
