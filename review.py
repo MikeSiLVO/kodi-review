@@ -1017,6 +1017,13 @@ def review_status(pr):
     return reviews
 
 
+def team_reviews(pr):
+    """Return the standing reviews with recent mergers counted as team too, for the model."""
+    reviews = review_status(pr)
+    mergers = recent_mergers() if reviews else set()
+    return [dict(r, team=r["team"] or r["login"] in mergers) for r in reviews]
+
+
 def build_status(pr):
     """Return head commit's test builds, links, Jenkins failure causes; none on add-on repos."""
     if REPO in ADDON_REPOS:
@@ -1158,7 +1165,7 @@ def cmd_status():
                   "conflicts": pr["mergeable_state"] == "dirty", "labels": labels,
                   "milestone": milestone}
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
-                          ("size", size_status), ("reviews", review_status),
+                          ("size", size_status), ("reviews", team_reviews),
                           ("builds", build_status), ("backport", backport_status),
                           ("references", references), ("compat", compat_status)):
             try:
@@ -1450,13 +1457,18 @@ def finding_text(finding):
 
 def reviewer_text(review):
     """Format one reviewer's standing approval or change request."""
-    who = review["login"] + (" (team)" if review["team"] else "")
+    who = review["login"]
     if review["state"] == "APPROVED":
         return f"approved by {who}"
     answers = [word for word, done in (("pushed", review.get("author_pushed_since")),
                                        ("commented", review.get("author_commented_since"))) if done]
     answer = f"author {' and '.join(answers)} since" if answers else "no answer yet"
     return f"changes requested by {who}, {answer}"
+
+
+def writer_reviews(reviews):
+    """Keep the reviews by people with write access, dropping any whose access GitHub won't say."""
+    return [r for r in reviews or [] if repo_access(r["login"]) in CAN_ASK]
 
 
 def reviews_line(reviews):
@@ -2077,8 +2089,10 @@ def cmd_post():
     rerun = (RUN_DIR / "new.diff").exists()
     still_open = [{"severity": severity} for severity in finding_spots(prior, fixed).values()]
     still_open += [{"severity": f["severity"]} for f in standing]
-    status = dict(load_status(), format=posted_format(load_format(), head),
-                  addon=load_addon_check(), standing=standing_lines(standing))
+    status = load_status()
+    status = dict(status, reviews=writer_reviews(status.get("reviews")),
+                  format=posted_format(load_format(), head), addon=load_addon_check(),
+                  standing=standing_lines(standing))
     summary = unlinked(summary_text(result, status, head, loose, rerun, len(fixed), still_open))
     for comment in inline:
         comment["body"] = unlinked(comment["body"])
@@ -2847,7 +2861,7 @@ def cmd_refresh():
     labels = [label["name"] for label in pr["labels"]]
     old = summary["body"]
     body = old if REPO in ADDON_REPOS else refreshed_summary(old, rule_problems(pr), labels)
-    body = refreshed_reviews(body, review_status(pr))
+    body = refreshed_reviews(body, writer_reviews(review_status(pr)))
     if (marker := MARKER.match(old)) and marker[1] == pr["head"]["sha"]:
         builds = build_status(pr)
         body = refreshed_builds(body, builds)

@@ -252,7 +252,7 @@ class RenderTests(unittest.TestCase):
                              "links": {"Jenkins": "https://jenkins.kodi.tv/job/1/"}},
                   "backport": {"backports": []}, "unavailable": []}
         self.assertEqual(block(status), [
-            "**Reviews:** approved by a (team); changes requested by b, author pushed since",
+            "**Reviews:** approved by a; changes requested by b, author pushed since",
             "**Test builds:** failing ([Jenkins](https://jenkins.kodi.tv/job/1/))",
             "**Conflicts:** yes, needs a rebase onto master",
             "**Labels:** no milestone",
@@ -371,7 +371,7 @@ class RenderTests(unittest.TestCase):
         status = {"reviews": [{"login": "b", "state": "CHANGES_REQUESTED", "team": True,
                                "author_pushed_since": False, "author_commented_since": False}]}
         self.assertEqual(block(status)[0],
-                         "**Reviews:** changes requested by b (team), no answer yet")
+                         "**Reviews:** changes requested by b, no answer yet")
 
     def test_backport_original(self):
         """A Piers backport names its original, its state and any files that differ."""
@@ -1231,6 +1231,22 @@ class DiscussionTests(unittest.TestCase):
         comments = [self.comment(1, "lead", "User", "2026-01-01T00:00:00Z", "x")]
         with mock.patch.object(review, "request", side_effect=refused):
             self.assertEqual(review.team_logins(comments), set())
+
+    def test_reviewers_who_merge_are_team(self):
+        """A reviewer keeping org membership private is team when they merged a PR lately."""
+        def approval(login, association):
+            return {"user": {"login": login}, "state": "APPROVED",
+                    "author_association": association, "submitted_at": "2026-01-01T00:00:00Z"}
+        reviews = [approval("member", "MEMBER"), approval("merger", "CONTRIBUTOR"),
+                   approval("dev", "CONTRIBUTOR")]
+        with mock.patch.object(review, "paged", return_value=reviews), \
+                mock.patch.object(review, "recent_mergers", return_value={"merger"}) as mergers:
+            self.assertEqual([r["team"] for r in review.review_status({"number": 7})],
+                             [True, False, False])
+            marked = review.team_reviews({"number": 7})
+        self.assertEqual([(r["login"], r["team"]) for r in marked],
+                         [("member", True), ("merger", True), ("dev", False)])
+        self.assertEqual(mergers.call_count, 1)
 
     def test_cap(self):
         """Older comments past the size cap are left out, and the cut is marked."""
@@ -2869,31 +2885,34 @@ class RefreshTests(unittest.TestCase):
                  "author_pushed_since": False, "author_commented_since": True}
         body = self.summary("### Ready to merge once the test builds pass", "")
         added = review.refreshed_reviews(body, [approved])
-        self.assertIn("**Where it stands**\n- **Reviews:** approved by a (team)\n"
+        self.assertIn("**Where it stands**\n- **Reviews:** approved by a\n"
                       "- **Test builds:**", added)
         both = review.refreshed_reviews(added, [approved, asked])
-        self.assertIn("- **Reviews:** approved by a (team); changes requested by b, author "
+        self.assertIn("- **Reviews:** approved by a; changes requested by b, author "
                       "commented since\n- **Test builds:**", both)
         self.assertEqual(review.refreshed_reviews(both, []), body)
         self.assertEqual(review.refreshed_reviews(body, []), body)
 
-    def test_a_later_approval_edits_the_summary(self):
-        """An approval after the review reaches the summary through the refresh, add-ons too."""
+    def test_a_later_approval_by_a_writer_edits_the_summary(self):
+        """Only a writer's later approval reaches the summary through the refresh, add-ons too."""
         body = self.summary("### Ready to merge once the test builds pass", "")
-        self.reviews.return_value = [{"login": "a", "state": "APPROVED", "team": True}]
+        self.reviews.return_value = [{"login": login, "state": "APPROVED", "team": False}
+                                     for login in ("dev", "lead", "fan")]
+        access = {"dev": "admin", "lead": "write", "fan": "read"}
         for repo in ("xbmc/xbmc", "xbmc/repo-plugins"):
             pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
                   "milestone": {"title": "Piers 22.0"}, "head": {"sha": "a" * 40},
                   "base": {"ref": "matrix"}}
             with mock.patch.object(review, "REPO", repo), \
                     mock.patch.object(review, "request", return_value=pr) as request, \
+                    mock.patch.object(review, "repo_access", side_effect=access.get), \
                     mock.patch.object(review, "paged", side_effect=[
                         [{"id": 1, "body": body, "user": {"type": "Bot"}}], []]), \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 review.cmd_refresh()
             edited = next(c.args[2]["body"] for c in request.call_args_list
                           if c.args[0] == "PATCH")
-            self.assertIn("- **Reviews:** approved by a (team)\n", edited, repo)
+            self.assertIn("- **Reviews:** approved by dev; approved by lead\n", edited, repo)
 
     def test_met_rules_drop_the_line_wait_and_applied_suggestions(self):
         """Labels that meet the rules clear their wait and the suggestions now applied."""
