@@ -8,7 +8,7 @@ routes = [{ pattern = "kodi-review.silvo.cc", custom_domain = true }]
 enabled = true
 
 [triggers]
-crons = ["* * * * *", "*/10 * * * *"]
+crons = ["* * * * *", "*/10 * * * *", "17 4 * * *"]
 
 [[d1_databases]]
 binding = "DB"
@@ -21,3 +21,4 @@ ALLOWED_REPOS = "xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-skins MikeSiLVO/repo-skins x
 SKIN_REPOS = "xbmc/repo-skins MikeSiLVO/repo-skins"
 ADDON_REPOS = "xbmc/repo-scripts MikeSiLVO/repo-scripts xbmc/repo-plugins MikeSiLVO/repo-plugins"
 AUTO_REVIEW_REPOS = "xbmc/xbmc MikeSiLVO/xbmc"
+SWEEP_REPOS = "xbmc/xbmc"

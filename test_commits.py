@@ -1,9 +1,11 @@
 """Offline tests for the commits check comment, its posting rules and the summary refresh."""
 
+import io
 import json
 import os
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -101,9 +103,8 @@ class TextTests(unittest.TestCase):
 class PostTests(unittest.TestCase):
     """Posting the check: always on request; a push posts new problems, edits for same or a fix."""
 
-    def post(self, checked, earlier_facts=None, source=""):
+    def post(self, checked, earlier_facts=None, source="", old="b" * 40):
         """Return the requests a post makes and whether it hid; one earlier comment or none."""
-        old = "b" * 40
         earlier = [{"user": {"type": "Bot"}, "id": 1, "node_id": "N1",
                     "body": f"{review.format_marker(old, earlier_facts or {})}\n"
                             f"{commits.commits_text(earlier_facts or {}, old)}"}]
@@ -149,6 +150,11 @@ class PostTests(unittest.TestCase):
             self.assertTrue(body.endswith(end))
             self.assertFalse(hidden)
 
+    def test_recheck_of_the_same_head_leaves_its_comment(self):
+        """A forced recheck finding what the head's comment already says edits nothing."""
+        for found in (facts("pr.merge-commit"), facts("format.head", patch=PATCH)):
+            self.assertEqual(self.post(found, found, "push", old=HEAD), ([], False))
+
     def test_push_keeps_a_set_whose_commits_moved(self):
         """More commits, new shas or a patch at another place still edit the same comment."""
         def subject(sha):
@@ -164,6 +170,61 @@ class PostTests(unittest.TestCase):
         self.assertNotEqual(changed["apply"], moved)
         [(method, _, _)], hidden = self.post(changed, earlier, "push")
         self.assertEqual((method, hidden), ("POST", True))
+
+
+class RecordTests(unittest.TestCase):
+    """Telling the relay's sweep that a head's commits are checked under the current rules."""
+
+    def record(self, checked, replies):
+        """Return the requests a record makes and its exit, each opening answered in turn."""
+        opened = []
+
+        def urlopen(ask, timeout):
+            opened.append(ask)
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return io.BytesIO(reply)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(commits.urllib.request, "urlopen", side_effect=urlopen), \
+                mock.patch.object(commits.time, "sleep"), \
+                mock.patch.dict(os.environ, {
+                    "HEAD_SHA": HEAD, "FORK_PR": "7", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "rt",
+                    "ACTIONS_ID_TOKEN_REQUEST_URL": "https://t.example/id?api-version=2.0"}), \
+                mock.patch("builtins.print"):
+            Path(tmp, "format.json").write_text(json.dumps(checked))
+            try:
+                commits.cmd_record()
+            except SystemExit as stop:
+                return opened, stop.code
+        return opened, None
+
+    def test_records_a_checked_head(self):
+        """The relay gets the head and rules under an OIDC token addressed to it."""
+        opened, code = self.record(facts(), [b'{"value": "jwt"}', b""])
+        self.assertIsNone(code)
+        token, report = opened
+        self.assertEqual(token.full_url, "https://t.example/id?api-version=2.0"
+                                         "&audience=https%3A%2F%2Fkodi-review.silvo.cc")
+        self.assertEqual(token.get_header("Authorization"), "Bearer rt")
+        self.assertEqual((report.full_url, report.get_method(), report.get_header("Authorization")),
+                         ("https://kodi-review.silvo.cc/checked", "POST", "Bearer jwt"))
+        self.assertEqual(json.loads(report.data), {"repo": commits.REPO, "pr": 7, "head": HEAD,
+                                                   "rules": review.COMMITS_RULES})
+
+    def test_unchecked_head_is_not_recorded(self):
+        """A check that could not run tells the relay nothing."""
+        self.assertEqual(self.record({"error": "x"}, []), ([], None))
+
+    def test_retries_then_fails(self):
+        """A refused report is tried again, and the job fails once the tries run out."""
+        down = urllib.error.URLError("down")
+        opened, code = self.record(facts(), [b'{"value": "a"}', down, b'{"value": "b"}', b""])
+        self.assertEqual((len(opened), code), (4, None))
+        opened, code = self.record(facts(), [b'{"value": "a"}', down] * commits.RECORD_TRIES)
+        self.assertEqual(len(opened), 2 * commits.RECORD_TRIES)
+        self.assertIn("did not record", str(code))
 
 
 class RefreshTests(unittest.TestCase):

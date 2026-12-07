@@ -38,6 +38,7 @@ COMMITS_TITLE = "Commits check"
 COMMITS_CLEAN = "No problems."
 FORMATTING_CHECK = "Formatting"
 COMMITS_CHECK = "Commits"
+COMMITS_RULES = 1  # raise with any rule change; the relay's sweep rechecks heads checked before
 SUBJECT_SHOWN = 100
 LISTED_PER_RULE = 3
 FOLDED_PER_RULE = 20
@@ -2388,14 +2389,14 @@ def check_push():
 
 
 def check_format_recheck():
-    """Check a push may rerun the commits check: skip a closed or draft PR, or a checked head."""
+    """Check a push may recheck commits: skip closed or draft PRs, and unforced checked heads."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     if pr["state"] != "open":
         skip_run("The pull request is closed.")
     if pr.get("draft"):
         skip_run("The pull request is a draft.")
     head = pr["head"]["sha"]
-    if head in checked_heads():
+    if os.environ.get("FORCE") != "1" and head in checked_heads():
         skip_run(f"The commits of {head[:12]} are already checked.")
 
 

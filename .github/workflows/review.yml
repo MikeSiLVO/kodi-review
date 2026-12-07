@@ -679,6 +679,35 @@ jobs:
           GH_TOKEN: ${{ steps.resolver.outputs.token }}
         run: python3 bot/review.py resolve
 
+  # the relay's sweep skips a head recorded here; only this job may mint the OIDC token
+  record:
+    needs: [review, post]
+    if: >-
+      ${{ !cancelled() && needs.post.result == 'success' && inputs.mode == 'format'
+      && !inputs.dry_run && inputs.sha == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      HEAD_SHA: ${{ needs.review.outputs.head_sha }}
+    steps:
+      - name: Check out the review bot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bot
+          persist-credentials: false
+
+      - name: Get the check result
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review
+          path: .kodi-review-run
+
+      - name: Tell the relay the commits are checked
+        run: python3 bot/commits.py record
+
   unmark:
     needs: [trigger, review, post]
     if: ${{ always() && needs.trigger.outputs.reaction != '' }}

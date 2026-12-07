@@ -29,3 +29,11 @@ CREATE TABLE IF NOT EXISTS seen (
   login TEXT NOT NULL,
   PRIMARY KEY (comment, reaction, login)
 );
+CREATE TABLE IF NOT EXISTS checked (
+  repo TEXT NOT NULL,
+  pr INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  head TEXT NOT NULL,
+  rules INTEGER NOT NULL,
+  PRIMARY KEY (repo, pr, kind)
+);

@@ -57,6 +57,8 @@ An error holds a Ready to merge verdict until the check passes. A warning is onl
 
 A check nobody asked for posts a comment only when it finds a problem. A later push with different findings posts a new comment and hides the old one; one with the same findings, or with all of them fixed, edits the last comment in place to name the new head or say there are no problems. Each run also updates the newest summary's Commits check line, its wait and the author's part of its Next line, while that summary's commit is still the head or makes the same changes.
 
+Once a day, each open pull request out of draft with activity in the last 30 days is checked when its head has no check yet or was checked before the rules last changed. Such a check posts only as a push's check would.
+
 `@kodi-review commits` or `commit`, alone after the mention, runs only the commits check and posts it as its own comment, hiding the last one. Anyone can ask. A head that already has its check is not checked again. Dispatched by hand with `mode` set to `format` and a dry run, it writes the check to the run's summary page instead.
 
 ## Skin check
@@ -94,12 +96,12 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `test_skin.py` | Offline tests: `python3 -m unittest test_skin` |
 | `addon.py` | Fetches the add-on and the copy its branch's users get now (the branch's own, else the newest older branch's), runs kdk's add-on check in its sandbox, adds the pull request's own rules, posts the add-on check |
 | `test_addon.py` | Offline tests: `python3 -m unittest test_addon` |
-| `commits.py` | Posts the commits check and updates the summary's Commits check line |
+| `commits.py` | Posts the commits check, updates the summary's Commits check line and tells the relay which head it checked |
 | `test_commits.py` | Offline tests: `python3 -m unittest test_commits` |
 | `redeliver.py` | Replays the App's webhook deliveries from the last two hours that never got through, run by `redeliver.yml`, which the relay starts every 10 minutes |
 | `test_redeliver.py` | Offline tests: `python3 -m unittest test_redeliver` |
 | `kdkcheck.py` | Tries a kdk build on pinned real skins through the skin check and diffs it with the last run: `python3 kdkcheck.py` |
-| `relay/worker.mjs` | The Cloudflare Worker that turns mentions, replies, openings, pushes, label changes, approvals and change requests into runs, refreshes a summary when its test builds finish, starts waiting reviews when they are due, starts the redelivery job every 10 minutes and starts `feedback.yml` for each new 👎 on a finding, its still-standing reply, a check or a summary, and for each feedback command |
+| `relay/worker.mjs` | The Cloudflare Worker that turns mentions, replies, openings, pushes, label changes, approvals and change requests into runs, refreshes a summary when its test builds finish, starts waiting reviews when they are due, starts the redelivery job every 10 minutes, rechecks the commits of recent pull requests once a day and starts `feedback.yml` for each new 👎 on a finding, its still-standing reply, a check or a summary, and for each feedback command |
 | `relay/wrangler.toml` | The Worker's address and settings |
 | `relay/schema.sql` | The Worker's D1 tables |
 | `relay/worker.test.mjs` | Worker tests: `node --test relay/worker.test.mjs` |
@@ -118,3 +120,4 @@ The reviewer reads code and text written by strangers, so it gets as little as p
 - A skin check reads strangers' files, so the job that fetches and checks them holds no App token; a separate job posts the result. A download must be https to a public address, under 200 MB, and unpack to under 600 MB and 30,000 files with no links or paths outside its folder.
 - kdk runs in bubblewrap with no network, no environment, a read-only skin and one writable folder for its report, and ignores config files in the skin. If the sandbox cannot start, nothing is checked. Text from the skin is posted inside code spans.
 - The redelivery job holds the App's key, runs only this repo's own code on a schedule, and reads nothing but the App's list of deliveries: ids, events and status codes, no pull request content.
+- The job that tells the relay a head's commits are checked holds only a GitHub OIDC token for the relay and no App token. The relay accepts the token only from `review.yml` on this repo's main branch, and the report can only mark a head of a listed repo as checked.

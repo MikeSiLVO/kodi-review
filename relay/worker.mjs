@@ -35,6 +35,17 @@ const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
 const LIMIT_NOTE = /^<!-- kodi-review refused limit until=(\S+) -->/;
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
+const SWEEP_CRON = "17 4 * * *";
+const SWEEP_DAYS = 30;
+// with its search pages, a run stays under the Workers free plan's 50 subrequests
+const SWEEP_PAGES = 5;
+const SWEEP_DISPATCHES = 30;
+const SWEEP_QUERY = `query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $after) {
+    pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { number headRefOid } } } }`;
+const OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+const RECORDER = ".github/workflows/review.yml@refs/heads/main";
+const SHA = /^[0-9a-f]{40}$/;
 const REACTION_FIELDS = `
   down: reactions(content: THUMBS_DOWN, first: 50) { nodes { user { login } } }
   up: reactions(content: THUMBS_UP, first: 50) { nodes { user { login } } }`;
@@ -51,6 +62,62 @@ export async function verify(secret, body, signature) {
     { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
   const digest = Uint8Array.from(hex[1].match(/../g), (pair) => parseInt(pair, 16));
   return crypto.subtle.verify("HMAC", key, digest, encoder.encode(body));
+}
+
+/** Decode a base64url string to bytes. */
+function base64url(text) {
+  return Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")),
+    (char) => char.charCodeAt(0));
+}
+
+/** Return the claims of an Actions OIDC token from the review workflow on main, else null. */
+export async function actionsClaims(token, audience, botRepo, keys, now = Date.now() / 1000) {
+  const parts = (token || "").split(".");
+  if (parts.length !== 3) return null;
+  let header, claims, signature;
+  try {
+    [header, claims] = parts.slice(0, 2)
+      .map((part) => JSON.parse(new TextDecoder().decode(base64url(part))));
+    signature = base64url(parts[2]);
+  } catch {
+    return null;
+  }
+  const jwk = header?.alg === "RS256" && (await keys())?.keys?.find((k) => k.kid === header.kid);
+  if (!jwk) return null;
+  const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
+  const key = await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["verify"]);
+  const signed = await crypto.subtle.verify(algorithm, key, signature,
+    new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  const trusted = signed && claims?.iss === OIDC_ISSUER && [claims.aud].flat().includes(audience)
+    && claims.exp > now && (claims.nbf ?? 0) <= now + 60 && claims.repository === botRepo
+    && claims.workflow_ref === `${botRepo}/${RECORDER}`;
+  return trusted ? claims : null;
+}
+
+/** Fetch GitHub Actions' OIDC signing keys; null on an error reply. */
+async function actionsKeys() {
+  const reply = await fetch(`${OIDC_ISSUER}/.well-known/jwks`,
+    { headers: { "User-Agent": "kodi-review-relay" } });
+  return reply.ok ? reply.json() : null;
+}
+
+/** Store a commits check the review workflow reports; refuse an unproven or bad report. */
+export async function recordChecked(request, env, keys = actionsKeys) {
+  const token = /^Bearer (\S+)$/.exec(request.headers.get("authorization") || "")?.[1];
+  const audience = new URL(request.url).origin;
+  if (!env.DB || !await actionsClaims(token, audience, env.BOT_REPO, keys)) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+  const report = await request.json().catch(() => null);
+  if (!env.ALLOWED_REPOS.split(/\s+/).includes(report?.repo) || !Number.isInteger(report.pr)
+      || !SHA.test(report.head ?? "") || !Number.isInteger(report.rules)) {
+    return new Response("Bad report", { status: 400 });
+  }
+  await env.DB.prepare("INSERT OR REPLACE INTO checked (repo, pr, kind, head, rules) "
+    + "VALUES (?, ?, 'commits', ?, ?)")
+    .bind(report.repo, report.pr, report.head, report.rules).run();
+  console.log(`${report.repo}#${report.pr}: commits of ${report.head.slice(0, 12)} recorded`);
+  return new Response("Recorded", { status: 201 });
 }
 
 const ASKS = [["format", FORMAT_ASK], ["help", HELP_ASK], ["skin", SKIN_ASK],
@@ -247,7 +314,7 @@ async function trackIssueComment(payload, repo, db) {
   return true;
 }
 
-/** Drop builds on a push; on a close or reopen mark the thread's findings, drop builds and waits. */
+/** Drop builds on a push; a close or reopen marks findings and drops builds, waits and checks. */
 async function trackThread(event, payload, repo, db) {
   if (event === "pull_request" && payload.action === "synchronize") {
     await db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?")
@@ -261,7 +328,8 @@ async function trackThread(event, payload, repo, db) {
     db.prepare("UPDATE findings SET closed = ? WHERE repo = ? AND pr = ?")
       .bind(closed, repo, number),
     db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
-    db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)]);
+    db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number),
+    db.prepare("DELETE FROM checked WHERE repo = ? AND pr = ?").bind(repo, number)]);
   return true;
 }
 
@@ -329,6 +397,46 @@ export async function finishedBuilds(db, query, send) {
         console.log(`${row.repo}#${row.pr}: builds refresh not started, ${reply.status}`);
       }
     }
+  }
+}
+
+/** Return the recently active open PRs whose commits check is missing or stale, newest first. */
+export async function sweepDue(db, query, repo, now = Date.now()) {
+  const since = new Date(now - SWEEP_DAYS * 86400000).toISOString().slice(0, 10);
+  const q = `repo:${repo} is:pr is:open draft:false updated:>=${since} sort:updated-desc`;
+  const open = [];
+  let after = null;
+  for (let page = 0; page < SWEEP_PAGES; page++) {
+    const found = (await query(SWEEP_QUERY, { q, after }))?.search;
+    if (!found) break;
+    open.push(...found.nodes.filter((node) => node?.number));
+    if (!found.pageInfo.hasNextPage) break;
+    after = found.pageInfo.endCursor;
+  }
+  const { results } = await db.prepare(
+    "SELECT pr, head, rules FROM checked WHERE repo = ? AND kind = 'commits'").bind(repo).all();
+  const rules = Math.max(0, ...results.map((row) => row.rules));
+  const rows = new Map(results.map((row) => [row.pr, row]));
+  return open.filter(({ number, headRefOid }) => {
+    const row = rows.get(number);
+    return !row || row.head !== headRefOid || row.rules < rules;
+  }).map(({ number }) => number);
+}
+
+/** Dispatch the due commits checks, forced past a checked head, up to the cap a run. */
+async function sweep(env) {
+  const query = (text, variables) => queryGitHub(text, variables, env.DISPATCH_TOKEN);
+  let left = SWEEP_DISPATCHES;
+  for (const repo of (env.SWEEP_REPOS || "").split(/\s+/).filter(Boolean)) {
+    const due = await sweepDue(env.DB, query, repo);
+    const started = due.slice(0, left);
+    left -= started.length;
+    for (const pr of started) {
+      const reply = await dispatch(env, "review.yml",
+        { pr: String(pr), repo, comment: "", mode: "format", source: "push", force: "true" });
+      if (!reply.ok) console.log(`${repo}#${pr}: sweep check not started, ${reply.status}`);
+    }
+    console.log(`sweep of ${repo}: ${started.length} of ${due.length} due checks dispatched`);
   }
 }
 
@@ -439,7 +547,7 @@ function dispatch(env, workflow, inputs) {
 }
 
 export default {
-  /** Each minute start waiting reviews and builds refreshes and poll reactions; else redeliver. */
+  /** Each minute start waits and builds refreshes, poll reactions; daily sweep; else redeliver. */
   async scheduled(controller, env) {
     if (controller.cron === POLL_CRON) {
       if (env.DB) {
@@ -451,14 +559,20 @@ export default {
       }
       return;
     }
+    if (controller.cron === SWEEP_CRON) {
+      if (env.DB) await sweep(env);
+      return;
+    }
     const reply = await dispatch(env, "redeliver.yml");
     console.log(reply.ok ? "redelivery job started"
       : `redelivery job not started: ${reply.status} ${(await reply.text()).slice(0, 300)}`);
   },
 
-  /** Handle a fetch: track findings; dispatch runs for a signed mention, reply or pull request. */
+  /** Handle a fetch: record a check; track findings; dispatch runs for a signed webhook. */
   async fetch(request, env) {
-    if (request.method !== "POST" || new URL(request.url).pathname !== "/github") {
+    const path = new URL(request.url).pathname;
+    if (request.method === "POST" && path === "/checked") return recordChecked(request, env);
+    if (request.method !== "POST" || path !== "/github") {
       return new Response("Not found", { status: 404 });
     }
     const body = await request.text();

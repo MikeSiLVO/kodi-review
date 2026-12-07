@@ -555,14 +555,17 @@ class FormatTests(unittest.TestCase):
         self.assertIn("Piers has the same bug.\n- **Conflicts:** yes\n\n<sub>", last)
 
     def test_push_check_skips_a_checked_head(self):
-        """A push's commits check skips a closed or draft PR, or a head already checked."""
+        """A push's commits check skips a closed or draft PR, or a checked head unless forced."""
         comment = {"user": {"type": "Bot"}, "body": review.format_marker("a" * 40, {"rows": []})}
-        for state, head, draft, skips in (("open", "a", False, True), ("closed", "b", False, True),
-                                          ("open", "b", True, True), ("open", "b", False, False)):
+        for state, head, draft, force, skips in (
+                ("open", "a", False, "", True), ("open", "a", False, "1", False),
+                ("closed", "b", False, "1", True), ("open", "b", True, "1", True),
+                ("open", "b", False, "", False)):
             pr = {"state": state, "head": {"sha": head * 40}, "draft": draft}
             with mock.patch.object(review, "request", return_value=pr), \
                     mock.patch.object(review, "format_comments", return_value=[comment]), \
-                    mock.patch.dict(os.environ, {"FORK_PR": "7", "MODE": "format"}), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7", "MODE": "format",
+                                                 "FORCE": force}), \
                     mock.patch("builtins.print"):
                 if skips:
                     with self.assertRaises(SystemExit):

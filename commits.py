@@ -1,16 +1,22 @@
 """Commits check: clang-format and the commit rules on an xbmc/xbmc pull request, with no model."""
 
+import json
 import os
 import sys
+import time
+import urllib.parse
+import urllib.request
 
-from review import (CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER,
-                    FORMATTING_CHECK, MARKER, REPO, WITHHELD, capped, code_unchanged,
+from review import (CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_RULES, COMMITS_TITLE, CREDENTIAL,
+                    FORMAT_MARKER, FORMATTING_CHECK, MARKER, REPO, WITHHELD, capped, code_unchanged,
                     commits_findings, findings_mark, finished_summary, format_comments,
                     format_folds, format_marker, hide_summaries, load_format, moved_summary,
                     plural, push_format_due, refreshed_commits, request, unlinked)
 
 JENKINS_NOTE = ("Jenkins checks formatting with clang-format 11, which formats some lines in this "
                 "pull request differently from clang-format {}.")
+RELAY = "https://kodi-review.silvo.cc"
+RECORD_TRIES = 3
 
 
 def commits_text(facts, head):
@@ -57,7 +63,8 @@ def post_check(facts, head, earlier, push):
     body = f"{format_marker(head, facts)}\n{WITHHELD if withheld else text}"
     last = FORMAT_MARKER.match(earlier[-1]["body"]) if earlier else None
     if push and earlier and (not facts["rows"] or last and last[2] == findings_mark(facts)):
-        request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
+        if body != earlier[-1]["body"]:
+            request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
     else:
         request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments", {"body": body})
         if earlier:
@@ -85,7 +92,38 @@ def cmd_post():
         sys.exit(1)
 
 
-COMMANDS = {"render": cmd_render, "post": cmd_post}
+def actions_token():
+    """Return a GitHub Actions OIDC token addressed to the relay."""
+    url = (f"{os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']}"
+           f"&audience={urllib.parse.quote(RELAY, safe='')}")
+    ask = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"})
+    with urllib.request.urlopen(ask, timeout=30) as reply:
+        return json.load(reply)["value"]
+
+
+def cmd_record():
+    """Tell the relay the head's commits are checked, for its sweep; exit 1 if every try fails."""
+    if "rows" not in load_format():
+        print("Nothing to record: the commits were not checked.")
+        return
+    report = json.dumps({"repo": REPO, "pr": int(os.environ["FORK_PR"]),
+                         "head": os.environ["HEAD_SHA"], "rules": COMMITS_RULES}).encode()
+    for attempt in range(1, RECORD_TRIES + 1):
+        try:
+            ask = urllib.request.Request(f"{RELAY}/checked", data=report, method="POST", headers={
+                "Authorization": f"Bearer {actions_token()}", "User-Agent": "kodi-review",
+                "Content-Type": "application/json"})
+            with urllib.request.urlopen(ask, timeout=30):
+                return
+        except OSError as err:
+            print(f"Recording try {attempt} failed: {err}")
+            if attempt < RECORD_TRIES:
+                time.sleep(10 * attempt)
+    sys.exit("The relay did not record the check, so its sweep checks this head again.")
+
+
+COMMANDS = {"render": cmd_render, "post": cmd_post, "record": cmd_record}
 
 if __name__ == "__main__":
     COMMANDS[sys.argv[1]]()

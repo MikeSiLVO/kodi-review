@@ -3,8 +3,8 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import worker, { finishedBuilds, followUp, newReactions, resumeWaiting, routed, track, trigger,
-  verify } from "./worker.mjs";
+import worker, { actionsClaims, finishedBuilds, followUp, newReactions, resumeWaiting, routed,
+  sweepDue, track, trigger, verify } from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
 const ENV = { WEBHOOK_SECRET: "s3cret", DISPATCH_TOKEN: "t", BOT_REPO: "MikeSiLVO/kodi-review",
@@ -854,4 +854,128 @@ test("a failed feedback dispatch is retried on the next minute", async (t) => {
   await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
   await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
   assert.equal(dispatched.length, 2);
+});
+
+const RELAY = "https://relay.example";
+
+/** Return an RS256 signer and its public keys, as GitHub Actions publishes them. */
+async function signer() {
+  const pair = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+  const jwk = { ...await crypto.subtle.exportKey("jwk", pair.publicKey), kid: "k1", use: "sig" };
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const sign = async (claims, header = { alg: "RS256", kid: "k1" }) => {
+    const body = `${encode(header)}.${encode(claims)}`;
+    const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", pair.privateKey,
+      new TextEncoder().encode(body));
+    return `${body}.${Buffer.from(signature).toString("base64url")}`;
+  };
+  return { keys: async () => ({ keys: [jwk] }), sign };
+}
+
+/** Return the claims of a review workflow run on main, valid for five minutes from now. */
+function runClaims(now, changes = {}) {
+  return { iss: "https://token.actions.githubusercontent.com", aud: RELAY,
+    repository: "MikeSiLVO/kodi-review",
+    workflow_ref: "MikeSiLVO/kodi-review/.github/workflows/review.yml@refs/heads/main",
+    nbf: now - 10, exp: now + 300, ...changes };
+}
+
+test("only a token the review workflow on main got for the relay is trusted", async () => {
+  const now = 1_800_000_000;
+  const { keys, sign } = await signer();
+  const claims = (token) => actionsClaims(token, RELAY, ENV.BOT_REPO, keys, now);
+  assert.equal((await claims(await sign(runClaims(now)))).repository, ENV.BOT_REPO);
+  const branch = "MikeSiLVO/kodi-review/.github/workflows/review.yml@refs/heads/test";
+  const other = "MikeSiLVO/kodi-review/.github/workflows/feedback.yml@refs/heads/main";
+  for (const changes of [{ aud: "https://other.example" }, { repository: "someone/kodi-review" },
+    { workflow_ref: branch }, { workflow_ref: other }, { exp: now - 1 }, { nbf: now + 120 },
+    { iss: "https://example.com" }]) {
+    assert.equal(await claims(await sign(runClaims(now, changes))), null, JSON.stringify(changes));
+  }
+  assert.equal(await claims(await (await signer()).sign(runClaims(now))), null);
+  assert.equal(await claims(await sign(runClaims(now), { alg: "none", kid: "k1" })), null);
+  for (const token of [undefined, "", "a.b", "a.b.c", "bnVsbA.bnVsbA.x"]) {
+    assert.equal(await claims(token), null, token);
+  }
+});
+
+test("a commits check the review workflow reports is stored; an unproven report is refused",
+  async (t) => {
+    const { keys, sign } = await signer();
+    t.mock.method(globalThis, "fetch", async () => Response.json(await keys()));
+    t.mock.method(console, "log", () => {});
+    const db = store();
+    const token = await sign(runClaims(Math.floor(Date.now() / 1000)));
+    const head = "c".repeat(40);
+    const report = (body, auth = `Bearer ${token}`) => worker.fetch(new Request(
+      `${RELAY}/checked`, { method: "POST", body: JSON.stringify(body),
+        headers: { authorization: auth } }), { ...ENV, DB: db });
+    assert.equal((await report({ repo: "xbmc/xbmc", pr: 8, head, rules: 1 })).status, 201);
+    assert.equal((await report({ repo: "xbmc/xbmc", pr: 8, head, rules: 2 })).status, 201);
+    for (const auth of ["", "Bearer x.y.z", `Basic ${token}`]) {
+      assert.equal((await report({ repo: "xbmc/xbmc", pr: 9, head, rules: 1 }, auth)).status, 401);
+    }
+    for (const body of [{ repo: "someone/xbmc", pr: 9, head, rules: 1 },
+      { repo: "xbmc/xbmc", pr: "9", head, rules: 1 }, { repo: "xbmc/xbmc", pr: 9, head: "c",
+        rules: 1 }, { repo: "xbmc/xbmc", pr: 9, head }, null]) {
+      assert.equal((await report(body)).status, 400, JSON.stringify(body));
+    }
+    assert.deepEqual(db.sqlite.prepare("SELECT * FROM checked").all().map((r) => ({ ...r })),
+      [{ repo: "xbmc/xbmc", pr: 8, kind: "commits", head, rules: 2 }]);
+  });
+
+/** Return a search answer of pull requests numbered as given, each at a head of its digit. */
+function searched(numbers, next = null) {
+  return { search: { pageInfo: { hasNextPage: Boolean(next), endCursor: next },
+    nodes: numbers.map((number) => ({ number, headRefOid: String(number % 10).repeat(40) })) } };
+}
+
+test("the sweep wants each window pull request not checked at its head under the newest rules",
+  async () => {
+    const db = store();
+    const row = (pr, digit, rules) =>
+      `('xbmc/xbmc', ${pr}, 'commits', '${digit.repeat(40)}', ${rules})`;
+    db.sqlite.exec(`INSERT INTO checked VALUES ${row(1, "1", 2)}, ${row(2, "0", 2)}, `
+      + `${row(3, "3", 1)}, ${row(5, "5", 2)}`);
+    const asked = [];
+    const query = async (_text, variables) => {
+      asked.push(variables);
+      return variables.after ? searched([4, 5]) : searched([3, 2, 1], "c1");
+    };
+    assert.deepEqual(await sweepDue(db, query, "xbmc/xbmc", Date.parse("2026-12-07T04:17:00Z")),
+      [3, 2, 4]);
+    assert.deepEqual(asked, [
+      { q: "repo:xbmc/xbmc is:pr is:open draft:false updated:>=2026-11-07 sort:updated-desc",
+        after: null },
+      { q: "repo:xbmc/xbmc is:pr is:open draft:false updated:>=2026-11-07 sort:updated-desc",
+        after: "c1" }]);
+    assert.deepEqual(await sweepDue(store(), async () => null, "xbmc/xbmc"), []);
+  });
+
+test("the daily cron forces the due commits checks, up to its cap", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url: String(url), init });
+    return String(url).endsWith("/graphql")
+      ? Response.json({ data: searched([...Array(40).keys()].map((n) => n + 100)) })
+      : new Response(null, { status: 204 });
+  });
+  t.mock.method(console, "log", () => {});
+  await worker.scheduled({ cron: "17 4 * * *" },
+    { ...ENV, DB: store(), SWEEP_REPOS: "xbmc/xbmc" });
+  const dispatched = calls.filter((c) => c.url.includes("review.yml/dispatches"))
+    .map((c) => JSON.parse(c.init.body).inputs);
+  assert.equal(dispatched.length, 30);
+  assert.deepEqual(dispatched[0], { pr: "100", repo: "xbmc/xbmc", comment: "", mode: "format",
+    source: "push", force: "true" });
+  assert.equal(calls.filter((c) => /redeliver/.test(c.url)).length, 0);
+});
+
+test("a closed or reopened pull request drops its recorded check", async () => {
+  const db = store();
+  db.sqlite.exec(`INSERT INTO checked VALUES ('xbmc/xbmc', 8, 'commits', '${"c".repeat(40)}', 1)`);
+  await track("pull_request", { action: "closed", repository: { full_name: "xbmc/xbmc" },
+    pull_request: { number: 8, state: "closed" } }, REPOS, db);
+  assert.deepEqual(db.sqlite.prepare("SELECT * FROM checked").all(), []);
 });
