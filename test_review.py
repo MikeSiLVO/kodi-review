@@ -46,6 +46,12 @@ class PatchTests(unittest.TestCase):
         theirs = [changed("a.cpp", "@@ -52,3 +52,4 @@ void F()\n x\n+y\n z")]
         self.assertEqual(review.differing_files(ours, theirs), [])
 
+    def test_other_context_is_same(self):
+        """A file whose context lines differ is the same while its added and removed lines match."""
+        ours = [changed("a.cpp", "@@ -10,3 +10,3 @@\n old\n-x\n+y\n z")]
+        theirs = [changed("a.cpp", "@@ -12,3 +12,3 @@\n new\n-x\n+y\n w")]
+        self.assertEqual(review.differing_files(ours, theirs), [])
+
     def test_changed_line_differs(self):
         """A file differs when an added line changed."""
         ours = [changed("a.cpp", "@@ -1,2 +1,3 @@\n x\n+y\n z")]

@@ -166,7 +166,6 @@ KODI_REF = re.compile(r"(?:github\.com/xbmc/xbmc/(?:pull|issues)/|\bxbmc/xbmc#|(
 REFERENCE_LIMIT = 5
 CONTAINED = ("BEHIND", "IDENTICAL")
 RELEASE_BRANCHES = {"kodi21": "Omega", "kodi22": "Piers"}
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.M)
 NOT_BUILDS = re.compile(r"CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\)")
 BUILD_NAMES = {"default": "Jenkins"}
 FAILED = {"failure", "error", "timed_out", "action_required", "startup_failure"}
@@ -1040,13 +1039,15 @@ def jenkins_causes(pr, url):
 
 
 def normalized_patch(file):
-    """Return a file's patch without hunk line numbers, or its blob sha when it has no patch."""
+    """Return a file's added and removed lines, or its blob sha when it has no patch."""
     patch = file.get("patch")
-    return HUNK.sub("@@", patch) if patch is not None else f"blob {file['sha']}"
+    if patch is None:
+        return f"blob {file['sha']}"
+    return "\n".join(line for line in patch.splitlines() if line[:1] in ("+", "-"))
 
 
 def differing_files(ours, theirs):
-    """List the files whose changes differ between two pull requests, ignoring hunk line numbers."""
+    """List the files whose added or removed lines differ between two pull requests."""
     a = {f["filename"]: normalized_patch(f) for f in ours}
     b = {f["filename"]: normalized_patch(f) for f in theirs}
     return sorted(name for name in a.keys() | b.keys() if a.get(name) != b.get(name))
