@@ -39,6 +39,7 @@ COMMITS_CLEAN = "No problems."
 FORMATTING_CHECK = "Formatting"
 COMMITS_CHECK = "Commits"
 COMMITS_RULES = 1  # raise with any rule change; the relay's sweep rechecks heads checked before
+BACKPORT_OPEN = "Backport already open"
 SUBJECT_SHOWN = 100
 LISTED_PER_RULE = 3
 FOLDED_PER_RULE = 20
@@ -1499,6 +1500,17 @@ def backport_text(backport):
     return f" Original PR {backport['original']} {state}, {same}."
 
 
+def kodi22_line(result, backport):
+    """Format the Kodi 22 line; found backports replace the reason of a Backport already open."""
+    found = (backport or {}).get("backports")
+    if result["kodi22"] != BACKPORT_OPEN or not found:
+        return (f"**Kodi 22 (Piers):** {result['kodi22']}. {result['kodi22_reason']}"
+                + backport_text(backport))
+    prs = ", ".join(f"PR {b['number']}" + ("" if b["state"] == "open" else f" ({b['state']})")
+                    for b in found)
+    return f"**Kodi 22 (Piers):** {BACKPORT_OPEN}: {prs}."
+
+
 def size_text(size):
     """Format the size line: class, counted lines and, when there are any, the lines left out."""
     left_out = f" plus {size['left_out']:,} of docs and translations" if size["left_out"] else ""
@@ -1541,8 +1553,7 @@ def status_lines(status, result):
     if size := status.get("size"):
         lines.append(size_text(size))
     if "kodi22" in result:
-        lines.append(f"**Kodi 22 (Piers):** {result['kodi22']}. {result['kodi22_reason']}"
-                     + backport_text(status.get("backport")))
+        lines.append(kodi22_line(result, status.get("backport")))
     if status.get("unavailable"):
         lines.append("**Unavailable:** " + ", ".join(status["unavailable"]))
     return [line for line in lines if line]

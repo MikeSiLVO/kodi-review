@@ -383,6 +383,22 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(review.backport_text({"original": None}),
                          " Original master PR not found.")
 
+    def test_open_backport_line(self):
+        """An open backport the search found names its PRs alone; otherwise the reason stays."""
+        result = {"kodi22": "Backport already open",
+                  "kodi22_reason": "A Kodi 22 backport is already open as PR 31021."}
+        found = {"backports": [{"number": 31021, "state": "open"},
+                               {"number": 31030, "state": "draft"}]}
+        self.assertEqual(review.kodi22_line(result, found),
+                         "**Kodi 22 (Piers):** Backport already open: PR 31021, PR 31030 (draft).")
+        self.assertEqual(review.kodi22_line(result, {"backports": []}),
+                         "**Kodi 22 (Piers):** Backport already open. A Kodi 22 backport is "
+                         "already open as PR 31021. Backport: none yet.")
+        later = {"kodi22": "Later, for 22.x", "kodi22_reason": "It changes the pool."}
+        self.assertEqual(review.kodi22_line(later, found),
+                         "**Kodi 22 (Piers):** Later, for 22.x. It changes the pool. "
+                         "Backport: PR 31021 open, PR 31030 draft.")
+
     def test_missing_status(self):
         """Without status facts only the model's Kodi 22 line and the unavailable note remain."""
         self.assertEqual(block({"unavailable": ["pull request"]}), [
