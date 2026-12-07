@@ -1248,6 +1248,22 @@ class DiscussionTests(unittest.TestCase):
                          [("member", True), ("merger", True), ("dev", False)])
         self.assertEqual(mergers.call_count, 1)
 
+    def test_mergers_are_looked_up_once_a_job(self):
+        """The merge events are read once and kept for the job's later steps; failures are not."""
+        events = [{"event": "merged", "actor": {"login": "lead"}},
+                  {"event": "merged", "actor": None}]
+        refused = urllib.error.HTTPError("events", 403, "Forbidden", Message(), None)
+        with tempfile.TemporaryDirectory() as tmp:
+            kept = Path(tmp) / "mergers.json"
+            with mock.patch.dict(os.environ, {"MERGERS_FILE": str(kept)}):
+                with mock.patch.object(review, "paged", side_effect=refused):
+                    self.assertEqual(review.recent_mergers(), set())
+                self.assertFalse(kept.exists())
+                with mock.patch.object(review, "paged", return_value=events) as paged:
+                    self.assertEqual(review.recent_mergers(), {"lead"})
+                    self.assertEqual(review.recent_mergers(), {"lead"})
+                self.assertEqual(paged.call_count, 1)
+
     def test_cap(self):
         """Older comments past the size cap are left out, and the cut is marked."""
         comments = [self.comment(i, "dev", "User", f"2026-01-{i + 1:02}T00:00:00Z", "x" * 9000)

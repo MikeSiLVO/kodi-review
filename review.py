@@ -1210,13 +1210,19 @@ def team_logins(comments):
 
 
 def recent_mergers():
-    """Return who merged an upstream pull request lately; none if the lookup fails."""
+    """Return who merged an upstream pull request lately, kept for the job; none if lookup fails."""
+    kept = Path(os.environ["MERGERS_FILE"]) if os.environ.get("MERGERS_FILE") else None
+    if kept and kept.exists():
+        return set(json.loads(kept.read_text()))
     try:
         events = itertools.islice(paged(f"/repos/{UPSTREAM}/issues/events"), MERGE_EVENTS)
-        return {(e.get("actor") or {}).get("login") for e in events
-                if e.get("event") == "merged"}
+        mergers = {login for e in events if e.get("event") == "merged"
+                   and (login := (e.get("actor") or {}).get("login"))}
     except urllib.error.URLError:
         return set()
+    if kept:
+        kept.write_text(json.dumps(sorted(mergers)))
+    return mergers
 
 
 def kept_comments(comments, by_id):

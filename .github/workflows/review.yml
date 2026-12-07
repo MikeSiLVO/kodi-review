@@ -395,6 +395,7 @@ jobs:
           BASE_SHA: ${{ steps.refs.outputs.base_sha }}
           BASE_REF: ${{ steps.refs.outputs.base_ref }}
           ADDON_FOLDER: ${{ steps.refs.outputs.folder }}
+          MERGERS_FILE: ${{ runner.temp }}/mergers.json
         run: |
           set -euo pipefail
           mkdir -p .kodi-review-run
