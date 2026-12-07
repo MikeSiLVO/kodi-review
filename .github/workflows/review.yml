@@ -32,7 +32,7 @@ on:
         required: false
         type: string
       force:
-        description: "Hand dispatch only: run the comment's ask without its author's write access"
+        description: "Hand dispatch: run the comment's ask without its author's write access. Relay sweep: recheck a checked head, posting a first check only for an error"
         required: false
         type: boolean
         default: false
@@ -660,6 +660,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           CAN_RESOLVE: ${{ steps.resolver.outcome == 'success' }}
+          FORCE: ${{ inputs.force && '1' || '' }}
         run: |
           case "$MODE" in
             format) python3 bot/commits.py post ;;

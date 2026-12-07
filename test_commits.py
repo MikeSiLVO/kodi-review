@@ -103,7 +103,7 @@ class TextTests(unittest.TestCase):
 class PostTests(unittest.TestCase):
     """Posting the check: always on request; a push posts new problems, edits for same or a fix."""
 
-    def post(self, checked, earlier_facts=None, source="", old="b" * 40):
+    def post(self, checked, earlier_facts=None, source="", old="b" * 40, force=False):
         """Return the requests a post makes and whether it hid; one earlier comment or none."""
         earlier = [{"user": {"type": "Bot"}, "id": 1, "node_id": "N1",
                     "body": f"{review.format_marker(old, earlier_facts or {})}\n"
@@ -116,7 +116,7 @@ class PostTests(unittest.TestCase):
                 mock.patch.object(commits, "hide_summaries") as hide, \
                 mock.patch.object(commits, "request") as request, \
                 mock.patch.dict(os.environ, {"HEAD_SHA": HEAD, "FORK_PR": "7",
-                                             "SOURCE": source}):
+                                             "SOURCE": source, "FORCE": "1" if force else ""}):
             Path(tmp, "format.json").write_text(json.dumps(checked))
             commits.cmd_post()
         return ([(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list],
@@ -154,6 +154,17 @@ class PostTests(unittest.TestCase):
         """A forced recheck finding what the head's comment already says edits nothing."""
         for found in (facts("pr.merge-commit"), facts("format.head", patch=PATCH)):
             self.assertEqual(self.post(found, found, "push", old=HEAD), ([], False))
+
+    def test_sweep_posts_a_first_check_only_for_an_error(self):
+        """A sweep's first check posts only for an error; after an earlier one, as a push would."""
+        warned, asked = facts("pr.commit-subject"), facts("pr.merge-commit")
+        with mock.patch.object(commits, "refresh_summary") as refresh:
+            self.assertEqual(self.post(warned, None, "push", force=True), ([], False))
+        refresh.assert_not_called()
+        [(method, _, _)], hidden = self.post(asked, None, "push", force=True)
+        self.assertEqual((method, hidden), ("POST", False))
+        [(method, _, _)], hidden = self.post(warned, asked, "push", force=True)
+        self.assertEqual((method, hidden), ("POST", True))
 
     def test_push_keeps_a_set_whose_commits_moved(self):
         """More commits, new shas or a patch at another place still edit the same comment."""

@@ -9,9 +9,9 @@ import urllib.request
 
 from review import (CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_RULES, COMMITS_TITLE, CREDENTIAL,
                     FORMAT_MARKER, FORMATTING_CHECK, MARKER, REPO, WITHHELD, capped, code_unchanged,
-                    commits_findings, findings_mark, finished_summary, format_comments,
-                    format_folds, format_marker, hide_summaries, load_format, moved_summary,
-                    plural, push_format_due, refreshed_commits, request, unlinked)
+                    commits_errors, commits_findings, findings_mark, finished_summary,
+                    format_comments, format_folds, format_marker, hide_summaries, load_format,
+                    moved_summary, plural, push_format_due, refreshed_commits, request, unlinked)
 
 JENKINS_NOTE = ("Jenkins checks formatting with clang-format 11, which formats some lines in this "
                 "pull request differently from clang-format {}.")
@@ -77,11 +77,20 @@ def cmd_render():
     print(unlinked(commits_text(load_format(), os.environ["HEAD_SHA"])))
 
 
+def sweep_quiet(facts, earlier):
+    """Whether a sweep's recheck stays silent: it found no error and has no comment to update."""
+    return (os.environ.get("SOURCE") == "push" and os.environ.get("FORCE") == "1"
+            and not earlier and not commits_errors(facts))
+
+
 def cmd_post():
-    """Post the check, a push quiet with nothing new; refresh summary; exit 1 on a credential."""
+    """Post check, refresh summary, fail on credential; quiet push skips post, quiet sweep both."""
     head = os.environ["HEAD_SHA"]
     earlier = format_comments()
     facts = load_format()
+    if sweep_quiet(facts, earlier):
+        print("Nothing to post: a sweep posts a first check only for an error.")
+        return
     withheld = False
     if os.environ.get("SOURCE") == "push" and not push_format_due(facts, earlier):
         print("Nothing to post: no problems, or none checked, and none reported before.")
