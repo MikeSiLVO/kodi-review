@@ -29,6 +29,7 @@ const PENDING_BUILDS = /^- \*\*Test builds:\*\* pending/m;
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
 const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$/;
 const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestoned"]);
+const VERDICT_STATES = new Set(["approved", "changes_requested"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
 const LIMIT_NOTE = /^<!-- kodi-review refused limit until=(\S+) -->/;
@@ -172,7 +173,17 @@ async function replyRuns(event, payload, get) {
       mode: "answer", source: "reply" }] : null;
 }
 
-/** Return the runs for a pull request event or a finding's reply, null if none. */
+/** Return the refresh an approval, change request or dismissal on a reviewed PR starts, or null. */
+async function verdictRuns(payload, skinRepo, db) {
+  const repo = payload.repository.full_name;
+  const number = payload.pull_request.number;
+  const verdict = payload.action === "dismissed"
+    || payload.action === "submitted" && VERDICT_STATES.has(payload.review?.state);
+  if (skinRepo || !verdict || !db || !await reviewed(db, repo, number)) return null;
+  return [{ pr: String(number), repo, comment: "", mode: "refresh", source: "push" }];
+}
+
+/** Return the runs for a pull request event, a reviewer's verdict or a finding's reply, or null. */
 export async function followUp(event, payload, allowed, get, skinRepos = [], addonRepos = [],
   autoRepos = [], db = null) {
   const repo = payload.repository?.full_name;
@@ -182,6 +193,7 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   if (event === "pull_request") {
     return prRuns(payload, get, skinRepos.includes(repo), addonRepo, autoRepos.includes(repo), db);
   }
+  if (event === "pull_request_review") return verdictRuns(payload, skinRepos.includes(repo), db);
   return addonRepo ? null : replyRuns(event, payload, get);
 }
 

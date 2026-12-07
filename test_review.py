@@ -2847,7 +2847,13 @@ class FeedbackTests(unittest.TestCase):
 
 
 class RefreshTests(unittest.TestCase):
-    """Fitting a posted summary to the labels, milestone and title now."""
+    """Fitting a posted summary to the pull request as it stands now."""
+
+    def setUp(self):
+        """Give each refresh no standing reviews unless the test sets some."""
+        reviews = mock.patch.object(review, "review_status", return_value=[])
+        self.reviews = reviews.start()
+        self.addCleanup(reviews.stop)
 
     def summary(self, heading, labels_line):
         """Return a finished summary shaped like the bot posts it."""
@@ -2855,6 +2861,39 @@ class RefreshTests(unittest.TestCase):
                 "**Where it stands**\n- **Test builds:** pending (Jenkins)\n"
                 + labels_line + "- **Size:** small, 3 lines\n- **Next:** Merge it.\n\n"
                 "<sub>Reviewed up to abc.</sub>")
+
+    def test_reviews_line_follows_the_standing_reviews(self):
+        """A later review adds or rewrites the Reviews line above Test builds; none cuts it."""
+        approved = {"login": "a", "state": "APPROVED", "team": True}
+        asked = {"login": "b", "state": "CHANGES_REQUESTED", "team": False,
+                 "author_pushed_since": False, "author_commented_since": True}
+        body = self.summary("### Ready to merge once the test builds pass", "")
+        added = review.refreshed_reviews(body, [approved])
+        self.assertIn("**Where it stands**\n- **Reviews:** approved by a (team)\n"
+                      "- **Test builds:**", added)
+        both = review.refreshed_reviews(added, [approved, asked])
+        self.assertIn("- **Reviews:** approved by a (team); changes requested by b, author "
+                      "commented since\n- **Test builds:**", both)
+        self.assertEqual(review.refreshed_reviews(both, []), body)
+        self.assertEqual(review.refreshed_reviews(body, []), body)
+
+    def test_a_later_approval_edits_the_summary(self):
+        """An approval after the review reaches the summary through the refresh, add-ons too."""
+        body = self.summary("### Ready to merge once the test builds pass", "")
+        self.reviews.return_value = [{"login": "a", "state": "APPROVED", "team": True}]
+        for repo in ("xbmc/xbmc", "xbmc/repo-plugins"):
+            pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
+                  "milestone": {"title": "Piers 22.0"}, "head": {"sha": "a" * 40},
+                  "base": {"ref": "matrix"}}
+            with mock.patch.object(review, "REPO", repo), \
+                    mock.patch.object(review, "request", return_value=pr) as request, \
+                    mock.patch.object(review, "paged", side_effect=[
+                        [{"id": 1, "body": body, "user": {"type": "Bot"}}], []]), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.cmd_refresh()
+            edited = next(c.args[2]["body"] for c in request.call_args_list
+                          if c.args[0] == "PATCH")
+            self.assertIn("- **Reviews:** approved by a (team)\n", edited, repo)
 
     def test_met_rules_drop_the_line_wait_and_applied_suggestions(self):
         """Labels that meet the rules clear their wait and the suggestions now applied."""

@@ -528,6 +528,29 @@ test("a label, milestone or title change on a reviewed pull request refreshes it
     assert.equal(await followUp("pull_request", event("labeled"), REPOS, none), null);
   });
 
+test("an approval, change request or dismissal on a reviewed pull request refreshes its summary",
+  async () => {
+    const db = store();
+    const none = lookup({});
+    db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/xbmc', 8), ('xbmc/repo-skins', 8)");
+    const event = (action, state, number = 8, repo = "xbmc/xbmc") => ({ action, review: { state },
+      repository: { full_name: repo }, pull_request: { number, state: "open" } });
+    const refresh = [{ pr: "8", repo: "xbmc/xbmc", comment: "", mode: "refresh", source: "push" }];
+    for (const verdict of [event("submitted", "approved"), event("submitted", "changes_requested"),
+      event("dismissed", "dismissed")]) {
+      assert.deepEqual(await followUp("pull_request_review", verdict, REPOS, none, [], [], [], db),
+        refresh, verdict.review.state);
+    }
+    for (const ignored of [event("submitted", "commented"), event("edited", "approved"),
+      event("submitted", "approved", 9)]) {
+      assert.equal(await followUp("pull_request_review", ignored, REPOS, none, [], [], [], db),
+        null, `${ignored.action} ${ignored.review.state} on ${ignored.pull_request.number}`);
+    }
+    const skins = ["xbmc/repo-skins"];
+    assert.equal(await followUp("pull_request_review", event("submitted", "approved", 8, skins[0]),
+      [...REPOS, ...skins], none, skins, [], [], db), null);
+  });
+
 /** Return the bot's issue comment event on pull request 8 with the given body. */
 function botNote(body, issue = { number: 8, pull_request: {} }) {
   return { action: "created", repository: { full_name: "xbmc/xbmc" }, issue,

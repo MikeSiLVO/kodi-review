@@ -129,6 +129,9 @@ AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Add-on check|Conf
 COMMITS_LINE = re.compile(r"^- \*\*(?:Formatting|Commits check):\*\* .*\n(?:(?:  .*)?\n)*", re.M)
 AFTER_COMMITS = re.compile(r"^- \*\*(?:Conflicts|Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
 CONFLICTS_LINE = re.compile(r"^- \*\*Conflicts:\*\* .*\n", re.M)
+REVIEWS_LINE = re.compile(r"^- \*\*Reviews:\*\* .*\n", re.M)
+AFTER_REVIEWS = re.compile(r"^- \*\*(?:Test builds|Formatting|Commits check|Add-on check|Conflicts"
+                           r"|Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
 AFTER_CONFLICTS = re.compile(r"^- \*\*(?:Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
 STATUS_END = re.compile(r"(?<=\n)(?=\n<sub>Reviewed up to )")
 CONFLICTS_TEXT = "**Conflicts:** yes, needs a rebase onto {}"
@@ -1456,6 +1459,11 @@ def reviewer_text(review):
     return f"changes requested by {who}, {answer}"
 
 
+def reviews_line(reviews):
+    """Format the Reviews line from standing approvals and change requests; empty if none."""
+    return "**Reviews:** " + "; ".join(map(reviewer_text, reviews)) if reviews else ""
+
+
 def backport_text(backport):
     """Format the backport facts that close the Kodi 22 line, or nothing when there are none."""
     if not backport:
@@ -1502,8 +1510,7 @@ def status_lines(status, result):
     compat = (status.get("compat") or []) + (result.get("breaks") or [])
     lines = [listed("**Compatibility:** {}", "**Compatibility:**", compat),
              listed(STANDING_ONE, STANDING_MANY, status.get("standing") or [])]
-    if status.get("reviews"):
-        lines.append("**Reviews:** " + "; ".join(reviewer_text(r) for r in status["reviews"]))
+    lines.append(reviews_line(status.get("reviews")))
     lines.append(builds_line(status.get("builds") or {}))
     lines.append(commits_status(status.get("format") or {}))
     if errors := (status.get("addon") or {}).get("errors"):
@@ -2777,6 +2784,11 @@ def refreshed_summary(body, problems, labels):
     return with_waits(body, {RULES_WAIT: bool(rule_blockers(problems))})
 
 
+def refreshed_reviews(body, reviews):
+    """Return the summary with its Reviews line refreshed, or cut when no review stands."""
+    return with_status_line(body, REVIEWS_LINE, AFTER_REVIEWS, reviews_line(reviews))
+
+
 def refreshed_builds(body, builds):
     """Return the summary with its Test builds line and builds wait refreshed."""
     body = with_status_line(body, BUILDS_LINE, AFTER_BUILDS, builds_line(builds))
@@ -2826,7 +2838,7 @@ def finished_summary():
 
 
 def cmd_refresh():
-    """Refresh summary builds at head, labels off add-ons; first code failure writes explain.md."""
+    """Refresh summary reviews, head builds, labels off add-ons; first code failure: explain.md."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     summary = finished_summary()
     if not summary:
@@ -2835,6 +2847,7 @@ def cmd_refresh():
     labels = [label["name"] for label in pr["labels"]]
     old = summary["body"]
     body = old if REPO in ADDON_REPOS else refreshed_summary(old, rule_problems(pr), labels)
+    body = refreshed_reviews(body, review_status(pr))
     if (marker := MARKER.match(old)) and marker[1] == pr["head"]["sha"]:
         builds = build_status(pr)
         body = refreshed_builds(body, builds)
