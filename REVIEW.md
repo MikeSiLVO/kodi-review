@@ -15,13 +15,15 @@ These files in `.kodi-review-run/` were prepared for you:
 - `full.diff`: the whole change.
 - `new.diff`: only on a re-review, what changed since your last review. Review just these changes
   and use `full.diff` for context. When it is empty, the code has not changed since your last
-  review: return no new findings and keep the verdict unless the discussion, `prior.json` or
-  `status.json` changed what it rests on. A change that fixes one of your findings gets every check new code
-  gets, the description's promises included, even when it is the fix you suggested.
+  review: return no new findings, except where this change meets a pull request in `related.md`,
+  and keep the verdict unless the discussion, `related.md`, `prior.json` or `status.json` changed
+  what it rests on. A change that fixes one of your
+  findings gets every check new code gets, the description's promises included, even when it is
+  the fix you suggested.
 - `last-review.md`: only with `new.diff`, your last review's summary as posted, for the code
   `new.diff` starts from. Its verdict covered that code only: keep it while the changes, the
-  discussion, `prior.json` and `status.json` leave its reasons standing. Its "Where it stands" list may be out of
-  date; `status.json` is current.
+  discussion, `related.md`, `prior.json` and `status.json` leave its reasons standing. Its "Where
+  it stands" list may be out of date; `status.json` is current.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
   the whole change merges into Kodi 22, as a cherry-pick would: `Merges into Kodi 22 without
@@ -30,6 +32,16 @@ These files in `.kodi-review-run/` were prepared for you:
   you write, that Kodi 22 can take the change as it is: make it only with the `Merges` line,
   and when you write about taking the change without that line, name the files that conflict or
   were not checked. None of these lines says how one commit picked alone merges.
+- `related.md`: other open pull requests that change the same files, or by the same author, with
+  their changes in `related/<number>.diff`. Open a diff when its title or files suggest the two
+  meet: one renames, removes or changes the meaning of something the other uses, or both change
+  the same lines. Where merging both as they stand would break the build or behavior, that is a
+  finding at the line in this change where the two meet, naming the other pull request, at the
+  severity it would have with both merged. This is an exception to judging against the merge
+  base, and the other pull request's code counts as a real caller. On a re-review, a finding
+  where the two meet counts even outside `new.diff`. A merge conflict alone is not a finding. Never review the other pull requests
+  themselves, and don't report as missing what another of the author's open pull requests
+  already does, unless this pull request's title, description or commits promise it.
 - `touches.txt`: what the change reaches outside its own lines. First the state the changed lines
   read or write (members, assigned fields, GUI_MSG and TMSG message ids, CSettings::SETTING_
   constants and property keys), each with every C and C++ line in the tree that writes, reads,

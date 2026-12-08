@@ -76,6 +76,11 @@ ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins
 AUTO_REVIEW_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
 COMPARE_FILE_LIMIT = 300
 PIERS_FILE_LIMIT = 40
+RELATED_DAYS = 30
+RELATED_PAGES = 5
+RELATED_LIMIT = 10
+RELATED_NAMES = 5
+RELATED_DIFF_LIMIT = 20_000
 SOURCES = ("*.c", "*.cc", "*.cpp", "*.h", "*.hpp", "*.inl", "*.m", "*.mm")
 SECTION = re.compile(r"^diff --git a/\S+ b/(\S+)$", re.M)
 HUNK_FUNCTION = re.compile(r"^@@ [^@\n]* @@ [^(\n]*?(\w+)\s*\(", re.M)
@@ -215,6 +220,11 @@ THREADS_QUERY = """query($owner: String!, $name: String!, $number: Int!, $after:
       nodes { id isResolved path line resolvedBy { login }
         comments(first: 20) { nodes { databaseId author { login __typename } body createdAt } } }
 }}}}"""
+RELATED_QUERY = """query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest { number title isDraft author { login }
+      files(first: 100) { nodes { path } } } } } }"""
 SHOWN_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on IssueComment { id isMinimized } } }"
 HIDE_MUTATION = """mutation($id: ID!) {
   minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { clientMutationId } }"""
@@ -309,8 +319,8 @@ LEADING_QUOTES = re.compile(r"(?:[ \t]*(?:>[^\n]*)?\n)*")
 AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
-             "discussion.md", "piers.txt", "touches.txt", "tests.txt", "knowledge.md",
-             "original.diff", "new.diff", "full.diff")
+             "discussion.md", "piers.txt", "related.md", "touches.txt", "tests.txt",
+             "knowledge.md", "original.diff", "new.diff", "full.diff")
 PRELOAD_LIMIT = 40_000
 # the action passes its inputs as one JSON env var, and Linux refuses one over 128 KiB
 PRELOAD_JSON_LIMIT = 110_000
@@ -471,6 +481,74 @@ def merge_conflict(name, section):
         merged = subprocess.run(["git", "merge-file", "-p", "-q", str(piers), str(base), str(head)],
                                 capture_output=True, check=False)
         return None if merged.returncode > 127 else merged.returncode > 0
+
+
+def cmd_related():
+    """Write related.md and related/ diffs of open PRs sharing files or author; none on replays."""
+    if os.environ.get("REPLAY_SHA"):
+        return
+    facts = json.loads((RUN_DIR / "pr.json").read_text())
+    diff = (RUN_DIR / "full.diff").read_text(errors="replace")
+    ours = {path for _, _, path in diff_sections(diff)}
+    rows = related_prs(facts["number"], facts["author"], ours)
+    if not rows:
+        return
+    lines = ["Open pull requests that change files this one changes, or by the same author. "
+             "`related/<number>.diff` holds their changes to those files, or all of them for the "
+             "author's own.\n"]
+    for row in rows:
+        lines.append(related_line(row))
+        try:
+            text = related_diff(row)
+        except OSError:
+            continue
+        if text:
+            dest = RUN_DIR / "related" / f"{row['number']}.diff"
+            dest.parent.mkdir(exist_ok=True)
+            dest.write_text(text)
+    (RUN_DIR / "related.md").write_text("\n".join(lines) + "\n")
+
+
+def related_line(row):
+    """Return a related PR's related.md line, its shared files cut to the first few."""
+    kind = ", same author" if row["same"] else ""
+    draft = ", draft" if row["draft"] else ""
+    names, more = row["shared"][:RELATED_NAMES], len(row["shared"]) - RELATED_NAMES
+    shared = (f"; same files: {', '.join(names)}{f' and {more} more' if more > 0 else ''}"
+              if names else "")
+    return f"- #{row['number']} {row['title']}{kind}{draft}{shared}"
+
+
+def related_prs(number, author, ours):
+    """Return recently updated open PRs sharing files or the author with this one, closest first."""
+    since = (datetime.now(timezone.utc) - timedelta(days=RELATED_DAYS)).date().isoformat()
+    query, after, found = f"repo:{UPSTREAM} is:pr is:open updated:>{since}", None, []
+    for _ in range(RELATED_PAGES):
+        page = graphql(RELATED_QUERY, q=query, after=after)["search"]
+        for pr in page["nodes"]:
+            if not pr or pr["number"] == number:
+                continue
+            shared = sorted(ours & {f["path"] for f in pr["files"]["nodes"]})
+            same = (pr["author"] or {}).get("login") == author
+            if shared or same:
+                found.append({"number": pr["number"], "title": pr["title"], "same": same,
+                              "draft": pr["isDraft"], "shared": shared})
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        after = page["pageInfo"]["endCursor"]
+    found.sort(key=lambda r: (not (r["shared"] and r["same"]), -len(r["shared"]), -r["number"]))
+    return found[:RELATED_LIMIT]
+
+
+def related_diff(row):
+    """Return a related PR's changes to shared files, or all for the author's own, cut to size."""
+    files = request("GET", f"/repos/{UPSTREAM}/pulls/{row['number']}/files?per_page=100")
+    parts = [f"--- a/{f['filename']}\n+++ b/{f['filename']}\n{f['patch']}" for f in files
+             if f.get("patch") and (row["same"] or f["filename"] in row["shared"])]
+    text = "\n".join(parts)
+    if len(text) > RELATED_DIFF_LIMIT:
+        text = text[:RELATED_DIFF_LIMIT] + "\n[cut here: the rest is not shown]"
+    return text
 
 
 def changed_functions(diff):
@@ -3453,7 +3531,7 @@ def log_feedback(title, body, key, login, pr, issue=None):
 
 
 COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,
-            "piers": cmd_piers,
+            "piers": cmd_piers, "related": cmd_related,
             "touches": cmd_touches, "status": cmd_status,
             "discussion": cmd_discussion, "post": cmd_post, "render": cmd_render,
             "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,

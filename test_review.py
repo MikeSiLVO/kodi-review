@@ -149,6 +149,38 @@ class ReferenceTests(unittest.TestCase):
             review.cmd_piers()
         self.assertEqual(request.call_args.args[1], "/repos/xbmc/xbmc/contents/a.cpp?ref=Piers")
 
+    def test_related_prs_share_files_or_the_author(self):
+        """Open PRs sharing files or the author are listed closest first, with their diffs."""
+        def pr(number, author, paths, draft=False):
+            return {"number": number, "title": f"T{number}", "isDraft": draft,
+                    "author": {"login": author}, "files": {"nodes": [{"path": p} for p in paths]}}
+        pages = [{"search": {"pageInfo": {"hasNextPage": True, "endCursor": "c"}, "nodes": [
+            pr(7, "me", ["a.cpp"]), pr(8, "other", ["z.cpp"]), pr(9, "other", ["a.cpp", "b.h"]),
+            None]}},
+            {"search": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
+                pr(10, "me", ["z.cpp"], draft=True), pr(11, "me", ["b.h"])]}}]
+        files = {9: [{"filename": "a.cpp", "patch": "@@ -1 +1 @@\n-x\n+y"},
+                     {"filename": "c.cpp", "patch": "@@ -1 +1 @@\n-p\n+q"}],
+                 10: [{"filename": "z.cpp", "patch": "@@ -1 +1 @@\n-m\n+n"}],
+                 11: [], 7: []}
+        diff = ("diff --git a/a.cpp b/a.cpp\n--- a/a.cpp\n+++ b/a.cpp\n"
+                "diff --git a/b.h b/b.h\n--- a/b.h\n+++ b/b.h\n")
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "graphql", side_effect=pages), \
+                mock.patch.object(review, "request",
+                                  side_effect=lambda _m, path: files[int(path.split("/")[-2])]):
+            (Path(tmp) / "pr.json").write_text(json.dumps({"number": 7, "author": "me"}))
+            (Path(tmp) / "full.diff").write_text(diff)
+            review.cmd_related()
+            listed = (Path(tmp) / "related.md").read_text().splitlines()[2:]
+            diffs = {p.name: p.read_text() for p in (Path(tmp) / "related").iterdir()}
+        self.assertEqual(listed, ["- #11 T11, same author; same files: b.h",
+                                  "- #9 T9; same files: a.cpp, b.h",
+                                  "- #10 T10, same author, draft"])
+        self.assertEqual(diffs, {"9.diff": "--- a/a.cpp\n+++ b/a.cpp\n@@ -1 +1 @@\n-x\n+y",
+                                 "10.diff": "--- a/z.cpp\n+++ b/z.cpp\n@@ -1 +1 @@\n-m\n+n"})
+
     def test_a_master_change_is_merged_into_the_kodi22_copies(self):
         """A master change merges into Kodi 22 like a cherry-pick; a Piers one is not merged."""
         diff = ("diff --git a/x.cpp b/x.cpp\nindex 1111111..2222222 100644\n--- a/x.cpp\n"

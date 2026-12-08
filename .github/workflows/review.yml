@@ -484,6 +484,7 @@ jobs:
                 "repos/$UPSTREAM/contents/$rules?ref=$BASE_SHA" > "$out" || rm -f "$out"
             done
             python3 "$BOT/review.py" piers
+            python3 "$BOT/review.py" related || echo "Related pull requests unavailable"
             python3 "$BOT/review.py" tests || echo "Tests unavailable"
             python3 "$BOT/review.py" knowledge || echo "Knowledge unavailable"
           fi
