@@ -18,6 +18,11 @@ SHOWN_FILES = 3
 MESSAGE_LIMIT = 120
 TEST_FIELDS = "className,name,status,errorDetails,errorStackTrace"
 RERUN = ", a rerun may pass"
+SHARED = ", also failing on other pull requests"
+RECENT_BUILDS = 30
+OTHER_PRS = 2
+READ_LIMIT = 4
+PARAMETERS = "actions[parameters[name,value]]"
 TIMED_OUT = re.compile(r"^Build timed out \(after (\d+) minutes\)", re.M)
 INFRA = ((re.compile(r"No space left on device"), "the build machine ran out of disk space"),
          (re.compile(r"Backing channel '[^']*' is disconnected|ChannelClosedException"),
@@ -62,11 +67,11 @@ def api(url) -> Any:
 
 
 def failure_causes(url, files):
-    """Say why each failed platform of a PR build failed, platforms with one cause grouped."""
+    """Say why each failed platform of a PR build failed, grouped by cause, shared ones not code."""
     if not PR_BUILD.fullmatch(url):
         return []
     url = url.rstrip("/") + "/"
-    build = api(url + "api/json?tree=result,subBuilds[jobName,result,url]")
+    build = api(url + f"api/json?tree=result,{PARAMETERS},subBuilds[jobName,result,url]")
     timed_out = None
     if build.get("result") == "ABORTED":
         timed_out = TIMED_OUT.search(fetch(url + "consoleText", LOG_LIMIT).decode(errors="replace"))
@@ -84,9 +89,68 @@ def failure_causes(url, files):
             continue
         groups.setdefault(cause[:2], {}).setdefault(sub["jobName"], where)
         excerpts.setdefault(cause[:2], cause.excerpt)
-    return [{"platforms": [[name, link] for name, link in names.items()], "text": text,
-             "code": code, "excerpt": excerpts[text, code]}
-            for (text, code), names in groups.items()]
+    causes = [{"platforms": [[name, link] for name, link in names.items()], "text": text,
+               "code": code, "excerpt": excerpts[text, code]}
+              for (text, code), names in groups.items()]
+    if any(cause["code"] for cause in causes):
+        mark_shared(causes, build, files)
+    return causes
+
+
+def mark_shared(causes, build, files):
+    """Mark causes another author's recent PR build failed with too as shared, not code."""
+    try:
+        others = other_failures(build)
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        print(f"No other PR builds: {err!r}")
+        return
+    for cause in causes:
+        if cause["code"] and shared(cause, others, files):
+            cause["text"] += SHARED
+            cause["code"] = False
+
+
+def shared(cause, others, files):
+    """Whether another PR failed a platform of this cause the same way; a few builds are read."""
+    compared, reads = set(), 0
+    for name, _ in cause["platforms"]:
+        for pr, link in others.get(name, []):
+            if pr in compared or len(compared) >= OTHER_PRS or reads >= READ_LIMIT:
+                continue
+            reads += 1
+            text = platform_cause(link, files).text
+            if text == cause["text"]:
+                return True
+            if text:
+                compared.add(pr)
+    return False
+
+
+def other_failures(build):
+    """Map each platform to failed builds of recent PRs by other authors to the same branch."""
+    pr, branch, author = (parameter(build, name) for name in
+                          ("ghprbPullId", "ghprbTargetBranch", "ghprbPullAuthorLogin"))
+    tree = f"builds[{PARAMETERS},subBuilds[jobName,result,url]]%7B0,{RECENT_BUILDS}%7D"
+    recent = api(f"{JENKINS}job/BuildMulti-PR/api/json?tree={tree}")
+    found: dict[str, list[tuple[str, str]]] = {}
+    for other in recent.get("builds") or []:
+        if (parameter(other, "ghprbPullId") in ("", pr)
+                or parameter(other, "ghprbTargetBranch") != branch
+                or parameter(other, "ghprbPullAuthorLogin") == author):
+            continue
+        for sub in other.get("subBuilds") or []:
+            if (sub.get("result") in ("FAILURE", "UNSTABLE")
+                    and PLATFORM_BUILD.fullmatch(sub.get("url") or "")):
+                found.setdefault(sub["jobName"], []).append(
+                    (parameter(other, "ghprbPullId"), JENKINS + sub["url"]))
+    return found
+
+
+def parameter(build, name):
+    """Return a Jenkins build's last non-empty value for a parameter, or an empty string."""
+    values = [p.get("value") for action in build.get("actions") or [] if action
+              for p in action.get("parameters") or [] if p.get("name") == name]
+    return next((str(v) for v in reversed(values) if v), "")
 
 
 def platform_cause(build, files):

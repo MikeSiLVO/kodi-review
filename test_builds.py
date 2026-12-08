@@ -147,6 +147,38 @@ class BuildTests(unittest.TestCase):
                 {"platforms": [["WIN-64", "https://jenkins.kodi.tv/job/WIN-64/3/"]],
                  "text": "", "code": False, "excerpt": ""}])
 
+    def test_a_cause_other_authors_share_is_not_this_prs(self):
+        """A code cause another author's recent build to the branch shares is marked, not code."""
+        def params(pr, branch="master", author="dev"):
+            return [{"parameters": [{"name": "ghprbPullId", "value": pr},
+                                    {"name": "ghprbTargetBranch", "value": branch},
+                                    {"name": "ghprbPullAuthorLogin", "value": author}]}]
+        ours = {"result": "FAILURE", "actions": params("1", author="me"), "subBuilds": [
+            {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/1/"}]}
+        recent = {"builds": [
+            {"actions": params("2", author="me"), "subBuilds": [
+                {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/2/"}]},
+            {"actions": params("3", branch="Piers"), "subBuilds": [
+                {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/3/"}]},
+            {"actions": params("4"), "subBuilds": [
+                {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/4/"}]},
+            {"actions": params("5"), "subBuilds": [
+                {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/5/"}]}]}
+        broke = builds.Cause("build error at `a.cpp:1`: `x`", True, "log")
+        for later, shared in ((broke, True), (builds.Cause("other", True), False)):
+            texts = {"1": broke, "2": broke, "3": broke, "4": builds.Cause("", False), "5": later}
+            by_build = [texts[number] for number in ("1", "4", "5")]
+            with mock.patch.object(builds, "api", side_effect=[ours, recent]), \
+                    mock.patch.object(builds, "platform_cause", side_effect=by_build) as read:
+                cause = builds.failure_causes(PR, FILES)[0]
+            self.assertEqual((cause["text"], cause["code"]),
+                             (broke.text + builds.SHARED, False) if shared else (broke.text, True))
+            read_builds = [call.args[0].split("/")[-2] for call in read.call_args_list]
+            self.assertEqual(read_builds, ["1", "4", "5"])
+        with mock.patch.object(builds, "api", side_effect=[ours, OSError("down")]), \
+                mock.patch.object(builds, "platform_cause", return_value=broke):
+            self.assertTrue(builds.failure_causes(PR, FILES)[0]["code"])
+
     def test_timed_out_build(self):
         """A build aborted by its timeout names the platforms still running."""
         build = {"result": "ABORTED", "subBuilds": [
