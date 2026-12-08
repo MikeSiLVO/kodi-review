@@ -149,6 +149,41 @@ class ReferenceTests(unittest.TestCase):
             review.cmd_piers()
         self.assertEqual(request.call_args.args[1], "/repos/xbmc/xbmc/contents/a.cpp?ref=Piers")
 
+    def test_a_master_change_is_merged_into_the_kodi22_copies(self):
+        """A master change merges into Kodi 22 like a cherry-pick; a Piers one is not merged."""
+        diff = ("diff --git a/x.cpp b/x.cpp\nindex 1111111..2222222 100644\n--- a/x.cpp\n"
+                "+++ b/x.cpp\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n")
+        modified = {"filename": "x.cpp", "status": "modified"}
+        cwd = os.getcwd()
+        for piers, base_ref, files, missing, expected in (
+                ("a\nb\nc\n", "master", [modified], [], ["Merges into Kodi 22 without conflicts"]),
+                ("a\nbb\nc\n", "master", [modified], [],
+                 ["Conflicts when merged into Kodi 22: x.cpp"]),
+                (None, "master", [modified], ["x.cpp"],
+                 ["Not in Kodi 22: x.cpp", "Conflicts when merged into Kodi 22: x.cpp"]),
+                (None, "master", [{"filename": "x.cpp", "status": "renamed"}], ["x.cpp"],
+                 ["Not in Kodi 22: x.cpp", "Merge into Kodi 22 not checked: x.cpp"]),
+                ("a\nbb\nc\n", "Piers", [modified], [], [])):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp) / "run"), \
+                    mock.patch.dict(os.environ, {"BASE_REF": base_ref}), \
+                    mock.patch.object(review, "changed_files", return_value=files), \
+                    mock.patch.object(review, "piers_ref", return_value="Piers"):
+                os.chdir(tmp)
+                try:
+                    Path("x.cpp").write_text("a\nB\nc\n")
+                    review.RUN_DIR.mkdir()
+                    (review.RUN_DIR / "full.diff").write_text(diff)
+                    missed = urllib.error.HTTPError("/contents", 404, "Not Found", Message(), None)
+                    answer = missed if missing else piers.encode()
+                    with mock.patch.object(review, "request", side_effect=[answer]):
+                        review.cmd_piers()
+                    missed.close()
+                    lines = (review.RUN_DIR / "piers.txt").read_text().splitlines()
+                finally:
+                    os.chdir(cwd)
+            self.assertEqual(lines, expected)
+
     def test_replay_copies_kodi22_as_it_was(self):
         """A replay copies its base before Piers branched, else Piers as of the replayed head."""
         env = {"REPLAY_SHA": "h", "HEAD_SHA": "h", "BASE_SHA": "b"}

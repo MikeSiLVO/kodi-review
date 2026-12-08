@@ -406,9 +406,10 @@ def piers_ref():
 
 
 def cmd_piers():
-    """Save Kodi 22 copies of the touched files that already existed and list any not saved."""
+    """Save Kodi 22 copies of touched files, list those not saved and how a master change merges."""
     missing, skipped = [], []
-    names = [f["filename"] for f in changed_files() if f["status"] != "added"]
+    files = [f for f in changed_files() if f["status"] != "added"]
+    names = [f["filename"] for f in files]
     ref = piers_ref()
     for name in names[:PIERS_FILE_LIMIT]:
         url = f"/repos/{KODI}/contents/{urllib.parse.quote(name)}?ref={ref}"
@@ -422,7 +423,54 @@ def cmd_piers():
         dest.write_bytes(data)
     skipped += names[PIERS_FILE_LIMIT:]
     lines = [f"Not in Kodi 22: {n}" for n in missing] + [f"Not fetched: {n}" for n in skipped]
+    if os.environ.get("BASE_REF") != "Piers":
+        lines += piers_merge(files[:PIERS_FILE_LIMIT], missing, complete=not skipped)
     (RUN_DIR / "piers.txt").write_text("\n".join(lines) + "\n" if lines else "")
+
+
+def piers_merge(files, missing, complete):
+    """Return piers.txt lines on whether the change merges into the Kodi 22 copies."""
+    try:
+        diff = (RUN_DIR / "full.diff").read_text(errors="replace")
+    except OSError:
+        return []
+    sections = {path: diff[start:end] for start, end, path in diff_sections(diff)}
+    conflicts, unchecked = [], []
+    for f in files:
+        name = f["filename"]
+        if name in missing and f["status"] != "renamed":
+            conflicts.append(name)
+            continue
+        conflict = None if f["status"] == "renamed" else merge_conflict(name, sections.get(name))
+        if conflict is None:
+            unchecked.append(name)
+        elif conflict:
+            conflicts.append(name)
+    if complete and not conflicts and not unchecked:
+        return ["Merges into Kodi 22 without conflicts"]
+    return ([f"Conflicts when merged into Kodi 22: {n}" for n in conflicts]
+            + [f"Merge into Kodi 22 not checked: {n}" for n in unchecked])
+
+
+def merge_conflict(name, section):
+    """Whether a file's change conflicts with its Kodi 22 copy in a cherry-pick; None if unsure."""
+    piers, head = RUN_DIR / "piers" / name, Path(name)
+    if not section or not piers.exists():
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp) / name
+        base.parent.mkdir(parents=True, exist_ok=True)
+        if head.is_file():
+            base.write_bytes(head.read_bytes())
+        undone = subprocess.run(["git", "apply", "-R", "--whitespace=nowarn"], cwd=tmp,
+                                input=section.encode(), capture_output=True, check=False)
+        if undone.returncode or not base.exists():
+            return None
+        if not head.is_file():
+            return piers.read_bytes() != base.read_bytes()
+        merged = subprocess.run(["git", "merge-file", "-p", "-q", str(piers), str(base), str(head)],
+                                capture_output=True, check=False)
+        return None if merged.returncode > 127 else merged.returncode > 0
 
 
 def changed_functions(diff):

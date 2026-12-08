@@ -23,7 +23,13 @@ These files in `.kodi-review-run/` were prepared for you:
   discussion, `prior.json` and `status.json` leave its reasons standing. Its "Where it stands" list may be out of
   date; `status.json` is current.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
-  Lines marked `Not fetched` were not checked.
+  Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
+  the whole change merges into Kodi 22, as a cherry-pick would: `Merges into Kodi 22 without
+  conflicts`, or a `Conflicts when merged into Kodi 22` or `Merge into Kodi 22 not checked` line
+  per file. These lines never change the `kodi22` answer. They govern only a claim, in any text
+  you write, that Kodi 22 can take the change as it is: make it only with the `Merges` line,
+  and when you write about taking the change without that line, name the files that conflict or
+  were not checked. None of these lines says how one commit picked alone merges.
 - `touches.txt`: what the change reaches outside its own lines. First the state the changed lines
   read or write (members, assigned fields, GUI_MSG and TMSG message ids, CSettings::SETTING_
   constants and property keys), each with every C and C++ line in the tree that writes, reads,
@@ -278,7 +284,7 @@ One finding per root cause: report it once and list the other places in `problem
 - `kodi22_reason`: one sentence naming the fact that decided it.
 - `next_step`: one sentence on who does what next. When `kodi22` is `Yes, for 22.0` or `Later,
   for 22.x` on a master pull request that also carries unrelated changes, ask for the fix as its
-  own first commit, so Kodi 22 can take it as is, unless the commit messages in `pr.json` show
+  own first commit, so Kodi 22 can take the fix alone, unless the commit messages in `pr.json` show
   the fix already in a commit of its own.
 - `fixed`: the `id` of each `prior.json` finding, open or with `recheck` true, that the code at
   head no longer has. Check each one in the code; leave it out when unsure.
