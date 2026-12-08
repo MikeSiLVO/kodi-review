@@ -64,6 +64,7 @@ WEB_SCHEMES = ("https", "http")
 QUIET_HOSTS = ("forum.kodi.tv", "kodi.wiki")
 LINK_TIMEOUT = 10
 RETRY_STATUSES = (403, 405, 429)
+CHALLENGE_HEADERS = ("cf-mitigated", "x-vercel-mitigated")
 BROWSER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
                  "Chrome/130.0 Safari/537.36")
 RELEASE_TITLE = re.compile(r"\[([^\]\s@]+)(?:@([a-z]+))?\] v?(\S+)")
@@ -322,6 +323,12 @@ def open_link(url):
         return resp.geturl()
 
 
+def challenged(err):
+    """Whether an error reply is a rate limit or bot check, which a browser gets past."""
+    headers = err.headers or {}
+    return err.code == 429 or any(headers.get(h) == "challenge" for h in CHALLENGE_HEADERS)
+
+
 def same_place(given, final):
     """Whether a redirect changed only the scheme, a www. prefix or a trailing slash."""
     def place(url):
@@ -351,7 +358,8 @@ def link_rows(tag, link):
         try:
             final = open_link(url)
         except (SkinError, urllib.error.URLError, TimeoutError, OSError, ValueError) as err:
-            if isinstance(err, urllib.error.HTTPError) and quiet(err.url or ""):
+            if isinstance(err, urllib.error.HTTPError) and (quiet(err.url or "")
+                                                            or challenged(err)):
                 return []
             why = failure(err)
             continue

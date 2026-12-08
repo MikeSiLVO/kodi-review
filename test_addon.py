@@ -181,6 +181,18 @@ class LinkTests(unittest.TestCase):
         with mock.patch.object(addon, "open_link", side_effect=refused):
             self.assertEqual(addon.link_rows("forum", "https://addon.example/forum"), [])
 
+    def test_bot_check_is_not_broken(self):
+        """A rate limit or a bot check challenge counts as opening; a plain 403 does not."""
+        challenge = Message()
+        challenge["x-vercel-mitigated"] = "challenge"
+        for code, headers, wanted in ((429, Message(), []), (403, challenge, []),
+                                      (403, Message(), ["addon.url-broken"])):
+            refused = urllib.error.HTTPError("https://addon.example/", code, "No", headers,
+                                             io.BytesIO())
+            with mock.patch.object(addon, "open_link", side_effect=refused):
+                self.assertEqual(rules(addon.link_rows("website", "https://addon.example/")),
+                                 wanted)
+
     def test_failure_tries_https_then_http(self):
         """A link without a scheme tries https then http, then reports why it failed."""
         refused = urllib.error.HTTPError("u", 404, "Not Found", Message(), io.BytesIO())
