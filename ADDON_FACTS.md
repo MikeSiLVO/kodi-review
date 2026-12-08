@@ -1,6 +1,6 @@
 # Kodi add-on runtime facts
 
-Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts and repo-plugins submissions. `verified` facts cite Kodi source as path[:line]@ref (refs: 18.9-Leia, 19.0-Matrix, 19.5-Matrix, 20.5-Nexus, 21.3-Omega, 22.0rc2-Piers, Piers, master). `unverified` facts come from add-on authors' experience or fixed review findings; word a finding that rests on one as a likely problem and show it in the add-on's own code.
+Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts and repo-plugins submissions. `verified` facts cite Kodi source as path[:line]@ref (refs: 18.9-Leia, 19.0-Matrix, 19.5-Matrix, 20.5-Nexus, 21.3-Omega, 22.0a1-Piers, 22.0a2-Piers, 22.0rc2-Piers, Piers, master). `unverified` facts come from add-on authors' experience or fixed review findings; word a finding that rests on one as a likely problem and show it in the add-on's own code.
 
 ## Abort, services and threads
 
@@ -46,6 +46,10 @@ Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts and 
 - verified: each plugin call runs in a new Python sub-interpreter, so module globals start fresh and heavy top-level imports cost every call. With `reuselanguageinvoker` true, Kodi reuses the interpreter when the same script finished last and no other script ran in between; then globals and changed interpreter state (`gc.disable()`, patched modules) carry into the next call. | check: with reuselanguageinvoker true, state that must reset per call is reset at entry or restored in `finally` | at: xbmc/interfaces/python/PythonInvoker.cpp:158-182@Piers, xbmc/interfaces/generic/LanguageInvokerThread.h:32-35@Piers, xbmc/interfaces/generic/ScriptInvocationManager.cpp:180-195, 222-236@Piers
 - verified: a context menu item runs as a script with `sys.listitem` and no plugin handle; `xbmcplugin` calls with handle -1, `setResolvedUrl` included, do nothing (Matrix logs "Attempt to use invalid handle -1"), so playback started there needs `xbmc.Player().play()`. | at: xbmc/filesystem/PluginDirectory.cpp:104-109@19.5-Matrix, xbmc/interfaces/generic/RunningScriptsHandler.h:75-83@Piers, xbmc/ContextMenuItem.cpp:74-89@Piers
 - verified: `endOfDirectory(cacheToDisc=True)` lets Kodi cache the listing on disk only when the window's directory fetch, plugin run included, took over 1000 ms; False never caches it. | at: xbmc/filesystem/PluginDirectory.cpp:199-212@Piers, xbmc/windows/GUIMediaWindow.cpp:749-766@Piers
+
+## Weather add-ons
+
+- verified: from 22.0a2-Piers on, before each run of a weather add-on Kodi clears every property on the weather window that was not there when Kodi created the window, including properties the skin set later, so a value a run does not set is empty rather than left from an earlier run. Omega and older clear nothing. Closing the add-on's settings dialog after a change fetches again on every version. | check: for a submission to the piers branch or later, never ask the add-on to clear its own window properties; for omega or older, a property a run can skip (an optional field, a map that comes and goes) is cleared or set empty by the add-on | at: xbmc/weather/WeatherJob.cpp:60@22.0a2-Piers, absent @22.0a1-Piers; xbmc/weather/WeatherJob.cpp:60-62@Piers, :61@master, xbmc/weather/GUIWindowWeather.cpp:47, 81-84, 279-298@Piers, xbmc/weather/WeatherManager.cpp:320-325@Piers; absent from WeatherJob.cpp@21.3-Omega, refresh at WeatherManager.cpp:184-185@21.3-Omega
 
 ## Python versions
 
