@@ -1316,7 +1316,7 @@ class DiscussionTests(unittest.TestCase):
         claim, own, team = review.CLAIM_LABEL, review.OWN_LABEL, review.TEAM_LABEL
         self.assertEqual(review.discussion_text(comments, {"merger"}),
                          "Newest first. Each entry: login, date, and file:line for a line "
-                         "comment.\n\n"
+                         "comment, with `thread resolved` when someone resolved its thread.\n\n"
                          f"merger{team}, 2026-01-08\nBump the version.\n\n"
                          f"lead{team}, 2026-01-07\nMake it opt-in.\n\n"
                          f"dev, 2026-01-06, c.cpp:7, replying to {review.BOT_LOGIN}\nFixing.\n\n"
@@ -1325,6 +1325,29 @@ class DiscussionTests(unittest.TestCase):
                          f"bot{claim}, 2026-01-03, b.cpp:7\nUnanswered.\n\n"
                          "dev, 2026-01-02, a.cpp:7, replying to bot\nNot needed.\n\n"
                          f"bot{claim}, 2026-01-01, a.cpp:7\nThrottle this.\n")
+
+    def test_comments_in_resolved_threads_are_marked(self):
+        """A comment in a resolved thread says so, from threads fetched once for the job."""
+        comments = [self.comment(1, "rabbit", "Bot", "2026-01-01T00:00:00Z", "Claim.", "a.cpp"),
+                    self.comment(2, "dev", "User", "2026-01-02T00:00:00Z", "Open.", "b.cpp")]
+        threads = [{"isResolved": True, "comments": {"nodes": [{"databaseId": 1}]}},
+                   {"isResolved": False, "comments": {"nodes": [{"databaseId": 2}]}}]
+        page = {"repository": {"pullRequest": {"reviewThreads": {
+            "nodes": threads, "pageInfo": {"hasNextPage": False, "endCursor": None}}}}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"THREADS_FILE": f"{tmp}/threads.json",
+                                             "FORK_PR": "7"}), \
+                mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                mock.patch.object(review, "graphql", return_value=page) as graphql:
+            self.assertEqual(review.review_threads(), threads)
+            resolved = review.resolved_comments()
+        self.assertEqual(graphql.call_count, 1)
+        text = review.discussion_text(comments, resolved=resolved).split("\n\n", 1)[1]
+        self.assertEqual(text, f"dev, 2026-01-02, b.cpp:7\nOpen.\n\n"
+                               f"rabbit{review.CLAIM_LABEL}, 2026-01-01, a.cpp:7, "
+                               "thread resolved\nClaim.\n")
+        with mock.patch.object(review, "review_threads", side_effect=RuntimeError("x")):
+            self.assertEqual(review.resolved_comments(), frozenset())
 
     def test_bot_claims_are_trimmed_and_addressed_or_own_ones_dropped(self):
         """Another bot's claim loses its folded sections; addressed claims and the bot's own go."""

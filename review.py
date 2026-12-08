@@ -1421,7 +1421,7 @@ def author_label(c, team):
     return login
 
 
-def discussion_text(comments, team=None):
+def discussion_text(comments, team=None, resolved=frozenset()):
     """Format people's comments, comments they replied to and other bots' claims, newest first."""
     by_id = {c["id"]: c for c in comments}
     entries, size = [], 0
@@ -1431,7 +1431,8 @@ def discussion_text(comments, team=None):
         if other_claim(c):
             body = claim_text(body)
         date = c["created_at"][:10]
-        entry = f"{author_label(c, team)}, {date}{comment_where(c, by_id)}\n{body}\n"
+        where = comment_where(c, by_id) + (", thread resolved" if c["id"] in resolved else "")
+        entry = f"{author_label(c, team)}, {date}{where}\n{body}\n"
         if size + len(entry) > DISCUSSION_LIMIT:
             entries.append("Older comments are cut here.\n")
             break
@@ -1439,8 +1440,18 @@ def discussion_text(comments, team=None):
         size += len(entry)
     if not entries:
         return ""
-    return "\n".join(["Newest first. Each entry: login, date, and file:line for a line comment.\n",
-                      *entries])
+    return "\n".join(["Newest first. Each entry: login, date, and file:line for a line comment, "
+                      "with `thread resolved` when someone resolved its thread.\n", *entries])
+
+
+def resolved_comments():
+    """Return the ids of comments in resolved review threads; none when the lookup fails."""
+    try:
+        threads = review_threads()
+    except (OSError, RuntimeError, KeyError):
+        return frozenset()
+    return frozenset(c["databaseId"] for t in threads if t["isResolved"]
+                     for c in t["comments"]["nodes"])
 
 
 def cmd_discussion():
@@ -1449,7 +1460,8 @@ def cmd_discussion():
     comments = list(paged(f"/repos/{UPSTREAM}/issues/{number}/comments"))
     comments += paged(f"/repos/{UPSTREAM}/pulls/{number}/comments")
     RUN_DIR.mkdir(exist_ok=True)
-    (RUN_DIR / "discussion.md").write_text(discussion_text(comments, team_logins(comments)))
+    (RUN_DIR / "discussion.md").write_text(
+        discussion_text(comments, team_logins(comments), resolved_comments()))
 
 
 def attachable_lines(patch):
@@ -1543,7 +1555,10 @@ def written_by(comment, kind):
 
 
 def review_threads():
-    """Return the pull request's review threads with their comments."""
+    """Return the pull request's review threads with their comments, kept for the job if asked."""
+    kept = Path(os.environ["THREADS_FILE"]) if os.environ.get("THREADS_FILE") else None
+    if kept and kept.exists():
+        return json.loads(kept.read_text())
     owner, name = REPO.split("/")
     threads, after = [], None
     while True:
@@ -1552,8 +1567,11 @@ def review_threads():
         page = data["repository"]["pullRequest"]["reviewThreads"]
         threads += page["nodes"]
         if not page["pageInfo"]["hasNextPage"]:
-            return threads
+            break
         after = page["pageInfo"]["endCursor"]
+    if kept:
+        kept.write_text(json.dumps(threads))
+    return threads
 
 
 def cmd_prior():

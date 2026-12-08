@@ -406,6 +406,7 @@ jobs:
           BASE_REF: ${{ steps.refs.outputs.base_ref }}
           ADDON_FOLDER: ${{ steps.refs.outputs.folder }}
           MERGERS_FILE: ${{ runner.temp }}/mergers.json
+          THREADS_FILE: ${{ runner.temp }}/threads.json
         run: |
           set -euo pipefail
           mkdir -p .kodi-review-run
@@ -428,9 +429,9 @@ jobs:
                 git diff "$BASE_SHA" "$HEAD_SHA" > .kodi-review-run/full.diff
               fi
             fi
-            python3 "$BOT/review.py" discussion || echo "Discussion unavailable"
             prev=$(python3 "$BOT/review.py" prev)
             python3 "$BOT/review.py" prior || echo "Earlier findings unavailable"
+            python3 "$BOT/review.py" discussion || echo "Discussion unavailable"
             # a push that only rewords commits under an open message finding gets a small check
             if [ "$MODE" = review ] && [ "$SOURCE" = push ] && [ -z "$ADDON_FOLDER" ] \
                 && effort=$(python3 "$BOT/review.py" messages) && [ -n "$effort" ]; then
