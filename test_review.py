@@ -155,15 +155,14 @@ class ReferenceTests(unittest.TestCase):
                 "+++ b/x.cpp\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n")
         modified = {"filename": "x.cpp", "status": "modified"}
         cwd = os.getcwd()
-        for piers, base_ref, files, missing, expected in (
-                ("a\nb\nc\n", "master", [modified], [], ["Merges into Kodi 22 without conflicts"]),
-                ("a\nbb\nc\n", "master", [modified], [],
-                 ["Conflicts when merged into Kodi 22: x.cpp"]),
-                (None, "master", [modified], ["x.cpp"],
+        for piers, base_ref, files, expected in (
+                ("a\nb\nc\n", "master", [modified], ["Merges into Kodi 22 without conflicts"]),
+                ("a\nbb\nc\n", "master", [modified], ["Conflicts when merged into Kodi 22: x.cpp"]),
+                (None, "master", [modified],
                  ["Not in Kodi 22: x.cpp", "Conflicts when merged into Kodi 22: x.cpp"]),
-                (None, "master", [{"filename": "x.cpp", "status": "renamed"}], ["x.cpp"],
+                (None, "master", [{"filename": "x.cpp", "status": "renamed"}],
                  ["Not in Kodi 22: x.cpp", "Merge into Kodi 22 not checked: x.cpp"]),
-                ("a\nbb\nc\n", "Piers", [modified], [], [])):
+                ("a\nbb\nc\n", "Piers", [modified], [])):
             with tempfile.TemporaryDirectory() as tmp, \
                     mock.patch.object(review, "RUN_DIR", Path(tmp) / "run"), \
                     mock.patch.dict(os.environ, {"BASE_REF": base_ref}), \
@@ -175,7 +174,7 @@ class ReferenceTests(unittest.TestCase):
                     review.RUN_DIR.mkdir()
                     (review.RUN_DIR / "full.diff").write_text(diff)
                     missed = urllib.error.HTTPError("/contents", 404, "Not Found", Message(), None)
-                    answer = missed if missing else piers.encode()
+                    answer = missed if piers is None else piers.encode()
                     with mock.patch.object(review, "request", side_effect=[answer]):
                         review.cmd_piers()
                     missed.close()
