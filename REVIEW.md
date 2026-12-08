@@ -88,6 +88,11 @@ the old meaning, and name each one that breaks. When the change moves code to an
 the code that now runs there, beyond the diff, for calls that only work on the old thread, and name
 each one.
 
+When a finding is a case the change makes worse, check whether it is the price of a case the change
+fixes (another platform, input or order that the description or `discussion.md` names). If so, say
+what the change fixes in `problem` and set the severity by the net effect for users. A crash, data
+loss, security hole or build break keeps its severity.
+
 Test what the pull request says it does. For each behavior the title, description and commit
 messages promise, trace at least two concrete inputs (a size, a value, a user action, a setting)
 through the changed code to what the user sees: the case the description has in mind, and one it
@@ -226,7 +231,8 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
 - `title`: the effect a user or developer sees, at most 80 characters, such as "3D output breaks
   with an HQ scaler". No file or function names unless the effect is a build break.
 - `problem`: what goes wrong and for whom, in one to three plain sentences.
-- `fix`: the concrete change, checked against the code. A short snippet is fine.
+- `fix`: the concrete change, checked against the code: follow it through every path that reads
+  or writes the state it changes, not only the path the finding is about. A short snippet is fine.
 - `message`: true when the problem is in a commit message or the pull request title rather than
   the code; leave it out otherwise. A code problem a commit message misdescribes is a code finding.
 
