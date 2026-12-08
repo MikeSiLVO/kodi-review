@@ -382,7 +382,7 @@ class RenderTests(unittest.TestCase):
             "<details open><summary>🔴 <b>1 new error, 1 kind</b></summary>\n\n<dl><dd>"))
         self.assertIn("<details open><summary>🟡 <b>2 new warnings, 1 kind</b></summary>", text)
         self.assertTrue(text.endswith("<sub>[kdk 3.0.1](https://github.com/MikeSiLVO/kdk/"
-                                      "releases/tag/v3.0.1) · checked aaaa against bbbb. "
+                                      "releases/tag/v3.0.1) · checked aaaa against bbbb.<br>"
                                       f"{review.CHECK_FEEDBACK_FOOTER}</sub>"))
         self.assertNotIn("actions/runs", text)
 

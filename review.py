@@ -147,6 +147,8 @@ AFTER_REVIEWS = re.compile(r"^- \*\*(?:Test builds|Formatting|Commits check|Add-
                            r"|Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
 AFTER_CONFLICTS = re.compile(r"^- \*\*(?:Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
 STATUS_END = re.compile(r"(?<=\n)(?=\n<sub>Reviewed up to )")
+STANDING_HEAD = "\n---\n\n**Where it stands**\n"
+EMPTY_STANDING = re.compile(re.escape(STANDING_HEAD) + r"(?=\n<sub>Reviewed up to )")
 CONFLICTS_TEXT = "**Conflicts:** yes, needs a rebase onto {}"
 MERGEABLE_TRIES = 5
 MERGEABLE_WAIT = 3
@@ -1943,9 +1945,8 @@ def summary_text(result, status, head, loose, rerun, fixed=0, still_open=()):
     if loose:
         parts.append("Not on a changed line:\n\n" + "\n\n".join(loose))
     parts.append(f"**Next:** {commits_next(status.get('format') or {})}{result['next_step']}")
-    parts.append("---")
-    lines = status_lines(status, result)
-    parts.append("**Where it stands**\n" + "\n".join(f"- {line}" for line in lines))
+    if lines := status_lines(status, result):
+        parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
     scope = " (changes since the last review only)" if rerun else ""
     footer = f"Reviewed up to {head[:12]}{scope}{reviewer_model()}."
     if status.get("knowledge"):
@@ -1956,7 +1957,7 @@ def summary_text(result, status, head, loose, rerun, fixed=0, still_open=()):
         footer += f" {len(still_open)} earlier finding{'s' if len(still_open) != 1 else ''}"
         footer += " still open."
     if counted["findings"]:
-        footer += f" {FEEDBACK_FOOTER}"
+        footer += f"<br>{FEEDBACK_FOOTER}"
     parts.append(f"<sub>{footer}</sub>")
     return "\n\n".join(parts)
 
@@ -2880,13 +2881,16 @@ def moved_summary(body, head):
 
 
 def with_status_line(body, pattern, after, line):
-    """Return summary with a status line replaced, put before a later one or at list end, or cut."""
+    """Return summary with status line set or cut, adding or dropping Where it stands heading."""
     found = pattern.search(body)
     new = f"- {line}\n" if line else ""
     if found:
-        return body[:found.start()] + new + body[found.end():]
-    if new and (later := after.search(body) or STATUS_END.search(body)):
+        return EMPTY_STANDING.sub("", body[:found.start()] + new + body[found.end():])
+    if new and (later := after.search(body)):
         return body[:later.start()] + new + body[later.start():]
+    if new and (end := STATUS_END.search(body)):
+        head = "" if STANDING_HEAD in body else STANDING_HEAD
+        return body[:end.start()] + head + new + body[end.start():]
     return body
 
 

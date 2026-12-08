@@ -949,7 +949,7 @@ def skin_text(facts):
 
 def feedback_line(rows):
     """Return the footer's feedback sentence when the check lists a finding other than a fix."""
-    return f" {CHECK_FEEDBACK_FOOTER}" if any(r["status"] != "fixed" for r in rows) else ""
+    return f"<br>{CHECK_FEEDBACK_FOOTER}" if any(r["status"] != "fixed" for r in rows) else ""
 
 
 def report_rows(skin):

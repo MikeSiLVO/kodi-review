@@ -31,7 +31,7 @@ def commits_text(facts, head):
     if facts.get("jenkins"):
         body += "\n\n" + JENKINS_NOTE.format(facts["version"])
     if rows:
-        checked = f"<sub>Checked up to {head[:12]}. {CHECK_FEEDBACK_FOOTER}</sub>"
+        checked = f"<sub>Checked up to {head[:12]}.<br>{CHECK_FEEDBACK_FOOTER}</sub>"
     return f"**{COMMITS_TITLE}** · {plural(facts['checked'], 'commit')}\n\n{body}\n\n{checked}"
 
 

@@ -934,6 +934,21 @@ class KnowledgeTests(unittest.TestCase):
         self.assertTrue(text.endswith("Reviewed up to ffffffffffff. Kodi context: video/library."
                                       "</sub>"))
 
+    def test_nothing_standing(self):
+        """No Where it stands line drops its divider and heading; the feedback ask gets a line."""
+        result = {k: v for k, v in RESULT.items() if not k.startswith("kodi22")}
+        result["findings"] = [{"severity": "Moderate"}]
+        text = review.summary_text(result, {}, "f" * 40, [], False)
+        self.assertNotIn("Where it stands", text)
+        self.assertNotIn("---", text)
+        self.assertTrue(text.endswith("**Next:** A team member merges it.\n\n<sub>Reviewed up to "
+                                      f"ffffffffffff.<br>{review.FEEDBACK_FOOTER}</sub>"))
+        approved = review.refreshed_reviews(text, [{"login": "a", "state": "APPROVED",
+                                                    "team": True}])
+        self.assertIn("merges it.\n\n---\n\n**Where it stands**\n- **Reviews:** approved by a\n\n"
+                      "<sub>Reviewed up to ", approved)
+        self.assertEqual(review.refreshed_reviews(approved, []), text)
+
     def test_tests_listing(self):
         """Test files that include a touched header are listed; others are not."""
         cwd = os.getcwd()

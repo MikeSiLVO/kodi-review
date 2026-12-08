@@ -58,7 +58,7 @@ class TextTests(unittest.TestCase):
                                         "- pr.commit-subject found\n\n---\n\n"
                                         "**Formatting:** format.head found\n\n"
                                         "<details><summary>clang-format changes</summary>"))
-        self.assertTrue(both.endswith("</details>\n\n<sub>Checked up to aaaaaaaaaaaa. "
+        self.assertTrue(both.endswith("</details>\n\n<sub>Checked up to aaaaaaaaaaaa.<br>"
                                       f"{review.CHECK_FEEDBACK_FOOTER}</sub>"))
         self.assertNotIn("Also worth fixing", both)
         alone = commits.commits_text(facts("format.head", patch=PATCH), HEAD)
@@ -143,7 +143,7 @@ class PostTests(unittest.TestCase):
             self.assertIn("clang-format changes", body)
             self.assertEqual(hidden, earlier is not None)
         for checked, earlier, end in (
-                (facts("pr.merge-commit"), asked, f" {review.CHECK_FEEDBACK_FOOTER}</sub>"),
+                (facts("pr.merge-commit"), asked, f".<br>{review.CHECK_FEEDBACK_FOOTER}</sub>"),
                 (facts(), asked, "<sub>Checked up to aaaaaaaaaaaa.</sub>")):
             [(method, path, body)], hidden = self.post(checked, earlier, "push")
             self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
