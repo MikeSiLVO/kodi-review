@@ -57,6 +57,7 @@ INDEX_RETRY_PAUSES = (10, 30)
 # Kodi 23 (Q) reads the piers mirror until its own exists
 INDEX_STAND_INS = {"q": "piers"}
 RELEASED_RULES = ("addon.version-not-higher",)
+DEPENDENCY_RULES = ("deps.unavailable", "deps.version-unavailable")
 METADATA_POINTS = ("xbmc.addon.metadata", "kodi.addon.metadata")
 LINK_TAGS = ("forum", "source", "website")
 WEB_SCHEMES = ("https", "http")
@@ -177,9 +178,9 @@ def folder_tree(sha, folder):
     return next((e["sha"] for e in entries if e["path"] == folder and e["type"] == "tree"), None)
 
 
-def addon_version(sha, folder):
+def addon_version(sha, folder, repo=REPO):
     """Return the version a folder's addon.xml gives at a commit, or None."""
-    path = f"/repos/{REPO}/contents/{urllib.parse.quote(folder)}/addon.xml?ref={sha}"
+    path = f"/repos/{repo}/contents/{urllib.parse.quote(folder)}/addon.xml?ref={sha}"
     try:
         root = addon_root(base64.b64decode(request("GET", path)["content"]))
     except (urllib.error.HTTPError, KeyError, TypeError, ValueError):
@@ -197,12 +198,12 @@ def version_above(version, other, scratch):
     return {"1": True, "0": False}.get(done.stdout.strip())
 
 
-def older_branch_rows(meta, folder, version, scratch):
+def older_branch_rows(meta, folder, version, scratch, pulls):
     """Flag open pull requests to older branches with the same folder tree or version not below."""
     names = list(RELEASES)
     branch = meta["base"]["ref"]
     older = names[:names.index(branch)]
-    others = [p for p in paged(f"/repos/{REPO}/pulls?state=open")
+    others = [p for p in pulls
               if p["base"]["ref"] in older and p["number"] != meta["number"]
               and (m := RELEASE_TITLE.fullmatch((p["title"] or "").strip())) and m[1] == folder]
     own = folder_tree(meta["head"]["sha"], folder) if others else None
@@ -221,6 +222,49 @@ def older_branch_rows(meta, folder, version, scratch):
                                 f"{version}, so users moving to {RELEASES[branch]} with that "
                                 f"build keep it", see=f"PR {number}"))
     return rows
+
+
+def pending_submission(dep, needed, branch, pulls, scratch):
+    """Return a note naming an open pull request that submits a needed version the branch gets."""
+    repo = PREFIX_REPOS.get(dep.partition(".")[0])
+    if not repo:
+        return None
+    repo = f"xbmc/{repo}"
+    names = list(RELEASES)
+    reach = names[:names.index(branch) + 1]
+    listed = pulls if repo == REPO else paged(f"/repos/{repo}/pulls?state=open")
+    submits = [p for p in listed if not p.get("draft") and p["base"]["ref"] in reach
+               and (m := RELEASE_TITLE.fullmatch((p["title"] or "").strip())) and m[1] == dep]
+    for pull in sorted(submits, key=lambda p: reach.index(p["base"]["ref"]), reverse=True):
+        where = pull["base"]["ref"]
+        held = addon_version(pull["head"]["sha"], dep, repo)
+        if not held or (needed and version_above(needed, held, scratch) is not False):
+            continue
+        # a newer branch's own copy shadows the older branch's for the target's users
+        if all(holds_folder(dep, newer, repo) is False
+               for newer in reach[reach.index(where) + 1:]):
+            return f"PR {pull['number']} submits {held} to {where}"
+    return None
+
+
+def note_pending(result, xml, branch, pulls, scratch):
+    """Add to each missing dependency finding the open pull request that submits the dependency."""
+    rows = {id(r): r for r in result["rows"] + result["there"] + result["all"]
+            if r["rule"] in DEPENDENCY_RULES and r.get("status") != "fixed"}
+    if not rows:
+        return
+    root = addon_root(xml.read_bytes())
+    needed = {} if root is None else {i.get("addon"): i.get("version")
+                                      for i in root.iterfind("requires/import")}
+    notes = {}
+    for dep in {r["subject"] for r in rows.values()}:
+        try:
+            notes[dep] = pending_submission(dep, needed.get(dep), branch, pulls, scratch)
+        except urllib.error.URLError as err:
+            print(f"No open submission of {dep} looked up: {err!r}")
+    for row in rows.values():
+        if note := notes.get(row["subject"]):
+            row["message"] += f"; {note}"
 
 
 def addon_root(data):
@@ -364,21 +408,20 @@ def fetch_indexes(folder):
             shutil.copyfile(stand_in, target)
 
 
+def holds_folder(folder, ref, repo=REPO):
+    """Whether a branch or commit has the top-level folder; None on a non-404 HTTP error."""
+    try:
+        request("GET", f"/repos/{repo}/contents/{urllib.parse.quote(folder)}?ref={ref}")
+    except urllib.error.HTTPError as err:
+        return False if err.code == 404 else None
+    return True
+
+
 def own_copies(folder, branch):
-    """Return whether each newer branch holds its own add-on copy; failed checks left out."""
+    """Return whether each newer branch holds its own add-on copy; non-404 HTTP errors left out."""
     names = list(RELEASES)
-    copies = {}
-    for newer in names[names.index(branch) + 1:]:
-        path = f"/repos/{REPO}/contents/{urllib.parse.quote(folder)}?ref={newer}"
-        try:
-            request("GET", path)
-        except urllib.error.HTTPError as err:
-            if err.code != 404:
-                continue
-            copies[newer] = False
-        else:
-            copies[newer] = True
-    return copies
+    return {newer: held for newer in names[names.index(branch) + 1:]
+            if (held := holds_folder(folder, newer)) is not None}
 
 
 class Copy(NamedTuple):
@@ -528,7 +571,9 @@ def check_addon_pr(scratch):
         result["rows"] += extra
         result["all"] += extra
         facts["pull"] += title_rows(meta, commits, result)
-        facts["pull"] += older_branch_rows(meta, folder, result["version"], scratch)
+        pulls = list(paged(f"/repos/{REPO}/pulls?state=open"))
+        facts["pull"] += older_branch_rows(meta, folder, result["version"], scratch, pulls)
+        note_pending(result, head_tree / folder / "addon.xml", branch, pulls, scratch)
         facts["addons"].append(result)
     checked = [a["folder"] for a in facts["addons"]]
     based = any(not a["new"] for a in facts["addons"])

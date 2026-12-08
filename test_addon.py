@@ -115,9 +115,8 @@ class PullShapeTests(unittest.TestCase):
             return trees[sha] if folder == "script.test" else None
 
         def check(pr=meta):
-            return addon.older_branch_rows(pr, "script.test", "1.2.0", Path("scratch"))
-        with mock.patch.object(addon, "paged", return_value=opened), \
-                mock.patch.object(addon, "folder_tree", side_effect=tree), \
+            return addon.older_branch_rows(pr, "script.test", "1.2.0", Path("scratch"), opened)
+        with mock.patch.object(addon, "folder_tree", side_effect=tree), \
                 mock.patch.object(addon, "addon_version", return_value="1.2.0"), \
                 mock.patch.object(addon, "version_above", above):
             rows = check()
@@ -217,6 +216,96 @@ class CopiesTests(unittest.TestCase):
                              {"omega": True, "piers": False, "q": True})
             self.assertEqual(addon.own_copies("script.test", "piers"), {"q": True})
             self.assertEqual(addon.own_copies("script.test", "q"), {})
+
+
+class PendingDependencyTests(unittest.TestCase):
+    """Open pull requests that submit a dependency the add-on check finds missing."""
+
+    DEP = "script.module.dep"
+
+    @staticmethod
+    def pull(number, branch, title, head, draft=False):
+        """Return an open pull request as the API lists it."""
+        return {"number": number, "base": {"ref": branch}, "title": title,
+                "head": {"sha": head}, "draft": draft}
+
+    @staticmethod
+    def above(version, other, scratch):
+        """Stand in for kdk's version order on dotted numbers."""
+        return tuple(map(int, version.split("."))) > tuple(map(int, other.split(".")))
+
+    def find(self, pulls, needed: str | None = "0.2.39", held=None, copies=None, branch="piers"):
+        """Find the dependency's open submission in repo-scripts with stand-in GitHub answers."""
+        versions = held or {}
+        copies = copies or {}
+        with mock.patch.object(addon, "REPO", "xbmc/repo-scripts"), \
+                mock.patch.object(addon, "addon_version",
+                                  side_effect=lambda sha, folder, repo: versions.get(sha)), \
+                mock.patch.object(addon, "holds_folder",
+                                  side_effect=lambda folder, ref, repo: copies.get(ref, False)), \
+                mock.patch.object(addon, "version_above", side_effect=self.above):
+            return addon.pending_submission(self.DEP, needed, branch, pulls, Path("scratch"))
+
+    def test_target_branch_submission(self):
+        """A pull request to the target with the needed version or above is named."""
+        pulls = [self.pull(9, "piers", "[script.module.other] 1.0.0", "x"),
+                 self.pull(10, "q", f"[{self.DEP}] 0.3.0", "q"),
+                 self.pull(11, "piers", f"[{self.DEP}] 0.2.39", "p")]
+        held = {"q": "0.3.0", "p": "0.2.39"}
+        self.assertEqual(self.find(pulls, held=held), "PR 11 submits 0.2.39 to piers")
+        self.assertEqual(self.find(pulls, needed=None, held=held),
+                         "PR 11 submits 0.2.39 to piers")
+        self.assertIsNone(self.find(pulls, needed="0.2.40", held=held))
+        self.assertIsNone(self.find(pulls, held={"q": "0.3.0"}))
+        pulls[2]["draft"] = True
+        self.assertIsNone(self.find(pulls, held=held))
+
+    def test_older_branch_submission(self):
+        """An older branch's submission counts only when no branch up to the target has a copy."""
+        pulls = [self.pull(12, "omega", f"[{self.DEP}] 0.2.40", "o")]
+        held = {"o": "0.2.40"}
+        self.assertEqual(self.find(pulls, held=held), "PR 12 submits 0.2.40 to omega")
+        self.assertIsNone(self.find(pulls, held=held, copies={"piers": True}))
+        self.assertIsNone(self.find(pulls, held=held, copies={"piers": None}))
+        self.assertEqual(self.find(pulls, held=held, copies={"q": True}),
+                         "PR 12 submits 0.2.40 to omega")
+
+    def test_dependency_repo(self):
+        """A dependency is looked up in the repository its type goes to, none for an unknown one."""
+        listed = mock.Mock(return_value=[self.pull(13, "piers", f"[{self.DEP}] 0.2.39", "p")])
+        with mock.patch.object(addon, "REPO", "xbmc/repo-plugins"), \
+                mock.patch.object(addon, "paged", listed), \
+                mock.patch.object(addon, "addon_version", return_value="0.2.39") as version, \
+                mock.patch.object(addon, "version_above", side_effect=self.above):
+            self.assertEqual(addon.pending_submission(self.DEP, "0.2.39", "piers", [],
+                                                      Path("scratch")),
+                             "PR 13 submits 0.2.39 to piers")
+            listed.assert_called_once_with("/repos/xbmc/repo-scripts/pulls?state=open")
+            version.assert_called_once_with("p", self.DEP, "xbmc/repo-scripts")
+            self.assertIsNone(addon.pending_submission("inputstream.adaptive", "21.0.0", "piers",
+                                                       [], Path("scratch")))
+            listed.assert_called_once()
+
+    def test_note_on_findings(self):
+        """Each new or unchanged missing dependency finding gets the note once; fixed ones don't."""
+        def row(rule, status, message):
+            return {"rule": rule, "subject": self.DEP, "status": status, "message": message}
+        new = row("deps.version-unavailable", "new", "dep 0.2.39 is needed")
+        there = row("deps.unavailable", "there", "dep is missing")
+        fixed = row("deps.unavailable", "fixed", "dep is missing")
+        other = {**row("deps.no-version", "new", "no version"), "subject": "script.module.x"}
+        result = {"rows": [new, fixed, other], "there": [there], "all": [new]}
+        with tempfile.TemporaryDirectory() as folder:
+            xml = Path(folder) / "addon.xml"
+            xml.write_text(f'<addon><requires><import addon="{self.DEP}" version="0.2.39"/>'
+                           "</requires></addon>")
+            with mock.patch.object(addon, "pending_submission",
+                                   return_value="PR 11 submits 0.2.39 to piers") as find:
+                addon.note_pending(result, xml, "piers", [], Path("scratch"))
+        find.assert_called_once_with(self.DEP, "0.2.39", "piers", [], Path("scratch"))
+        self.assertEqual(new["message"], "dep 0.2.39 is needed; PR 11 submits 0.2.39 to piers")
+        self.assertEqual(there["message"], "dep is missing; PR 11 submits 0.2.39 to piers")
+        self.assertEqual((fixed["message"], other["message"]), ("dep is missing", "no version"))
 
 
 class BaseCopyTests(unittest.TestCase):
