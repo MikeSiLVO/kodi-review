@@ -1,5 +1,6 @@
 """Workflow helpers for the Kodi PR review: last reviewed commit, Kodi 22 files, status, posting."""
 
+import functools
 import hashlib
 import itertools
 import json
@@ -250,6 +251,10 @@ ACCEPTED_NOTE = "**Accepted by {}:** {}\n\n"
 SETTLED = re.compile(r"^\*\*(Fixed in|Withdrawn:|Accepted by)[^\n]*\n\n"
                      r"(\*\*(?:Serious|Moderate|Minor)\b.*)", re.S)
 SETTLED_STATUS = {"Fixed in": "fixed", "Withdrawn:": "withdrawn", "Accepted by": "accepted"}
+MESSAGE_MARK = "<!-- kodi-review message -->"
+MESSAGES_EFFORT = "low"
+CHANGES_SCOPE = " (changes since the last review only)"
+MESSAGES_SCOPE = " (commit messages only since the last review)"
 NO_ANSWER = "I could not finish an answer. Ask again."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
@@ -1455,6 +1460,7 @@ def earlier_findings(threads, author=None, author_team=False):
         comments = t["comments"]["nodes"]
         entry = {"id": t["id"], "comment": comments[0].get("databaseId"), "path": t["path"],
                  "line": t["line"], "status": status, "finding": prior_text(finding),
+                 "message": MESSAGE_MARK in comments[0]["body"],
                  "replied": any(written_by(c, "User") for c in comments[1:])}
         if status == "resolved" and (comments[0].get("createdAt") or "") >= RECHECK_FROM:
             entry.update(recheck_facts(t, author, author_team))
@@ -1567,9 +1573,10 @@ def unlinked(text):
 
 
 def finding_text(finding):
-    """Format one finding as comment markdown, its title in bold above the detail."""
+    """Format a finding as comment markdown, bold title above detail; message findings marked."""
+    mark = f"\n\n{MESSAGE_MARK}" if finding.get("message") else ""
     return (f"**{finding['severity']}: {finding['title']}**\n\n{finding['problem']}\n\n"
-            f"**Fix:** {finding['fix']}")
+            f"**Fix:** {finding['fix']}{mark}")
 
 
 def reviewer_text(review):
@@ -1647,7 +1654,7 @@ def labels_text(problems, suggested):
 
 def status_lines(status, result):
     """Format the Where it stands lines, skipping any with nothing to say."""
-    compat = (status.get("compat") or []) + (result.get("breaks") or [])
+    compat = list(dict.fromkeys((status.get("compat") or []) + (result.get("breaks") or [])))
     lines = [listed("**Compatibility:** {}", "**Compatibility:**", compat),
              listed(STANDING_ONE, STANDING_MANY, status.get("standing") or [])]
     lines.append(reviews_line(status.get("reviews")))
@@ -2002,9 +2009,9 @@ def verdict_line(result, status):
     return f"{verdict} · {len(findings)} problem{plural} ({detail})"
 
 
-def reviewer_model():
+def reviewer_model(effort=""):
     """Return the model and effort the review ran with, as the footer names them, or nothing."""
-    model, effort = os.environ.get("MODEL"), os.environ.get("EFFORT")
+    model, effort = os.environ.get("MODEL"), effort or os.environ.get("EFFORT")
     if not (model and effort):
         return ""
     name = " ".join(part.capitalize() for part in model.split("-")[:2])
@@ -2012,7 +2019,7 @@ def reviewer_model():
     return f" by {name} {version} at {effort} effort"
 
 
-def summary_text(result, status, head, loose, rerun, fixed=0, still_open=()):
+def summary_text(result, status, head, loose, scope, fixed=0, still_open=()):
     """Format the summary comment: verdict heading, Next, problems set aside, Where it stands."""
     counted = dict(result, findings=result["findings"] + list(still_open))
     parts = [f"### {verdict_line(counted, status)}\n{result['summary']}"]
@@ -2025,8 +2032,8 @@ def summary_text(result, status, head, loose, rerun, fixed=0, still_open=()):
                      "\n\n</details>")
     if lines := status_lines(status, result):
         parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
-    scope = " (changes since the last review only)" if rerun else ""
-    footer = f"Reviewed up to {head[:12]}{scope}{reviewer_model()}."
+    effort = MESSAGES_EFFORT if scope == MESSAGES_SCOPE else ""
+    footer = f"Reviewed up to {head[:12]}{scope}{reviewer_model(effort)}."
     if status.get("knowledge"):
         footer += f" Kodi context: {', '.join(status['knowledge'])}."
     if fixed:
@@ -2223,14 +2230,15 @@ def cmd_post():
         or rank(f["severity"]) < rank(spots[(f["path"], f["line"])])])
     lines = {f["filename"]: attachable_lines(f.get("patch")) for f in changed_files()}
     inline, loose = place_findings(result["findings"], lines)
-    rerun = (RUN_DIR / "new.diff").exists()
+    scope = (MESSAGES_SCOPE if (RUN_DIR / "messages.md").exists()
+             else CHANGES_SCOPE if (RUN_DIR / "new.diff").exists() else "")
     still_open = [{"severity": severity} for severity in finding_spots(prior, fixed).values()]
     still_open += [{"severity": f["severity"]} for f in standing]
     status = load_status()
     status = dict(status, reviews=writer_reviews(status.get("reviews")),
                   format=posted_format(load_format(), head), addon=load_addon_check(),
                   standing=standing_lines(standing))
-    summary = unlinked(summary_text(result, status, head, loose, rerun, len(fixed), still_open))
+    summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open))
     for comment in inline:
         comment["body"] = unlinked(comment["body"])
     reply = standing_reply(standing)
@@ -2240,7 +2248,7 @@ def cmd_post():
         sys.exit(1)
     marked = mark_fixed(prior, fixed, head)
     if marked != len(fixed):
-        summary = unlinked(summary_text(result, status, head, loose, rerun, marked, still_open))
+        summary = unlinked(summary_text(result, status, head, loose, scope, marked, still_open))
     if inline:
         request("POST", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/reviews",
                 {"commit_id": head, "event": "COMMENT", "comments": inline})
@@ -2291,12 +2299,54 @@ def code_unchanged(sha):
     if not sha:
         return False
     try:
-        base = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["base"]["ref"]
-        before = request("GET", f"/repos/{REPO}/compare/{base}...{sha}")["files"]
+        before = compared(sha)["files"]
     except OSError:
         return False
     return (len(before) < COMPARE_FILE_LIMIT
             and change_shape(before) == change_shape(changed_files()))
+
+
+@functools.cache
+def compared(sha):
+    """Compare the pull request's base branch with a commit, once per run."""
+    base = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["base"]["ref"]
+    return request("GET", f"/repos/{REPO}/compare/{base}...{sha}")
+
+
+def commit_messages(sha=""):
+    """Return the pull request's commit messages, now or as of a reviewed commit, oldest first."""
+    commits = (compared(sha)["commits"] if sha
+               else paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/commits"))
+    return [commit["commit"]["message"] for commit in commits]
+
+
+def flagged_message(prior):
+    """Whether a finding about a commit message is still open."""
+    return any(f.get("message") and f.get("status") == "open" for f in prior)
+
+
+def messages_changed(reviewed):
+    """Whether the commit messages differ from the reviewed commit's; False when unsure."""
+    try:
+        return commit_messages(reviewed) != commit_messages()
+    except (OSError, KeyError):
+        return False
+
+
+def cmd_messages():
+    """Write messages.md and print the check's effort when a push only rewords a flagged message."""
+    reviewed = reviewed_sha()
+    if not (flagged_message(load_prior()) and code_unchanged(reviewed)):
+        return
+    before, now = commit_messages(reviewed), commit_messages()
+    if before == now:
+        return
+    parts = []
+    for title, messages in ((f"at the last review, {reviewed[:12]}", before),
+                            (f"now, {os.environ['HEAD_SHA'][:12]}", now)):
+        parts += [f"# Commit messages {title}"] + [f"```text\n{m}\n```" for m in messages]
+    (RUN_DIR / "messages.md").write_text("\n\n".join(parts) + "\n")
+    print(MESSAGES_EFFORT)
 
 
 def room_at(summaries):
@@ -2839,7 +2889,7 @@ def cmd_render():
         print("The review did not finish.")
         return
     _, loose = place_findings(result["findings"], {})
-    print(unlinked(summary_text(result, status, status.get("head", ""), loose, False)))
+    print(unlinked(summary_text(result, status, status.get("head", ""), loose, "")))
 
 
 def usage_totals(messages, per_turn, first):
@@ -3093,8 +3143,10 @@ def cmd_explain():
 
 
 def skip_kept_code():
-    """Skip a push that keeps the reviewed code, first moving its summary to the new head."""
+    """Skip a push that keeps the code, moving its summary, unless it rewords a flagged message."""
     if code_unchanged(reviewed := reviewed_sha()):
+        if messages_changed(reviewed) and flagged_message(earlier_findings(review_threads())):
+            return
         refresh_kept_code(reviewed)
         skip_run("The push changes no code since the last review.")
 
@@ -3343,7 +3395,8 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "usage": cmd_usage, "format": cmd_format,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
             "help": cmd_help, "resolve": cmd_resolve,
-            "feedback": cmd_feedback, "refresh": cmd_refresh, "explain": cmd_explain}
+            "feedback": cmd_feedback, "refresh": cmd_refresh, "explain": cmd_explain,
+            "messages": cmd_messages}
 
 if __name__ == "__main__":
     COMMANDS[sys.argv[1]]()

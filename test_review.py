@@ -32,7 +32,7 @@ def changed(name, patch, sha="0"):
 
 def block(status):
     """Return the Where it stands lines of the rendered summary, list markers stripped."""
-    text = review.summary_text(RESULT, status, "f" * 40, [], False)
+    text = review.summary_text(RESULT, status, "f" * 40, [], "")
     lines = text.split("**Where it stands**\n")[1].split("\n\n")[0].splitlines()
     return [line.removeprefix("- ") for line in lines]
 
@@ -257,7 +257,7 @@ class RenderTests(unittest.TestCase):
             "**Conflicts:** yes, needs a rebase onto master",
             "**Labels:** no milestone",
             "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug. Backport: none yet."])
-        text = review.summary_text(RESULT, status, "f" * 40, [], False)
+        text = review.summary_text(RESULT, status, "f" * 40, [], "")
         self.assertTrue(text.startswith("### Ready to merge once the test builds pass, the "
                                         "conflicts are resolved and the pull request rules "
                                         "are met\n"
@@ -465,7 +465,7 @@ class FormatTests(unittest.TestCase):
                   "format": self.facts(PATCH)}
         self.assertEqual(block(status)[:2], ["**Test builds:** passing",
                                              "**Commits check:** 1 error"])
-        text = review.summary_text(RESULT, status, "f" * 40, [], False)
+        text = review.summary_text(RESULT, status, "f" * 40, [], "")
         self.assertIn("\n\n**Next:** The author applies the formatting patch. "
                       "A team member merges it.\n\n---\n\n", text)
         self.assertIn("1 error\n  <details><summary>Commits check findings</summary>\n\n"
@@ -582,7 +582,7 @@ class FormatTests(unittest.TestCase):
     def test_refreshed_summary_with_next_above(self):
         """Next above the separator is rewritten in place; a line with no later one goes last."""
         status = {"builds": {"count": 1, "failing": [], "pending": []}}
-        clean = review.summary_text(RESULT, status, "f" * 40, [], False)
+        clean = review.summary_text(RESULT, status, "f" * 40, [], "")
         merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
         failing = review.refreshed_commits(clean, {"rows": [merge]})
         self.assertIn("\n\n**Next:** The author rebases to drop the merge commit. A team member "
@@ -955,26 +955,26 @@ class KnowledgeTests(unittest.TestCase):
 
     def test_footer(self):
         """The summary names the knowledge the review loaded."""
-        text = review.summary_text(RESULT, {"knowledge": ["video/library"]}, "f" * 40, [], False)
+        text = review.summary_text(RESULT, {"knowledge": ["video/library"]}, "f" * 40, [], "")
         self.assertTrue(text.endswith("Reviewed up to ffffffffffff. Kodi context: video/library."
                                       "</sub>"))
 
     def test_set_aside(self):
         """Set-aside problems fold under Next with reasons, three at most; none adds no fold."""
         aside = [{"title": f"Problem {n}.", "why": f"Reason {n}."} for n in range(1, 5)]
-        text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], False)
+        text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
         self.assertIn("**Next:** A team member merges it.\n\n<details><summary>Also seen, not "
                       "blocking (3)</summary>\n\n- **Problem 1.** Reason 1.\n- **Problem 2.** "
                       "Reason 2.\n- **Problem 3.** Reason 3.\n\n</details>\n\n---\n\n", text)
         self.assertNotIn("Problem 4", text)
         self.assertNotIn("<details>", review.summary_text(dict(RESULT, set_aside=[]), {},
-                                                          "f" * 40, [], False))
+                                                          "f" * 40, [], ""))
 
     def test_nothing_standing(self):
         """No Where it stands line drops its divider and heading; the feedback ask gets a line."""
         result = {k: v for k, v in RESULT.items() if not k.startswith("kodi22")}
         result["findings"] = [{"severity": "Moderate"}]
-        text = review.summary_text(result, {}, "f" * 40, [], False)
+        text = review.summary_text(result, {}, "f" * 40, [], "")
         self.assertNotIn("Where it stands", text)
         self.assertNotIn("---", text)
         self.assertTrue(text.endswith("**Next:** A team member merges it.\n\n<sub>Reviewed up to "
@@ -1242,10 +1242,10 @@ class UnlinkedTests(unittest.TestCase):
         """The footer names the model and effort the run set, and leaves them out without them."""
         status = {"knowledge": []}
         with mock.patch.dict(os.environ, {"MODEL": "claude-opus-5-5", "EFFORT": "xhigh"}):
-            text = review.summary_text(RESULT, status, "b" * 40, [], False)
+            text = review.summary_text(RESULT, status, "b" * 40, [], "")
         self.assertIn(f"Reviewed up to {'b' * 12} by Claude Opus 5.5 at xhigh effort.", text)
         with mock.patch.dict(os.environ, {"MODEL": ""}):
-            text = review.summary_text(RESULT, status, "b" * 40, [], False)
+            text = review.summary_text(RESULT, status, "b" * 40, [], "")
         self.assertIn(f"Reviewed up to {'b' * 12}.", text)
 
     def test_finding_title(self):
@@ -1432,6 +1432,77 @@ class PriorTests(unittest.TestCase):
         body = request.call_args.args[2]["body"]
         self.assertIn("1 earlier finding fixed. 1 earlier finding still open.", body)
         self.assertIn("### Needs more work · 1 problem (Moderate)", body)
+
+    def test_a_message_finding_is_marked_and_read_back(self):
+        """A finding about a commit message carries a mark its thread reads back as a flag."""
+        finding = {"severity": "Minor", "title": "Subject names the wrong function",
+                   "problem": "It names HasTexture.", "fix": "Name Load.", "message": True}
+        body = review.finding_text(finding)
+        self.assertTrue(body.endswith(f"**Fix:** Name Load.\n\n{review.MESSAGE_MARK}"))
+        found = review.earlier_findings([self.thread("T1", ["kodi-review"], body=body),
+                                         self.thread("T2", ["kodi-review"])])
+        self.assertEqual([f["message"] for f in found], [True, False])
+        self.assertNotIn(review.MESSAGE_MARK, found[0]["finding"])
+        self.assertTrue(review.flagged_message(found))
+        self.assertFalse(review.flagged_message([dict(found[0], status="fixed"), found[1]]))
+
+    def test_a_reworded_flagged_message_asks_for_a_message_check(self):
+        """Kept code with reworded commits under an open message finding writes the check input."""
+        flagged = [{"id": "T1", "status": "open", "message": True}]
+        cases = [(flagged, True, ["Fix HasTexture"], True), (flagged, True, ["Fix Load"], False),
+                 (flagged, False, ["Fix HasTexture"], False),
+                 ([dict(flagged[0], message=False)], True, ["Fix HasTexture"], False)]
+        for prior, kept, before, asks in cases:
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
+                    mock.patch.object(review, "code_unchanged", return_value=kept) as unchanged, \
+                    mock.patch.object(review, "commit_messages",
+                                      side_effect=[before, ["Fix Load"]]), \
+                    mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40}), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                (Path(tmp) / "prior.json").write_text(json.dumps(prior))
+                review.cmd_messages()
+                written = Path(tmp, "messages.md")
+                self.assertEqual(out.getvalue(), "low\n" if asks else "")
+                self.assertEqual(written.exists(), asks)
+                if asks:
+                    self.assertEqual(written.read_text(),
+                                     "# Commit messages at the last review, aaaaaaaaaaaa\n\n"
+                                     "```text\nFix HasTexture\n```\n\n"
+                                     "# Commit messages now, bbbbbbbbbbbb\n\n"
+                                     "```text\nFix Load\n```\n")
+                if not prior[0]["message"]:
+                    unchanged.assert_not_called()
+
+    def test_a_kept_code_push_rewording_a_flagged_message_runs(self):
+        """Kept code skips the run unless it rewords commits under an open message finding."""
+        flagged = [{"id": "T1", "status": "open", "message": True}]
+        for changed, prior, runs in [(True, flagged, True), (True, [], False),
+                                     (False, flagged, False)]:
+            with mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
+                    mock.patch.object(review, "code_unchanged", return_value=True), \
+                    mock.patch.object(review, "messages_changed", return_value=changed), \
+                    mock.patch.object(review, "review_threads", return_value=[]) as threads, \
+                    mock.patch.object(review, "earlier_findings", return_value=prior), \
+                    mock.patch.object(review, "refresh_kept_code") as moved:
+                if runs:
+                    review.skip_kept_code()
+                else:
+                    with self.assertRaises(SystemExit):
+                        review.skip_kept_code()
+                self.assertEqual(moved.called, not runs)
+                self.assertEqual(threads.called, changed)
+
+    def test_a_message_check_names_its_scope_and_effort(self):
+        """A summary from a message check says it covered the messages, at the check's effort."""
+        with mock.patch.dict(os.environ, {"MODEL": "claude-opus-5-5", "EFFORT": "xhigh"}):
+            text = review.summary_text(RESULT, {}, "f" * 40, [], review.MESSAGES_SCOPE)
+            full = review.summary_text(RESULT, {}, "f" * 40, [], review.CHANGES_SCOPE)
+        self.assertIn("Reviewed up to ffffffffffff (commit messages only since the last review) "
+                      "by Claude Opus 5.5 at low effort.", text)
+        self.assertIn("(changes since the last review only) by Claude Opus 5.5 at xhigh effort.",
+                      full)
 
 
 class MarkFixedTests(unittest.TestCase):
@@ -2571,6 +2642,7 @@ class FollowUpTests(unittest.TestCase):
         cases = [([patch(40, "new"), before[1]], True), ([patch(10, "other"), before[1]], False),
                  ([patch(10, "new"), {**before[1], "sha": "b2"}], False)]
         for now, same in cases:
+            review.compared.cache_clear()
             with mock.patch.object(review, "request",
                                    side_effect=[{"base": {"ref": "master"}}, {"files": before}]), \
                     mock.patch.object(review, "changed_files", return_value=now), \
@@ -2578,12 +2650,14 @@ class FollowUpTests(unittest.TestCase):
                 self.assertEqual(review.code_unchanged("a" * 40), same)
         gone = urllib.error.HTTPError("u", 404, "Not Found", Message(), None)
         pr = {"base": {"ref": "master"}}
+        review.compared.cache_clear()
         with mock.patch.object(review, "request", side_effect=[pr, gone]), \
                 mock.patch.dict(os.environ, {"FORK_PR": "7"}):
             self.assertFalse(review.code_unchanged("a" * 40))
         self.assertFalse(review.code_unchanged(""))
         many = [{"filename": f"f{i}", "status": "added", "sha": "x"}
                 for i in range(review.COMPARE_FILE_LIMIT)]
+        review.compared.cache_clear()
         with mock.patch.object(review, "request",
                                side_effect=[{"base": {"ref": "master"}}, {"files": many}]), \
                 mock.patch.object(review, "changed_files", return_value=many), \

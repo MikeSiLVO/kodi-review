@@ -431,6 +431,20 @@ jobs:
             python3 "$BOT/review.py" discussion || echo "Discussion unavailable"
             prev=$(python3 "$BOT/review.py" prev)
             python3 "$BOT/review.py" prior || echo "Earlier findings unavailable"
+            # a push that only rewords commits under an open message finding gets a small check
+            if [ "$MODE" = review ] && [ "$SOURCE" = push ] && [ -z "$ADDON_FOLDER" ] \
+                && effort=$(python3 "$BOT/review.py" messages) && [ -n "$effort" ]; then
+              python3 "$BOT/review.py" last-review || echo "Last review unavailable"
+              cp "$BOT/MESSAGES.md" "$RUNNER_TEMP/instructions.md"
+              {
+                echo "schema=$(jq -c . "$BOT/schema.json")"
+                echo "task=Recheck the reworded commit messages of"
+                echo "effort=$effort"
+                echo "files=last-review.md prior.json messages.md pr.json"
+                echo "prepared=true"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             if [[ "$prev" =~ ^[0-9a-f]{40}$ ]] && [ "$prev" != "$HEAD_SHA" ]; then
               prev_base=$(gh api "repos/$UPSTREAM/compare/$BASE_REF...$prev" \
                 --jq .merge_base_commit.sha || true)
@@ -541,7 +555,7 @@ jobs:
             ${{ steps.prep.outputs.preload }}
           claude_args: |
             --model ${{ env.MODEL }}
-            --effort ${{ env.EFFORT }}
+            --effort ${{ steps.prep.outputs.effort || env.EFFORT }}
             ${{ env.MODE == 'answer' && '--max-turns 40' || '' }}
             --append-system-prompt-file ${{ runner.temp }}/instructions.md
             --permission-mode dontAsk
@@ -597,6 +611,7 @@ jobs:
             .kodi-review-run/status.json
             .kodi-review-run/prior.json
             .kodi-review-run/new.diff
+            .kodi-review-run/messages.md
             .kodi-review-run/question.json
             .kodi-review-run/format.json
 

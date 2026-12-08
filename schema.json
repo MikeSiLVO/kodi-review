@@ -56,7 +56,8 @@
           "severity": {"type": "string", "enum": ["Serious", "Moderate", "Minor"]},
           "title": {"type": "string", "maxLength": 80},
           "problem": {"type": "string"},
-          "fix": {"type": "string"}
+          "fix": {"type": "string"},
+          "message": {"type": "boolean"}
         }
       }
     }

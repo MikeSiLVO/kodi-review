@@ -227,6 +227,8 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   with an HQ scaler". No file or function names unless the effect is a build break.
 - `problem`: what goes wrong and for whom, in one to three plain sentences.
 - `fix`: the concrete change, checked against the code. A short snippet is fine.
+- `message`: true when the problem is in a commit message or the pull request title rather than
+  the code; leave it out otherwise. A code problem a commit message misdescribes is a code finding.
 
 One finding per root cause: report it once and list the other places in `problem`.
 
