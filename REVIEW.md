@@ -84,7 +84,9 @@ breaks it or makes it newly reachable.
 
 Look past the diff: when the change alters what a function, field, setting or query means, search
 for other callers, entry points (JSON-RPC, UPnP, Python, skins) and sibling code that still assume
-the old meaning, and name each one that breaks.
+the old meaning, and name each one that breaks. When the change moves code to another thread, search
+the code that now runs there, beyond the diff, for calls that only work on the old thread, and name
+each one.
 
 Test what the pull request says it does. For each behavior the title, description and commit
 messages promise, trace at least two concrete inputs (a size, a value, a user action, a setting)
