@@ -611,6 +611,7 @@ jobs:
           path: |
             .kodi-review-run/result.json
             .kodi-review-run/status.json
+            .kodi-review-run/pr.json
             .kodi-review-run/prior.json
             .kodi-review-run/new.diff
             .kodi-review-run/messages.md

@@ -3243,6 +3243,26 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(patches[0][1], f"/repos/{review.REPO}/issues/comments/1")
         self.assertNotIn("Labels", patches[0][2]["body"])
 
+    def test_a_description_edited_during_the_run_gets_a_line(self):
+        """A description edited after the run read it adds a line; CodeRabbit's notes don't."""
+        body = self.summary("### Ready to merge", "")
+        comments = [{"id": 1, "body": body, "user": {"type": "Bot"}}]
+        notes = f"<!-- This is an {review.RABBIT}\nSummary\n<!-- end of {review.RABBIT}"
+        pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
+              "milestone": {"title": "Piers 22.0"}, "head": {"sha": "a" * 40}}
+        for current, edits in (("Fixes it\n" + notes.replace("\\", ""), 0), ("Fixes it all", 1)):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "request", return_value=dict(pr, body=current)) \
+                    as request, \
+                    mock.patch.object(review, "paged", side_effect=[comments, []]), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                (Path(tmp) / "pr.json").write_text(json.dumps({"body": "Fixes it"}))
+                review.cmd_refresh()
+            patches = [c.args[2]["body"] for c in request.call_args_list if c.args[0] == "PATCH"]
+            self.assertEqual(len(patches), edits)
+        self.assertIn(f"- **Next:** Merge it.\n- {review.DESCRIPTION_TEXT}\n\n<sub>", patches[0])
+
     def test_finished_builds_clear_their_wait_or_name_the_failure(self):
         """Builds that pass drop the wait; failing ones add it and link the job."""
         body = self.summary("### Ready to merge once the test builds pass and the pull request "

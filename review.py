@@ -152,6 +152,10 @@ REVIEWS_LINE = re.compile(r"^- \*\*Reviews:\*\* .*\n", re.M)
 AFTER_REVIEWS = re.compile(r"^- \*\*(?:Test builds|Formatting|Commits check|Add-on check|Conflicts"
                            r"|Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
 AFTER_CONFLICTS = re.compile(r"^- \*\*(?:Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
+DESCRIPTION_LINE = re.compile(r"^- \*\*Description:\*\* .*\n", re.M)
+AFTER_DESCRIPTION = re.compile(r"^- \*\*Unavailable\b", re.M)
+DESCRIPTION_TEXT = ("**Description:** edited while this review ran, so points about it may be out "
+                    "of date")
 STATUS_END = re.compile(r"(?<=\n)(?=\n<sub>Reviewed up to )")
 STANDING_HEAD = "\n---\n\n**Where it stands**\n"
 EMPTY_STANDING = re.compile(re.escape(STANDING_HEAD) + r"(?=\n<sub>Reviewed up to )")
@@ -3188,7 +3192,7 @@ def finished_summary():
 
 
 def cmd_refresh():
-    """Refresh summary reviews, head builds, labels off add-ons; first code failure: explain.md."""
+    """Refresh summary status, head builds, labels off add-ons; first code failure: explain.md."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     summary = finished_summary()
     if not summary:
@@ -3198,6 +3202,8 @@ def cmd_refresh():
     old = summary["body"]
     body = old if REPO in ADDON_REPOS else refreshed_summary(old, rule_problems(pr), labels)
     body = refreshed_reviews(body, writer_reviews(review_status(pr)))
+    if description_edited(pr):
+        body = with_status_line(body, DESCRIPTION_LINE, AFTER_DESCRIPTION, DESCRIPTION_TEXT)
     if (marker := MARKER.match(old)) and marker[1] == pr["head"]["sha"]:
         builds = build_status(pr)
         body = refreshed_builds(body, builds)
@@ -3207,6 +3213,12 @@ def cmd_refresh():
         print("The summary already fits the pull request.")
         return
     request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+
+
+def description_edited(pr):
+    """Whether the description as this review read it has changed since; False outside a review."""
+    facts = RUN_DIR / "pr.json"
+    return facts.exists() and json.loads(facts.read_text())["body"] != trimmed_body(pr.get("body"))
 
 
 def write_explain_inputs(head, builds):
