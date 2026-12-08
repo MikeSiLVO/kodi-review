@@ -191,7 +191,7 @@ class LabelTests(unittest.TestCase):
         """Only an exact blocking label blocks, in any case, and a title tag is reported."""
         labels = ["v23 Q*", "Component: Video", "WIP", "WIP: later", "jenkins: ignore"]
         self.assertEqual(review.label_problems("[wip] Fix", labels, "Q*"),
-                         ["labeled WIP", "labeled jenkins: ignore", "[wip] in title"])
+                         ["remove `WIP`", "remove `jenkins: ignore`", "[wip] in title"])
 
     def test_version_needs_metainfo(self):
         """A changed version.txt needs the Linux metainfo changed too; a removed one doesn't."""

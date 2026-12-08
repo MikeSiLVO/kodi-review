@@ -1070,7 +1070,7 @@ def label_problems(title, labels, milestone, files=()):
         problems.append("no version label")
     if not any(AREA_LABEL.match(name) for name in labels):
         problems.append(NO_AREA)
-    problems += [f"labeled {name}" for name in labels if BLOCKING_LABEL.match(name)]
+    problems += [f"remove `{name}`" for name in labels if BLOCKING_LABEL.match(name)]
     tag = re.search(r"\[(RFC|WIP)\]", title, re.I)
     if tag:
         problems.append(f"{tag.group(0)} in title")
