@@ -188,6 +188,16 @@ jobs:
       - name: Remove agent config from the bot checkout
         run: rm -rf .claude .mcp.json .claude.json CLAUDE.md CLAUDE.local.md
 
+      - name: Install bubblewrap for the subprocess env scrub
+        run: |
+          (cd vendor && sha256sum -c --quiet SHA256SUMS)
+          for deb in vendor/*.deb; do sudo dpkg-deb -x "$deb" /; done
+          bwrap --version && socat -V > /dev/null || {
+            echo "::warning::The pinned packages did not run; fetching them from Ubuntu"
+            sudo timeout 120 apt-get update -qq
+            sudo timeout 300 apt-get install -y --no-install-recommends bubblewrap socat
+          }
+
       - name: Get the failed build's code causes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
