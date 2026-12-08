@@ -1173,6 +1173,7 @@ def cmd_pr():
     commits = request("GET", f"/repos/{UPSTREAM}/compare/{span}")["commits"]
     facts = {"number": pr["number"], "title": pr["title"], "body": trimmed_body(body),
              "commits": [c["commit"]["message"].strip() for c in commits],
+             "commit_dates": [c["commit"]["committer"]["date"] for c in commits],
              "last_commit": max((c["commit"]["committer"]["date"][:10] for c in commits),
                                 default=None),
              "author": pr["user"]["login"], "target": pr["base"]["ref"], "state": state,
@@ -1503,7 +1504,7 @@ def author_label(c, team):
     return login
 
 
-def discussion_text(comments, team=None, resolved=frozenset()):
+def discussion_text(comments, team=None, resolved=frozenset(), commit_dates=()):
     """Format people's comments, comments they replied to and other bots' claims, newest first."""
     by_id = {c["id"]: c for c in comments}
     entries, size = [], 0
@@ -1514,6 +1515,8 @@ def discussion_text(comments, team=None, resolved=frozenset()):
             body = claim_text(body)
         date = c["created_at"][:10]
         where = comment_where(c, by_id) + (", thread resolved" if c["id"] in resolved else "")
+        if later := sum(d > c["created_at"] for d in commit_dates):
+            where += f", {plural(later, 'later commit')}"
         entry = f"{author_label(c, team)}, {date}{where}\n{body}\n"
         if size + len(entry) > DISCUSSION_LIMIT:
             entries.append("Older comments are cut here.\n")
@@ -1523,7 +1526,9 @@ def discussion_text(comments, team=None, resolved=frozenset()):
     if not entries:
         return ""
     return "\n".join(["Newest first. Each entry: login, date, and file:line for a line comment, "
-                      "with `thread resolved` when someone resolved its thread.\n", *entries])
+                      "with `thread resolved` when someone resolved its thread and `N later "
+                      "commits` when N of the branch's commits are dated after it (a rebase "
+                      "redates them all).\n", *entries])
 
 
 def resolved_comments():
@@ -1537,13 +1542,15 @@ def resolved_comments():
 
 
 def cmd_discussion():
-    """Write the upstream conversation to discussion.md."""
+    """Write the upstream conversation to discussion.md, counting later commits from pr.json."""
     number = os.environ["UPSTREAM_PR"]
     comments = list(paged(f"/repos/{UPSTREAM}/issues/{number}/comments"))
     comments += paged(f"/repos/{UPSTREAM}/pulls/{number}/comments")
+    facts = RUN_DIR / "pr.json"
+    dates = json.loads(facts.read_text())["commit_dates"] if facts.exists() else []
     RUN_DIR.mkdir(exist_ok=True)
     (RUN_DIR / "discussion.md").write_text(
-        discussion_text(comments, team_logins(comments), resolved_comments()))
+        discussion_text(comments, team_logins(comments), resolved_comments(), dates))
 
 
 def attachable_lines(patch):

@@ -1348,7 +1348,9 @@ class DiscussionTests(unittest.TestCase):
         claim, own, team = review.CLAIM_LABEL, review.OWN_LABEL, review.TEAM_LABEL
         self.assertEqual(review.discussion_text(comments, {"merger"}),
                          "Newest first. Each entry: login, date, and file:line for a line "
-                         "comment, with `thread resolved` when someone resolved its thread.\n\n"
+                         "comment, with `thread resolved` when someone resolved its thread and "
+                         "`N later commits` when N of the branch's commits are dated after it (a "
+                         "rebase redates them all).\n\n"
                          f"merger{team}, 2026-01-08\nBump the version.\n\n"
                          f"lead{team}, 2026-01-07\nMake it opt-in.\n\n"
                          f"dev, 2026-01-06, c.cpp:7, replying to {review.BOT_LOGIN}\nFixing.\n\n"
@@ -1380,6 +1382,24 @@ class DiscussionTests(unittest.TestCase):
                                "thread resolved\nClaim.\n")
         with mock.patch.object(review, "review_threads", side_effect=RuntimeError("x")):
             self.assertEqual(review.resolved_comments(), frozenset())
+
+    def test_comments_count_the_commits_dated_after_them(self):
+        """Each comment counts the pr.json commits dated after it; with none it shows no count."""
+        comments = [self.comment(1, "dev", "User", "2026-01-01T09:00:00Z", "Old."),
+                    self.comment(2, "lead", "User", "2026-01-03T09:00:00Z", "Newer."),
+                    self.comment(3, "dev", "User", "2026-01-05T09:00:00Z", "Newest.")]
+        dates = ["2026-01-02T09:00:00Z", "2026-01-04T09:00:00Z"]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "paged", side_effect=[comments, []]), \
+                mock.patch.object(review, "team_logins", return_value=set()), \
+                mock.patch.object(review, "resolved_comments", return_value=frozenset()), \
+                mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
+            (Path(tmp) / "pr.json").write_text(json.dumps({"commit_dates": dates}))
+            review.cmd_discussion()
+            text = (Path(tmp) / "discussion.md").read_text().split("\n\n", 1)[1]
+        self.assertEqual(text, "dev, 2026-01-05\nNewest.\n\nlead, 2026-01-03, 1 later commit\n"
+                               "Newer.\n\ndev, 2026-01-01, 2 later commits\nOld.\n")
 
     def test_bot_claims_are_trimmed_and_addressed_or_own_ones_dropped(self):
         """Another bot's claim loses its folded sections; addressed claims and the bot's own go."""
@@ -1736,7 +1756,7 @@ class TrimTests(unittest.TestCase):
         self.assertEqual(review.body_as_of([], "2026-10-11T23:00:00Z", "Now."), "Now.")
 
     def test_last_commit(self):
-        """pr.json dates the newest commit, or holds None for a span with none."""
+        """pr.json dates each commit and the newest, or holds None for a span with none."""
         pr = {"number": 1, "title": "Fix", "body": "", "user": {"login": "a"},
               "base": {"ref": "master"}, "state": "open", "draft": False}
         env = {"UPSTREAM_PR": "1", "BASE_SHA": "b" * 40, "HEAD_SHA": "h" * 40}
@@ -1750,6 +1770,7 @@ class TrimTests(unittest.TestCase):
                 review.cmd_pr()
                 facts = json.loads((Path(tmp) / "pr.json").read_text())
             self.assertEqual(facts["last_commit"], expected)
+            self.assertEqual(facts["commit_dates"], dates)
 
     def test_prior_finding_text(self):
         """An earlier finding keeps its title and problem, not its fix or folding."""
