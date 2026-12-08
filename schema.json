@@ -31,6 +31,19 @@
     },
     "labels": {"type": "array", "items": {"type": "string"}},
     "breaks": {"type": "array", "items": {"type": "string"}},
+    "set_aside": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "why"],
+        "properties": {
+          "title": {"type": "string", "maxLength": 100},
+          "why": {"type": "string"}
+        }
+      }
+    },
     "findings": {
       "type": "array",
       "items": {

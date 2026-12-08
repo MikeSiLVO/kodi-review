@@ -235,7 +235,16 @@ One finding per root cause: report it once and list the other places in `problem
   the discussion the code now settles or that is not a blocker, with the reason, or a part you
   skipped that the verdict depends on. "No blocking problems." can be the whole summary. Never
   recap what the pull request does or list what you checked; "The callers and the tests already
-  handle the new value" is such a list and does not belong.
+  handle the new value" is such a list and does not belong. A problem in `set_aside` stays out of
+  `summary` and does not change `verdict` or `kodi22`.
+- `set_aside`: real problems you traced with a concrete input but do not report, for one of these
+  reasons only: the problem is in code the change neither touches nor makes newly reachable, or a
+  fix in this change makes a problem it does not claim to fix smaller without closing it. At most
+  three, the ones with the largest effect on users. Each entry has two
+  fields: `title`, the problem in one plain sentence; and `why`, one sentence on why it does not
+  block this pull request. List only problems a reviewer reading the code could raise. Never
+  style, wording or what you checked and found fine. On a re-review, list only problems the
+  changes in `new.diff` bring into view, never one that matches a `prior.json` finding. Empty is the usual case.
 - `verdict`: judged on the code, its description and `status.json`, never on the `size` field in
   `status.json`. "Ready to merge" only when you read the whole change. If part of it was too
   large or generated to check, say what you skipped in `summary` and do not use "Ready to

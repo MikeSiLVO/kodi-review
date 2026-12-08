@@ -266,6 +266,8 @@ COMMAND_ASK = ("@{}, what doesn't look right? Reply with `@kodi-review feedback`
 COMMAND_ASK_LINKED = ("@{}, what doesn't look right in [this {}]({})? Reply with "
                       "`@kodi-review feedback` and why, and I'll add it to the issue.")
 FEEDBACK_ASKED = "<!-- kodi-review feedback {} -->"
+SET_ASIDE_TITLE = "Also seen, not blocking"
+SET_ASIDE_LIMIT = 3
 FEEDBACK_FOOTER = ("Disagree with a finding? Give it a 👎, or reply with `@kodi-review feedback` "
                    "and why.")
 CHECK_FEEDBACK_FOOTER = ("Disagree with one of these? Give this comment a 👎, or reply with "
@@ -1939,12 +1941,16 @@ def reviewer_model():
 
 
 def summary_text(result, status, head, loose, rerun, fixed=0, still_open=()):
-    """Format the summary comment: verdict heading, Next, then Where it stands facts as a list."""
+    """Format the summary comment: verdict heading, Next, problems set aside, Where it stands."""
     counted = dict(result, findings=result["findings"] + list(still_open))
     parts = [f"### {verdict_line(counted, status)}\n{result['summary']}"]
     if loose:
         parts.append("Not on a changed line:\n\n" + "\n\n".join(loose))
     parts.append(f"**Next:** {commits_next(status.get('format') or {})}{result['next_step']}")
+    if aside := (result.get("set_aside") or [])[:SET_ASIDE_LIMIT]:
+        items = "\n".join(f"- **{a['title'].rstrip('.')}.** {a['why']}" for a in aside)
+        parts.append(f"<details><summary>{SET_ASIDE_TITLE} ({len(aside)})</summary>\n\n{items}"
+                     "\n\n</details>")
     if lines := status_lines(status, result):
         parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
     scope = " (changes since the last review only)" if rerun else ""

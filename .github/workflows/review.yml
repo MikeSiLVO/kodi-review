@@ -447,7 +447,8 @@ jobs:
             python3 "$BOT/addon.py" prep
             cp "$BOT/ADDON.md" "$RUNNER_TEMP/instructions.md"
             schema=$(jq -c 'del(.properties.kodi22, .properties.kodi22_reason, .properties.breaks,
-              .properties.stands) | .required -= ["kodi22", "kodi22_reason"]' "$BOT/schema.json")
+              .properties.stands, .properties.set_aside) | .required -= ["kodi22", "kodi22_reason"]' \
+              "$BOT/schema.json")
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
           fi

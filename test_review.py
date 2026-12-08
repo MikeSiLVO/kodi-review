@@ -934,6 +934,17 @@ class KnowledgeTests(unittest.TestCase):
         self.assertTrue(text.endswith("Reviewed up to ffffffffffff. Kodi context: video/library."
                                       "</sub>"))
 
+    def test_set_aside(self):
+        """Set-aside problems fold under Next with reasons, three at most; none adds no fold."""
+        aside = [{"title": f"Problem {n}.", "why": f"Reason {n}."} for n in range(1, 5)]
+        text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], False)
+        self.assertIn("**Next:** A team member merges it.\n\n<details><summary>Also seen, not "
+                      "blocking (3)</summary>\n\n- **Problem 1.** Reason 1.\n- **Problem 2.** "
+                      "Reason 2.\n- **Problem 3.** Reason 3.\n\n</details>\n\n---\n\n", text)
+        self.assertNotIn("Problem 4", text)
+        self.assertNotIn("<details>", review.summary_text(dict(RESULT, set_aside=[]), {},
+                                                          "f" * 40, [], False))
+
     def test_nothing_standing(self):
         """No Where it stands line drops its divider and heading; the feedback ask gets a line."""
         result = {k: v for k, v in RESULT.items() if not k.startswith("kodi22")}
