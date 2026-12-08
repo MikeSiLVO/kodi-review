@@ -2925,11 +2925,13 @@ def cmd_usage():
 
 
 def refreshed_summary(body, problems, labels):
-    """Return the summary with Labels line and rules wait refreshed; applied suggestions dropped."""
+    """Return summary, Labels and rules wait refreshed; applied or area-settled suggestions cut."""
     line = LABELS_LINE.search(body)
+    area_set = any(AREA_LABEL.match(name) for name in labels)
     suggested = [name for part in (line[1].split("; ") if line else [])
                  if part.startswith("suggest ")
-                 for name in re.findall(r"`([^`]+)`", part) if name not in labels]
+                 for name in re.findall(r"`([^`]+)`", part)
+                 if name not in labels and not (area_set and AREA_LABEL.match(name))]
     text = labels_text(problems, suggested)
     body = with_status_line(body, LABELS_LINE, AFTER_LABELS, text and f"**Labels:** {text}")
     return with_waits(body, {RULES_WAIT: bool(rule_blockers(problems))})

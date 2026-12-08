@@ -3041,6 +3041,14 @@ class RefreshTests(unittest.TestCase):
         kept = review.refreshed_summary(body, [], ["v22 Piers"])
         self.assertIn("- **Labels:** suggest `Wiki: Needed`\n", kept)
 
+    def test_an_area_label_settles_other_area_suggestions(self):
+        """An area label the team sets drops the area labels the review suggested."""
+        body = self.summary("### Ready to merge",
+                            "- **Labels:** suggest `Component: Players`, `Wiki: Needed`\n")
+        settled = review.refreshed_summary(body, [], ["v22 Piers", "Component: Video"])
+        self.assertIn("- **Labels:** suggest `Wiki: Needed`\n", settled)
+        self.assertNotIn("Component: Players", settled)
+
     def test_a_lost_label_adds_the_line_and_the_wait_before_a_backport(self):
         """A rule broken after the review gets its line and waits before the master original."""
         body = self.summary("### Ready to merge once PR 30879 is merged on master", "")
