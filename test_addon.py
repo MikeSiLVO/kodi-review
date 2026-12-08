@@ -117,6 +117,8 @@ class PullShapeTests(unittest.TestCase):
         def check(pr=meta):
             return addon.older_branch_rows(pr, "script.test", "1.2.0", Path("scratch"), opened)
         with mock.patch.object(addon, "folder_tree", side_effect=tree), \
+                mock.patch.object(addon, "head_folder_tree",
+                                  side_effect=lambda _scratch, sha, folder: tree(sha, folder)), \
                 mock.patch.object(addon, "addon_version", return_value="1.2.0"), \
                 mock.patch.object(addon, "version_above", above):
             rows = check()

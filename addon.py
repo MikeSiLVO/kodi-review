@@ -179,6 +179,13 @@ def folder_tree(sha, folder):
     return next((e["sha"] for e in entries if e["path"] == folder and e["type"] == "tree"), None)
 
 
+def head_folder_tree(scratch, sha, folder):
+    """Return the folder's git tree id at the head commit, from the clone the check unpacked."""
+    done = subprocess.run(["git", "-C", str(scratch / "head" / f".git-{sha[:12]}"), "rev-parse",
+                           f"{sha}:{folder}"], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
 def addon_version(sha, folder, repo=REPO):
     """Return the version a folder's addon.xml gives at a commit, or None."""
     path = f"/repos/{repo}/contents/{urllib.parse.quote(folder)}/addon.xml?ref={sha}"
@@ -207,7 +214,7 @@ def older_branch_rows(meta, folder, version, scratch, pulls):
     others = [p for p in pulls
               if p["base"]["ref"] in older and p["number"] != meta["number"]
               and (m := RELEASE_TITLE.fullmatch((p["title"] or "").strip())) and m[1] == folder]
-    own = folder_tree(meta["head"]["sha"], folder) if others else None
+    own = head_folder_tree(scratch, meta["head"]["sha"], folder) if others else None
     rows = []
     for other in others:
         number, where, sha = other["number"], other["base"]["ref"], other["head"]["sha"]
@@ -540,8 +547,12 @@ def addon_result(head_tree, copy, folder, release):
 
 
 def check_addon_pr(scratch):
+    """Check the run's open pull request as GitHub reports it."""
+    return check_pull(scratch, *pull_request())
+
+
+def check_pull(scratch, meta, base, files, commits):
     """Check a pull request and the first add-on it changes, against the copy its branch serves."""
-    meta, base, files, commits = pull_request()
     head, branch = meta["head"]["sha"], meta["base"]["ref"]
     if branch in OLD_RELEASES:
         raise OutOfScope(f"the pull request targets {branch}; the add-on check covers "

@@ -75,6 +75,10 @@ The comment has the skin check's layout: a line of counts, then the new errors, 
 
 On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone with write access reviews the add-on's code as a review runs on xbmc/xbmc: findings as line comments, a summary at the end, and a re-review on each push while findings are open. It reads the pull request's changes to the add-on folder, without translations, binaries and bundled third-party code. It doesn't repeat what the add-on check reports, but the check's errors count in its verdict. Questions and replies under findings get no answer there, and there is no commits check.
 
+## Before submitting an add-on
+
+`python3 preflight.py <add-on repo> <branch>` runs the add-on check on an add-on's git repo as it would run on a pull request to that branch of xbmc/repo-scripts, or xbmc/repo-plugins for a plugin, and prints the comment. Nothing is pushed or posted. It checks what `git archive` ships at `HEAD`, or at the commit or tag `--ref` names, without development files such as `.github`, `tests` and `README.md`. `--review` adds the add-on review and prints its summary with every finding, using the Claude account signed in on that machine. It needs git, a signed-in `gh` and bubblewrap, and the Claude CLI for `--review`.
+
 ## Files
 
 | File | What it is |
@@ -96,6 +100,8 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `test_skin.py` | Offline tests: `python3 -m unittest test_skin` |
 | `addon.py` | Fetches the add-on and the copy its branch's users get now (the branch's own, else the newest older branch's), runs kdk's add-on check in its sandbox, adds the pull request's own rules, posts the add-on check |
 | `test_addon.py` | Offline tests: `python3 -m unittest test_addon` |
+| `preflight.py` | Runs the add-on check, and the add-on review on request, on a local add-on repo before it is submitted: `python3 preflight.py <repo> <branch>` |
+| `test_preflight.py` | Offline tests: `python3 -m unittest test_preflight` |
 | `commits.py` | Posts the commits check, updates the summary's Commits check line and tells the relay which head it checked |
 | `test_commits.py` | Offline tests: `python3 -m unittest test_commits` |
 | `redeliver.py` | Replays the App's webhook deliveries from the last two hours that never got through, run by `redeliver.yml`, which the relay starts every 10 minutes |
