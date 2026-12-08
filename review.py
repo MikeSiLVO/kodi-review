@@ -38,7 +38,7 @@ COMMITS_TITLE = "Commits check"
 COMMITS_CLEAN = "No problems."
 FORMATTING_CHECK = "Formatting"
 COMMITS_CHECK = "Commits"
-COMMITS_RULES = 1  # raise with any rule change; the relay's sweep rechecks heads checked before
+COMMITS_RULES = 2  # raise with any rule change; the relay's sweep rechecks heads checked before
 BACKPORT_OPEN = "Backport already open"
 SUBJECT_SHOWN = 100
 LISTED_PER_RULE = 3
@@ -801,6 +801,73 @@ def format_commit(parent, sha):
     raise RuntimeError(done.stderr.strip() or done.stdout.strip() or f"exit {done.returncode}")
 
 
+def patch_files(patch):
+    """Split a patch into its files, each with its path, header lines and hunks as line lists."""
+    files = []
+    for line in patch.splitlines():
+        if line.startswith("diff --git "):
+            files.append({"path": "", "header": [], "hunks": []})
+        if not files:
+            continue
+        if line.startswith("@@"):
+            files[-1]["hunks"].append([line])
+        elif files[-1]["hunks"]:
+            files[-1]["hunks"][-1].append(line)
+        else:
+            files[-1]["header"].append(line)
+            if line.startswith("+++ b/"):
+                files[-1]["path"] = line[6:]
+    return files
+
+
+def hunk_key(path, hunk):
+    """Key a hunk by its file, the lines it removes and the lines it adds."""
+    def joined(sign):
+        lines = [line[1:] for line in hunk[1:] if line.startswith(sign)]
+        return "\0" + "\0".join(lines) + "\0" if lines else ""
+    return path, joined("-"), joined("+")
+
+
+def nested(one, other):
+    """Whether two hunks share a file and one's removed and added lines run inside the other's."""
+    pairs = list(zip(one[1:], other[1:], strict=True))
+    return one[0] == other[0] and (all(a in b for a, b in pairs) or all(b in a for a, b in pairs))
+
+
+def needed_hunks(patch, heads):
+    """Cut a commit's patch to the hunks some head hunk matches; also return the heads matched."""
+    lines, hits, cut = [], set(), False
+    for file in patch_files(patch):
+        kept = []
+        for hunk in file["hunks"]:
+            key = hunk_key(file["path"], hunk)
+            found = {n for n, head in enumerate(heads) if nested(key, head)}
+            if found:
+                kept += hunk
+                hits |= found
+            else:
+                cut = True
+        if kept:
+            lines += file["header"] + kept
+    if not cut:
+        return patch, hits
+    return ("\n".join(lines) + "\n" if lines else ""), hits
+
+
+def head_split(patched, apply):
+    """Split the head's patch by commit, with commits a later one fixed; None if it won't split."""
+    heads = [hunk_key(file["path"], hunk) for file in patch_files(apply) for hunk in file["hunks"]]
+    shown, later, matched = [], [], set()
+    for commit in patched:
+        patch, hits = needed_hunks(commit["patch"], heads)
+        matched |= hits
+        if patch:
+            shown.append(dict(commit, patch=patch))
+        if patch != commit["patch"]:
+            later.append(commit)
+    return (shown, later) if len(matched) == len(heads) else None
+
+
 def jenkins_differs(base, head, apply):
     """Whether Jenkins' clang-format would patch the head differently; False if it can't run."""
     script, binary = (os.environ.get(name, "") for name in ("JENKINS_GIT_CLANG_FORMAT",
@@ -839,16 +906,16 @@ def machine_commit(commit):
     return author == "weblate" or author.endswith("[bot]")
 
 
-def commit_rows(commits, patched, apply, version, copied):
-    """Check the commit rules, a row per rule and subject, and formatting at head or per commit."""
+def commit_rows(commits, shown, later, apply, version, copied):
+    """Check the commit rules, a row per rule and subject, and formatting at head and per commit."""
     rows = []
     if apply:
-        places, files = format_spots({"commits": patched})
+        places, files = format_spots({"commits": shown or [{"patch": apply}]})
         rows.append(bot_row(FORMATTING_CHECK, "format.head", "error",
                             f"clang-format {version} {FORMAT_CHANGES} {plural(places, 'place')} "
                             f"in {plural(files, 'file')}"))
-    elif patched and not copied():
-        for p in patched:
+    if later and not copied():
+        for p in later:
             link = commit_link(p["sha"], p["subject"])
             rows.append(bot_row(FORMATTING_CHECK, "format.commit", "warning",
                                 f"{link} is not clang-formatted on its own; a later commit "
@@ -928,10 +995,11 @@ def cmd_format():
                 patched.append({"sha": commit["sha"], "patch": patch,
                                 "subject": commit["commit"]["message"].partition("\n")[0]})
         apply = format_commit(base, head) if patched else ""
+        shown, later = (head_split(patched, apply) if apply else ([], patched)) or ([], [])
         version = version.split("version", 1)[1].split()[0]
         facts = {"version": version, "checked": len(commits), "base": base,
-                 "commits": patched if apply else [], "apply": apply,
-                 "rows": commit_rows(commits, patched, apply, version, copies_original),
+                 "commits": shown, "apply": apply,
+                 "rows": commit_rows(commits, shown, later, apply, version, copies_original),
                  "jenkins": not restores and jenkins_differs(base, head, apply)}
     except (OSError, KeyError, IndexError, RuntimeError, subprocess.CalledProcessError,
             urllib.error.URLError) as err:
@@ -1722,25 +1790,29 @@ def commits_next(facts):
     return f"The author {joined(asks)}. " if asks else ""
 
 
+def lines_within(lines, used):
+    """Return the leading lines that fit in what the size limit leaves after the used characters."""
+    shown = []
+    for line in lines:
+        used += len(line) + 1
+        if used > FORMAT_CHAR_LIMIT:
+            break
+        shown.append(line)
+    return shown
+
+
 def format_details(facts):
     """Format the fence-free patches as one folded block, cut to size, labeled by commit if many."""
     parts, used, left = [], 0, 0
-    for commit in facts.get("commits") or []:
+    for commit in facts.get("commits") or [{"patch": facts.get("apply") or ""}]:
         lines = commit["patch"].splitlines()
-        if "```" in commit["patch"]:
-            left += len(lines)
-            continue
-        shown = []
-        for line in lines:
-            if used + len(line) + 1 > FORMAT_CHAR_LIMIT:
-                break
-            shown.append(line)
-            used += len(line) + 1
+        shown = [] if "```" in commit["patch"] else lines_within(lines, used)
+        used += sum(len(line) + 1 for line in shown)
         left += len(lines) - len(shown)
         if not shown:
             continue
         label = (f"{commit_link(commit['sha'], commit['subject'])}\n\n"
-                 if facts["checked"] > 1 else "")
+                 if facts["checked"] > 1 and "sha" in commit else "")
         parts.append(label + "```diff\n" + "\n".join(shown) + "\n```")
     if left:
         parts.append(f"{left} more line{'s' if left != 1 else ''} not shown.")

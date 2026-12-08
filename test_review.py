@@ -507,6 +507,27 @@ class FormatTests(unittest.TestCase):
         self.assertNotIn("Commit 2", text)
         self.assertIn(f"\n\n{len(PATCH.splitlines())} more lines not shown.\n\n</details>", text)
 
+    def test_unsplit_patch(self):
+        """A head patch no commit is matched to is shown whole, without a commit label."""
+        text = review.format_details(dict(self.facts(PATCH, checked=2), commits=[]))
+        self.assertTrue(text.startswith("<details><summary>clang-format changes</summary>\n\n"
+                                        "```diff\ndiff --git a/a.cpp"))
+
+    def test_head_split(self):
+        """A hunk the head lacks is cut and warned of; a head hunk no commit has stops the split."""
+        other = PATCH.replace("a.cpp", "b.cpp")
+        moved = PATCH.replace("@@ -1 +1,4 @@", "@@ -9 +9,4 @@")
+        first = {"sha": "1" * 40, "subject": "One", "patch": PATCH + other}
+        second = {"sha": "2" * 40, "subject": "Two", "patch": other}
+        self.assertEqual(review.head_split([first], PATCH + other), ([first], []))
+        self.assertEqual(review.head_split([first], moved), ([dict(first, patch=PATCH)], [first]))
+        self.assertEqual(review.head_split([first, second], other),
+                         ([dict(first, patch=other), second], [first]))
+        self.assertIsNone(review.head_split([second], PATCH))
+        self.assertIsNone(review.head_split([first], PATCH.replace("{\n+  return", "{\n+ return")))
+        both = PATCH.replace("@@ -1 +1,4 @@\n", "@@ -1,2 +1,5 @@\n-int  h;\n+int h;\n")
+        self.assertEqual(review.head_split([first], both), ([dict(first, patch=PATCH)], [first]))
+
     def test_fence_in_patch_not_shown(self):
         """A patch holding a code fence is counted as lines not shown."""
         text = review.format_details(self.facts(PATCH.replace("return x;", "``` x;")))
@@ -648,19 +669,23 @@ class FormatTests(unittest.TestCase):
         self.assertEqual([r["rule"] for r in facts["rows"]], ["pr.commit-subject"])
 
     def test_later_commit_fixing_formatting(self):
-        """A clean head warns without patches, not on a master copy; all reverts skip formatting."""
+        """A later fix warns beside a head split, not on a master copy; reverts skip formatting."""
         env = {"BASE_SHA": "a" * 40, "HEAD_SHA": "c" * 40, "CLANG_FORMAT": "cf"}
-        for whole, copied, undo, kept, rules in (("", False, "", 0, ["format.commit"]),
-                                                 ("", True, "", 0, []),
-                                                 (PATCH, False, "", 1, ["format.head"]),
-                                                 (PATCH, False, 'Revert "', 0, [])):
+        other = PATCH.replace("a.cpp", "b.cpp")
+        for whole, own, copied, undo, kept, rules in (
+                ("", PATCH, False, "", 0, ["format.commit"]),
+                ("", PATCH, True, "", 0, []),
+                (PATCH, PATCH, False, "", 1, ["format.head"]),
+                (PATCH, PATCH + other, False, "", 1, ["format.head", "format.commit"]),
+                (other, PATCH, False, "", 0, ["format.head"]),
+                (PATCH, PATCH, False, 'Revert "', 0, [])):
             commits = [{"sha": s * 40, "parents": [{"sha": p * 40}],
                         "commit": {"message": undo + m}}
                        for s, p, m in (("b", "a", "[A] Fix"), ("c", "b", "[A] Apply code style"))]
 
-            def patch(parent, sha, whole=whole):
+            def patch(parent, sha, whole=whole, own=own):
                 return whole if parent == "a" * 40 and sha == "c" * 40 else \
-                    PATCH if sha == "b" * 40 else ""
+                    own if sha == "b" * 40 else ""
             with tempfile.TemporaryDirectory() as tmp, \
                     mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                     mock.patch.object(review, "request", return_value={"commits": commits}), \
@@ -695,7 +720,7 @@ class FormatTests(unittest.TestCase):
                    commit("9", "Don't spin a core when paused"), commit("0", ""),
                    commit("5" * 2, "@team `x` <b>](https://e) " + "y" * 200)]
         with mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
-            rows = review.commit_rows(commits, [], "", "23.1.3", lambda: False)
+            rows = review.commit_rows(commits, [], [], "", "23.1.3", lambda: False)
         linked = [re.findall(r"/pull/7/commits/(\w+)\)", r["message"])[0][:12] for r in rows]
         self.assertEqual([(r["rule"], r["severity"], sha)
                           for r, sha in zip(rows, linked, strict=True)],
@@ -734,7 +759,7 @@ class FormatTests(unittest.TestCase):
                        commit(shas[3], "fixup! [win10] Stop"),
                        commit(shas[4], "fixup! [win10] Run")]
             with mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
-                return review.commit_rows(commits, [], "", "23.1.3", lambda: False)
+                return review.commit_rows(commits, [], [], "", "23.1.3", lambda: False)
         found = rows("abcde")
         url = f"https://redirect.github.com/{review.UPSTREAM}/pull/7/commits/"
         self.assertEqual([(r["message"], r["count"]) for r in found], [

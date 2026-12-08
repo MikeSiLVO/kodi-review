@@ -47,7 +47,7 @@ In xbmc/xbmc every pull request out of draft gets the commits check when it open
 
 | Rule | Severity | Finds |
 |---|---|---|
-| `format.head` | error | The pull request's changes as a whole need clang-format. The comment folds the patch, split by commit when several need it, and a block that applies it. When the patch is too large to paste, the `git clang-format` command that makes the same changes replaces the block. |
+| `format.head` | error | The pull request's changes as a whole need clang-format. The comment folds the patch, split by commit when several need it, and a block that applies it. The split leaves out a change a later commit already made, which gets `format.commit` instead; a patch that can't be split by commit is shown whole. When the patch is too large to paste, the `git clang-format` command that makes the same changes replaces the block. |
 | `pr.merge-commit` | error | A merge commit |
 | `pr.fixup-commit` | error | A `fixup!`, `squash!` or `amend!` commit still to be squashed into the commit it fixes |
 | `format.commit` | warning | A commit not clang-formatted on its own that a later commit fixes. Not checked on a backport with the same changes as its master original. |
