@@ -92,7 +92,10 @@ Look past the diff: when the change alters what a function, field, setting or qu
 for other callers, entry points (JSON-RPC, UPnP, Python, skins) and sibling code that still assume
 the old meaning, and name each one that breaks. When the change moves code to another thread, search
 the code that now runs there, beyond the diff, for calls that only work on the old thread, and name
-each one.
+each one. When the change replaces a value read live (a system query, a lookup, a call) with one
+stored earlier, work out each event that alters the live value (for a list, one item's state as
+well as which items it holds) and check that something updates the stored copy on it; for each
+event without such an update, name the readers that now see a stale value.
 
 When a finding is a case the change makes worse, check whether it is the price of a case the change
 fixes (another platform, input or order that the description or `discussion.md` names). If so, say
