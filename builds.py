@@ -14,6 +14,9 @@ LOG_LIMIT = 96 * 1024 * 1024
 ERROR_WINDOW = 2000
 ERROR_CONTEXT = 12
 EXCERPT_LIMIT = 6000
+ERRORS_LIMIT = 12_000
+CODE_LINES = 2
+SHOWN_ABOVE = "Also the errors shown above for {}."
 SHOWN_FILES = 3
 MESSAGE_LIMIT = 120
 TEST_FIELDS = "className,name,status,errorDetails,errorStackTrace"
@@ -37,6 +40,13 @@ MSVC_ERROR = re.compile(r"^\s*(.+?)\((\d+)(?:,\d+)?\): (?:fatal )?error (C\d{4})
 LINK_ERROR = re.compile(r"undefined reference to|Undefined symbols for architecture"
                         r"|error LNK\d{4}|ld: error")
 CMAKE_ERROR = re.compile(r"^CMake Error at (\S+?):(\d+)")
+INCLUDED = re.compile(r"^(?:In file included from |\s+from \S|\S.*: In (?:\w+ )*?(?:function|"
+                      r"constructor|destructor|instantiation of)\b)")
+NOTE = re.compile(r"^\s*\S.*?:\d+(?::\d+)?:\s+(?:note:|required (?:from|by)\b)")
+BLOCK_END = re.compile(r"^(?:\d+ errors? generated\.|\[\s*\d+%\] |.*: warning[: ])")
+SYSTEM_INCLUDE = re.compile(r"(?<![\w.@-])/[^\s'\"`()]*?/include/")
+PATH_DIRS = re.compile(r"(?:[A-Za-z]:)?(?:[^\s:'\"`()]*[/\\])+")
+PROJECT = re.compile(r"\s*\[[^\]]*\]$")
 WORKSPACE = re.compile(r"^.*?workspace[/\\][^/\\]+[/\\]")
 WORKSPACE_ANY = re.compile(r"(?:[A-Za-z]:)?[/\\][^\s\[\]()]*?workspace[/\\][^/\\\s]+[/\\]")
 REPO_PATH = re.compile(r"^(?:xbmc|cmake|addons|system|lib|tools/(?!depends/(?:target|native)/"
@@ -47,11 +57,12 @@ TARBALL = re.compile(r"^(.+?)-\d")
 
 
 class Cause(NamedTuple):
-    """Why one platform failed, whether this PR's code caused it and the log text that shows it."""
+    """Why one platform failed, whether this PR's code caused it, its log text and error blocks."""
 
     text: str
     code: bool
     excerpt: str = ""
+    blocks: tuple[str, ...] = ()
 
 
 def fetch(url, limit=None) -> bytes:
@@ -77,24 +88,32 @@ def failure_causes(url, files):
         timed_out = TIMED_OUT.search(fetch(url + "consoleText", LOG_LIMIT).decode(errors="replace"))
     groups: dict[tuple[str, bool], dict[str, str]] = {}
     excerpts: dict[tuple[str, bool], str] = {}
+    errors: dict[tuple[str, bool], list[str]] = {}
     for sub in build.get("subBuilds") or []:
-        if not PLATFORM_BUILD.fullmatch(sub.get("url") or ""):
+        if (cause := job_cause(sub, files, timed_out)) is None:
             continue
-        where = JENKINS + sub["url"]
-        if sub["result"] in ("FAILURE", "UNSTABLE"):
-            cause = platform_cause(where, files)
-        elif sub["result"] == "ABORTED" and timed_out:
-            cause = Cause(f"timed out after {timed_out[1]} minutes{RERUN}", False)
-        else:
-            continue
-        groups.setdefault(cause[:2], {}).setdefault(sub["jobName"], where)
+        groups.setdefault(cause[:2], {}).setdefault(sub["jobName"], JENKINS + sub["url"])
         excerpts.setdefault(cause[:2], cause.excerpt)
+        if cause.blocks:
+            errors.setdefault(cause[:2], []).extend(cause.blocks)
+    excerpts.update(group_errors(errors, groups))
     causes = [{"platforms": [[name, link] for name, link in names.items()], "text": text,
                "code": code, "excerpt": excerpts[text, code]}
               for (text, code), names in groups.items()]
     if any(cause["code"] for cause in causes):
         mark_shared(causes, build, files)
     return causes
+
+
+def job_cause(sub, files, timed_out):
+    """Return why one platform job failed or timed out; None for any other job or result."""
+    if not PLATFORM_BUILD.fullmatch(sub.get("url") or ""):
+        return None
+    if sub["result"] in ("FAILURE", "UNSTABLE"):
+        return platform_cause(JENKINS + sub["url"], files)
+    if sub["result"] == "ABORTED" and timed_out:
+        return Cause(f"timed out after {timed_out[1]} minutes{RERUN}", False)
+    return None
 
 
 def mark_shared(causes, build, files):
@@ -239,13 +258,17 @@ def error_cause(lines, stop):
     """Name the first MSVC error, else the build error nearest the first failed target."""
     for n, line in enumerate(lines):
         if found := MSVC_ERROR.match(line):
+            blocks = error_blocks(lines, 0, n)
             return Cause(error_text(found[1], found[2], f"{found[3]}: {found[4]}", found[5]),
-                         True, around(lines, n))
+                         True, blocks_text(blocks), blocks)
     start = max(0, stop - ERROR_WINDOW)
     for n in range(stop - 1, start - 1, -1):
-        if found := COMPILER_ERROR.match(lines[n]) or CMAKE_ERROR.match(lines[n]):
-            message = found[3] if found.re is COMPILER_ERROR else "CMake error"
-            return Cause(error_text(found[1], found[2], message), True, around(lines, n))
+        if found := COMPILER_ERROR.match(lines[n]):
+            blocks = error_blocks(lines, start, n)
+            return Cause(error_text(found[1], found[2], found[3]), True, blocks_text(blocks),
+                         blocks)
+        if found := CMAKE_ERROR.match(lines[n]):
+            return Cause(error_text(found[1], found[2], "CMake error"), True, around(lines, n))
         if LINK_ERROR.search(lines[n]):
             return Cause(f"link error: {code_span(lines[n])}", True, around(lines, n))
     return Cause("", False)
@@ -256,9 +279,97 @@ def around(lines, n):
     return excerpt("\n".join(lines[max(0, n - ERROR_CONTEXT):n + ERROR_CONTEXT + 1]))
 
 
+def is_error(line):
+    """Whether a log line is a compiler error."""
+    return bool(COMPILER_ERROR.match(line) or MSVC_ERROR.match(line))
+
+
+def in_repo(line):
+    """Whether a log line starts with a path in the repository."""
+    return bool(REPO_PATH.match(WORKSPACE_ANY.sub("", line).lstrip().replace("\\", "/")))
+
+
+def error_blocks(lines, first, n):
+    """Return the given error's block, then each other distinct one that names a repo file."""
+    blocks = [error_block(lines, n)]
+    keys = {block_key(blocks[0])}
+    for m in range(first, len(lines)):
+        if m == n or not is_error(lines[m]):
+            continue
+        block = error_block(lines, m)
+        key = block_key(block)
+        if key not in keys and any(in_repo(line) for line in block.splitlines()):
+            keys.add(key)
+            blocks.append(block)
+    return tuple(blocks)
+
+
+def error_block(lines, n):
+    """Excerpt an error with first and last include lines and notes, code only under repo files."""
+    start = n
+    while start > 0 and INCLUDED.match(lines[start - 1]):
+        start -= 1
+    included = lines[start:n] if n - start <= 2 else [lines[start], lines[n - 1]]
+    kept, ours, after = [lines[n]], in_repo(lines[n]), 0
+    for m in range(n + 1, len(lines)):
+        line = lines[m]
+        if is_error(line) or STOP.match(line) or BLOCK_END.match(line):
+            break
+        if INCLUDED.match(line):
+            continue
+        if NOTE.match(line):
+            kept.append(line)
+            ours, after = in_repo(line), 0
+            continue
+        after += 1
+        if after > CODE_LINES:
+            break
+        if ours:
+            kept.append(line)
+    return excerpt("\n".join(included + kept))
+
+
+def block_key(block):
+    """Key an error block by its error and note lines, cut to file names, no MSVC project."""
+    return "\n".join(PATH_DIRS.sub("", PROJECT.sub("", line)) for line in block.splitlines()
+                     if is_error(line) or NOTE.match(line))
+
+
+def group_errors(errors, groups):
+    """Error text per group, each error under its first group; later groups name its platforms."""
+    owners: dict[str, tuple[str, bool]] = {}
+    texts = {}
+    for group, blocks in errors.items():
+        new, earlier = [], {}
+        for block in blocks:
+            key = block_key(block)
+            if key not in owners:
+                owners[key] = group
+                new.append(block)
+            elif owners[key] != group:
+                earlier[owners[key]] = None
+        names = ", ".join(name for owner in earlier for name in groups[owner])
+        texts[group] = "\n\n".join(([blocks_text(new)] if new else [])
+                                   + ([SHOWN_ABOVE.format(names)] if names else []))
+    return texts
+
+
+def blocks_text(blocks):
+    """Join error blocks up to the errors cap, saying how many were left out."""
+    kept, size = [], 0
+    for block in blocks:
+        if kept and size + len(block) > ERRORS_LIMIT:
+            break
+        kept.append(block)
+        size += len(block)
+    left = len(blocks) - len(kept)
+    note = f"\n\n({left} more error{'s' if left > 1 else ''} left out)" if left else ""
+    return "\n\n".join(kept) + note
+
+
 def excerpt(text):
-    """Excerpt log text for the model up to a size cap, workspace paths cut to repository paths."""
-    return WORKSPACE_ANY.sub("", text)[:EXCERPT_LIMIT]
+    """Excerpt log text for the model up to a size cap, workspace and system include paths cut."""
+    return SYSTEM_INCLUDE.sub("", WORKSPACE_ANY.sub("", text))[:EXCERPT_LIMIT]
 
 
 def download_cause(lines, files):

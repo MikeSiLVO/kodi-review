@@ -3470,7 +3470,7 @@ class RefreshTests(unittest.TestCase):
         pending = self.summary("### Ready to merge once the test builds pass", "").replace(
             "sha= ", f"sha={head} ")
         cause = {"platforms": [["OSX-64", "https://j/2"]], "text": "build error at `xbmc/A.h:3`",
-                 "code": True, "excerpt": "xbmc/A.h:3:1: error: no type"}
+                 "code": True, "excerpt": "xbmc/A.h:3:1: error: no type\nxbmc\\C.h(9): error C2"}
         builds = {"count": 1, "failing": ["Jenkins"], "pending": [], "links": {}, "causes": [cause]}
         pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
               "milestone": {"title": "Piers 22.0"}, "head": {"sha": head}}
@@ -3492,7 +3492,8 @@ class RefreshTests(unittest.TestCase):
                 if written:
                     text = explain.read_text()
                     self.assertIn("## OSX-64: build error at `xbmc/A.h:3`\n\n```text\n"
-                                  "xbmc/A.h:3:1: error: no type\n```", text)
+                                  "xbmc/A.h:3:1: error: no type\nxbmc\\C.h(9): error C2\n```", text)
+                    self.assertIn("## xbmc/C.h\n\n```\n    1 | int a;", text)
                     self.assertLess(text.index("## xbmc/A.h\n\n```diff"),
                                     text.index("## xbmc/B.cpp\n\n```diff"))
                     self.assertIn("## xbmc/A.h\n\n```\n    1 | int a;\n    2 | struct A;\n```",

@@ -3,7 +3,7 @@
 A Jenkins build of a Kodi pull request failed on one or more platforms, and the log points at code. You explain the failure to the author as findings, where the pull request's changes cause it.
 
 `.kodi-review-run/explain.md` holds:
-- each failed platform group, with a one-line cause a log matcher wrote, then the log text, warnings or test output behind it. The one-line cause is a lead to check against that text, not a fact;
+- each failed platform group, with a one-line cause a log matcher wrote, then the log text, warnings or test output behind it. Each distinct compiler error appears once, under the first group that has it. A later group that has it too names the first group's platforms instead of repeating it; the later group fails on it as well. The one-line cause is a lead to check against that text, not a fact;
 - the pull request's diff, every changed file, with the files the failure names listed first; a very large diff leaves some files out and says so;
 - the files the failure names, at the head commit, with line numbers.
 

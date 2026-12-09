@@ -41,7 +41,7 @@ class LogTests(unittest.TestCase):
                          builds.Cause("can't download `xz-3.5.10.tar.gz`, a rerun may pass", False))
 
     def test_compiler_error_at_a_repository_path(self):
-        """The compiler error nearest the first failed target is named at its repository path."""
+        """The error nearest the first failed target is named at its repo path; repo errors show."""
         log = (f"{CLANG}build/build-exiv2/src/conftest.c:3:1: error: unknown type\n"
                + "[ 50%] Building CXX object\n" * 3
                + f"{CLANG}xbmc/utils/Foo.cpp:12:5: error: use of undeclared identifier 'x'\n"
@@ -50,8 +50,51 @@ class LogTests(unittest.TestCase):
         cause = builds.log_cause(log, FILES)
         self.assertEqual(cause[:2], (
             "build error at `xbmc/utils/Foo.cpp:12`: `use of undeclared identifier 'x'`", True))
-        self.assertIn("\nxbmc/utils/Foo.cpp:12:5: error: use of undeclared", cause.excerpt)
-        self.assertNotIn("workspace", cause.excerpt)
+        self.assertEqual(cause.excerpt, "xbmc/utils/Foo.cpp:12:5: error: use of undeclared "
+                         "identifier 'x'\n\nxbmc/utils/Bar.cpp:3:1: error: later error")
+        self.assertEqual(len(cause.blocks), 2)
+
+    def test_each_error_once_with_its_notes(self):
+        """Each distinct error shows once, cited one first, with includes, notes and repo code."""
+        sdk = "/Applications/Xcode.app/SDKs/MacOSX.sdk/usr/include/c++/v1/__memory/unique_ptr.h"
+
+        def error(header, name):
+            return (f"In file included from {CLANG}xbmc/a.cpp:1:\n"
+                    f"In file included from {CLANG}xbmc/b.h:2:\n"
+                    f"In file included from {CLANG}xbmc/{header}:3:\n"
+                    f"{sdk}:66:19: error: incomplete type '{name}'\n"
+                    "    static_assert(sizeof(_Tp) >= 0);\n                  ^~~\n"
+                    f"In file included from {CLANG}xbmc/a.cpp:1:\n"
+                    f"{CLANG}xbmc/{header}:35:3: note: destructor first required here\n"
+                    "   35 |   ~CDialog() override = default;\n      |   ^\n"
+                    "1 error generated.\n")
+        log = (error("Dialog.h", "CItem") + "[ 50%] Building CXX object\n"
+               + error("Dialog.h", "CItem") + error("Other.h", "CView")
+               + "make[2]: *** [build/Other.cpp.o] Error 1\n")
+        cause = builds.log_cause(log, FILES)
+        self.assertEqual(cause.blocks, (
+            "In file included from xbmc/a.cpp:1:\nIn file included from xbmc/Other.h:3:\n"
+            "c++/v1/__memory/unique_ptr.h:66:19: error: incomplete type 'CView'\n"
+            "xbmc/Other.h:35:3: note: destructor first required here\n"
+            "   35 |   ~CDialog() override = default;\n      |   ^",
+            "In file included from xbmc/a.cpp:1:\nIn file included from xbmc/Dialog.h:3:\n"
+            "c++/v1/__memory/unique_ptr.h:66:19: error: incomplete type 'CItem'\n"
+            "xbmc/Dialog.h:35:3: note: destructor first required here\n"
+            "   35 |   ~CDialog() override = default;\n      |   ^"))
+
+    def test_errors_cap(self):
+        """Errors past the cap are counted, not shown; the first always shows."""
+        with mock.patch.object(builds, "ERRORS_LIMIT", 10):
+            self.assertEqual(builds.blocks_text(("a" * 20, "b", "c")),
+                             "a" * 20 + "\n\n(2 more errors left out)")
+            self.assertEqual(builds.blocks_text(("a", "b")), "a\n\nb")
+
+    def test_system_include_paths_cut(self):
+        """System include paths are cut to the header; Windows and repo paths stay."""
+        text = ("/opt/ndk/sysroot/usr/include/c++/v1/vector:3: error\n"
+                r"C:\Program Files\Windows Kits\10\include\ucrt\stdio.h(1): error" "\n"
+                "xbmc/addons/kodi-dev-kit/include/kodi/Filesystem.h:9: note")
+        self.assertEqual(builds.excerpt(text), text.replace("/opt/ndk/sysroot/usr/include/", ""))
 
     def test_msvc_error_in_a_dependency(self):
         """An MSVC error outside the repository names the project it was building."""
@@ -146,6 +189,25 @@ class BuildTests(unittest.TestCase):
                  "text": warned.text, "code": True, "excerpt": "x.h:1: warning"},
                 {"platforms": [["WIN-64", "https://jenkins.kodi.tv/job/WIN-64/3/"]],
                  "text": "", "code": False, "excerpt": ""}])
+
+    def test_errors_show_once_across_groups(self):
+        """An error shows under its first group; a later group with it names those platforms."""
+        one, two = "xbmc/x.h:1:1: error: one", "xbmc/y.h:2:1: error: two"
+        build = {"result": "FAILURE", "subBuilds": [
+            {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/1/"},
+            {"jobName": "OSX-ARM64", "result": "FAILURE", "url": "job/OSX-ARM64/2/"},
+            {"jobName": "LINUX", "result": "FAILURE", "url": "job/LINUX/3/"},
+            {"jobName": "TVOS", "result": "FAILURE", "url": "job/TVOS/4/"}]}
+        causes = {"OSX": builds.Cause("a", True, one, (one,)),
+                  "LIN": builds.Cause("b", True, two, (two, one.replace("xbmc/", "xbmc\\"))),
+                  "TVO": builds.Cause("c", True, one, (one,))}
+        shown = "Also the errors shown above for OSX-64, OSX-ARM64."
+        with mock.patch.object(builds, "api", return_value=build), \
+                mock.patch.object(builds, "mark_shared"), \
+                mock.patch.object(builds, "platform_cause",
+                                  side_effect=lambda url, _files: causes[url.split("/")[4][:3]]):
+            self.assertEqual([cause["excerpt"] for cause in builds.failure_causes(PR, FILES)],
+                             [one, f"{two}\n\n{shown}", shown])
 
     def test_a_cause_other_authors_share_is_not_this_prs(self):
         """A code cause another author's recent build to the branch shares is marked, not code."""

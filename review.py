@@ -3283,7 +3283,7 @@ def explain_text(head, causes, files):
     for cause in causes:
         platforms = ", ".join(name for name, _ in cause["platforms"])
         parts.append(f"## {platforms}: {cause['text']}\n\n```text\n{cause['excerpt']}\n```")
-    told = "\n".join(f"{cause['text']}\n{cause['excerpt']}" for cause in causes)
+    told = "\n".join(f"{cause['text']}\n{cause['excerpt']}" for cause in causes).replace("\\", "/")
     named = [f for f in files if f["filename"] in told]
     parts.append("# The pull request's changes, the files the failure names first")
     size = 0
