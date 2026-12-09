@@ -2225,7 +2225,12 @@ def reviewer_model(effort=""):
     return f" by {name} {version} at {effort} effort"
 
 
-def summary_text(result, status, head, loose, scope, fixed=0, still_open=()):
+def earlier_note(count, state):
+    """Return the footer's count of earlier findings in a state, or nothing for none."""
+    return f" {count} earlier finding{'s' if count != 1 else ''} {state}." if count else ""
+
+
+def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), withdrawn=0):
     """Format the summary comment: verdict heading, Next, problems set aside, Where it stands."""
     counted = dict(result, findings=result["findings"] + list(still_open))
     parts = [f"### {verdict_line(counted, status)}\n{result['summary']}"]
@@ -2242,11 +2247,8 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=()):
     footer = f"Reviewed up to {head[:12]}{scope}{reviewer_model(effort)}."
     if status.get("knowledge"):
         footer += f" Kodi context: {', '.join(status['knowledge'])}."
-    if fixed:
-        footer += f" {fixed} earlier finding{'s' if fixed != 1 else ''} fixed."
-    if still_open:
-        footer += f" {len(still_open)} earlier finding{'s' if len(still_open) != 1 else ''}"
-        footer += " still open."
+    footer += (earlier_note(fixed, "fixed") + earlier_note(withdrawn, "withdrawn")
+               + earlier_note(len(still_open), "still open"))
     if counted["findings"]:
         footer += f"<br>{FEEDBACK_FOOTER}"
     parts.append(f"<sub>{footer}</sub>")
@@ -2392,30 +2394,43 @@ def standing_lines(standing):
     return lines
 
 
-def mark_fixed(prior, ids, head):
-    """Mark each fixed finding with its commit, queue it to resolve, tell repliers; return count."""
+def withdrawn_findings(prior, result, listed, fixed):
+    """Map each listed unfixed non-Serious finding withdrawn with a reason to that reason."""
     findings = {f.get("id"): f for f in prior}
-    marked = 0
-    for tid in ids:
+    withdrawn = {}
+    for item in result.get("withdrawn") or []:
+        tid = item.get("id")
+        severity = PRIOR_SEVERITY.match((findings.get(tid) or {}).get("finding") or "")
+        reason = unlinked(str(item.get("reason") or "").strip())
+        if tid in listed and tid not in fixed and severity and severity.group(1) != "Serious" \
+                and reason:
+            withdrawn[tid] = reason if reason.endswith(".") else reason + "."
+    return withdrawn
+
+
+def mark_settled(prior, notes):
+    """Mark each settled finding with its note, queue it to resolve, tell repliers; return ids."""
+    findings = {f.get("id"): f for f in prior}
+    marked = []
+    for tid, (note, reply) in notes.items():
         finding = findings.get(tid) or {}
         path = f"/repos/{REPO}/pulls/comments/{finding.get('comment')}"
         try:
             body = request("GET", path)["body"]
-            request("PATCH", path, {"body": fold_finding(FIXED_NOTE.format(head[:12]), body)})
-            marked += 1
+            request("PATCH", path, {"body": fold_finding(note, body)})
+            marked.append(tid)
             queue_resolve(finding.get("comment"))
             if finding.get("replied"):
-                note = "" if can_resolve() else f" {RESOLVE_NOTE}"
+                extra = "" if can_resolve() else f" {RESOLVE_NOTE}"
                 request("POST", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments/"
-                        f"{finding.get('comment')}/replies",
-                        {"body": f"Fixed in `{head[:12]}`.{note}"})
+                        f"{finding.get('comment')}/replies", {"body": f"{reply}{extra}"})
         except (urllib.error.URLError, KeyError, TypeError) as err:
-            print(f"Could not mark {tid} fixed: {err}")
+            print(f"Could not mark {tid} settled: {err}")
     return marked
 
 
 def cmd_post():
-    """Post new findings, mark fixed earlier ones, or note a failure; exit 1 on a credential."""
+    """Post new findings, settle earlier ones, or note a failure; exit 1 on a credential."""
     head = os.environ["HEAD_SHA"]
     result = load_result()
     if result is None:
@@ -2428,7 +2443,9 @@ def cmd_post():
     prior = load_prior()
     listed = {f.get("id") for f in prior if f.get("status", "open") == "open" or f.get("recheck")}
     fixed = [tid for tid in dict.fromkeys(result.get("fixed") or []) if tid in listed]
-    standing = standing_findings(prior, result, fixed)
+    withdrawn = withdrawn_findings(prior, result, listed, fixed)
+    settled = fixed + list(withdrawn)
+    standing = standing_findings(prior, result, settled)
     spots = finding_spots(prior, fixed, ("open", "withdrawn", "accepted", "resolved"))
     rank = SEVERITIES.index
     result = dict(result, findings=[
@@ -2438,23 +2455,30 @@ def cmd_post():
     inline, loose = place_findings(result["findings"], lines)
     scope = (MESSAGES_SCOPE if (RUN_DIR / "messages.md").exists()
              else CHANGES_SCOPE if (RUN_DIR / "new.diff").exists() else "")
-    still_open = [{"severity": severity} for severity in finding_spots(prior, fixed).values()]
+    still_open = [{"severity": severity} for severity in finding_spots(prior, settled).values()]
     still_open += [{"severity": f["severity"]} for f in standing]
     status = load_status()
     status = dict(status, reviews=writer_reviews(status.get("reviews")),
                   format=posted_format(load_format(), head), addon=load_addon_check(),
                   standing=standing_lines(standing))
-    summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open))
+    summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open,
+                                    len(withdrawn)))
     for comment in inline:
         comment["body"] = unlinked(comment["body"])
     reply = standing_reply(standing)
-    texts = [summary] + [c["body"] for c in inline] + ([reply[1]] if reply else [])
+    texts = ([summary] + [c["body"] for c in inline] + ([reply[1]] if reply else [])
+             + list(withdrawn.values()))
     if any(CREDENTIAL.search(text) for text in texts):
         post_summary(reviewed_sha(), WITHHELD, final=False)
         sys.exit(1)
-    marked = mark_fixed(prior, fixed, head)
-    if marked != len(fixed):
-        summary = unlinked(summary_text(result, status, head, loose, scope, marked, still_open))
+    notes = {tid: (FIXED_NOTE.format(head[:12]), f"Fixed in `{head[:12]}`.") for tid in fixed}
+    notes |= {tid: (WITHDRAWN_NOTE.format(why), f"Withdrawn. {why}")
+              for tid, why in withdrawn.items()}
+    marked = mark_settled(prior, notes)
+    if len(marked) != len(notes):
+        summary = unlinked(summary_text(result, status, head, loose, scope,
+                                        sum(tid in marked for tid in fixed), still_open,
+                                        sum(tid in marked for tid in withdrawn)))
     if inline:
         request("POST", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/reviews",
                 {"commit_id": head, "event": "COMMENT", "comments": inline})

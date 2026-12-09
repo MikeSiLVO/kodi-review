@@ -20,7 +20,7 @@ DEV_EXCLUDES = (".github", ".gitignore", ".gitattributes", ".editorconfig", "doc
 AGENT_CONFIG = (".claude", ".mcp.json", ".claude.json", ".gitmodules", ".ripgreprc", "CLAUDE.md",
                 "CLAUDE.local.md", "AGENTS.md", ".husky")
 NESTED_CONFIG = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
-ADDON_SCHEMA_DROPS = ("kodi22", "kodi22_reason", "breaks", "stands", "set_aside")
+ADDON_SCHEMA_DROPS = ("kodi22", "kodi22_reason", "breaks", "stands", "set_aside", "withdrawn")
 REVIEW_TIMEOUT = 3600
 MODEL = r"^\s+MODEL: (\S+)$"
 EFFORT = r"inputs\.effort \|\| '(\w+)'"

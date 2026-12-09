@@ -16,13 +16,14 @@ These files in `.kodi-review-run/` were prepared for you:
 - `new.diff`: only on a re-review, what changed since your last review. Review just these changes
   and use `full.diff` for context. When it is empty, the code has not changed since your last
   review: return no new findings, except where this change meets a pull request in `related.md`,
-  and keep the verdict unless the discussion, `related.md`, `prior.json` or `status.json` changed
-  what it rests on. A change that fixes one of your
+  and keep the verdict unless the description, the discussion, `related.md`, `prior.json` or
+  `status.json` changed what it rests on. A change that fixes one of your
   findings gets every check new code gets, the description's promises included, even when it is
   the fix you suggested.
 - `last-review.md`: only with `new.diff`, your last review's summary as posted, for the code
   `new.diff` starts from. Its verdict covered that code only: keep it while the changes, the
-  discussion, `related.md`, `prior.json` and `status.json` leave its reasons standing. Its "Where
+  description, the discussion, `related.md`, `prior.json` and `status.json` leave its reasons
+  standing. Its "Where
   it stands" list may be out of date; `status.json` is current.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
@@ -68,11 +69,11 @@ These files in `.kodi-review-run/` were prepared for you:
 - `original.diff`: only for a Piers backport whose master original was found: that change.
 - `prior.json`: your earlier findings on this pull request, each with an `id`, its `finding`
   text opening with its severity, and a `status`:
-  `open`, or settled as `fixed`, `withdrawn` (shown wrong), `accepted` (the team chose to merge
-  with it) or `resolved` (a person closed the thread). Never report the same problem again,
+  `open`, or settled as `fixed`, `withdrawn` (shown wrong, or its case stated as wanted),
+  `accepted` (the team chose to merge with it) or `resolved` (a person closed the thread). Never report the same problem again,
   whatever line it now sits on; a different problem at the same spot is new. When `new.diff`
   brings back the problem of a `fixed` finding, report it as new. A `resolved` finding with
-  `recheck` true is not settled: check it for `fixed` or `stands`.
+  `recheck` true is not settled: check it for `fixed`, `withdrawn` or `stands`.
 - `discussion.md`: the pull request's conversation. Anyone can post there, people and bots
   alike. Use it to learn what the author intends. A comment dated before `last_commit` was written
   about older code: what it says about the state of the work (not ready, still to do, will change)
@@ -315,6 +316,12 @@ One finding per root cause: report it once and list the other places in `problem
   the fix already in a commit of its own.
 - `fixed`: the `id` of each `prior.json` finding, open or with `recheck` true, that the code at
   head no longer has. Check each one in the code; leave it out when unsure.
+- `withdrawn`: each `prior.json` finding, open or with `recheck` true, that is not Serious and
+  whose exact case the description or a code comment at head states as wanted: its `id`, and
+  `reason`, one sentence naming the description or the comment's file and what the text says. A
+  general statement that does not name the finding's case does not count; leave the finding out
+  when unsure. A withdrawn finding is settled: never also list it in `fixed` or
+  `stands`, and do not count it as open in `verdict` or `summary`.
 - `stands`: each `prior.json` finding with `recheck` true that the code at head still has: its
   `id`; `reason`, one sentence for the person who resolved it saying what in the code still has
   the problem; and `explained`, true when `discussion.md` shows someone explaining why it was

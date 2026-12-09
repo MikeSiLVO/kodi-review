@@ -1567,6 +1567,31 @@ class PriorTests(unittest.TestCase):
         self.assertIn("1 earlier finding fixed. 1 earlier finding still open.", body)
         self.assertIn("### Needs more work · 1 problem (Moderate)", body)
 
+    def test_post_withdraws_listed_findings_short_of_serious(self):
+        """A withdrawn Minor gets its reason and leaves the count; a Serious one stays open."""
+        result = dict(RESULT, withdrawn=[{"id": "T1", "reason": "The description wants it"},
+                                         {"id": "T2", "reason": "Also wanted."},
+                                         {"id": "T9", "reason": "Not listed."}])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "summary_comments", return_value=[]), \
+                mock.patch.object(review, "changed_files", return_value=[]), \
+                mock.patch.object(review, "load_prior", return_value=[
+                    {"id": "T1", "comment": 11, "finding": "**Minor: A**"},
+                    {"id": "T2", "comment": 12, "finding": "**Serious: B**"}]), \
+                mock.patch.object(review, "request",
+                                  return_value={"body": "**Minor: A**\n\nWhy."}) as request, \
+                mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
+                                             "RESULT": json.dumps(result)}):
+            review.cmd_post()
+        edits = [c.args for c in request.call_args_list if c.args[0] == "PATCH"]
+        self.assertEqual(edits, [("PATCH", f"/repos/{review.REPO}/pulls/comments/11", {
+            "body": "**Withdrawn:** The description wants it.\n\n**Minor: A**\n\n<details>"
+                    "<summary>Details</summary>\n\nWhy.\n\n</details>"})])
+        body = request.call_args.args[2]["body"]
+        self.assertIn("1 earlier finding withdrawn. 1 earlier finding still open.", body)
+        self.assertIn("### Needs more work · 1 problem (Serious)", body)
+
     def test_a_message_finding_is_marked_and_read_back(self):
         """A finding about a commit message carries a mark its thread reads back as a flag."""
         finding = {"severity": "Minor", "title": "Subject names the wrong function",
@@ -2672,18 +2697,19 @@ class FollowUpTests(unittest.TestCase):
                                          self.thread("kodi-review", "dev", tid="T2")])
         self.assertEqual([f["replied"] for f in found], [False, True])
 
-    def test_fixed_finding_with_a_reply_gets_one(self):
-        """Marking a finding fixed replies in its thread only when a person replied there."""
+    def test_settled_finding_with_a_reply_gets_one(self):
+        """Settling a finding replies in its thread only when a person replied there."""
         prior = [{"id": "T1", "comment": 11, "replied": True},
                  {"id": "T2", "comment": 12, "replied": False}]
+        notes = {tid: ("**Fixed in `b`.**\n\n", "Fixed in `b`.") for tid in ("T1", "T2")}
         replies = f"/repos/{review.REPO}/pulls/7/comments/11/replies"
-        for can, body in (("false", f"Fixed in `{'b' * 12}`. {review.RESOLVE_NOTE}"),
-                          ("true", f"Fixed in `{'b' * 12}`.")):
+        for can, body in (("false", f"Fixed in `b`. {review.RESOLVE_NOTE}"),
+                          ("true", "Fixed in `b`.")):
             with tempfile.TemporaryDirectory() as tmp, \
                     mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                     mock.patch.object(review, "request", return_value={"body": "**Minor: A**"}) \
                     as req, mock.patch.dict(os.environ, {"FORK_PR": "7", "CAN_RESOLVE": can}):
-                self.assertEqual(review.mark_fixed(prior, ["T1", "T2"], "b" * 40), 2)
+                self.assertEqual(review.mark_settled(prior, notes), ["T1", "T2"])
                 queued = json.loads((Path(tmp) / "resolve.json").read_text())
             posts = [c.args for c in req.call_args_list if c.args[0] == "POST"]
             self.assertEqual(posts, [("POST", replies, {"body": body})])
