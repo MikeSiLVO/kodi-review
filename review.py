@@ -187,8 +187,17 @@ COMPAT_MARKS = {
     "xbmc/interfaces/json-rpc/schema/version.txt": (
         (JSONRPC_VERSION, 1, "JSON-RPC clients: version {old} to {new}, a new major version"),),
 }
-SUGGESTED_LABEL = re.compile(
-    r"^(Component|Platform|API change): |^(Wiki: Needed|Type: Breaking change)$")
+SUGGESTED_LABEL = re.compile(r"^API change: |^(Wiki: Needed|Type: Breaking change)$")
+AREA_PATHS = 10
+AREA_LEAST = 3
+AREA_SHARE = 2 / 3
+AREA_SINCE = timedelta(days=3 * 365)
+AREA_FIELD = ("p%d: history(path: $p%d, first: 30, since: $since) { nodes { "
+              "associatedPullRequests(first: 1) { nodes { number merged labels(first: 30) { nodes "
+              "{ name } } } } } }")
+AREA_QUERY = ("query($owner: String!, $name: String!, $ref: String!, $since: GitTimestamp!, %s) { "
+              "repository(owner: $owner, name: $name) { object(expression: $ref) { ... on Commit "
+              "{ %s } } } }")
 METAINFO = "tools/Linux/kodi.metainfo.xml.in"
 BACKPORT_OF = re.compile(r"backport(?:s| of)?\s+\S*?(?:#|/pull/)(\d+)", re.I)
 BACKPORT_TAG = re.compile(r"^\s*\[backport\]\s*", re.I)
@@ -1224,6 +1233,32 @@ def label_choices(pr):
             if SUGGESTED_LABEL.match(label["name"]) and label["name"] not in have]
 
 
+def area_labels(pr):
+    """Suggest area labels on two-thirds of 3+ labeled merges of its top files, if it has none."""
+    if any(AREA_LABEL.match(label["name"]) for label in pr["labels"]):
+        return []
+    files = sorted((f for f in changed_files() if f["status"] != "added"),
+                   key=lambda f: -(f["additions"] + f["deletions"]))
+    paths = [f.get("previous_filename") or f["filename"] for f in files[:AREA_PATHS]]
+    if not paths:
+        return []
+    owner, name = UPSTREAM.split("/")
+    query = AREA_QUERY % (", ".join(f"$p{i}: String!" for i in range(len(paths))),
+                          " ".join(AREA_FIELD % (i, i) for i in range(len(paths))))
+    since = (datetime.now(timezone.utc) - AREA_SINCE).strftime("%Y-%m-%dT%H:%M:%SZ")
+    commit = graphql(query, owner=owner, name=name, ref=pr["base"]["ref"], since=since,
+                     **{f"p{i}": path for i, path in enumerate(paths)})["repository"]["object"]
+    areas = {past["number"]: {label["name"] for label in past["labels"]["nodes"]
+                              if AREA_LABEL.match(label["name"])}
+             for history in commit.values() for node in history["nodes"]
+             for past in node["associatedPullRequests"]["nodes"] if past["merged"]}
+    labeled = [names for names in areas.values() if names]
+    if len(labeled) < AREA_LEAST:
+        return []
+    tally = Counter(name for names in labeled for name in names)
+    return [name for name, count in tally.most_common() if count >= AREA_SHARE * len(labeled)]
+
+
 def rule_problems(pr):
     """Check the pull request and the files it changes against Kodi's pull request rules."""
     labels = [label["name"] for label in pr["labels"]]
@@ -1413,9 +1448,10 @@ def cmd_status():
                   "conflicts": pr["mergeable_state"] == "dirty", "labels": labels,
                   "milestone": milestone}
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
-                          ("size", size_status), ("reviews", team_reviews),
-                          ("builds", build_status), ("backport", backport_status),
-                          ("references", references), ("compat", compat_status)):
+                          ("area_labels", area_labels), ("size", size_status),
+                          ("reviews", team_reviews), ("builds", build_status),
+                          ("backport", backport_status), ("references", references),
+                          ("compat", compat_status)):
             try:
                 status[key] = part(pr)
             except Exception:
@@ -1850,9 +1886,10 @@ def commits_status(facts):
 
 
 def labels_line(status, result):
-    """Format the Labels line from the label problems and the summary's labels the PR can take."""
+    """Format the Labels line: label problems, past merges' area labels, then summary choices."""
     choices = status.get("label_choices") or []
-    suggested = [name for name in dict.fromkeys(result.get("labels") or []) if name in choices]
+    suggested = (status.get("area_labels") or []) + [
+        name for name in dict.fromkeys(result.get("labels") or []) if name in choices]
     labels = labels_text(status.get("label_problems") or [], suggested)
     return "**Labels:** " + labels if labels else ""
 

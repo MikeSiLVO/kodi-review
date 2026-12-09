@@ -315,8 +315,7 @@ One finding per root cause: report it once and list the other places in `problem
   team will merge with it. Count each finding in `stands` as open, at its severity, in `verdict`
   and `summary`; a `recheck` finding in neither `fixed` nor `stands` stays settled.
 - `labels`: names from `label_choices` that this pull request clearly needs; empty when unsure.
-  Its area (`Component:` or `Platform:`) only when the labels in `status.json` include no
-  `Component:` or `Platform:` label. `Wiki: Needed` when it adds or changes something users,
+  `Wiki: Needed` when it adds or changes something users,
   skinners or add-on authors set or use: a setting, builtin, info label, skin or Python API, a
   JSON-RPC method, or, on purpose and not as a bug fix, what an existing setting, window or
   feature does. The `API change:` label that matches the interface it changes, when it changes

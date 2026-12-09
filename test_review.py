@@ -399,14 +399,42 @@ class RenderTests(unittest.TestCase):
                 "JSON-RPC clients: version 14.2.0 to 15.0.0, a new major version"])
 
     def test_label_suggestions(self):
-        """Suggested labels join the rule problems, limited to the choices and not repeated."""
+        """Rule problems, then area labels, then the summary's within the choices, not repeated."""
         status = {"label_problems": ["no milestone"],
                   "label_choices": ["Component: Video", "Wiki: Needed"]}
         result = dict(RESULT, labels=["Wiki: Needed", "Component: Made up", "Wiki: Needed"])
         self.assertEqual(review.status_lines(status, result)[0],
                          "**Labels:** no milestone; suggest `Wiki: Needed`")
-        self.assertEqual(review.status_lines({"label_choices": ["Component: Video"]}, dict(
-            RESULT, labels=["Component: Video"]))[0], "**Labels:** suggest `Component: Video`")
+        status = {"area_labels": ["Component: Video"], "label_choices": ["Wiki: Needed"]}
+        self.assertEqual(review.status_lines(status, dict(RESULT, labels=["Wiki: Needed"]))[0],
+                         "**Labels:** suggest `Component: Video`, `Wiki: Needed`")
+
+    def test_area_labels(self):
+        """A label on two-thirds of labeled merges is suggested; a merge seen twice counts once."""
+        def merge(number, *names, merged=True):
+            labels = {"nodes": [{"name": name} for name in names]}
+            return {"associatedPullRequests": {"nodes": [
+                {"number": number, "merged": merged, "labels": labels}]}}
+        video, linux, audio = "Component: Video", "Platform: Linux", "Component: Audio"
+        top = [merge(1, video, linux), merge(2, video), merge(5, "Type: Fix"),
+               merge(6, "Component: PVR", merged=False)]
+        rest = [merge(1, video, linux), merge(3, video, audio), merge(4, audio)]
+        files = [{"filename": "b.cpp", "status": "modified", "additions": 4, "deletions": 1},
+                 {"filename": "new.cpp", "status": "added", "additions": 500, "deletions": 0},
+                 {"filename": "a.cpp", "status": "modified", "additions": 90, "deletions": 10}]
+        pr = {"labels": [], "base": {"ref": "master"}}
+        for found, expected in (({"p0": {"nodes": top}, "p1": {"nodes": rest}}, [video]),
+                                ({"p0": {"nodes": top}, "p1": {"nodes": []}}, [])):
+            with mock.patch.object(review, "changed_files", return_value=files), \
+                    mock.patch.object(review, "graphql", return_value={
+                        "repository": {"object": found}}) as query:
+                self.assertEqual(review.area_labels(pr), expected)
+            asked = query.call_args.kwargs
+            self.assertEqual([asked["ref"], asked["p0"], asked["p1"], "p2" in asked],
+                             ["master", "a.cpp", "b.cpp", False])
+        with mock.patch.object(review, "graphql") as query:
+            self.assertEqual(review.area_labels({"labels": [{"name": linux}]}), [])
+        query.assert_not_called()
 
     def test_size_line(self):
         """The size line names the class and lines, and lines left out only when there are."""
@@ -429,8 +457,8 @@ class RenderTests(unittest.TestCase):
         """Only suggestable labels the pull request lacks are offered."""
         names = ["Component: Video", "Component: PVR", "Wiki: Needed", "v23 Q", "Type: Fix"]
         with mock.patch.object(review, "paged", return_value=[{"name": n} for n in names]):
-            self.assertEqual(review.label_choices({"labels": [{"name": "Component: PVR"}]}),
-                             ["Component: Video", "Wiki: Needed"])
+            self.assertEqual(review.label_choices({"labels": [{"name": "Wiki: Needed"}]}), [])
+            self.assertEqual(review.label_choices({"labels": []}), ["Wiki: Needed"])
 
     def test_unanswered_change_request(self):
         """A change request with no push or comment after it says so."""
