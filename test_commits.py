@@ -248,7 +248,7 @@ class RefreshTests(unittest.TestCase):
         with mock.patch.object(commits, "finished_summary", return_value=summary), \
                 mock.patch.object(commits, "code_unchanged", return_value=unchanged), \
                 mock.patch.object(commits, "request") as request:
-            commits.refresh_summary(checked, HEAD)
+            commits.refresh_summary(dict(checked, posted="#issuecomment-8"), HEAD)
         return [(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list]
 
     def test_head_summary(self):
@@ -256,7 +256,7 @@ class RefreshTests(unittest.TestCase):
         [(method, path, body)] = self.refresh(facts("pr.merge-commit"), HEAD)
         self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/5"))
         self.assertIn("### Ready to merge once the commits check passes\n", body)
-        self.assertIn("- **Commits check:** 1 error, see the commits check comment\n"
+        self.assertIn("- **Commits check:** [1 error](#issuecomment-8)\n"
                       "- **Next:** The author rebases to drop the merge commit. A maintainer "
                       "merges.\n", body)
         self.assertEqual(self.refresh(facts("pr.merge-commit"), "b" * 40), [])

@@ -9,9 +9,10 @@ import urllib.request
 
 from review import (CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_RULES, COMMITS_TITLE, CREDENTIAL,
                     FORMAT_MARKER, FORMATTING_CHECK, MARKER, REPO, WITHHELD, capped, code_unchanged,
-                    commits_errors, commits_findings, findings_mark, finished_summary,
-                    format_comments, format_folds, format_marker, hide_summaries, load_format,
-                    moved_summary, plural, push_format_due, refreshed_commits, request, unlinked)
+                    comment_anchor, commits_errors, commits_findings, findings_mark,
+                    finished_summary, format_comments, format_folds, format_marker, hide_summaries,
+                    load_format, moved_summary, plural, push_format_due, refreshed_commits, request,
+                    unlinked)
 
 JENKINS_NOTE = ("Jenkins checks formatting with clang-format 11, which formats some lines in this "
                 "pull request differently from clang-format {}.")
@@ -63,13 +64,15 @@ def post_check(facts, head, earlier, push):
     body = f"{format_marker(head, facts)}\n{WITHHELD if withheld else text}"
     last = FORMAT_MARKER.match(earlier[-1]["body"]) if earlier else None
     if push and earlier and (not facts["rows"] or last and last[2] == findings_mark(facts)):
-        if body != earlier[-1]["body"]:
-            request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
+        comment = earlier[-1]
+        if body != comment["body"]:
+            request("PATCH", f"/repos/{REPO}/issues/comments/{comment['id']}", {"body": body})
     else:
-        request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments", {"body": body})
+        comment = request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
+                          {"body": body})
         if earlier:
             hide_summaries(earlier)
-    return withheld
+    return withheld, comment
 
 
 def cmd_render():
@@ -91,12 +94,12 @@ def cmd_post():
     if sweep_quiet(facts, earlier):
         print("Nothing to post: a sweep posts a first check only for an error.")
         return
-    withheld = False
+    withheld, comment = False, None
     if os.environ.get("SOURCE") == "push" and not push_format_due(facts, earlier):
         print("Nothing to post: no problems, or none checked, and none reported before.")
     else:
-        withheld = post_check(facts, head, earlier, os.environ.get("SOURCE") == "push")
-    refresh_summary(facts, head)
+        withheld, comment = post_check(facts, head, earlier, os.environ.get("SOURCE") == "push")
+    refresh_summary(dict(facts, posted=comment_anchor(comment)) if comment else facts, head)
     if withheld:
         sys.exit(1)
 
