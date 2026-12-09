@@ -17,7 +17,7 @@ import skin
 
 KDK = Path(__file__).resolve().parent.parent / "kdk"
 WORK = Path.home() / ".cache" / "kodi-review-kdkcheck"
-LXML = "lxml==6.1.3"
+LXML = "lxml==6.2.1"
 SHOWN = 12
 CASES = {
     "copacetic-467": {"kind": "skins", "repo": "xbmc/repo-skins", "branch": "omega",
