@@ -85,7 +85,10 @@ These files in `.kodi-review-run/` were prepared for you:
   resolved: never describe that thread or its point as open or unanswered. Whether its problem
   still earns a finding goes by the rules above for an answered point and another bot's claim;
   with no answer in the thread, check the point in the code as you would a claim.
-  Your own earlier findings go by `prior.json`.
+  Your own earlier findings go by `prior.json`. A login marked `(team)` is a Kodi team member who
+  can merge, as is the author of a `status.json` review with `team` true; anyone else cannot, however active in
+  the area. When `next_step` or `summary` names who should review, decide or merge next, name
+  only such a team member; otherwise name the area, such as "a games maintainer".
 
 Branches: `master` is Kodi 23 in development. `Piers` is Kodi 22 at the release candidate stage,
 where small, safe fixes belong, and fixes for regressions Kodi 22 itself introduced. In text for
@@ -286,8 +289,8 @@ One finding per root cause: report it once and list the other places in `problem
   merge". `Merge after small fixes` when every finding is Minor; `Needs more work` when any is
   Moderate or Serious. When the code is sound but the pull request waits on an open choice:
   `Needs a maintainer decision` when one area's maintainers can settle the choice, such as which
-  of the author's options answers a reviewer's objection, naming the area, or the maintainer by
-  plain name from the discussion, in `summary`; `Needs a team decision` when no single area can,
+  of the author's options answers a reviewer's objection, naming the area, or a team
+  member by plain name, in `summary`; `Needs a team decision` when no single area can,
   such as whether Kodi wants the change at all, a choice across areas or project policy, saying
   why in `summary`. A Piers pull request in the cases under Backports also gets `Needs a team
   decision`. `Likely to be closed` when `status.json` or the discussion shows it superseded or
