@@ -386,8 +386,9 @@ def summary_comment():
     return comments[-1] if comments else None
 
 
+@functools.cache
 def changed_files():
-    """Return the reviewed change's files with their patches, a blind replay's from its commits."""
+    """Return the change's files with patches, once per run; a blind replay's from its commits."""
     if os.environ.get("REPLAY_SHA"):
         span = f"{os.environ['BASE_SHA']}...{os.environ['HEAD_SHA']}"
         return request("GET", f"/repos/{UPSTREAM}/compare/{span}")["files"]
