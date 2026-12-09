@@ -584,10 +584,8 @@ jobs:
           BASE_SHA: ${{ steps.refs.outputs.base_sha }}
           CLANG_FORMAT: ${{ runner.temp }}/clang-format/bin/clang-format
           GIT_CLANG_FORMAT: ${{ runner.temp }}/git-clang-format/bin/git-clang-format
-          JENKINS_CLANG_FORMAT: ${{ runner.temp }}/jenkins-clang-format/bin/clang-format
-          JENKINS_GIT_CLANG_FORMAT: ${{ runner.temp }}/jenkins-git-clang-format/bin/git-clang-format
         run: |
-          for tool in clang-format git-clang-format jenkins-clang-format jenkins-git-clang-format; do
+          for tool in clang-format git-clang-format; do
             python3 -m venv "$RUNNER_TEMP/$tool"
             "$RUNNER_TEMP/$tool/bin/pip" install -q --require-hashes --only-binary :all: \
               -r "$BOT/vendor/$tool.txt" || echo "::warning::$tool did not install"
