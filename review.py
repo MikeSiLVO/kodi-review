@@ -167,6 +167,9 @@ AUTHOR_ASK = (r"(?:applies the formatting patch(?: above)?|rebases to drop the m
 NEXT_LINE = re.compile(rf"^(- )?\*\*Next:\*\* (?:The author {AUTHOR_ASK}"
                        rf"(?:(?:, | and ){AUTHOR_ASK})*\. )?", re.M)
 READY_HEADING = re.compile(r"^### Ready to merge(?: once (.*))?$", re.M)
+VERDICT_HEADING = re.compile(r"^### (.+?)(?: · (\d+) problems? \(([^)]*)\))?$", re.M)
+BUILD_LEAD = "The test builds fail on this pull request's code."
+BUILD_NEXT = "The author fixes the build break. "
 ABI = re.compile(r'<backwards-compatibility abi="(?P<value>[\d.]+)"')
 ADDON_VERSION = re.compile(r'<addon id="[\w.]+" version="(?P<value>[\d.]+)"')
 BINARY_MIN = re.compile(r'#define ADDON_(?P<key>(?:GLOBAL|INSTANCE)_VERSION_\w+?)_MIN\s+'
@@ -3322,7 +3325,7 @@ def head_file(path, head):
 
 
 def cmd_explain():
-    """Post build failure findings inline or in one comment while head; exit 1 on a credential."""
+    """Post build findings while head and count them in its summary; exit 1 on a credential."""
     head = json.loads((RUN_DIR / "explain.json").read_text())["head"]
     try:
         result = json.loads((RUN_DIR / "result.json").read_text())
@@ -3349,6 +3352,37 @@ def cmd_explain():
     if loose:
         request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
                 {"body": unlinked("\n\n".join(loose))})
+    update_build_summary(head, findings)
+
+
+def update_build_summary(head, findings):
+    """Update the summary to count the build findings, only while it covers the failed head."""
+    summary = finished_summary()
+    marker = MARKER.match(summary["body"]) if summary else None
+    if not summary or not marker or marker[1] != head:
+        return
+    body = with_build_findings(summary["body"], findings)
+    if body != summary["body"]:
+        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+
+
+def with_build_findings(body, findings):
+    """Return summary with build findings in its verdict, no-problems lead replaced, Next asked."""
+    heading = VERDICT_HEADING.search(body)
+    if not heading:
+        return body
+    pairs = re.findall(r"(\d+) (\w+)", heading[3] or "")
+    earlier = ([name for count, name in pairs for _ in range(int(count))] if pairs
+               else [heading[3]] if heading[3] else [])
+    verdict = "Ready to merge" if heading[1].startswith("Ready to merge") else heading[1]
+    severities = [f["severity"] for f in findings] + earlier
+    line = "### " + verdict_line({"verdict": verdict,
+                                  "findings": [{"severity": s} for s in severities]}, {})
+    body = body[:heading.start()] + line + body[heading.end():]
+    body = body.replace(f"{line}\nNo blocking problems.", f"{line}\n{BUILD_LEAD}", 1)
+    if found := NEXT_LINE.search(body):
+        body = body[:found.end()] + BUILD_NEXT + body[found.end():]
+    return body
 
 
 def skip_kept_code():

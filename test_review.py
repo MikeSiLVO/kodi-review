@@ -3521,6 +3521,7 @@ class RefreshTests(unittest.TestCase):
                 mock.patch.object(review, "request",
                                   return_value={"head": {"sha": head}}) as request, \
                 mock.patch.object(review, "changed_files", return_value=files), \
+                mock.patch.object(review, "finished_summary", return_value=None), \
                 mock.patch.dict(os.environ, {"FORK_PR": "7"}):
             (Path(tmp) / "explain.json").write_text(json.dumps({"head": "a" * 40}))
             (Path(tmp) / "result.json").write_text(json.dumps(result))
@@ -3537,6 +3538,38 @@ class RefreshTests(unittest.TestCase):
             "body": "**Serious: Breaks the macOS build**\n\nP.\n\n**Fix:** F."}])
         self.assertEqual(posts[1][1], f"/repos/{review.REPO}/issues/7/comments")
         self.assertTrue(posts[1][2]["body"].startswith("`xbmc/C.h:9`\n**Serious:"))
+
+    def test_build_findings_join_the_summary_verdict(self):
+        """Build findings count in the heading, replace a no-problems lead and join Next."""
+        ready = ("<!-- kodi-review sha=a -->\n### Ready to merge once the test builds pass\n"
+                 "No blocking problems.\n\n**Next:** A maintainer merges it.\n")
+        serious = [{"severity": "Serious"}]
+        self.assertEqual(review.with_build_findings(ready, serious), (
+            "<!-- kodi-review sha=a -->\n### Needs more work · 1 problem (Serious)\n"
+            f"{review.BUILD_LEAD}\n\n**Next:** {review.BUILD_NEXT}A maintainer merges it.\n"))
+        small = ("### Merge after small fixes · 2 problems (1 Moderate, 1 Minor)\nTwo slips.\n\n"
+                 "**Next:** The author applies the formatting patch above. Then merge.\n")
+        self.assertEqual(review.with_build_findings(small, serious), (
+            "### Needs more work · 3 problems (1 Serious, 1 Moderate, 1 Minor)\nTwo slips.\n\n"
+            "**Next:** The author applies the formatting patch above. "
+            f"{review.BUILD_NEXT}Then merge.\n"))
+        team = "### Needs a team decision\nWhether Kodi wants it.\n"
+        self.assertTrue(review.with_build_findings(team, serious).startswith(
+            "### Needs a team decision · 1 problem (Serious)\nWhether Kodi wants it."))
+
+    def test_explanation_updates_the_summary_of_its_head(self):
+        """The summary of the failed head is patched; one for another head is left alone."""
+        for sha, patched in (("a" * 40, True), ("b" * 40, False)):
+            summary = {"id": 5, "body": f"<!-- kodi-review sha={sha} -->\n### Ready to merge\n"
+                                        "No blocking problems.\n"}
+            with mock.patch.object(review, "finished_summary", return_value=summary), \
+                    mock.patch.object(review, "request") as request:
+                review.update_build_summary("a" * 40, [{"severity": "Serious"}])
+            calls = [c.args for c in request.call_args_list]
+            self.assertEqual(calls, [(
+                "PATCH", f"/repos/{review.REPO}/issues/comments/5",
+                {"body": f"<!-- kodi-review sha={sha} -->\n### Needs more work · 1 problem "
+                         f"(Serious)\n{review.BUILD_LEAD}\n"})] if patched else [])
 
     def test_no_explanation_after_a_push_or_without_findings(self):
         """Nothing posts once the PR moved past the failed build, or when the model found none."""
