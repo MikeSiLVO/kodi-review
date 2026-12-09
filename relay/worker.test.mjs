@@ -623,6 +623,9 @@ test("a summary moved to a new head waits on that head's builds; other edits cha
     await track("issue_comment", edit(summary(head, "pending (Jenkins)"),
       summary("c".repeat(40), "passing")), REPOS, db);
     assert.deepEqual(rows(), []);
+    await track("issue_comment", edit(summary("c".repeat(40), "passing"),
+      summary(old, "not started (Jenkins)")), REPOS, db);
+    assert.deepEqual(rows(), [old]);
   });
 
 test("a limit note stores its pull request until the review is due, and starts it then",

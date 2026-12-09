@@ -283,8 +283,16 @@ class LabelTests(unittest.TestCase):
         statuses = {"statuses": [{"context": "default", "state": "pending", "target_url": "u"}]}
         with mock.patch.object(review, "request", side_effect=[runs, statuses]):
             self.assertEqual(review.build_status({"head": {"sha": "a"}}), {
-                "count": 2, "failing": ["WIN-64"], "pending": ["Jenkins"],
+                "count": 2, "failing": ["WIN-64"], "pending": ["Jenkins"], "unstarted": [],
                 "links": {"Jenkins": "u"}})
+
+    def test_jenkins_not_reported_is_unstarted(self):
+        """Jenkins missing from the statuses is not started, with or without other checks."""
+        runs = {"check_runs": [{"name": "Lint", "conclusion": "success", "details_url": None}]}
+        for found in ({"check_runs": []}, runs):
+            with mock.patch.object(review, "request", side_effect=[found, {"statuses": []}]):
+                self.assertEqual(review.build_status({"head": {"sha": "a"}})["unstarted"],
+                                 ["Jenkins"])
 
     def test_failing_jenkins_gets_causes(self):
         """A failing Jenkins status is read for causes against the pull request's files."""
@@ -3335,6 +3343,13 @@ class RefreshTests(unittest.TestCase):
         self.assertIn("- **Test builds:** failing ([Jenkins](https://j/1))\n", failed)
         self.assertIn("### Ready to merge once the test builds pass\n", failed)
 
+    def test_unstarted_builds_wait(self):
+        """Builds Jenkins never started get a not started line and the builds wait."""
+        unstarted = review.refreshed_builds(self.summary("### Ready to merge", ""), {
+            "count": 0, "failing": [], "pending": [], "unstarted": ["Jenkins"]})
+        self.assertIn("- **Test builds:** not started (Jenkins)\n", unstarted)
+        self.assertIn("### Ready to merge once the test builds pass\n", unstarted)
+
     def test_failing_builds_list_their_causes(self):
         """Each Jenkins cause gets a line under Test builds, replaced whole on the next refresh."""
         causes = [{"platforms": [["OSX-64", "https://j/2"], ["OSX-ARM64", "https://j/3"]],
@@ -3387,6 +3402,12 @@ class RefreshTests(unittest.TestCase):
         self.assertTrue(moved.startswith(f"<!-- kodi-review sha={'b' * 40} -->\n"
                                          "### Ready to merge once the test builds pass\n"))
         self.assertIn("- **Test builds:** pending (Jenkins)\n- **Size:**", moved)
+        unstarted = body.replace("passing", "not started (Jenkins)")
+        with mock.patch.object(review, "MERGEABLE_TRIES", 2):
+            kept = self.kept(unstarted, settled, {"count": 0, "failing": [], "pending": [],
+                                                  "unstarted": ["Jenkins"]})
+        assert kept is not None
+        self.assertIn("- **Test builds:** not started (Jenkins)\n- **Size:**", kept)
         dirty = dict(settled, mergeable=False, mergeable_state="dirty")
         clean = body.replace("- **Conflicts:** yes, needs a rebase onto master\n", "").replace(
             " once the conflicts are resolved", "")

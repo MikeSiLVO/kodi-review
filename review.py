@@ -133,6 +133,7 @@ FORMAT_WAIT = "formatted"  # deprecated
 COMMITS_WAIT = "the commits check passes"
 ADDON_WAIT = "the add-on check passes"
 BUILDS_WAIT = "the test builds pass"
+NOT_STARTED = "not started"
 CONFLICTS_WAIT = "the conflicts are resolved"
 RULES_WAIT = "the pull request rules are met"
 WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT)
@@ -210,7 +211,8 @@ REFERENCE_LIMIT = 5
 CONTAINED = ("BEHIND", "IDENTICAL")
 RELEASE_BRANCHES = {"kodi21": "Omega", "kodi22": "Piers"}
 NOT_BUILDS = re.compile(r"CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\)")
-BUILD_NAMES = {"default": "Jenkins"}
+JENKINS = "Jenkins"
+BUILD_NAMES = {"default": JENKINS}
 FAILED = {"failure", "error", "timed_out", "action_required", "startup_failure"}
 SEVERITIES = ("Serious", "Moderate", "Minor")
 KEPT = re.compile(r"(```.*?```|`[^`\n]*`|\[[^\]\n]*\]\(https://redirect\.github\.com/[^)\s]*\))",
@@ -1325,6 +1327,7 @@ def build_status(pr):
     status = {"count": len(builds),
               "failing": sorted(n for n, (s, _) in builds.items() if s in FAILED),
               "pending": sorted(n for n, (s, _) in builds.items() if s == "pending"),
+              "unstarted": [] if JENKINS in builds else [JENKINS],
               "links": {n: url for n, (_, url) in builds.items() if url}}
     if "Jenkins" in status["failing"] and "Jenkins" in status["links"]:
         status["causes"] = jenkins_causes(pr, status["links"]["Jenkins"])
@@ -1844,7 +1847,14 @@ def builds_line(builds):
         return f"**Test builds:** failing ({linked_builds(builds['failing'], links)}){causes}"
     if builds.get("pending"):
         return f"**Test builds:** pending ({linked_builds(builds['pending'], links)})"
+    if builds.get("unstarted"):
+        return f"**Test builds:** {NOT_STARTED} ({', '.join(builds['unstarted'])})"
     return "**Test builds:** passing" if builds.get("count") else ""
+
+
+def builds_blocking(builds):
+    """Whether a test build failed, is pending or has not started."""
+    return bool(builds.get("failing") or builds.get("pending") or builds.get("unstarted"))
 
 
 def labels_text(problems, suggested):
@@ -2199,7 +2209,7 @@ def settled_verdict(result, status):
         waits = [wait for wait, blocked in
                  ((COMMITS_WAIT, commits_errors(status.get("format") or {})),
                   (ADDON_WAIT, (status.get("addon") or {}).get("errors")),
-                  (BUILDS_WAIT, builds.get("failing") or builds.get("pending")),
+                  (BUILDS_WAIT, builds_blocking(builds)),
                   (CONFLICTS_WAIT, status.get("conflicts")),
                   (RULES_WAIT, rule_blockers(status.get("label_problems") or [])),
                   (f"PR {backport.get('original')} is merged on master",
@@ -3207,7 +3217,7 @@ def refreshed_reviews(body, reviews):
 def refreshed_builds(body, builds):
     """Return the summary with its Test builds line and builds wait refreshed."""
     body = with_status_line(body, BUILDS_LINE, AFTER_BUILDS, builds_line(builds))
-    return with_waits(body, {BUILDS_WAIT: bool(builds.get("failing") or builds.get("pending"))})
+    return with_waits(body, {BUILDS_WAIT: builds_blocking(builds)})
 
 
 def refreshed_conflicts(body, conflicts, base):
@@ -3431,7 +3441,8 @@ def refresh_kept_code(reviewed):
             body = refreshed_commits(body, facts)
     builds = build_status(pr)
     # a new head's builds can take a minute to report
-    if not builds["count"] and BUILDS_LINE.search(body) and REPO not in ADDON_REPOS:
+    if (not builds["count"] and (line := BUILDS_LINE.search(body)) and NOT_STARTED not in line[0]
+            and REPO not in ADDON_REPOS):
         builds = dict(builds, count=1, pending=sorted(set(BUILD_NAMES.values())))
     body = refreshed_builds(body, builds)
     if (conflicts := known_conflicts(pr)) is not None:
