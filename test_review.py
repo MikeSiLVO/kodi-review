@@ -297,6 +297,15 @@ class LabelTests(unittest.TestCase):
                              ["cause"])
         causes.assert_called_once_with("u", {"a.cpp"})
 
+    def test_review_builds_drop_excerpts(self):
+        """The review's build status keeps each cause but not its log excerpt."""
+        cause = {"platforms": [["OSX-64", "l"]], "text": "build error", "code": True,
+                 "excerpt": "x.h:1: error"}
+        builds = {"count": 1, "causes": [cause]}
+        with mock.patch.object(review, "build_status", return_value=builds):
+            self.assertEqual(review.review_builds({}), {"count": 1, "causes": [
+                {"platforms": [["OSX-64", "l"]], "text": "build error", "code": True}]})
+
     def test_addon_repos_have_no_builds(self):
         """An add-on repo lists no test builds, without asking GitHub for its checks."""
         with mock.patch.object(review, "REPO", "xbmc/repo-plugins"), \

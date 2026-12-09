@@ -1328,6 +1328,14 @@ def build_status(pr):
     return status
 
 
+def review_builds(pr):
+    """Return the build status for the review, its causes without log excerpts."""
+    builds = build_status(pr)
+    for cause in builds.get("causes") or []:
+        cause.pop("excerpt", None)
+    return builds
+
+
 def jenkins_causes(pr, url):
     """Return why each failed Jenkins platform failed; none if Jenkins or PR files can't be read."""
     try:
@@ -1449,7 +1457,7 @@ def cmd_status():
                   "milestone": milestone}
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
                           ("area_labels", area_labels), ("size", size_status),
-                          ("reviews", team_reviews), ("builds", build_status),
+                          ("reviews", team_reviews), ("builds", review_builds),
                           ("backport", backport_status), ("references", references),
                           ("compat", compat_status)):
             try:
