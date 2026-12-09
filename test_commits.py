@@ -32,16 +32,6 @@ def facts(*rules, patch=""):
 class TextTests(unittest.TestCase):
     """The commits check comment: commits and clang-format checked, then findings by severity."""
 
-    def test_jenkins_note(self):
-        """Where Jenkins' clang-format differs, a line before the footer says so."""
-        note = ("Jenkins checks formatting with clang-format 11, which formats some lines in "
-                "this pull request differently from clang-format 23.1.3.")
-        for checked in (dict(facts(), jenkins=True),
-                        dict(facts("format.head", patch=PATCH), jenkins=True)):
-            text = commits.commits_text(checked, HEAD)
-            self.assertIn(f"\n\n{note}\n\n<sub>Checked up to aaaaaaaaaaaa.", text)
-        self.assertNotIn("Jenkins", commits.commits_text(facts("format.head", patch=PATCH), HEAD))
-
     def test_clean(self):
         """A clean or unchecked check says which and ends on the commit it checked."""
         self.assertEqual(commits.commits_text(facts(), HEAD),

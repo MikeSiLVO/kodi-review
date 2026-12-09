@@ -737,27 +737,6 @@ class FormatTests(unittest.TestCase):
                 review.format_commit("p", "c")
         self.assertEqual(run.call_args.args[0][:3], ["gcf", "--binary", "cf"])
 
-    def test_jenkins_differs(self):
-        """Jenkins' patch counts once its tools ran and it differs beyond patch places."""
-        def ran(code, out=""):
-            return subprocess.CompletedProcess([], code, out, "")
-        moved = PATCH.replace("index 1..2", "index 3..4").replace("@@ -1 +1,4 @@", "@@ -9 +9,4 @@")
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.dict(os.environ, {"JENKINS_GIT_CLANG_FORMAT": str(Path(tmp, "gcf")),
-                                             "JENKINS_CLANG_FORMAT": str(Path(tmp, "cf"))}), \
-                mock.patch.object(review, "moved_parent", return_value="p"), \
-                mock.patch.object(review.subprocess, "run") as run:
-            self.assertFalse(review.jenkins_differs("b", "h", PATCH))
-            run.assert_not_called()
-            for name in ("gcf", "cf"):
-                Path(tmp, name).touch()
-            for code, out, apply, differs in ((0, moved, PATCH, False), (0, "", PATCH, True),
-                                              (0, PATCH, "", True), (2, "", PATCH, False),
-                                              (0, "no modified files to format\n", "", False)):
-                run.return_value = ran(code, out)
-                self.assertEqual(review.jenkins_differs("b", "h", apply), differs, (code, out))
-        self.assertEqual(run.call_args.args[0][1:3], ["--binary", str(Path(tmp, "cf"))])
-
     def test_commits_come_from_the_pull_request_repository(self):
         """Commits are fetched from the pull request's repository, never the checkout's origin."""
         commits = [{"sha": "b" * 40, "parents": [{"sha": "a" * 40}], "commit": {"message": "Fix"}}]
@@ -776,7 +755,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(git.call_args.args[4], f"https://github.com/{review.UPSTREAM}.git")
         self.assertEqual({k: v for k, v in facts.items() if k != "rows"},
                          {"version": "23.1.3", "checked": 1, "base": env["BASE_SHA"],
-                          "commits": [], "apply": "", "jenkins": False})
+                          "commits": [], "apply": ""})
         self.assertEqual([r["rule"] for r in facts["rows"]], ["pr.commit-subject"])
 
     def test_later_commit_fixing_formatting(self):

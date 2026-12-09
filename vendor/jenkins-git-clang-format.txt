@@ -1,2 +1,0 @@
-# Formats as Jenkins' script: 11's skips lines next to deleted code, 19's passes flags 11 lacks
-clang-format==18.1.8 --hash=sha256:2de122b8aa78ba49e326f974131caab2c79f4ae877c227cd4e3e5d82a98d21e5

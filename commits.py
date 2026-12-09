@@ -14,14 +14,12 @@ from review import (CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_RULES, COMMITS
                     load_format, moved_summary, plural, push_format_due, refreshed_commits, request,
                     unlinked)
 
-JENKINS_NOTE = ("Jenkins checks formatting with clang-format 11, which formats some lines in this "
-                "pull request differently from clang-format {}.")
 RELAY = "https://kodi-review.silvo.cc"
 RECORD_TRIES = 3
 
 
 def commits_text(facts, head):
-    """Format the commits check: findings, formatting, any Jenkins note, a feedback ask if found."""
+    """Format the commits check: findings, then formatting, a feedback ask if anything is found."""
     checked = f"<sub>Checked up to {head[:12]}.</sub>"
     if "rows" not in facts:
         return f"**{COMMITS_TITLE}** · not checked.\n\n{checked}"
@@ -29,8 +27,6 @@ def commits_text(facts, head):
     found = commits_findings([r for r in rows if r["check"] != FORMATTING_CHECK])
     formatting = formatting_text([r for r in rows if r["check"] == FORMATTING_CHECK], facts)
     body = "\n\n---\n\n".join(part for part in (found, formatting) if part) or COMMITS_CLEAN
-    if facts.get("jenkins"):
-        body += "\n\n" + JENKINS_NOTE.format(facts["version"])
     if rows:
         checked = f"<sub>Checked up to {head[:12]}.<br>{CHECK_FEEDBACK_FOOTER}</sub>"
     return f"**{COMMITS_TITLE}** · {plural(facts['checked'], 'commit')}\n\n{body}\n\n{checked}"

@@ -1018,21 +1018,6 @@ def head_split(patched, apply):
     return (shown, later) if len(matched) == len(heads) else None
 
 
-def jenkins_differs(base, head, apply):
-    """Whether Jenkins' clang-format would patch the head differently; False if it can't run."""
-    script, binary = (os.environ.get(name, "") for name in ("JENKINS_GIT_CLANG_FORMAT",
-                                                            "JENKINS_CLANG_FORMAT"))
-    if not (script and binary and Path(script).is_file() and Path(binary).is_file()):
-        return False
-    done = subprocess.run([script, "--binary", binary, "--diff", "--extensions",
-                           FORMAT_EXTENSIONS, moved_parent(base, head), head],
-                          capture_output=True, text=True, errors="replace")
-    if done.returncode not in (0, 1):
-        return False
-    patch = done.stdout if done.stdout.startswith("diff --git") else ""
-    return PATCH_PLACE.sub("", patch) != PATCH_PLACE.sub("", apply)
-
-
 def bot_row(check, rule, severity, message, file="", see="", subject=""):
     """Return a finding the bot makes itself, shaped like a new row of kdk compare."""
     return {"check": check, "rule": rule, "subject": subject, "severity": severity, "file": file,
@@ -1149,8 +1134,7 @@ def cmd_format():
         version = version.split("version", 1)[1].split()[0]
         facts = {"version": version, "checked": len(commits), "base": base,
                  "commits": shown, "apply": apply,
-                 "rows": commit_rows(commits, shown, later, apply, version, copies_original),
-                 "jenkins": not restores and jenkins_differs(base, head, apply)}
+                 "rows": commit_rows(commits, shown, later, apply, version, copies_original)}
     except (OSError, KeyError, IndexError, RuntimeError, subprocess.CalledProcessError,
             urllib.error.URLError) as err:
         print(f"Commits check unavailable: {err}")
