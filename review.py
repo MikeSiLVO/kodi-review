@@ -1945,15 +1945,21 @@ def commits_errors(facts):
 
 
 def commits_line(facts):
-    """Format the commits check's status line, naming a posted comment; None if unrun or clean."""
+    """Format the commits check's line, counts linking a posted comment; None if unrun or clean."""
     if not facts:
         return None
     if "error" in facts:
         return f"**{COMMITS_TITLE}:** not checked"
     if not facts.get("rows"):
         return None
-    where = f", see the {COMMITS_TITLE.lower()} comment" if facts.get("posted") else ""
-    return f"**{COMMITS_TITLE}:** {joined(severity_counts(facts['rows']))}{where}"
+    counts = joined(severity_counts(facts["rows"]))
+    posted = facts.get("posted")
+    return f"**{COMMITS_TITLE}:** " + (f"[{counts}]({posted})" if posted else counts)
+
+
+def comment_anchor(comment):
+    """Return a link to a comment on the same pull request page."""
+    return f"#issuecomment-{comment['id']}"
 
 
 def commits_folds(facts):
@@ -2097,15 +2103,17 @@ def format_marker(head, facts):
 def moved_commits(pr, moved):
     """Return the commits check facts the summary shows at the head, or None to keep its line."""
     head = pr["head"]["sha"]
-    marks = [m for c in format_comments() if (m := FORMAT_MARKER.match(c["body"])) and m[1] == head]
+    marks = [(m, c) for c in format_comments()
+             if (m := FORMAT_MARKER.match(c["body"])) and m[1] == head]
     if not marks:
         # a clean push check posts nothing, and one still running refreshes the summary itself
         return {"rows": []} if moved and not pr.get("draft") else None
-    mark = marks[-1]
+    mark, comment = marks[-1]
     if mark[3]:
         counts = [part.split(":") for part in mark[3].split(",")]
         return {"rows": [{"rule": rule, "severity": severity, "count": 1}
-                         for rule, severity, n in counts for _ in range(int(n))]}
+                         for rule, severity, n in counts for _ in range(int(n))],
+                "posted": comment_anchor(comment)}
     return {"rows": []} if mark[2] and mark[2] == findings_mark({"rows": []}) else None
 
 
@@ -2115,13 +2123,13 @@ def checked_heads():
 
 
 def posted_format(facts, head):
-    """Return the commits check facts, marked posted when a check comment of the head has them."""
+    """Return the commits check facts, linked to a check comment of the head that has them."""
     if not facts.get("rows"):
         return facts
     mark = findings_mark(facts)
-    posted = any((m := FORMAT_MARKER.match(c["body"])) and m[1] == head and m[2] == mark
-                 for c in format_comments())
-    return dict(facts, posted=True) if posted else facts
+    posted = [c for c in format_comments()
+              if (m := FORMAT_MARKER.match(c["body"])) and m[1] == head and m[2] == mark]
+    return dict(facts, posted=comment_anchor(posted[-1])) if posted else facts
 
 
 def push_format_due(facts, earlier):
@@ -2133,7 +2141,7 @@ def push_format_due(facts, earlier):
 
 def refreshed_commits(body, facts):
     """Return the summary with its commits check line, wait and Next opening refreshed."""
-    line = commits_line(dict(facts, posted=bool(facts.get("rows"))))
+    line = commits_line(facts)
     body = with_status_line(body, COMMITS_LINE, AFTER_COMMITS, line)
     body = NEXT_LINE.sub(lambda m: f"{m[1] or ''}**Next:** {commits_next(facts)}", body, count=1)
     return with_waits(body, {FORMAT_WAIT: False, COMMITS_WAIT: commits_errors(facts)})

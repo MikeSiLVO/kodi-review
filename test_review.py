@@ -546,7 +546,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(review.apply_details({"commits": []}), "")
 
     def test_line(self):
-        """The line says not checked or the counts, naming a posted comment; a pass gets none."""
+        """The line says not checked or the counts, linked to a posted comment; a pass gets none."""
         self.assertIsNone(review.commits_line({}))
         self.assertEqual(review.commits_line({"error": "x"}), "**Commits check:** not checked")
         self.assertIsNone(review.commits_line(self.facts()))
@@ -554,8 +554,8 @@ class FormatTests(unittest.TestCase):
         facts["rows"] += [review.bot_row("Commits", "pr.commit-subject", "warning", "y")] * 2
         self.assertEqual(review.commits_line(facts),
                          "**Commits check:** 1 error and 2 warnings")
-        self.assertEqual(review.commits_line(dict(facts, posted=True)),
-                         "**Commits check:** 1 error and 2 warnings, see the commits check comment")
+        self.assertEqual(review.commits_line(dict(facts, posted="#issuecomment-9")),
+                         "**Commits check:** [1 error and 2 warnings](#issuecomment-9)")
 
     def test_spots(self):
         """Places and files are counted over every patched commit."""
@@ -640,9 +640,9 @@ class FormatTests(unittest.TestCase):
     def test_posted_check_stays_in_its_comment(self):
         """A summary points to the comment of the head that reports the same problems."""
         facts = self.facts(PATCH)
-        comment = {"user": {"type": "Bot"}, "body": review.format_marker("a" * 40, facts)}
+        comment = {"id": 3, "user": {"type": "Bot"}, "body": review.format_marker("a" * 40, facts)}
         with mock.patch.object(review, "format_comments", return_value=[comment]):
-            self.assertTrue(review.posted_format(facts, "a" * 40)["posted"])
+            self.assertEqual(review.posted_format(facts, "a" * 40)["posted"], "#issuecomment-3")
             self.assertNotIn("posted", review.posted_format(facts, "b" * 40))
         merge = dict(facts, rows=facts["rows"] + [
             review.bot_row("Commits", "pr.merge-commit", "error", "m")])
@@ -655,8 +655,8 @@ class FormatTests(unittest.TestCase):
             self.assertEqual(review.checked_heads(), {"a" * 40})
         with mock.patch.object(review, "format_comments", return_value=others[::2]):
             self.assertEqual(review.checked_heads(), set())
-        lines = review.status_lines({"format": dict(facts, posted=True)}, RESULT)
-        self.assertEqual(lines[0], "**Commits check:** 1 error, see the commits check comment")
+        lines = review.status_lines({"format": dict(facts, posted="#issuecomment-3")}, RESULT)
+        self.assertEqual(lines[0], "**Commits check:** [1 error](#issuecomment-3)")
 
     def test_refreshed_summary_line(self):
         """A check rewrites the summary's line, Next opening and wait, old Formatting form too."""
@@ -672,11 +672,11 @@ class FormatTests(unittest.TestCase):
         self.assertIn("- **Test builds:** pending (Jenkins)\n"
                       "- **Size:** small, 41 lines\n- **Next:** A maintainer merges.\n", clean)
         merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
-        failing = review.refreshed_commits(clean, {"rows": [merge]})
+        failing = review.refreshed_commits(clean, {"rows": [merge], "posted": "#issuecomment-4"})
         self.assertIn("### Ready to merge once the commits check passes and the test builds "
                       "pass\n", failing)
         self.assertIn("- **Test builds:** pending (Jenkins)\n"
-                      "- **Commits check:** 1 error, see the commits check comment\n"
+                      "- **Commits check:** [1 error](#issuecomment-4)\n"
                       "- **Size:**", failing)
         self.assertIn("- **Next:** The author rebases to drop the merge commit. A maintainer "
                       "merges.\n", failing)
@@ -3408,7 +3408,8 @@ class RefreshTests(unittest.TestCase):
         builds = {"count": 1, "failing": [], "pending": ["Jenkins"]}
 
         def check(facts, sha="b" * 40):
-            return {"user": {"type": "Bot"}, "body": review.format_marker(sha, facts) + "\nx"}
+            return {"id": 6, "user": {"type": "Bot"},
+                    "body": review.format_marker(sha, facts) + "\nx"}
 
         dropped = "### Ready to merge once the test builds pass\n"
         for checks in ([check({"rows": []})], [], [check({"rows": []}, "a" * 40)]):
@@ -3420,8 +3421,8 @@ class RefreshTests(unittest.TestCase):
                 review.bot_row("Commits", "pr.commit-subject", "warning", "s")]
         failing = self.kept(body, pr, builds, checks=[check({"rows": rows})])
         assert failing is not None
-        self.assertIn("- **Commits check:** 1 error and 1 warning, see the commits check "
-                      "comment\n- **Size:**", failing)
+        self.assertIn("- **Commits check:** [1 error and 1 warning](#issuecomment-6)\n"
+                      "- **Size:**", failing)
         self.assertIn("- **Next:** The author rebases to drop the merge commit. Merge it.", failing)
         unknown = {"user": {"type": "Bot"},
                    "body": f"<!-- kodi-review format sha={'b' * 40} findings=0123456789ab -->"}
