@@ -7,7 +7,7 @@
     "verdict": {
       "type": "string",
       "enum": ["Ready to merge", "Merge after small fixes", "Needs more work",
-               "Needs a team decision", "Likely to be closed"]
+               "Needs a maintainer decision", "Needs a team decision", "Likely to be closed"]
     },
     "kodi22": {
       "type": "string",

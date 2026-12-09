@@ -1168,9 +1168,10 @@ class SettledVerdictTests(unittest.TestCase):
         self.assertEqual(self.settle("Ready to merge", status=merged), "Ready to merge")
 
     def test_other_verdicts_kept(self):
-        """Verdicts that already agree with the facts are left alone."""
+        """Verdicts that already agree with the facts are kept."""
         self.assertEqual(self.settle("Needs more work", ["Serious"]), "Needs more work")
         self.assertEqual(self.settle("Needs a team decision"), "Needs a team decision")
+        self.assertEqual(self.settle("Needs a maintainer decision"), "Needs a maintainer decision")
 
 
 class FailedRunTests(unittest.TestCase):

@@ -284,9 +284,14 @@ One finding per root cause: report it once and list the other places in `problem
   `status.json`. "Ready to merge" only when you read the whole change. If part of it was too
   large or generated to check, say what you skipped in `summary` and do not use "Ready to
   merge". `Merge after small fixes` when every finding is Minor; `Needs more work` when any is
-  Moderate or Serious; `Needs a team decision` when the code is sound but its direction needs
-  maintainers, named in `summary`, or for a Piers pull request in the cases under Backports;
-  `Likely to be closed` when `status.json` or the discussion shows it superseded or abandoned.
+  Moderate or Serious. When the code is sound but the pull request waits on an open choice:
+  `Needs a maintainer decision` when one area's maintainers can settle the choice, such as which
+  of the author's options answers a reviewer's objection, naming the area, or the maintainer by
+  plain name from the discussion, in `summary`; `Needs a team decision` when no single area can,
+  such as whether Kodi wants the change at all, a choice across areas or project policy, saying
+  why in `summary`. A Piers pull request in the cases under Backports also gets `Needs a team
+  decision`. `Likely to be closed` when `status.json` or the discussion shows it superseded or
+  abandoned.
 - `kodi22`: decided by the code, never by how the author says it was tested. `Yes, for 22.0`
   for a fix to a bug the `piers/` copy also has that is small and changes only the bug's own
   path; `Later, for 22.x` for a worthwhile fix that also changes code other features rely on, so
