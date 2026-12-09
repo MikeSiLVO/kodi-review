@@ -43,3 +43,14 @@ jobs:
             exit 1
           fi
           echo "clang-format $pinned is current"
+
+      - name: Compare the vendored lxml with PyPI's newest
+        if: always()
+        run: |
+          pinned=$(basename vendor/kdk/lxml-*.whl | cut -d- -f2)
+          newest=$(curl -fsS https://pypi.org/pypi/lxml/json | jq -r .info.version)
+          if [ "$pinned" != "$newest" ]; then
+            echo "::error::lxml $pinned is vendored, PyPI has $newest"
+            exit 1
+          fi
+          echo "lxml $pinned is current"

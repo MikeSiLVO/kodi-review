@@ -112,7 +112,7 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `relay/wrangler.toml` | The Worker's address and settings |
 | `relay/schema.sql` | The Worker's D1 tables |
 | `relay/worker.test.mjs` | Worker tests: `node --test relay/worker.test.mjs` |
-| `.github/workflows/` | `review.yml` runs every review, check and answer, `feedback.yml` handles a 👎 or a feedback command, `redeliver.yml` replays missed deliveries, `tests.yml` runs the tests and `packages.yml` compares the pinned packages with Ubuntu's each week |
+| `.github/workflows/` | `review.yml` runs every review, check and answer, `feedback.yml` handles a 👎 or a feedback command, `redeliver.yml` replays missed deliveries, `tests.yml` runs the tests and `packages.yml` compares the pinned packages with Ubuntu's and the clang-format and lxml pins with PyPI's each week |
 | `vendor/` | bubblewrap and socat for Ubuntu 24.04 and the kdk and lxml wheels, all checked against `SHA256SUMS` before install, and the hash pins for the clang-format and git-clang-format wheels |
 
 ## Security
