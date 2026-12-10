@@ -536,6 +536,11 @@ jobs:
           echo "The check did not finish in time"
           exit 1
 
+      - name: Name the Claude token
+        if: env.MODE != 'format'
+        run: |
+          echo "Claude token: ${{ secrets.CLAUDE_TEAM_OAUTH_TOKEN != '' && 'Team seat' || 'personal' }}"
+
       - name: Review
         id: claude
         if: env.MODE != 'format'
