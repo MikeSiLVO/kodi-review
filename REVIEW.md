@@ -128,6 +128,14 @@ through the changed code to what the user sees: the case the description has in 
 does not mention (another mode, layout, setting, platform, caller or item type). A promise the
 code does not keep for either input is a finding. Clearing one input does not clear the promise.
 
+When the description shows the failure only on an older release, such as a Kodi 21 build, check
+that the bug is still on the target branch: trace the failing input from where it enters Kodi (the
+demuxer, the add-on call, the setting read) through the code the change does not touch, up to the
+changed lines. If that code already gives the right result, report one Moderate finding naming
+the function that already gives it; the change's purpose has not failed, so it is never Serious.
+For `kodi22`, when that function has no copy in `piers/`, answer from the touched files and say in
+`kodi22_reason` that its Kodi 22 copy was not checked.
+
 Test the edges of every condition the change adds or alters, with more than one input each. Try
 inputs just outside the case it targets, from its surroundings (another layout, mode, setting,
 platform or caller, or a mode or setting switched while the new state is live) and from its data
