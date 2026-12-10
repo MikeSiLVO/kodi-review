@@ -349,8 +349,11 @@ One finding per root cause: report it once and list the other places in `problem
   raised in versions.h; a JSON-RPC method, parameter, property or enum value removed or renamed,
   its type changed, or a required parameter added; a Python API method removed, or an argument
   removed, renamed, retyped or added as required; a setting id removed or renamed with no
-  settings migration. These don't: new info labels, builtins, methods, optional parameters or
-  settings, an enum value appended at the end, a function table entry appended at the end that
+  settings migration; a string id no longer in
+  addons/resource.language.en_gb/resources/strings.po, or an existing id's text changed to mean
+  something else, such as `Skins and add-ons: string 10214 (Opening stream) removed`. These don't: new info labels, builtins,
+  methods, optional parameters, settings or strings, a string's wording fixed with its meaning
+  kept, an enum value appended at the end, a function table entry appended at the end that
   Kodi checks for null before calling, doc changes,
   database version bumps, an xbmc.python version bump that leaves its compatibility version,
   internal C++ changes and build or platform
