@@ -346,12 +346,17 @@ test("a script repo pull request asks for an add-on check, and takes reviews, ad
     const run = (mode) => ({ pr: "4", repo: "xbmc/repo-scripts", comment: "", mode,
       source: "push" });
     const retarget = { ...payload("edited"), changes: { base: { ref: { from: "master" } } } };
-    for (const event of [...["opened", "reopened", "synchronize"].map(payload), retarget]) {
+    const retitle = { ...payload("edited"), changes: { title: { from: "x" } } };
+    for (const event of [...["opened", "reopened", "synchronize"].map(payload), retarget,
+      retitle]) {
       assert.deepEqual(await followUp("pull_request", event, repos, lookup({}), [],
         repos), [run("addon")], event.action);
     }
-    assert.equal(await followUp("pull_request", payload("labeled"), repos, lookup({}), [],
-      repos), null);
+    const described = { ...payload("edited"), changes: { body: { from: "x" } } };
+    for (const ignored of [payload("labeled"), described]) {
+      assert.equal(await followUp("pull_request", ignored, repos, lookup({}), [], repos), null,
+        ignored.action);
+    }
     const path = "/repos/xbmc/repo-scripts/issues/4/comments?per_page=100&page=1";
     const open = lookup({ [path]: [summary("Needs more work · 1 problem (Moderate)")] });
     assert.deepEqual(await followUp("pull_request", payload("synchronize"), repos, open, [],

@@ -196,11 +196,11 @@ async function prRuns(payload, get, skinRepo, addonRepo, autoRepo, db) {
   const pr = payload.pull_request;
   const run = (mode) => ({ pr: String(pr.number), repo, comment: "", mode, source: "push" });
   const retargeted = payload.action === "edited" && Boolean(payload.changes?.base);
+  const retitled = payload.action === "edited" && Boolean(payload.changes?.title);
   const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
   if (skinRepo) return checked ? [run("skin")] : null;
-  const runs = checkRuns(payload, addonRepo, checked);
-  const ruled = RULE_ACTIONS.has(payload.action)
-    || payload.action === "edited" && Boolean(payload.changes?.title);
+  const runs = checkRuns(payload, addonRepo, checked || addonRepo && retitled);
+  const ruled = RULE_ACTIONS.has(payload.action) || retitled;
   if (ruled && !addonRepo && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
   const automatic = autoRepo && !pr.draft && pr.user?.login !== WEBLATE;
   if (automatic && AUTO_ACTIONS.has(payload.action) && pr.user?.type !== "Bot") {
