@@ -218,7 +218,7 @@ jobs:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
           CLAUDE_CODE_PROMPT_CACHE_TTL: "5m"
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_TEAM_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           settings: '{"permissions": {"blockReadsOutsideWorkingDirectories": true}}'
           display_report: "false"
@@ -544,7 +544,7 @@ jobs:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
           CLAUDE_CODE_PROMPT_CACHE_TTL: "5m"
         with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_TEAM_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
           settings: '{"permissions": {"blockReadsOutsideWorkingDirectories": true}}'
           display_report: "false"
