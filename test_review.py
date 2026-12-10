@@ -1373,9 +1373,10 @@ class DiscussionTests(unittest.TestCase):
         claim, own, team = review.CLAIM_LABEL, review.OWN_LABEL, review.TEAM_LABEL
         self.assertEqual(review.discussion_text(comments, {"merger"}),
                          "Newest first. Each entry: login, date, and file:line for a line "
-                         "comment, with `thread resolved` when someone resolved its thread and "
-                         "`N later commits` when N of the branch's commits are dated after it (a "
-                         "rebase redates them all).\n\n"
+                         "comment or `review <state>` for a review's text (`review approved`), "
+                         "with `thread resolved` when someone resolved its thread and `N later "
+                         "commits` when N of the branch's commits are dated after it (a rebase "
+                         "redates them all).\n\n"
                          f"merger{team}, 2026-01-08\nBump the version.\n\n"
                          f"lead{team}, 2026-01-07\nMake it opt-in.\n\n"
                          f"dev, 2026-01-06, c.cpp:7, replying to {review.BOT_LOGIN}\nFixing.\n\n"
@@ -1416,7 +1417,7 @@ class DiscussionTests(unittest.TestCase):
         dates = ["2026-01-02T09:00:00Z", "2026-01-04T09:00:00Z"]
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
-                mock.patch.object(review, "paged", side_effect=[comments, []]), \
+                mock.patch.object(review, "paged", side_effect=[comments, [], []]), \
                 mock.patch.object(review, "team_logins", return_value=set()), \
                 mock.patch.object(review, "resolved_comments", return_value=frozenset()), \
                 mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
@@ -1425,6 +1426,41 @@ class DiscussionTests(unittest.TestCase):
             text = (Path(tmp) / "discussion.md").read_text().split("\n\n", 1)[1]
         self.assertEqual(text, "dev, 2026-01-05\nNewest.\n\nlead, 2026-01-03, 1 later commit\n"
                                "Newer.\n\ndev, 2026-01-01, 2 later commits\nOld.\n")
+
+    def submitted(self, rid, user, kind, state, body, association="NONE"):
+        """Return a review shaped like the pull request reviews API gives it."""
+        return {"id": rid, "user": {"login": user, "type": kind}, "state": state, "body": body,
+                "submitted_at": "2026-01-03T00:00:00Z", "author_association": association}
+
+    def test_review_texts_join_the_discussion(self):
+        """People's review texts show with their state; empty and bot review texts are left out."""
+        comments = [self.comment(1, "dev", "User", "2026-01-01T00:00:00Z", "Lists it.", "a.cpp"),
+                    self.comment(2, "author", "User", "2026-01-02T00:00:00Z", "Cosmetic.", "a.cpp",
+                                 1)]
+        reviews = [self.submitted(1, "lead", "User", "APPROVED", "Only cosmetic.", "MEMBER"),
+                   self.submitted(3, "dev", "User", "COMMENTED", ""),
+                   self.submitted(4, "rabbit", "Bot", "COMMENTED", "Actionable comments: 1")]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "paged", side_effect=[[], comments, reviews]), \
+                mock.patch.object(review, "team_logins", return_value=set()), \
+                mock.patch.object(review, "resolved_comments", return_value=frozenset()), \
+                mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
+            review.cmd_discussion()
+            text = (Path(tmp) / "discussion.md").read_text().split("\n\n", 1)[1]
+        self.assertEqual(text, f"lead{review.TEAM_LABEL}, 2026-01-03, review approved\n"
+                               "Only cosmetic.\n\nauthor, 2026-01-02, a.cpp:7, replying to dev\n"
+                               "Cosmetic.\n\ndev, 2026-01-01, a.cpp:7\nLists it.\n")
+
+    def test_reviews_are_looked_up_once_a_job(self):
+        """The status and discussion steps share one reviews lookup, kept for the job."""
+        reviews = [self.submitted(1, "lead", "User", "APPROVED", "Fine.", "MEMBER")]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"REVIEWS_FILE": f"{tmp}/reviews.json"}), \
+                mock.patch.object(review, "paged", return_value=reviews) as paged:
+            self.assertEqual([r["login"] for r in review.review_status({"number": 7})], ["lead"])
+            self.assertEqual(review.upstream_reviews("7"), reviews)
+        self.assertEqual(paged.call_count, 1)
 
     def test_bot_claims_are_trimmed_and_addressed_or_own_ones_dropped(self):
         """Another bot's claim loses its folded sections; addressed claims and the bot's own go."""

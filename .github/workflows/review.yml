@@ -406,6 +406,7 @@ jobs:
           BASE_REF: ${{ steps.refs.outputs.base_ref }}
           ADDON_FOLDER: ${{ steps.refs.outputs.folder }}
           MERGERS_FILE: ${{ runner.temp }}/mergers.json
+          REVIEWS_FILE: ${{ runner.temp }}/reviews.json
           THREADS_FILE: ${{ runner.temp }}/threads.json
         run: |
           set -euo pipefail

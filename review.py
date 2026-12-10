@@ -324,6 +324,8 @@ ADDRESSED = re.compile(r"✅ (?:Addressed in commit|Confirmed as addressed)")
 CLAIM_LABEL = " (another review bot's claim to check)"
 OWN_LABEL = " (your earlier finding)"
 TEAM_LABEL = " (team)"
+REVIEW_STATES = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested",
+                 "COMMENTED": "commented", "DISMISSED": "dismissed"}
 MERGE_EVENTS = 300
 PRIOR_LIMIT = 600
 REVIEW_ASK = re.compile(r"[\s,:.!]*(?:review\b|$)", re.I)
@@ -1271,10 +1273,21 @@ def author_activity(pr):
     return pushed, commented
 
 
+def upstream_reviews(number):
+    """Return the upstream pull request's submitted reviews, kept for the job if asked."""
+    kept = Path(os.environ["REVIEWS_FILE"]) if os.environ.get("REVIEWS_FILE") else None
+    if kept and kept.exists():
+        return json.loads(kept.read_text())
+    reviews = list(paged(f"/repos/{UPSTREAM}/pulls/{number}/reviews"))
+    if kept:
+        kept.write_text(json.dumps(reviews))
+    return reviews
+
+
 def review_status(pr):
     """Return the standing approvals and change requests, and any push or author comment since."""
     latest = {}
-    for review in paged(f"/repos/{UPSTREAM}/pulls/{pr['number']}/reviews"):
+    for review in upstream_reviews(pr["number"]):
         if review["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             latest[review["user"]["login"]] = review
     reviews = [{"login": login, "state": r["state"], "at": r["submitted_at"],
@@ -1518,9 +1531,18 @@ def kept_comments(comments, by_id):
     return kept
 
 
+def review_entry(review):
+    """Shape a submitted review's text as a discussion comment, its state in place of a line."""
+    # a review id can equal the comment id a reply points at
+    return dict(review, id=f"review-{review['id']}", created_at=review["submitted_at"],
+                review=REVIEW_STATES.get(review["state"], review["state"].lower()))
+
+
 def comment_where(c, by_id):
-    """Locate a comment for its entry: its file and line, and whose comment it replies to."""
+    """Locate a comment for its entry: file and line or review state, and who it replies to."""
     where = f", {c['path']}:{c.get('line') or c.get('original_line')}" if c.get("path") else ""
+    if c.get("review"):
+        where += f", review {c['review']}"
     parent = by_id.get(c.get("in_reply_to_id"))
     if parent:
         where += f", replying to {(parent.get('user') or {}).get('login', 'ghost')}"
@@ -1560,7 +1582,8 @@ def discussion_text(comments, team=None, resolved=frozenset(), commit_dates=()):
         size += len(entry)
     if not entries:
         return ""
-    return "\n".join(["Newest first. Each entry: login, date, and file:line for a line comment, "
+    return "\n".join(["Newest first. Each entry: login, date, and file:line for a line comment "
+                      "or `review <state>` for a review's text (`review approved`), "
                       "with `thread resolved` when someone resolved its thread and `N later "
                       "commits` when N of the branch's commits are dated after it (a rebase "
                       "redates them all).\n", *entries])
@@ -1581,6 +1604,7 @@ def cmd_discussion():
     number = os.environ["UPSTREAM_PR"]
     comments = list(paged(f"/repos/{UPSTREAM}/issues/{number}/comments"))
     comments += paged(f"/repos/{UPSTREAM}/pulls/{number}/comments")
+    comments += [review_entry(r) for r in upstream_reviews(number) if (r.get("body") or "").strip()]
     facts = RUN_DIR / "pr.json"
     dates = json.loads(facts.read_text())["commit_dates"] if facts.exists() else []
     RUN_DIR.mkdir(exist_ok=True)
