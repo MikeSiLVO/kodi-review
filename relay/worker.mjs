@@ -204,7 +204,9 @@ async function prRuns(payload, get, skinRepo, addonRepo, autoRepo, db) {
   const ruled = RULE_ACTIONS.has(payload.action) || retitled;
   if (ruled && !addonRepo && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
   const automatic = autoRepo && !pr.draft && pr.user?.login !== WEBLATE;
-  if (automatic && AUTO_ACTIONS.has(payload.action) && pr.user?.type !== "Bot") {
+  const unreviewed = automatic && retargeted && db && !await reviewed(db, repo, pr.number);
+  if (automatic && (AUTO_ACTIONS.has(payload.action) || unreviewed)
+      && pr.user?.type !== "Bot") {
     runs.push("review");
   }
   if (payload.action === "synchronize") runs.push(...await pushRuns(repo, pr, automatic, get));

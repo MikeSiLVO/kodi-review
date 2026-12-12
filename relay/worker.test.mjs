@@ -267,6 +267,22 @@ test("an auto review repo reviews a pull request when it opens or leaves draft",
     [pushRun("format")]);
 });
 
+test("an auto review repo reviews a retargeted pull request it has not reviewed yet", async () => {
+  const auto = ["xbmc/xbmc"];
+  const db = store();
+  const retarget = { action: "edited", changes: { base: { ref: { from: "master" } } },
+    repository: { full_name: "xbmc/xbmc" },
+    pull_request: { number: 8, state: "open", user: { type: "User" } } };
+  const none = lookup({});
+  assert.deepEqual(await followUp("pull_request", retarget, REPOS, none, [], [], auto, db),
+    [pushRun("format"), pushRun("review")]);
+  db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/xbmc', 8)");
+  assert.deepEqual(await followUp("pull_request", retarget, REPOS, none, [], [], auto, db),
+    [pushRun("format")]);
+  assert.deepEqual(await followUp("pull_request", retarget, REPOS, none, [], [], [], store()),
+    [pushRun("format")]);
+});
+
 test("an auto review repo reviews a push out of draft, a bot's pull request only after a review, "
   + "Weblate's never", async () => {
     const auto = ["xbmc/xbmc"];
