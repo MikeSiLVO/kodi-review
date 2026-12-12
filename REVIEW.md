@@ -109,14 +109,29 @@ says it does, and spelling mistakes. Code the change does not touch is out, unle
 breaks it, makes it newly reachable, or relies on it in a way that makes something the change
 adds or alters show or do the wrong thing.
 
-Look past the diff: when the change alters what a function, field, setting or query means, search
-for other callers, entry points (JSON-RPC, UPnP, Python, skins) and sibling code that still assume
-the old meaning, and name each one that breaks. When the change moves code to another thread, search
-the code that now runs there, beyond the diff, for calls that only work on the old thread, and name
-each one. When the change replaces a value read live (a system query, a lookup, a call) with one
-stored earlier, work out each event that alters the live value (for a list, one item's state as
-well as which items it holds) and check that something updates the stored copy on it; for each
-event without such an update, name the readers that now see a stale value.
+Look past the diff: when the change alters what a function, field, setting or query means, or what
+a function leaves behind or returns when it fails, search for other callers, entry points
+(JSON-RPC, UPnP, Python, skins) and sibling code that still assume the old meaning, a caller that
+ignores the new return value included, and name each one that breaks. When the change replaces a
+value read live (a system query, a lookup, a call) with one stored earlier, work out each event
+that alters the live value (for a list, one item's state as well as which items it holds) and check
+that something updates the stored copy on it; for each event without such an update, name the
+readers that now see a stale value.
+
+When the change moves code to another thread, search the code that now runs there, beyond the diff,
+for calls that only work on the old thread, and name each one. When it makes two threads run at
+the same time that used to run in turn:
+- list the state both now touch and check that each access is synchronized;
+- trace each lifecycle event (startup, suspend, resume, window close, shutdown) arriving on one
+  thread while the other is partway through creating or destroying what that event uses;
+- for each call that waits on the other thread, work out what it returns or throws once that
+  thread is stopping, and check that every caller handles it, destructors included, where an
+  escaping exception calls std::terminate.
+
+When the change batches or defers events (per frame, per pass, through a queue or to another
+thread), trace one batch that holds two events for the same item (a move then a lift, an add then
+a remove, two updates) and compare what each consumer sees with what the old per-event handling
+gave it.
 
 When a finding is a case the change makes worse, check whether it is the price of a case the change
 fixes (another platform, input or order that the description or `discussion.md` names). If so, say
@@ -145,10 +160,19 @@ earlier run or another path left behind, the same value on its other paths), and
 result that changes there is a finding unless the description names that input and says the new
 result is wanted.
 
+When the change parses a standard format by hand (XML, JSON, HTML, URLs, HTTP headers, M3U, NFO),
+trace the variants of that format that a real sender of this input can produce, such as comments,
+CDATA and processing instructions, both quote styles, delimiters inside quoted values, entities
+and escapes, namespace prefixes other than the one in the sample the change handles, case,
+whitespace and line endings, empty values and values far larger than that sample.
+
 When the change writes state that existing code reads, or adds a new trigger for existing handling
 (a new caller of a reset, cleanup, error or fallback path, a new sender of a handled message),
 check each existing reader in `touches.txt` against what the new code leaves, compared with what
-the existing writers leave at that point.
+the existing writers leave at that point. When the change stops calling something it used to call
+(a stop, reset, cleanup or remove, often to keep state alive), read that callee and check that
+nothing relied on the rest of what it did, such as a later start or add that now finds the old
+state and returns early.
 
 When the change edits one branch of an if/else-if chain, a switch or a first-match list such as a
 skin variable, list the inputs that now reach a different branch and check each.
