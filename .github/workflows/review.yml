@@ -526,11 +526,13 @@ jobs:
         run: |
           jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs"
           for _ in $(seq 120); do
-            state=$(gh api "$jobs" --jq '.jobs[] | select(.name == "trigger")
-              | "\(.status) \(.conclusion)"') || state=""
+            # status can stick at in_progress after the job ends; conclusion is null until it ends
+            state=$(gh api "$jobs" --jq '.jobs[] | select(.name == "trigger") | .conclusion') \
+              || state=""
             case "$state" in
-              "completed success") exit 0 ;;
-              completed*) echo "The trigger check did not pass: $state"; exit 1 ;;
+              success) exit 0 ;;
+              ""|null) ;;
+              *) echo "The trigger check did not pass: $state"; exit 1 ;;
             esac
             sleep 2
           done
@@ -788,11 +790,12 @@ jobs:
         run: |
           jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs"
           for _ in $(seq 120); do
-            state=$(gh api "$jobs" --jq '.jobs[] | select(.name == "trigger")
-              | "\(.status) \(.conclusion)"') || state=""
+            state=$(gh api "$jobs" --jq '.jobs[] | select(.name == "trigger") | .conclusion') \
+              || state=""
             case "$state" in
-              "completed success") exit 0 ;;
-              completed*) echo "The trigger check did not pass: $state"; exit 1 ;;
+              success) exit 0 ;;
+              ""|null) ;;
+              *) echo "The trigger check did not pass: $state"; exit 1 ;;
             esac
             sleep 2
           done
