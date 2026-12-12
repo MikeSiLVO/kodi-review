@@ -54,7 +54,7 @@ def refresh_summary(facts, head):
 
 
 def post_check(facts, head, earlier, push):
-    """Post the check, hiding earlier ones; a push edits the last for same problems or a fix."""
+    """Post the check, hiding earlier ones; a push edits the last for the same problems or none."""
     text = unlinked(commits_text(facts, head))
     withheld = bool(CREDENTIAL.search(text))
     body = f"{format_marker(head, facts)}\n{WITHHELD if withheld else text}"
@@ -92,7 +92,7 @@ def cmd_post():
         return
     withheld, comment = False, None
     if os.environ.get("SOURCE") == "push" and not push_format_due(facts, earlier):
-        print("Nothing to post: no problems, or none checked, and none reported before.")
+        print("Nothing to post: none checked, or no problems and no earlier check comment.")
     else:
         withheld, comment = post_check(facts, head, earlier, os.environ.get("SOURCE") == "push")
     refresh_summary(dict(facts, posted=comment_anchor(comment)) if comment else facts, head)

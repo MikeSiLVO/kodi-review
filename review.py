@@ -2194,14 +2194,6 @@ def format_comments():
             if c["user"]["type"] == "Bot" and FORMAT_MARKER.match(c["body"])]
 
 
-def asks_changes(body):
-    """Whether a commits check comment is anything but a clean pass."""
-    marker = FORMAT_MARKER.match(body)
-    if marker and marker[2]:
-        return marker[2] != findings_mark({"rows": []})
-    return COMMITS_CLEAN not in body
-
-
 def findings_mark(facts):
     """Fingerprint findings and patches, ignoring shas and patch places; None if unchecked."""
     if "rows" not in facts:
@@ -2256,10 +2248,10 @@ def posted_format(facts, head):
 
 
 def push_format_due(facts, earlier):
-    """Whether a push's check has news: problems, or a fix for a comment that reported some."""
+    """Whether a push's check goes out: problems found, or an earlier comment to update."""
     if "rows" not in facts:
         return False
-    return bool(facts["rows"]) or bool(earlier) and asks_changes(earlier[-1]["body"])
+    return bool(facts["rows"] or earlier)
 
 
 def refreshed_commits(body, facts):

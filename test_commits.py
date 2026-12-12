@@ -78,20 +78,9 @@ class TextTests(unittest.TestCase):
         self.assertEqual(review.findings_mark(many),
                          review.findings_mark(dict(many, rows=many["rows"][::-1])))
 
-    def test_asks_changes(self):
-        """Any check but a clean pass asks for changes, read from the marker when it has one."""
-        for checked, asks in ((facts(), False), (facts("pr.commit-subject"), True),
-                              ({"error": "x"}, True)):
-            body = f"{review.format_marker(HEAD, checked)}\n{commits.commits_text(checked, HEAD)}"
-            self.assertEqual(review.asks_changes(body), asks, checked)
-        subject = review.bot_row("Commits", "pr.commit-subject", "warning", "`x` `No problems.`")
-        tricky = dict(facts(), rows=[subject])
-        body = f"{review.format_marker(HEAD, tricky)}\n{commits.commits_text(tricky, HEAD)}"
-        self.assertTrue(review.asks_changes(body))
-
 
 class PostTests(unittest.TestCase):
-    """Posting the check: always on request; a push posts new problems, edits for same or a fix."""
+    """Posting the check: always on request; a push posts new problems, edits for same or none."""
 
     def post(self, checked, earlier_facts=None, source="", old="b" * 40, force=False):
         """Return the requests a post makes and whether it hid; one earlier comment or none."""
@@ -121,10 +110,9 @@ class PostTests(unittest.TestCase):
         self.assertTrue(hidden)
 
     def test_push(self):
-        """A push posts a new set, edits for the same set or a fix, and is quiet otherwise."""
+        """A push posts a new set, edits for the same set or none, else is quiet."""
         clean, asked = facts(), facts("pr.merge-commit")
-        for checked, earlier in ((facts(), None), (facts(), clean), ({"error": "x"}, asked),
-                                 ({}, asked)):
+        for checked, earlier in ((facts(), None), ({"error": "x"}, asked), ({}, asked)):
             self.assertEqual(self.post(checked, earlier, "push"), ([], False), (checked, earlier))
         for earlier in (None, clean, asked):
             [(method, path, body)], hidden = self.post(facts("format.head", patch=PATCH),
@@ -134,7 +122,8 @@ class PostTests(unittest.TestCase):
             self.assertEqual(hidden, earlier is not None)
         for checked, earlier, end in (
                 (facts("pr.merge-commit"), asked, f".<br>{review.CHECK_FEEDBACK_FOOTER}</sub>"),
-                (facts(), asked, "<sub>Checked up to aaaaaaaaaaaa.</sub>")):
+                (facts(), asked, "<sub>Checked up to aaaaaaaaaaaa.</sub>"),
+                (facts(), clean, "<sub>Checked up to aaaaaaaaaaaa.</sub>")):
             [(method, path, body)], hidden = self.post(checked, earlier, "push")
             self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
             self.assertTrue(body.endswith(end))
