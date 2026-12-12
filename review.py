@@ -136,7 +136,9 @@ BUILDS_WAIT = "the test builds pass"
 NOT_STARTED = "not started"
 CONFLICTS_WAIT = "the conflicts are resolved"
 RULES_WAIT = "the pull request rules are met"
-WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT)
+MASTER_WAITS = ("the finding open on master is settled", "the findings open on master are settled")
+WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT, *MASTER_WAITS)
+MERGED_WAIT = "PR {} is merged on master"
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
 AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next|Unavailable)\b", re.M)
 BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n(?:  - .*\n)*", re.M)
@@ -157,6 +159,11 @@ DESCRIPTION_LINE = re.compile(r"^- \*\*Description:\*\* .*\n", re.M)
 AFTER_DESCRIPTION = re.compile(r"^- \*\*Unavailable\b", re.M)
 DESCRIPTION_TEXT = ("**Description:** edited while this review ran, so points about it may be out "
                     "of date")
+MASTER_LINE = re.compile(r"^- \*\*Open on master:\*\* .*\n", re.M)
+AFTER_MASTER = re.compile(r"^- \*\*(?:Next|Description|Unavailable)\b", re.M)
+MASTERS_MARK = re.compile(r"\n\n<!-- kodi-review masters=[\d,]+ -->$")
+ORIGINAL_STATE = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .* Original (?:\[PR \d+\]\([^)\s]*\)"
+                            r"|PR \d+)) (?:merged|closed unmerged|not merged yet)(?=, )", re.M)
 STATUS_END = re.compile(r"(?<=\n)(?=\n<sub>Reviewed up to )")
 STANDING_HEAD = "\n---\n\n**Where it stands**\n"
 EMPTY_STANDING = re.compile(re.escape(STANDING_HEAD) + r"(?=\n<sub>Reviewed up to )")
@@ -1284,6 +1291,18 @@ def upstream_reviews(number):
     return reviews
 
 
+def upstream_comments(number):
+    """Return the upstream pull request's issue and review comments, kept for the job if asked."""
+    kept = Path(os.environ["COMMENTS_FILE"]) if os.environ.get("COMMENTS_FILE") else None
+    if kept and kept.exists():
+        return json.loads(kept.read_text())
+    comments = list(paged(f"/repos/{UPSTREAM}/issues/{number}/comments"))
+    comments += paged(f"/repos/{UPSTREAM}/pulls/{number}/comments")
+    if kept:
+        kept.write_text(json.dumps(comments))
+    return comments
+
+
 def review_status(pr):
     """Return the standing approvals and change requests, and any push or author comment since."""
     latest = {}
@@ -1392,18 +1411,68 @@ def find_backports(pr):
 
 
 def backport_status(pr):
-    """Return a Piers backport's original, or the backports of a master pull request needing one."""
+    """Return a Piers backport's original and master PRs, or a master PR's backports if needed."""
     if pr["base"]["ref"] == "Piers":
+        ours = list(paged(f"/repos/{UPSTREAM}/pulls/{pr['number']}/files"))
         original = find_original(pr)
-        if original is None:
-            return {"original": None}
-        ours = paged(f"/repos/{UPSTREAM}/pulls/{pr['number']}/files")
-        theirs = paged(f"/repos/{UPSTREAM}/pulls/{original['number']}/files")
-        return {"original": original["number"], "state": pr_state(original),
-                "differs": differing_files(ours, theirs)}
+        status = original_status(original)
+        if original is not None:
+            theirs = paged(f"/repos/{UPSTREAM}/pulls/{original['number']}/files")
+            status["differs"] = differing_files(ours, theirs)
+        try:
+            status["masters"] = carried_masters(pr, ours, original)
+        except (urllib.error.URLError, RuntimeError) as err:
+            print(f"Could not list the master PRs: {err}")
+            status["masters"] = ([{"number": original["number"], "state": status["state"],
+                                   "open": []}] if original else [])
+        return status
     if "Backport: Needed" in [label["name"] for label in pr["labels"]]:
         return {"backports": find_backports(pr)}
     return None
+
+
+def original_status(original) -> dict[str, Any]:
+    """Return a backport's original master PR and its state, or no original."""
+    if original is None:
+        return {"original": None}
+    return {"original": original["number"], "state": pr_state(original)}
+
+
+def carried_masters(pr, files, original):
+    """List the master PRs a backport carries, each with the bot's open findings in its files."""
+    return [{"number": m["number"], "state": pr_state(m), "open": open_findings(m["number"], files)}
+            for m in ([original] if original else []) + named_masters(pr, files, original)]
+
+
+def named_masters(pr, files, original):
+    """Return other master PRs a backport's text or people's comments name that change its files."""
+    texts = [pr["title"], pr["body"] or ""] + [
+        c["body"] or "" for c in upstream_comments(pr["number"])
+        if (c.get("user") or {}).get("type") != "Bot"]
+    skip = {str(pr["number"]), str(original["number"]) if original else ""}
+    paths = {f["filename"] for f in files}
+    found = []
+    for number in [n for n in dict.fromkeys(n for text in texts for n in KODI_REF.findall(text))
+                   if n not in skip][:REFERENCE_LIMIT]:
+        try:
+            master = request("GET", f"/repos/{UPSTREAM}/pulls/{number}")
+        except urllib.error.HTTPError:
+            continue
+        if master["base"]["ref"] != "master":
+            continue
+        if paths & {f["filename"] for f in paged(f"/repos/{UPSTREAM}/pulls/{number}/files")}:
+            found.append(master)
+    return found
+
+
+def open_findings(number, files):
+    """List the bot's open findings on a pull request in a backport's files, with links."""
+    paths = {f["filename"] for f in files}
+    link = f"https://redirect.github.com/{UPSTREAM}/pull/{number}#discussion_r"
+    return [{"severity": severity[1], "link": f"{link}{f['comment']}"}
+            for f in earlier_findings(pr_threads(UPSTREAM, number))
+            if f["status"] == "open" and f["path"] in paths
+            and (severity := PRIOR_SEVERITY.match(f["finding"]))]
 
 
 def references(pr):
@@ -1602,8 +1671,7 @@ def resolved_comments():
 def cmd_discussion():
     """Write the upstream conversation to discussion.md, counting later commits from pr.json."""
     number = os.environ["UPSTREAM_PR"]
-    comments = list(paged(f"/repos/{UPSTREAM}/issues/{number}/comments"))
-    comments += paged(f"/repos/{UPSTREAM}/pulls/{number}/comments")
+    comments = upstream_comments(number)
     comments += [review_entry(r) for r in upstream_reviews(number) if (r.get("body") or "").strip()]
     facts = RUN_DIR / "pr.json"
     dates = json.loads(facts.read_text())["commit_dates"] if facts.exists() else []
@@ -1707,18 +1775,23 @@ def review_threads():
     kept = Path(os.environ["THREADS_FILE"]) if os.environ.get("THREADS_FILE") else None
     if kept and kept.exists():
         return json.loads(kept.read_text())
-    owner, name = REPO.split("/")
+    threads = pr_threads(REPO, int(os.environ["FORK_PR"]))
+    if kept:
+        kept.write_text(json.dumps(threads))
+    return threads
+
+
+def pr_threads(repo, number):
+    """Return a pull request's review threads with their comments."""
+    owner, name = repo.split("/")
     threads, after = [], None
     while True:
-        data = graphql(THREADS_QUERY, owner=owner, name=name,
-                       number=int(os.environ["FORK_PR"]), after=after)
+        data = graphql(THREADS_QUERY, owner=owner, name=name, number=number, after=after)
         page = data["repository"]["pullRequest"]["reviewThreads"]
         threads += page["nodes"]
         if not page["pageInfo"]["hasNextPage"]:
             break
         after = page["pageInfo"]["endCursor"]
-    if kept:
-        kept.write_text(json.dumps(threads))
     return threads
 
 
@@ -1735,7 +1808,7 @@ def cmd_prior():
 
 def cmd_last_review():
     """Write the newest finished review's summary to last-review.md, for a re-review."""
-    texts = [MARKER.sub("", c["body"]).strip() for c in summary_comments()]
+    texts = [MASTERS_MARK.sub("", MARKER.sub("", c["body"])).strip() for c in summary_comments()]
     finished = [text for text in texts if text.startswith("### ")]
     if finished:
         (RUN_DIR / "last-review.md").write_text(finished[-1] + "\n")
@@ -1823,11 +1896,42 @@ def backport_text(backport):
         return f" Backport: {found or 'none yet'}."
     if backport["original"] is None:
         return " Original master PR not found."
-    state = {"merged": "merged", "closed": "closed unmerged"}.get(backport["state"],
-                                                                 "not merged yet")
     differs = backport["differs"]
     same = f"changes differ in {', '.join(differs)}" if differs else "same changes"
-    return f" Original PR {backport['original']} {state}, {same}."
+    return f" Original PR {backport['original']} {original_state(backport)}, {same}."
+
+
+def original_state(backport):
+    """Say whether a backport's original is merged, closed unmerged or not merged yet."""
+    return {"merged": "merged", "closed": "closed unmerged"}.get(backport["state"],
+                                                                "not merged yet")
+
+
+def master_count(backport):
+    """Count the bot's open findings on the master PRs a backport carries."""
+    return sum(len(m["open"]) for m in (backport or {}).get("masters") or [])
+
+
+def master_line(backport):
+    """Format the Open on master line, the bot's open findings per master PR; empty for none."""
+    parts = []
+    for master in (backport or {}).get("masters") or []:
+        found = master["open"]
+        if len(found) == 1:
+            parts.append(f"1 {found[0]['severity']} finding on [PR {master['number']}]"
+                         f"({found[0]['link']})")
+        elif found:
+            counts = ", ".join(f"{n} {s}" for s in SEVERITIES
+                               if (n := sum(f["severity"] == s for f in found)))
+            link = f"https://redirect.github.com/{UPSTREAM}/pull/{master['number']}"
+            parts.append(f"{len(found)} findings ({counts}) on [PR {master['number']}]({link})")
+    return "**Open on master:** " + "; ".join(parts) if parts else ""
+
+
+def masters_mark(backport):
+    """Return the hidden list of master PRs whose changes refresh a backport's summary, or empty."""
+    numbers = ",".join(str(m["number"]) for m in (backport or {}).get("masters") or [])
+    return f"<!-- kodi-review masters={numbers} -->" if numbers else ""
 
 
 def kodi22_line(result, backport):
@@ -1891,6 +1995,7 @@ def status_lines(status, result):
         lines.append(size_text(size))
     if "kodi22" in result:
         lines.append(kodi22_line(result, status.get("backport")))
+    lines.append(master_line(status.get("backport")))
     if status.get("unavailable"):
         lines.append("**Unavailable:** " + ", ".join(status["unavailable"]))
     return [line for line in lines if line]
@@ -2214,13 +2319,15 @@ def settled_verdict(result, status):
     if verdict == "Ready to merge":
         builds = status.get("builds") or {}
         backport = status.get("backport") or {}
+        found = master_count(backport)
         waits = [wait for wait, blocked in
                  ((COMMITS_WAIT, commits_errors(status.get("format") or {})),
                   (ADDON_WAIT, (status.get("addon") or {}).get("errors")),
                   (BUILDS_WAIT, builds_blocking(builds)),
                   (CONFLICTS_WAIT, status.get("conflicts")),
                   (RULES_WAIT, rule_blockers(status.get("label_problems") or [])),
-                  (f"PR {backport.get('original')} is merged on master",
+                  (MASTER_WAITS[found > 1], found),
+                  (MERGED_WAIT.format(backport.get("original")),
                    backport.get("state") in ("open", "draft"))) if blocked]
         if waits:
             verdict += " once " + joined(waits)
@@ -2276,6 +2383,8 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     if counted["findings"]:
         footer += f"<br>{FEEDBACK_FOOTER}"
     parts.append(f"<sub>{footer}</sub>")
+    if mark := masters_mark(status.get("backport")):
+        parts.append(mark)
     return "\n\n".join(parts)
 
 
@@ -3259,6 +3368,19 @@ def refreshed_conflicts(body, conflicts, base):
     return with_waits(body, {CONFLICTS_WAIT: conflicts})
 
 
+def refreshed_masters(body, backport):
+    """Return the summary with a backport's master line, waits, original state and mark redone."""
+    found = master_count(backport)
+    body = with_status_line(body, MASTER_LINE, AFTER_MASTER, master_line(backport))
+    needed = {MASTER_WAITS[0]: found == 1, MASTER_WAITS[1]: found > 1}
+    if backport["original"] is not None:
+        needed[MERGED_WAIT.format(backport["original"])] = backport["state"] in ("open", "draft")
+        body = ORIGINAL_STATE.sub(lambda m: f"{m[1]} {original_state(backport)}", body)
+    body = MASTERS_MARK.sub("", with_waits(body, needed))
+    mark = masters_mark(backport)
+    return f"{body}\n\n{mark}" if mark else body
+
+
 def moved_summary(body, head):
     """Return the summary marked as covering the head commit."""
     return MARKER.sub(f"<!-- kodi-review sha={head} -->", body, count=1)
@@ -3308,6 +3430,15 @@ def cmd_refresh():
     old = summary["body"]
     body = old if REPO in ADDON_REPOS else refreshed_summary(old, rule_problems(pr), labels)
     body = refreshed_reviews(body, writer_reviews(review_status(pr)))
+    if pr["base"]["ref"] == "Piers":
+        try:
+            files = list(paged(f"/repos/{UPSTREAM}/pulls/{pr['number']}/files"))
+            original = find_original(pr)
+            backport = original_status(original) | {
+                "masters": carried_masters(pr, files, original)}
+            body = refreshed_masters(body, backport)
+        except (urllib.error.URLError, RuntimeError) as err:
+            print(f"Could not refresh the master PRs: {err}")
     if description_edited(pr):
         body = with_status_line(body, DESCRIPTION_LINE, AFTER_DESCRIPTION, DESCRIPTION_TEXT)
     if (marker := MARKER.match(old)) and marker[1] == pr["head"]["sha"]:

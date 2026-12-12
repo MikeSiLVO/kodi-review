@@ -408,6 +408,7 @@ jobs:
           MERGERS_FILE: ${{ runner.temp }}/mergers.json
           REVIEWS_FILE: ${{ runner.temp }}/reviews.json
           THREADS_FILE: ${{ runner.temp }}/threads.json
+          COMMENTS_FILE: ${{ runner.temp }}/comments.json
         run: |
           set -euo pipefail
           mkdir -p .kodi-review-run

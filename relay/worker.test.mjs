@@ -3,8 +3,8 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import worker, { actionsClaims, finishedBuilds, followUp, newReactions, resumeWaiting, routed,
-  sweepDue, track, trigger, verify } from "./worker.mjs";
+import worker, { actionsClaims, changedMasters, finishedBuilds, followUp, newReactions,
+  resumeWaiting, routed, sweepDue, track, trigger, verify } from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
 const ENV = { WEBHOOK_SECRET: "s3cret", DISPATCH_TOKEN: "t", BOT_REPO: "MikeSiLVO/kodi-review",
@@ -631,6 +631,56 @@ test("a summary moved to a new head waits on that head's builds; other edits cha
     await track("issue_comment", edit(summary("c".repeat(40), "passing"),
       summary(old, "not started (Jenkins)")), REPOS, db);
     assert.deepEqual(rows(), [old]);
+  });
+
+test("a backport keeps its summary's master PRs; their reviews, replies or close refresh it",
+  async (t) => {
+    t.mock.method(console, "log", () => {});
+    const db = store();
+    const sha = "a".repeat(40);
+    const mark = (masters) => (masters ? `\n\n<!-- kodi-review masters=${masters} -->` : "");
+    const summary = (masters) => `<!-- kodi-review sha=${sha} -->\n### Ready to merge\nFine.\n\n`
+      + `<sub>Reviewed up to abc.</sub>${mark(masters)}`;
+    const backport = (body, from) => ({ ...botNote(body, { number: 9, pull_request: {} }),
+      ...from === undefined ? {} : { action: "edited", changes: { body: { from } } } });
+    const rows = () => db.sqlite.prepare("SELECT pr, master, due FROM backports ORDER BY master")
+      .all().map((r) => `${r.pr}>${r.master}:${r.due}`);
+    const sent = [];
+    let accept = true;
+    const send = async (inputs) => {
+      sent.push(inputs.pr);
+      return { ok: accept, status: 500 };
+    };
+    await track("issue_comment", backport(summary("8,7")), REPOS, db);
+    assert.deepEqual(rows(), ["9>7:0", "9>8:0"]);
+    await track("issue_comment", botNote(summary("")), REPOS, db);
+    assert.deepEqual(rows(), ["9>7:0", "9>8:1"]);
+    await changedMasters(db, send);
+    assert.deepEqual([sent, rows()], [["9"], ["9>7:0", "9>8:0"]]);
+    const refresh = { ...botNote(summary("").replace("Fine.", "Still fine.")), action: "edited",
+      changes: { body: { from: summary("") } } };
+    await track("issue_comment", refresh, REPOS, db);
+    assert.deepEqual(rows(), ["9>7:0", "9>8:0"]);
+    const reply = { ...postedFinding(5, "Fixed in abc."), pull_request: { number: 7 } };
+    reply.comment.in_reply_to_id = 4;
+    await track("pull_request_review_comment", reply, REPOS, db);
+    accept = false;
+    await changedMasters(db, send);
+    assert.deepEqual([sent, rows()], [["9", "9"], ["9>7:1", "9>8:0"]]);
+    accept = true;
+    await changedMasters(db, send);
+    assert.deepEqual(rows(), ["9>7:0", "9>8:0"]);
+    await track("issue_comment", backport(summary("8,7").replace("Fine.", "Ok."), summary("8,7")),
+      REPOS, db);
+    assert.deepEqual(rows(), ["9>7:0", "9>8:0"]);
+    await track("issue_comment", backport(summary("7"), summary("8,7")), REPOS, db);
+    assert.deepEqual(rows(), ["9>7:0"]);
+    const close = (number) => ({ action: "closed", repository: { full_name: "xbmc/xbmc" },
+      pull_request: { number, state: "closed" } });
+    await track("pull_request", close(7), REPOS, db);
+    assert.deepEqual(rows(), ["9>7:1"]);
+    await track("pull_request", close(9), REPOS, db);
+    assert.deepEqual(rows(), []);
   });
 
 test("a limit note stores its pull request until the review is due, and starts it then",

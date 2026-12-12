@@ -510,6 +510,33 @@ class RenderTests(unittest.TestCase):
                          "**Kodi 22 (Piers):** Later, for 22.x. It changes the pool. "
                          "Backport: PR 31021 open, PR 31030 draft.")
 
+    def test_master_line(self):
+        """The bot's open findings on carried master PRs make one line, linked to one or the PR."""
+        link = "https://redirect.github.com/xbmc/xbmc/pull/31207#discussion_r9"
+        backport = {"original": 31066, "state": "merged", "masters": [
+            {"number": 31066, "state": "merged", "open": [
+                {"severity": "Minor", "link": "x"}, {"severity": "Moderate", "link": "y"}]},
+            {"number": 31207, "state": "open", "open": [{"severity": "Minor", "link": link}]}]}
+        self.assertEqual(review.master_line(backport),
+                         "**Open on master:** 2 findings (1 Moderate, 1 Minor) on [PR 31066]"
+                         "(https://redirect.github.com/xbmc/xbmc/pull/31066); "
+                         f"1 Minor finding on [PR 31207]({link})")
+        settled = {"original": 31066, "state": "merged",
+                   "masters": [{"number": 31066, "state": "merged", "open": []}]}
+        for quiet in (settled, {"original": None}, None):
+            self.assertEqual(review.master_line(quiet), "")
+
+    def test_masters_mark_lists_every_carried_master(self):
+        """The hidden list names each carried master PR, findings or not, and is last."""
+        backport = {"original": 31066, "state": "merged", "differs": [], "masters": [
+            {"number": 31066, "state": "merged", "open": []},
+            {"number": 31207, "state": "open", "open": [{"severity": "Minor", "link": "x"}]}]}
+        text = review.summary_text(dict(RESULT, kodi22="Yes, for 22.0"), {"backport": backport},
+                                   "f" * 40, [], "")
+        self.assertTrue(text.endswith("</sub>\n\n<!-- kodi-review masters=31066,31207 -->"))
+        self.assertIn("- **Open on master:** 1 Minor finding on [PR 31207](x)\n", text)
+        self.assertEqual(review.masters_mark({"original": None}), "")
+
     def test_missing_status(self):
         """Without status facts only the model's Kodi 22 line and the unavailable note remain."""
         self.assertEqual(block({"unavailable": ["pull request"]}), [
@@ -1162,6 +1189,21 @@ class SettledVerdictTests(unittest.TestCase):
                          "Ready to merge once PR 30866 is merged on master")
         merged = {"backport": {"original": 30866, "state": "merged", "differs": []}}
         self.assertEqual(self.settle("Ready to merge", status=merged), "Ready to merge")
+
+    def test_backport_waits_on_findings_open_on_master(self):
+        """Ready to merge waits on the bot's findings open on carried master PRs, before a merge."""
+        one = [{"severity": "Minor", "link": "x"}]
+        masters = [{"number": 30866, "state": "open", "open": one},
+                   {"number": 30900, "state": "merged", "open": one}]
+        waiting = {"backport": {"original": 30866, "state": "open", "masters": masters[:1]}}
+        self.assertEqual(self.settle("Ready to merge", status=waiting),
+                         "Ready to merge once the finding open on master is settled and PR 30866 "
+                         "is merged on master")
+        both = {"backport": {"original": None, "masters": masters}}
+        self.assertEqual(self.settle("Ready to merge", status=both),
+                         "Ready to merge once the findings open on master are settled")
+        self.assertEqual(self.settle("Merge after small fixes", ["Minor"], status=both),
+                         "Merge after small fixes")
 
     def test_other_verdicts_kept(self):
         """Verdicts that already agree with the facts are kept."""
@@ -3320,6 +3362,73 @@ class RefreshTests(unittest.TestCase):
         self.assertIn("- **Labels:** suggest `Wiki: Needed`\n", settled)
         self.assertNotIn("Component: Players", settled)
 
+    def test_masters_refresh_their_line_waits_and_original(self):
+        """A backport's master line, waits, original state and hidden list follow the master PRs."""
+        kodi22 = ("- **Kodi 22 (Piers):** Yes, for 22.0. Original [PR 30879]"
+                  "(https://redirect.github.com/xbmc/xbmc/pull/30879) {}, same changes.\n")
+        body = self.summary("### Ready to merge once PR 30879 is merged on master", "").replace(
+            "- **Next:**", kodi22.format("not merged yet") + "- **Next:**")
+        found = [{"severity": "Minor", "link": "x"}]
+        backport = {"original": 30879, "state": "merged", "masters": [
+            {"number": 30879, "state": "merged", "open": []},
+            {"number": 31207, "state": "open", "open": found}]}
+        refreshed = review.refreshed_masters(body, backport)
+        self.assertIn("### Ready to merge once the finding open on master is settled\n", refreshed)
+        self.assertIn(kodi22.format("merged") + "- **Open on master:** 1 Minor finding on "
+                      "[PR 31207](x)\n- **Next:**", refreshed)
+        self.assertTrue(refreshed.endswith("</sub>\n\n<!-- kodi-review masters=30879,31207 -->"))
+        backport["masters"][1]["open"] = []
+        settled = review.refreshed_masters(refreshed, backport)
+        self.assertIn("### Ready to merge\n", settled)
+        self.assertNotIn("Open on master", settled)
+        self.assertEqual(settled.count("<!-- kodi-review masters="), 1)
+
+    def test_backport_status_lists_open_master_findings_in_its_files(self):
+        """A Piers backport carries its original with the bot's open findings in shared files."""
+        pr = {"number": 31171, "title": "[Piers] Fix", "body": "", "base": {"ref": "Piers"}}
+        original = {"number": 31066, "state": "closed", "merged": True}
+        found = {"path": "a.cpp", "comment": 9, "finding": "**Minor: Leak**", "status": "open"}
+        settled = dict(found, status="fixed")
+        elsewhere = dict(found, path="c.cpp")
+        with mock.patch.object(review, "paged", side_effect=lambda path: iter(
+                [] if path.endswith("comments") else [{"filename": "a.cpp", "patch": "+a"}])), \
+                mock.patch.object(review, "find_original", return_value=original), \
+                mock.patch.object(review, "pr_threads", return_value=[]), \
+                mock.patch.object(review, "earlier_findings",
+                                  return_value=[found, settled, elsewhere]), \
+                mock.patch.dict(os.environ, {"COMMENTS_FILE": ""}):
+            status = review.backport_status(pr)
+        link = "https://redirect.github.com/xbmc/xbmc/pull/31066#discussion_r9"
+        self.assertEqual(status, {"original": 31066, "state": "merged", "differs": [], "masters": [
+            {"number": 31066, "state": "merged", "open": [{"severity": "Minor", "link": link}]}]})
+
+    def test_an_unfound_original_keeps_its_merged_wait(self):
+        """A refresh that cannot find the original leaves the wait on its merge as it was."""
+        body = self.summary("### Ready to merge once PR 30879 is merged on master", "")
+        self.assertEqual(review.refreshed_masters(body, {"original": None, "masters": []}), body)
+
+    def test_named_masters_change_the_backport_files(self):
+        """Master PRs named by people, not bots, that change a backport's files are carried."""
+        pr = {"number": 31171, "title": "[Piers] Fix pool", "body": "Backport of #31066"}
+        comments = {"issues": [{"user": {"type": "User"}, "body": "Also #31207 and #31300."},
+                               {"user": {"type": "Bot"}, "body": "See #31301."}],
+                    "pulls": [{"user": {"type": "User"}, "body": "Docs in #31066, #31302"}]}
+        files = {"31207": [{"filename": "a.cpp"}], "31300": [{"filename": "b.cpp"}]}
+        bases = {"31207": "master", "31300": "master", "31302": "Piers"}
+
+        def paged(path):
+            parts = path.split("/")
+            return comments[parts[-3]] if parts[-1] == "comments" else files[parts[-2]]
+
+        def request(_method, path):
+            number = path.split("/")[-1]
+            return {"number": int(number), "base": {"ref": bases[number]}}
+        with mock.patch.object(review, "paged", side_effect=paged), \
+                mock.patch.object(review, "request", side_effect=request), \
+                mock.patch.dict(os.environ, {"COMMENTS_FILE": ""}):
+            found = review.named_masters(pr, [{"filename": "a.cpp"}], {"number": 31066})
+        self.assertEqual([m["number"] for m in found], [31207])
+
     def test_a_lost_label_adds_the_line_and_the_wait_before_a_backport(self):
         """A rule broken after the review gets its line and waits before the master original."""
         body = self.summary("### Ready to merge once PR 30879 is merged on master", "")
@@ -3341,7 +3450,7 @@ class RefreshTests(unittest.TestCase):
                     {"id": 2, "body": unfinished, "user": {"type": "Bot"}}]
         for milestone, edits in ((None, 0), ({"title": "Piers 22.0"}, 1)):
             pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
-                  "milestone": milestone, "head": {"sha": "a" * 40}}
+                  "milestone": milestone, "head": {"sha": "a" * 40}, "base": {"ref": "master"}}
             with mock.patch.object(review, "request", return_value=pr) as request, \
                     mock.patch.object(review, "paged", side_effect=[comments, []]), \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
@@ -3357,7 +3466,8 @@ class RefreshTests(unittest.TestCase):
         comments = [{"id": 1, "body": body, "user": {"type": "Bot"}}]
         notes = f"<!-- This is an {review.RABBIT}\nSummary\n<!-- end of {review.RABBIT}"
         pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
-              "milestone": {"title": "Piers 22.0"}, "head": {"sha": "a" * 40}}
+              "milestone": {"title": "Piers 22.0"}, "head": {"sha": "a" * 40},
+              "base": {"ref": "master"}}
         for current, edits in (("Fixes it\n" + notes.replace("\\", ""), 0), ("Fixes it all", 1)):
             with tempfile.TemporaryDirectory() as tmp, \
                     mock.patch.object(review, "RUN_DIR", Path(tmp)), \
@@ -3513,7 +3623,8 @@ class RefreshTests(unittest.TestCase):
         builds = {"count": 1, "failing": [], "pending": []}
         for head, edits in (("a" * 40, 0), ("b" * 40, 1)):
             pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
-                  "milestone": {"title": "Piers 22.0"}, "head": {"sha": head}}
+                  "milestone": {"title": "Piers 22.0"}, "head": {"sha": head},
+                  "base": {"ref": "master"}}
             with mock.patch.object(review, "request", return_value=pr) as request, \
                     mock.patch.object(review, "paged", side_effect=[comments, []]), \
                     mock.patch.object(review, "build_status", return_value=builds), \
@@ -3545,8 +3656,9 @@ class RefreshTests(unittest.TestCase):
                  "code": True, "excerpt": "xbmc/A.h:3:1: error: no type\nxbmc\\C.h(9): error C2"}
         builds = {"count": 1, "failing": ["Jenkins"], "pending": [], "links": {}, "causes": [cause]}
         pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
-              "milestone": {"title": "Piers 22.0"}, "head": {"sha": head}}
-        files = [{"filename": "xbmc/B.cpp", "status": "modified", "patch": "@@ -1 +1 @@\n+b"},
+              "milestone": {"title": "Piers 22.0"}, "head": {"sha": head},
+              "base": {"ref": "master"}}
+        files =[{"filename": "xbmc/B.cpp", "status": "modified", "patch": "@@ -1 +1 @@\n+b"},
                  {"filename": "xbmc/A.h", "status": "modified", "patch": "@@ -1 +1 @@\n+a"}]
         for body, written in ((pending, True), (review.refreshed_builds(pending, builds), False)):
             with tempfile.TemporaryDirectory() as tmp, \

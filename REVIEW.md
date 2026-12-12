@@ -248,11 +248,16 @@ Piers lacks; check those against the tree and the `piers/` copies. `backport.dif
 reviewed on master, so do not review it again. Without `original.diff`, review a Piers pull
 request in full, and it should be small and safe.
 
+With or without `original.diff`, `backport.masters` lists the master pull requests the backport
+carries: the original and any other master pull request that changes one of the backport's files
+and is named in the backport's title, description or people's comments. Each one's `open` lists your findings still open on that
+master pull request in the backport's files; do not raise those again as findings.
+
 For a pull request that targets `Piers`, use `Needs a team decision` and say why in `summary`
 in two cases, even when every finding is Minor; a Moderate or Serious finding still gives `Needs
 more work`. First, `backport.state` is `closed`: the original was closed without being merged;
 this wins over `Likely to be closed` unless this pull request itself is superseded or abandoned.
-Second, all of these hold: `backport.original` is null, the description names no master pull
+Second, all of these hold: `backport.masters` is empty, the description names no master pull
 request, it gives no reason master needs no copy, and the change is not release housekeeping
 for Piers alone (version numbers, release notes, dependency updates, CI).
 
@@ -370,10 +375,11 @@ One finding per root cause: report it once and list the other places in `problem
 
 Readers see the `status.json` facts under your review. Use them for `verdict` and `next_step`,
 but do not restate them. The posted review already shows test builds, conflicts, the pull request
-rules (labels and the milestone), formatting, merge and fixup commits and commit subjects, and
-makes `Ready to merge` wait on them. Leave them out of `next_step`, also as a condition such as "once the
-build passes", and choose `verdict` as if they were all in order (the other `status.json` facts
-still count); a build break you prove from the code is still a finding.
+rules (labels and the milestone), formatting, merge and fixup commits and commit subjects, your
+findings open in a backport's files on the master pull requests it carries, and makes `Ready to
+merge` wait on them. Leave them out of `next_step`, also as a condition such as "once the
+build passes", and choose `verdict` as if they were all in order and those master findings
+settled (the other `status.json` facts still count); a build break you prove from the code is still a finding.
 
 ## Writing
 

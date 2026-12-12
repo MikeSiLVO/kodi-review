@@ -25,6 +25,7 @@ const STANDS = /^<!-- kodi-review stands -->/;
 const SUMMARY = /^<!-- kodi-review sha=/;
 const CHECK_COMMENT = /^<!-- kodi-review (?:format sha=|skin |addon )/;
 const FINISHED_SUMMARY = /^<!-- kodi-review sha=(\S*) -->\n### /;
+const MASTERS = /<!-- kodi-review masters=([\d,]+) -->$/;
 const PENDING_BUILDS = /^- \*\*Test builds:\*\* (?:pending|not started)/m;
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
 const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$/;
@@ -264,7 +265,7 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   return addonRepo ? null : replyRuns(event, payload, get);
 }
 
-/** Store the bot's findings and its replies saying a resolved finding still stands. */
+/** Store the bot's findings and stands replies; any reply of its marks the PR's backports due. */
 async function trackReviewComment(payload, repo, db) {
   const comment = payload.comment;
   if (payload.action !== "created" || comment?.user?.login !== BOT) return false;
@@ -274,10 +275,42 @@ async function trackReviewComment(payload, repo, db) {
       .bind(comment.node_id, comment.id, repo, number).run();
     return true;
   }
-  if (!comment.in_reply_to_id || !STANDS.test(comment.body || "")) return false;
+  if (!comment.in_reply_to_id) return false;
+  await db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?")
+    .bind(repo, number).run();
+  if (!STANDS.test(comment.body || "")) return false;
   await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr, finding) "
     + "VALUES (?, ?, ?, ?, ?)")
     .bind(comment.node_id, comment.id, repo, number, comment.in_reply_to_id).run();
+  return true;
+}
+
+/** Store a new or moved summary and pending builds, mark its backports due; keep its masters. */
+async function trackSummary(payload, repo, db, sha) {
+  const { comment, issue: { number } } = payload;
+  const from = payload.changes?.body?.from || "";
+  const created = payload.action === "created";
+  const moved = payload.action === "edited" && FINISHED_SUMMARY.exec(from)?.[1] !== sha;
+  const listed = MASTERS.exec(comment.body)?.[1] || "";
+  const masters = created || moved || listed !== (MASTERS.exec(from)?.[1] || "") ? [
+    db.prepare("DELETE FROM backports WHERE repo = ? AND pr = ?").bind(repo, number),
+    ...listed.split(",").filter(Boolean).map((master) => db.prepare(
+      "INSERT OR IGNORE INTO backports (repo, pr, master) VALUES (?, ?, ?)")
+      .bind(repo, number, Number(master)))] : [];
+  if (!created && !moved) {
+    if (masters.length) await db.batch(masters);
+    return masters.length > 0;
+  }
+  await db.batch([
+    db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)").bind(repo, number),
+    db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
+      .bind(comment.node_id, comment.id, repo, number),
+    PENDING_BUILDS.test(comment.body)
+      ? db.prepare("INSERT OR REPLACE INTO builds (repo, pr, sha) VALUES (?, ?, ?)")
+        .bind(repo, number, sha)
+      : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
+    db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number),
+    ...masters]);
   return true;
 }
 
@@ -294,19 +327,7 @@ async function trackIssueComment(payload, repo, db) {
   }
   if (!payload.issue.pull_request) return false;
   const reviewedSha = FINISHED_SUMMARY.exec(comment.body || "")?.[1];
-  const moved = payload.action === "edited"
-    && FINISHED_SUMMARY.exec(payload.changes?.body?.from || "")?.[1] !== reviewedSha;
-  if ((created || moved) && reviewedSha !== undefined) {
-    await db.batch([
-      db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)").bind(repo, number),
-      db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
-        .bind(comment.node_id, comment.id, repo, number),
-      PENDING_BUILDS.test(comment.body)
-        ? db.prepare("INSERT OR REPLACE INTO builds (repo, pr, sha) VALUES (?, ?, ?)")
-          .bind(repo, number, reviewedSha)
-        : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number)]);
-    return true;
-  }
+  if (reviewedSha !== undefined) return trackSummary(payload, repo, db, reviewedSha);
   const due = LIMIT_NOTE.exec(comment.body || "")?.[1];
   if (!created || !due) return false;
   await db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
@@ -314,7 +335,7 @@ async function trackIssueComment(payload, repo, db) {
   return true;
 }
 
-/** Drop builds on a push; a close or reopen marks findings and drops builds, waits and checks. */
+/** Drop builds on a push; close or reopen: mark findings, drop PR rows, mark its backports due. */
 async function trackThread(event, payload, repo, db) {
   if (event === "pull_request" && payload.action === "synchronize") {
     await db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?")
@@ -329,7 +350,9 @@ async function trackThread(event, payload, repo, db) {
       .bind(closed, repo, number),
     db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number),
-    db.prepare("DELETE FROM checked WHERE repo = ? AND pr = ?").bind(repo, number)]);
+    db.prepare("DELETE FROM checked WHERE repo = ? AND pr = ?").bind(repo, number),
+    db.prepare("DELETE FROM backports WHERE repo = ? AND pr = ?").bind(repo, number),
+    db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number)]);
   return true;
 }
 
@@ -354,6 +377,22 @@ export async function resumeWaiting(db, send, now = Date.now()) {
         .bind(row.repo, row.pr).run();
     } else {
       console.log(`${row.repo}#${row.pr}: waiting review not started, ${reply.status}`);
+    }
+  }
+}
+
+/** Refresh each backport whose master PRs changed; clear the mark once the run starts. */
+export async function changedMasters(db, send) {
+  const { results } = await db.prepare(
+    "SELECT DISTINCT repo, pr FROM backports WHERE due = 1").all();
+  for (const row of results) {
+    const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "", mode: "refresh",
+      source: "push" });
+    if (reply.ok) {
+      await db.prepare("UPDATE backports SET due = 0 WHERE repo = ? AND pr = ?")
+        .bind(row.repo, row.pr).run();
+    } else {
+      console.log(`${row.repo}#${row.pr}: master refresh not started, ${reply.status}`);
     }
   }
 }
@@ -547,7 +586,7 @@ function dispatch(env, workflow, inputs) {
 }
 
 export default {
-  /** Each minute start waits and builds refreshes, poll reactions; daily sweep; else redeliver. */
+  /** Each minute start waits and refreshes, poll reactions; daily sweep; else redeliver. */
   async scheduled(controller, env) {
     if (controller.cron === POLL_CRON) {
       if (env.DB) {
@@ -555,6 +594,7 @@ export default {
         await resumeWaiting(env.DB, run);
         await finishedBuilds(env.DB,
           (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN), run);
+        await changedMasters(env.DB, run);
         await pollReactions(env);
       }
       return;

@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS seen (
   login TEXT NOT NULL,
   PRIMARY KEY (comment, reaction, login)
 );
+CREATE TABLE IF NOT EXISTS backports (
+  repo TEXT NOT NULL,
+  pr INTEGER NOT NULL,
+  master INTEGER NOT NULL,
+  due INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (repo, pr, master)
+);
 CREATE TABLE IF NOT EXISTS checked (
   repo TEXT NOT NULL,
   pr INTEGER NOT NULL,
