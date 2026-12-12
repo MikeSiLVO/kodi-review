@@ -106,7 +106,8 @@ against the code before you rely on it.
 Only problems this change introduces or makes reachable: bugs (small ones included, as Minor),
 crashes, data loss, security holes, build breaks, behavior that contradicts what the pull request
 says it does, and spelling mistakes. Code the change does not touch is out, unless the change
-breaks it or makes it newly reachable.
+breaks it, makes it newly reachable, or relies on it in a way that makes something the change
+adds or alters show or do the wrong thing.
 
 Look past the diff: when the change alters what a function, field, setting or query means, search
 for other callers, entry points (JSON-RPC, UPnP, Python, skins) and sibling code that still assume
@@ -290,8 +291,9 @@ One finding per root cause: report it once and list the other places in `problem
   handle the new value" is such a list and does not belong. A problem in `set_aside` stays out of
   `summary` and does not change `verdict` or `kodi22`.
 - `set_aside`: real problems you traced with a concrete input but do not report, for one of these
-  reasons only: the problem is in code the change neither touches nor makes newly reachable, or a
-  fix in this change makes a problem it does not claim to fix smaller without closing it. At most
+  reasons only: the problem is in untouched code that the rule on it under "What to report" leaves
+  out; or a fix in this change
+  makes a problem it does not claim to fix smaller without closing it. At most
   three, the ones with the largest effect on users. Each entry has two
   fields: `title`, the problem in one plain sentence; and `why`, one sentence on why it does not
   block this pull request. List only problems a reviewer reading the code could raise. Never
