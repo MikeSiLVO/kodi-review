@@ -318,6 +318,7 @@ RECHECK_LIMIT = 5
 LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this pull "
               "request. I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
+SIZE_MARKER = "<!-- kodi-review refused size -->"
 RESUME_STEP = timedelta(minutes=1)  # the relay's cron that starts waiting reviews
 SIZE_LIMIT = 15_000
 NOT_COUNTED = re.compile(r"(^|/)docs/|\.(md|po|pot)$")
@@ -397,10 +398,10 @@ def paged(path):
 
 
 def summary_comments(notes=False):
-    """Return the bot's summary comments on the pull request, oldest first, limit notes if asked."""
+    """Return the bot's summary comments, oldest first, with limit and size notes if asked."""
     return [c for c in paged(f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments")
-            if c["user"]["type"] == "Bot" and (MARKER.match(c["body"])
-                                               or notes and c["body"].startswith(LIMIT_MARKER))]
+            if c["user"]["type"] == "Bot" and (MARKER.match(c["body"]) or notes and c["body"]
+                                               .startswith((LIMIT_MARKER, SIZE_MARKER)))]
 
 
 def summary_comment():
@@ -2402,7 +2403,7 @@ def hide_summaries(comments):
 
 
 def post_summary(sha, text, final=True):
-    """Post a summary tagged with reviewed commit; finished one hides older ones and limit notes."""
+    """Post a summary tagged with its commit; a finished one hides earlier summaries and notes."""
     earlier = summary_comments(notes=True) if final else []
     request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
             {"body": f"<!-- kodi-review sha={sha} -->\n{text}"})

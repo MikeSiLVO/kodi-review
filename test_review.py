@@ -1279,13 +1279,15 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(graphql, [{"ids": ["N1", "N2"]}, {"id": "N2"}])
 
     def test_limit_notes_count_only_when_asked(self):
-        """Limit notes come with the summaries only for hiding, never as a review."""
+        """Limit and size notes come with the summaries only for hiding, never as a review."""
         note = {"id": 3, "node_id": "N3", "user": {"type": "Bot"},
                 "body": f"{review.LIMIT_MARKER}until=x -->\nWaits."}
-        with mock.patch.object(review, "paged", return_value=[self.summary(1), note]), \
+        size = {"id": 4, "node_id": "N4", "user": {"type": "Bot"},
+                "body": f"{review.SIZE_MARKER}\nNo automatic review."}
+        with mock.patch.object(review, "paged", return_value=[self.summary(1), note, size]), \
                 mock.patch.dict(os.environ, {"FORK_PR": "7"}):
             self.assertEqual([c["id"] for c in review.summary_comments()], [1])
-            self.assertEqual([c["id"] for c in review.summary_comments(notes=True)], [1, 3])
+            self.assertEqual([c["id"] for c in review.summary_comments(notes=True)], [1, 3, 4])
 
     def test_refused_hide_deletes(self):
         """A summary GitHub refuses to hide is deleted instead."""
