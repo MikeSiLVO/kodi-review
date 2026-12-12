@@ -587,6 +587,7 @@ jobs:
         env:
           HEAD_SHA: ${{ steps.refs.outputs.head_sha }}
           BASE_SHA: ${{ steps.refs.outputs.base_sha }}
+          BASE_REF: ${{ steps.refs.outputs.base_ref }}
           CLANG_FORMAT: ${{ runner.temp }}/clang-format/bin/clang-format
           GIT_CLANG_FORMAT: ${{ runner.temp }}/git-clang-format/bin/git-clang-format
         run: |

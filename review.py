@@ -30,7 +30,8 @@ RUN_DIR = Path(".kodi-review-run")
 MARKER = re.compile(r"<!-- kodi-review sha=([0-9a-f]{40}|) -->")
 FORMAT_MARKER = re.compile(r"<!-- kodi-review format sha=([0-9a-f]{40})"
                            r"(?: findings=([0-9a-f]{12}))?"
-                           r"(?: rules=([a-z.-]+:[a-z]+:\d+(?:,[a-z.-]+:[a-z]+:\d+)*))? -->")
+                           r"(?: rules=([a-z.-]+:[a-z]+:\d+(?:,[a-z.-]+:[a-z]+:\d+)*))?"
+                           r"(?: target=([^\s>]+))? -->")
 COMMIT_SHA = re.compile(r"\b(?:[0-9a-f]{40}|[0-9a-f]{12})\b")
 PATCH_PLACE = re.compile(r"^(?:index \S+|@@ [^@\n]* @@)", re.M)
 FORMAT_CHANGES = "would change"
@@ -1143,7 +1144,7 @@ def cmd_format():
         shown, later = (head_split(patched, apply) if apply else ([], patched)) or ([], [])
         version = version.split("version", 1)[1].split()[0]
         facts = {"version": version, "checked": len(commits), "base": base,
-                 "commits": shown, "apply": apply,
+                 "target": os.environ.get("BASE_REF", ""), "commits": shown, "apply": apply,
                  "rows": commit_rows(commits, shown, later, apply, version, copies_original)}
     except (OSError, KeyError, IndexError, RuntimeError, subprocess.CalledProcessError,
             urllib.error.URLError) as err:
@@ -2206,14 +2207,15 @@ def findings_mark(facts):
 
 
 def format_marker(head, facts):
-    """Return the check comment's marker: the head, plus the findings and rule counts if checked."""
+    """Return the check comment's marker: the head, plus findings, rule counts and target branch."""
     mark = findings_mark(facts)
     counts = Counter()
     for r in facts.get("rows") or []:
         counts[(r["rule"], r["severity"])] += r["count"]
     rules = ",".join(f"{rule}:{severity}:{n}" for (rule, severity), n in counts.items())
+    target = facts.get("target")
     return (f"<!-- kodi-review format sha={head}{f' findings={mark}' if mark else ''}"
-            f"{f' rules={rules}' if rules else ''} -->")
+            f"{f' rules={rules}' if rules else ''}{f' target={target}' if target else ''} -->")
 
 
 def moved_commits(pr, moved):
@@ -2233,9 +2235,10 @@ def moved_commits(pr, moved):
     return {"rows": []} if mark[2] and mark[2] == findings_mark({"rows": []}) else None
 
 
-def checked_heads():
-    """Return the heads that have a check comment from a run that checked them."""
-    return {m[1] for c in format_comments() if (m := FORMAT_MARKER.match(c["body"])) and m[2]}
+def checked_pulls():
+    """Return the head and target branch pairs a run checked, as pull_mark gives them."""
+    return {pull_mark(m[1], m[4]) for c in format_comments()
+            if (m := FORMAT_MARKER.match(c["body"])) and m[2]}
 
 
 def posted_format(facts, head):
@@ -2925,15 +2928,15 @@ def check_push():
 
 
 def check_format_recheck():
-    """Check a push may recheck commits: skip closed or draft PRs, and unforced checked heads."""
+    """Check a push may recheck commits: skip closed or draft PRs, and unforced checked pulls."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     if pr["state"] != "open":
         skip_run("The pull request is closed.")
     if pr.get("draft"):
         skip_run("The pull request is a draft.")
-    head = pr["head"]["sha"]
-    if os.environ.get("FORCE") != "1" and head in checked_heads():
-        skip_run(f"The commits of {head[:12]} are already checked.")
+    head, target = pr["head"]["sha"], pr["base"]["ref"]
+    if os.environ.get("FORCE") != "1" and pull_mark(head, target) in checked_pulls():
+        skip_run(f"The commits of {head[:12]} are already checked against {target}.")
 
 
 def check_asks_here(comment, kind, mention, reply):
@@ -2995,10 +2998,11 @@ def refuse_checked(asked):
 
 
 def refuse_formatted():
-    """Refuse a commits check already posted for the head."""
-    head = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["head"]["sha"]
-    if head in checked_heads():
-        refuse(f"format sha={head}",
+    """Refuse a commits check already posted for the head and target branch."""
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    head, mark = pr["head"]["sha"], pull_mark(pr["head"]["sha"], pr["base"]["ref"])
+    if mark in checked_pulls():
+        refuse(f"format sha={mark}",
                f"The commits check of `{head[:12]}` is already posted.")
 
 

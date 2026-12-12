@@ -687,11 +687,28 @@ class FormatTests(unittest.TestCase):
                        "body": f"<!-- kodi-review format sha={'a' * 40} -->\n**Formatting:** x"})
         with mock.patch.object(review, "format_comments", return_value=others):
             self.assertNotIn("posted", review.posted_format(merge, "a" * 40))
-            self.assertEqual(review.checked_heads(), {"a" * 40})
+            self.assertEqual(review.checked_pulls(), {review.pull_mark("a" * 40, None)})
         with mock.patch.object(review, "format_comments", return_value=others[::2]):
-            self.assertEqual(review.checked_heads(), set())
+            self.assertEqual(review.checked_pulls(), set())
+        aimed = {"user": {"type": "Bot"},
+                 "body": review.format_marker("a" * 40, dict(facts, target="Piers"))}
+        with mock.patch.object(review, "format_comments", return_value=[aimed]):
+            self.assertEqual(review.checked_pulls(), {review.pull_mark("a" * 40, "Piers")})
         lines = review.status_lines({"format": dict(facts, posted="#issuecomment-3")}, RESULT)
         self.assertEqual(lines[0], "**Commits check:** [1 error](#issuecomment-3)")
+
+    def test_retarget_rechecks_commits(self):
+        """A checked head is checked again once its pull request targets another branch."""
+        facts = dict(self.facts(PATCH), target="master")
+        comment = {"user": {"type": "Bot"}, "body": review.format_marker("a" * 40, facts)}
+        pr = {"state": "open", "head": {"sha": "a" * 40}, "base": {"ref": "master"}}
+        with mock.patch.object(review, "format_comments", return_value=[comment]), \
+                mock.patch.object(review, "request", return_value=pr), \
+                mock.patch.dict(os.environ, {"FORK_PR": "8", "FORCE": ""}):
+            with self.assertRaises(SystemExit):
+                review.check_format_recheck()
+            pr["base"]["ref"] = "Piers"
+            review.check_format_recheck()
 
     def test_refreshed_summary_line(self):
         """A check rewrites the summary's line, Next opening and wait, old Formatting form too."""
@@ -731,13 +748,18 @@ class FormatTests(unittest.TestCase):
         self.assertIn("Piers has the same bug.\n- **Conflicts:** yes\n\n<sub>", last)
 
     def test_push_check_skips_a_checked_head(self):
-        """A push's commits check skips a closed or draft PR, or a checked head unless forced."""
-        comment = {"user": {"type": "Bot"}, "body": review.format_marker("a" * 40, {"rows": []})}
-        for state, head, draft, force, skips in (
-                ("open", "a", False, "", True), ("open", "a", False, "1", False),
-                ("closed", "b", False, "1", True), ("open", "b", True, "1", True),
-                ("open", "b", False, "", False)):
-            pr = {"state": state, "head": {"sha": head * 40}, "draft": draft}
+        """A push's commits check skips a closed or draft PR, or a checked pull unless forced."""
+        comment = {"user": {"type": "Bot"},
+                   "body": review.format_marker("a" * 40, {"rows": [], "target": "master"})}
+        for state, head, draft, force, skips, target in (
+                ("open", "a", False, "", True, "master"),
+                ("open", "a", False, "1", False, "master"),
+                ("closed", "b", False, "1", True, "master"),
+                ("open", "b", True, "1", True, "master"),
+                ("open", "b", False, "", False, "master"),
+                ("open", "a", False, "", False, "Piers")):
+            pr = {"state": state, "head": {"sha": head * 40}, "draft": draft,
+                  "base": {"ref": target}}
             with mock.patch.object(review, "request", return_value=pr), \
                     mock.patch.object(review, "format_comments", return_value=[comment]), \
                     mock.patch.dict(os.environ, {"FORK_PR": "7", "MODE": "format",
@@ -767,7 +789,8 @@ class FormatTests(unittest.TestCase):
     def test_commits_come_from_the_pull_request_repository(self):
         """Commits are fetched from the pull request's repository, never the checkout's origin."""
         commits = [{"sha": "b" * 40, "parents": [{"sha": "a" * 40}], "commit": {"message": "Fix"}}]
-        env = {"BASE_SHA": "a" * 40, "HEAD_SHA": "b" * 40, "CLANG_FORMAT": "cf"}
+        env = {"BASE_SHA": "a" * 40, "HEAD_SHA": "b" * 40, "BASE_REF": "Piers",
+               "CLANG_FORMAT": "cf"}
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "request", return_value={"commits": commits}), \
@@ -782,7 +805,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(git.call_args.args[4], f"https://github.com/{review.UPSTREAM}.git")
         self.assertEqual({k: v for k, v in facts.items() if k != "rows"},
                          {"version": "23.1.3", "checked": 1, "base": env["BASE_SHA"],
-                          "commits": [], "apply": ""})
+                          "target": "Piers", "commits": [], "apply": ""})
         self.assertEqual([r["rule"] for r in facts["rows"]], ["pr.commit-subject"])
 
     def test_later_commit_fixing_formatting(self):
@@ -1942,7 +1965,8 @@ class TriggerTests(unittest.TestCase):
                         for key in told]
             if "/issues/7/comments" in path:
                 return ([{"user": {"type": "Bot"},
-                          "body": review.format_marker(sha, {"rows": []})} for sha in posted]
+                          "body": review.format_marker(sha, {"rows": [], "target": base})}
+                         for sha in posted]
                         + [{"user": {"type": "Bot"},
                             "body": f"<!-- kodi-review skin sha={sha}@omega kdk=1 style=a -->"}
                            for sha in skins]
