@@ -11,7 +11,7 @@ and the house rules only when a check needs them.
 
 These files in `.kodi-review-run/` were prepared for you:
 
-- `pr.json`: the title, description, commit messages, the newest commit's date (`last_commit`), author and target branch.
+- `pr.json`: the number, title, description, commit messages, the newest commit's date (`last_commit`), author, target branch and `draft`.
 - `full.diff`: the whole change.
 - `new.diff`: only on a re-review, what changed since your last review. Review just these changes
   and use `full.diff` for context. When it is empty, the code has not changed since your last
@@ -35,12 +35,19 @@ These files in `.kodi-review-run/` were prepared for you:
   were not checked. None of these lines says how one commit picked alone merges.
 - `related.md`: other open pull requests that change the same files, or by the same author, with
   their changes in `related/<number>.diff`. Open a diff when its title or files suggest the two
-  meet: one renames, removes or changes the meaning of something the other uses, or both change
-  the same lines. Where merging both as they stand would break the build or behavior, that is a
+  meet: one renames, removes or changes the meaning of something the other uses, both change
+  the same lines, or both add ids to the same file. Where merging both as they stand would break the build or behavior, that is a
   finding at the line in this change where the two meet, naming the other pull request, at the
   severity it would have with both merged. This is an exception to judging against the merge
   base, and the other pull request's code counts as a real caller. On a re-review, a finding
-  where the two meet counts even outside `new.diff`. A merge conflict alone is not a finding. Never review the other pull requests
+  where the two meet counts even outside `new.diff`. A merge conflict alone is not a finding.
+  Ids are the one exception to both pull requests reporting where they meet: when this change
+  and another pull request both add the same id that must be unique (a
+  strings.po id, setting id, GUI_MSG or TMSG id, or explicitly numbered enum value), only one of
+  the two reports it. `related.md` marks a draft, and `pr.json` says whether this change is one.
+  If only the other is a draft, leave the shared id out. If only this change is a draft, report
+  it. Otherwise report it only when the other has a lower number. That finding's fix names an id
+  unused in the tree and by any pull request in `related.md`. Never review the other pull requests
   themselves, and don't report as missing what another of the author's open pull requests
   already does, unless this pull request's title, description or commits promise it.
 - `touches.txt`: what the change reaches outside its own lines. First the state the changed lines
