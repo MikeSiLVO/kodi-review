@@ -2677,9 +2677,37 @@ class PartTests(unittest.TestCase):
                 + self.section("addons/x/strings.po", 1, 5_000))
         self.assertEqual(review.diff_parts(diff), [])
 
-    def test_one_hunk_stays_one_run(self):
-        """A wide diff that cannot split, such as one new file, stays one run."""
-        self.assertEqual(review.diff_parts(self.section("xbmc/new.cpp", 1, 3_000)), [])
+    def test_new_file_split_inside_its_hunk(self):
+        """A wide new file splits after a closing brace into hunks numbered on from each other."""
+        lines = ["+}\n" if n % 10 == 0 else "+x\n" for n in range(1, 3_001)]
+        diff = ("diff --git a/xbmc/new.cpp b/xbmc/new.cpp\nnew file mode 100644\n"
+                "--- /dev/null\n+++ b/xbmc/new.cpp\n@@ -0,0 +1,3000 @@\n" + "".join(lines))
+        parts = review.diff_parts(diff)
+        self.assertEqual(len(parts), 2)
+        heads = [re.search(r"^@@ -0,0 \+(\d+),(\d+) @@\n", part, re.M) for part in parts]
+        assert heads[0] and heads[1]
+        self.assertEqual([(int(h[1]), int(h[2])) for h in heads if h], [(1, 1_500), (1_501, 1_500)])
+        for part in parts:
+            self.assertTrue(part.startswith("diff --git a/xbmc/new.cpp b/xbmc/new.cpp\n"))
+            self.assertTrue(part.endswith("+}\n"))
+        self.assertEqual([line for part in parts for line in part.splitlines(keepends=True)
+                          if line in ("+}\n", "+x\n")], lines)
+
+    def test_small_part_joins_the_next(self):
+        """A part under half the size takes the next piece instead of running nearly empty."""
+        diff = self.section("xbmc/a.cpp", 1, 3) + self.section("xbmc/b.cpp", 1, 1_500) \
+            + self.section("xbmc/c.cpp", 1, 1_500)
+        self.assertEqual([len(review.changed_lines(p)) for p in review.diff_parts(diff)],
+                         [1_503, 1_500])
+
+    def test_hunk_cut_keeps_both_sides_numbered(self):
+        """A cut hunk's pieces carry the old and new line numbers each side has reached."""
+        body = "".join(f" c{n}\n-o{n}\n+n{n}\n+}}\n" for n in range(1, 401))
+        pieces = review.hunk_pieces(f"@@ -10,800 +20,1200 @@ f()\n{body}", 500)
+        self.assertEqual([p.split("\n", 1)[0] for p in pieces],
+                         ["@@ -10,334 +20,501 @@ f()", "@@ -344,334 +521,501 @@",
+                          "@@ -678,132 +1022,198 @@"])
+        self.assertEqual("".join(p.split("\n", 1)[1] for p in pieces), body)
 
     def test_wide_diff_split_in_order(self):
         """A wide diff splits by file into at most the cap, in order, leaving out docs and PO."""

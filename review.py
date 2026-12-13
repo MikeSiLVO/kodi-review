@@ -88,6 +88,8 @@ RELATED_DIFF_LIMIT = 20_000
 SOURCES = ("*.c", "*.cc", "*.cpp", "*.h", "*.hpp", "*.inl", "*.m", "*.mm")
 SECTION = re.compile(r"^diff --git a/\S+ b/(\S+)$", re.M)
 HUNK_FUNCTION = re.compile(r"^@@ [^@\n]* @@ [^(\n]*?(\w+)\s*\(", re.M)
+HUNK_HEAD = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)\n")
+CUT_AFTER = re.compile(r"[+ -]?(\}|\};)?\s*")
 DEFINITION = re.compile(r"^[+-][A-Za-z_][^(;\n]*\b\w+::(~?\w+)\s*\(", re.M)
 NOT_FUNCTIONS = {"if", "for", "while", "switch", "return", "sizeof", "catch"}
 CALLER_LIMIT = 25
@@ -3352,8 +3354,35 @@ def cmd_preload():
         print(preload_head(whole, partly, missing, mark) + "\n\n" + "\n\n".join(blocks))
 
 
+def hunk_pieces(hunk, size):
+    """Cut a hunk over this many changed lines into about that many each, after blanks or braces."""
+    head = HUNK_HEAD.match(hunk)
+    if not head or len(changed_lines(hunk)) <= size:
+        return [hunk]
+    old = int(head[1]) + (head[2] == "0")
+    new = int(head[3]) + (head[4] == "0")
+    body = hunk[head.end():].splitlines(keepends=True)
+    pieces, first, olds, news, changed = [], 0, 0, 0, 0
+    for i, line in enumerate(body):
+        if line.startswith("\\"):
+            continue
+        olds += line[:1] != "+"
+        news += line[:1] != "-"
+        changed += line[:1] in "+-"
+        last = i + 1 + (body[i + 1:i + 2] != [] and body[i + 1].startswith("\\"))
+        cut = changed >= size and (CUT_AFTER.fullmatch(line[1:].rstrip("\n"))
+                                   or changed >= size * 3 // 2)
+        if cut or last == len(body):
+            label = head[5] if not pieces else ""
+            pieces.append(f"@@ -{old - (olds == 0)},{olds} +{new - (news == 0)},{news} @@{label}\n"
+                          + "".join(body[first:last]))
+            first, old, new = last, old + olds, new + news
+            olds, news, changed = 0, 0, 0
+    return pieces if len(pieces) > 1 else [hunk]
+
+
 def diff_pieces(diff, size):
-    """Split a diff's counted file sections, cutting one too big for a part into whole hunks."""
+    """Split a diff's counted file sections, cutting one too big for a part at hunks or in one."""
     pieces = []
     for start, end, path in diff_sections(diff):
         text = diff[start:end]
@@ -3364,7 +3393,7 @@ def diff_pieces(diff, size):
             continue
         head, *hunks = re.split(r"(?m)^(?=@@ )", text)
         piece, count = "", 0
-        for hunk in hunks:
+        for hunk in (cut for whole in hunks for cut in hunk_pieces(whole, size)):
             lines = len(changed_lines(hunk))
             if piece and count + lines > size:
                 pieces.append(head + piece)
@@ -3376,7 +3405,7 @@ def diff_pieces(diff, size):
 
 
 def diff_parts(diff):
-    """Split wide diff's counted files into parts even in changed lines; none if narrow or one."""
+    """Split wide diff's counted files into parts even in changed lines; none if narrow."""
     total = sum(len(changed_lines(diff[start:end])) for start, end, path in diff_sections(diff)
                 if not NOT_COUNTED.search(path))
     if total <= PART_FROM:
@@ -3386,13 +3415,13 @@ def diff_parts(diff):
     while True:
         parts, current, count = [], "", 0
         for text, lines in pieces:
-            if current and count + lines > target:
+            if count >= target // 2 and count + lines > target:
                 parts.append(current)
                 current, count = "", 0
             current, count = current + text, count + lines
         parts.append(current)
         if len(parts) <= PART_MAX:
-            return parts if len(parts) > 1 else []
+            return parts
         target = math.ceil(target * 1.1)
 
 
