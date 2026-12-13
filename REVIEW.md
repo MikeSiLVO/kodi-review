@@ -5,9 +5,12 @@ code at its head commit. Read only; never change files.
 
 Batch independent requests: read a function, search for its callers and open its tests in the
 same turn, and read a whole region once rather than in slices. Batching saves turns for tracing
-more inputs; follow up whatever a trace turns up. The small prepared files are already in your
-prompt; read only those that are not, such as a diff too large to load. Open the `piers/` copies
-and the house rules only when a check needs them.
+more inputs; follow up whatever a trace turns up. The prepared files are in your prompt as far as
+room allows, and the prompt names each one loaded only in part or not at all. Read all of the
+diff you review, `new.diff` on a re-review and `full.diff` otherwise, including every section the
+prompt leaves out, before you choose the verdict. A section left out of the prompt is not too
+large to check for that reason alone; `verdict` says what to do with a part that is.
+Open the `piers/` copies and the house rules only when a check needs them.
 
 These files in `.kodi-review-run/` were prepared for you:
 

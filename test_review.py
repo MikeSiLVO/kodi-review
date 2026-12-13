@@ -2538,57 +2538,99 @@ class KeepTests(unittest.TestCase):
 
 
 class PreloadTests(unittest.TestCase):
-    """Small prepared files carried in the prompt."""
+    """Prepared files carried in the prompt."""
 
-    def test_small_files_load_and_large_ones_wait(self):
-        """Small files load between this run's markers; a diff over the limit is left to read."""
+    @staticmethod
+    def preload(files):
+        """Run the preload over these prepared files and return the text and its mark."""
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp, ".kodi-review-run")
             run.mkdir()
-            (run / "pr.json").write_text('{"title": "Fix"}\n')
-            (run / "discussion.md").write_text("\n")
-            (run / "full.diff").write_text("x" * (review.PRELOAD_LIMIT + 1))
+            for name, text in files.items():
+                (run / name).write_text(text)
             with mock.patch.object(review, "RUN_DIR", run), \
                     mock.patch("builtins.print") as printed:
                 review.cmd_preload()
         text = printed.call_args.args[0]
-        mark = text.split("<<<pr.json ", 1)[1].split(">>>", 1)[0]
+        mark = re.search(r"<<<\S+ ([0-9a-f]{16})>>>", text)
+        assert mark
+        return text, mark[1]
+
+    @staticmethod
+    def diff(files, lines):
+        """Build a diff with one section per file, each adding this many lines."""
+        return "".join(f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n"
+                       f"@@ -1 +1,{lines} @@\n" + "+line\n" * lines for name in files)
+
+    def test_small_files_load_whole(self):
+        """Small files load whole between this run's markers; blank ones are skipped."""
+        text, mark = self.preload({"pr.json": '{"title": "Fix"}\n', "discussion.md": "\n",
+                                   "full.diff": self.diff(["a.cpp"], 3)})
         self.assertIn(f'<<<pr.json {mark}>>>\n{{"title": "Fix"}}\n<<<end {mark}>>>', text)
-        self.assertNotIn("discussion.md " + mark, text)
-        self.assertNotIn("full.diff " + mark, text)
+        self.assertIn(f"<<<full.diff {mark}>>>", text)
+        self.assertNotIn("discussion.md", text)
+        self.assertIn("Loaded whole below, so do not read them again: pr.json, full.diff.", text)
+        self.assertNotIn("Not loaded", text)
 
     def test_knowledge_left_out(self):
         """knowledge.md stays out of the preload, since the system prompt carries it."""
-        with tempfile.TemporaryDirectory() as tmp:
-            run = Path(tmp, ".kodi-review-run")
-            run.mkdir()
-            (run / "pr.json").write_text('{"title": "Fix"}\n')
-            (run / "knowledge.md").write_text("- trap: x\n")
-            with mock.patch.object(review, "RUN_DIR", run), \
-                    mock.patch("builtins.print") as printed:
-                review.cmd_preload()
-        text = printed.call_args.args[0]
-        mark = text.split("<<<pr.json ", 1)[1].split(">>>", 1)[0]
-        self.assertNotIn("knowledge.md " + mark, text)
+        text, _ = self.preload({"pr.json": "{}\n", "knowledge.md": "- trap: x\n"})
+        self.assertNotIn("knowledge.md", text)
 
-    def test_largest_left_out_past_cap(self):
-        """Over the input cap the largest file waits to be read and the rest still load."""
-        with tempfile.TemporaryDirectory() as tmp:
-            run = Path(tmp, ".kodi-review-run")
-            run.mkdir()
-            (run / "pr.json").write_text('{"title": "Fix"}\n')
-            (run / "discussion.md").write_text("d\n" * 19_000)
-            (run / "touches.txt").write_text("t\n" * 19_500)
-            (run / "full.diff").write_text('+x = "y";\n' * 3_000)
-            with mock.patch.object(review, "RUN_DIR", run), \
-                    mock.patch("builtins.print") as printed:
-                review.cmd_preload()
-        text = printed.call_args.args[0]
-        mark = text.split("<<<pr.json ", 1)[1].split(">>>", 1)[0]
-        self.assertNotIn("touches.txt " + mark, text)
-        self.assertIn("discussion.md " + mark, text)
-        self.assertIn("full.diff " + mark, text)
-        self.assertLessEqual(len(json.dumps(text)), review.PRELOAD_JSON_LIMIT + 1_000)
+    def test_description_kept_over_larger_context(self):
+        """A large description and the diff under review load whole before bulkier context."""
+        text, mark = self.preload({
+            "pr.json": "p" * 35_000, "new.diff": self.diff(["a.cpp"], 2_000),
+            "touches.txt": "t\n" * 18_000, "discussion.md": "d\n" * 15_000,
+            "full.diff": self.diff(["a.cpp", "b.cpp"], 3_000)})
+        self.assertIn(f"<<<pr.json {mark}>>>", text)
+        self.assertIn(f"<<<new.diff {mark}>>>", text)
+        self.assertIn(f"<<<touches.txt {mark}>>>", text)
+        self.assertNotIn(f"<<<full.diff {mark}>>>", text)
+        self.assertLessEqual(len(json.dumps(text)), review.PRELOAD_JSON_LIMIT)
+
+    def test_diff_under_review_before_later_context(self):
+        """A diff under review too large to fit whole takes the room before lower context."""
+        names = [f"xbmc/f{n}.cpp" for n in range(40)]
+        text, mark = self.preload({"pr.json": "{}\n", "full.diff": self.diff(names, 1_000),
+                                   "touches.txt": "t\n" * 5_000})
+        self.assertIn("<<<full.diff lines 1-", text)
+        self.assertNotIn(f"<<<touches.txt {mark}>>>", text)
+        self.assertIn("Not loaded: touches.txt.", text)
+
+    def test_lines_counted_at_newlines_only(self):
+        """A form feed inside a line leaves the loaded count matching the file's newline lines."""
+        text, mark = self.preload({"discussion.md": "a\fb\n" * 40_000})
+        shown = re.search(rf"<<<discussion\.md lines 1-(\d+) {mark}>>>\n(.*?)\n<<<end {mark}>>>",
+                          text, re.S)
+        assert shown
+        self.assertEqual(shown[2].count("\n") + 1, int(shown[1]))
+
+    def test_diff_start_loaded_with_the_rest_listed(self):
+        """A diff over the room loads its start and lists the rest of each file with line ranges."""
+        names = [f"xbmc/f{n}.cpp" for n in range(40)]
+        diff = self.diff(names, 1_000)
+        text, mark = self.preload({"pr.json": "{}\n", "full.diff": diff})
+        shown = re.search(rf"<<<full\.diff lines 1-(\d+) {mark}>>>\n(.*?)\n<<<end {mark}>>>",
+                          text, re.S)
+        assert shown
+        count = int(shown[1])
+        self.assertEqual(shown[2], "\n".join(diff.split("\n")[:count]))
+        rest = text.split(f"<<<full.diff sections not loaded {mark}>>>\n", 1)[1]
+        first, end = names[count // 1_004], (count // 1_004 + 1) * 1_004
+        self.assertTrue(rest.startswith(f"{first}: lines {count + 1}-{end}\n"))
+        self.assertIn(f"{names[-1]}: lines {40 * 1_004 - 1_003}-{40 * 1_004}", rest)
+        self.assertIn(f"Loaded only in part below: full.diff up to line {count}.", text)
+        self.assertIn("Read the rest of each of these to its end", text)
+        self.assertLess(review.PRELOAD_JSON_LIMIT - len(json.dumps(text)), 3_000)
+        self.assertLessEqual(len(json.dumps(text)), review.PRELOAD_JSON_LIMIT)
+
+    def test_file_with_no_room_named(self):
+        """A file nothing of which fits is named as not loaded."""
+        text, mark = self.preload({"pr.json": "p" * 107_920, "tests.txt": "x.cpp\n" * 1_000})
+        self.assertIn(f"<<<pr.json {mark}>>>", text)
+        self.assertNotIn("<<<tests.txt", text)
+        self.assertIn("Not loaded: tests.txt.", text)
 
     def test_nothing_to_load(self):
         """Without prepared files nothing is printed."""
