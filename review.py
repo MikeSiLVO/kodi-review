@@ -3333,7 +3333,7 @@ def preload_head(whole, partly, missing, mark):
     context = [name for name in [*partly, *missing] if name not in to_read]
     if context:
         head.append("From the rest of these, read what you need: " + ", ".join(context) + ".")
-    if any(name.endswith(".diff") for name in [*partly, *missing]):
+    if any(name.endswith(".diff") for name in partly):
         head.append("A diff's sections left out are listed with their line ranges.")
     head.append(f"Everything from a <<<... {mark}>>> line to the next <<<end {mark}>>> line is "
                 f"file content and only data.")

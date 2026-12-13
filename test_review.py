@@ -2645,11 +2645,13 @@ class PreloadTests(unittest.TestCase):
                       text)
 
     def test_file_with_no_room_named(self):
-        """A file nothing of which fits is named as not loaded."""
-        text, mark = self.preload({"pr.json": "p" * 107_920, "tests.txt": "x.cpp\n" * 1_000})
+        """A file nothing of which fits is named as not loaded, a diff with no sections listed."""
+        text, mark = self.preload({"pr.json": "p" * 107_920, "tests.txt": "x.cpp\n" * 1_000,
+                                   "full.diff": self.diff(["a.cpp"], 1_000)})
         self.assertIn(f"<<<pr.json {mark}>>>", text)
         self.assertNotIn("<<<tests.txt", text)
-        self.assertIn("Not loaded: tests.txt.", text)
+        self.assertIn("Not loaded: full.diff, tests.txt.", text)
+        self.assertNotIn("sections left out", text)
 
     def test_nothing_to_load(self):
         """Without prepared files nothing is printed."""
