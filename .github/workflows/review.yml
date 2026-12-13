@@ -473,6 +473,8 @@ jobs:
                   rm -f .kodi-review-run/new.diff
                 fi
               fi
+              [ -f .kodi-review-run/new.diff ] || echo "::notice::Full review: the change" \
+                "reviewed at ${prev:0:12} could not be replayed on base ${BASE_SHA:0:12}"
             fi
           elif [ -z "$ADDON_FOLDER" ]; then
             gh api -H "Accept: application/vnd.github.diff" \
