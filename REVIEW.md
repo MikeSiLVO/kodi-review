@@ -263,7 +263,12 @@ against the merge base: a problem the base does not have is new, even when an ol
   Comments that state a contract or a reason are fine. Not in tests.
 - A doc comment, Doxygen block, help string or strings.po source reference that now contradicts
   the code: Minor.
-- A std symbol used without including its header: Minor.
+- A type, function or object the file uses without including its header, reaching it through
+  another include: Minor. Not a finding for a type that a Kodi header the file itself includes
+  needs in its own declarations: any standard library type it names, or a Kodi class it holds by
+  value or derives from. Otherwise the include it relies on can go away: a standard header's own
+  includes change with compiler and standard library upgrades, and a Kodi header that names a
+  class only by pointer, reference or smart pointer may switch to a forward declaration.
 - A new string in addons/resource.language.en_gb/resources/strings.po needs an id no other entry
   in that file uses.
 - Database: a schema change raises that database's GetSchemaVersion() and adds the matching
