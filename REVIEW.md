@@ -135,6 +135,19 @@ the same time that used to run in turn:
   thread is stopping, and check that every caller handles it, destructors included, where an
   escaping exception calls std::terminate.
 
+When the change adds a write to state that another thread reads (nulling a pointer, clearing or
+freeing a container, resetting an object), check each reader on another thread in `touches.txt`,
+and readers through pointers or other names it lacks. The write and each such reader must hold
+the same lock, the reader from its first read (its check, if any) through its last use of the
+shared state itself, unless something else orders them, such as: the reader works from one copy
+taken under the lock or as one std::atomic load, and the write does not free or reset what that
+copy points to (a std::shared_ptr copy keeps it alive); the reader's thread is joined or not yet
+started when the write runs; the write runs on the reader's thread; or the reader waits on an
+event the writer sets after the write. When nothing orders them, a write or a reader under no
+lock or a different lock, a reader that releases the lock between its first read and its last
+use of the shared state, or a lock taken as an unnamed temporary that unlocks at once, is a
+finding; name the interleaving as under Prove each one.
+
 When the change batches or defers events (per frame, per pass, through a queue or to another
 thread), trace one batch that holds two events for the same item (a move then a lift, an add then
 a remove, two updates) and compare what each consumer sees with what the old per-event handling
