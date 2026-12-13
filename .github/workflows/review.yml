@@ -36,6 +36,11 @@ on:
         required: false
         type: boolean
         default: false
+      full:
+        description: "Hand dispatch: review the whole change again, not only what changed since the last review"
+        required: false
+        type: boolean
+        default: false
       mode:
         description: "Set by the relay: review (one queue), answer, help or refuse (a queue per comment), format, skin, addon or refresh (own queues, no model)"
         required: false
@@ -412,6 +417,7 @@ jobs:
           REVIEWS_FILE: ${{ runner.temp }}/reviews.json
           THREADS_FILE: ${{ runner.temp }}/threads.json
           COMMENTS_FILE: ${{ runner.temp }}/comments.json
+          FULL: ${{ inputs.full && '1' || '' }}
         run: |
           set -euo pipefail
           mkdir -p .kodi-review-run
@@ -434,7 +440,8 @@ jobs:
                 git diff "$BASE_SHA" "$HEAD_SHA" > .kodi-review-run/full.diff
               fi
             fi
-            prev=$(python3 "$BOT/review.py" prev)
+            prev=
+            [ -n "$FULL" ] || prev=$(python3 "$BOT/review.py" prev)
             python3 "$BOT/review.py" prior || echo "Earlier findings unavailable"
             python3 "$BOT/review.py" discussion || echo "Discussion unavailable"
             # a push that only rewords commits under an open message finding gets a small check
