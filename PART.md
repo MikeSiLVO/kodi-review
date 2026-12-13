@@ -6,10 +6,12 @@ run like this one reviews each part. `scope.diff` holds your part: whole file se
 `full.diff`, or a stretch of a file too large for one part, cut between hunks or inside a hunk;
 a piece cut inside a hunk starts under a new hunk header giving the old and new file line
 numbers where it starts, and the rest of that hunk is in `full.diff` under its original header.
-Wherever these instructions say the diff you review, it is `scope.diff`; read all of it.
-`full.diff`, the other prepared files and the tree are context, as in any review;
-`knowledge.md` and `touches.txt` cover your part. Before you report something as missing from
-the change, look for it in `full.diff`, and drop the finding when another part adds it.
+Wherever these instructions say the diff you review, it is `scope.diff`; read all of it. A part
+is sized to be traced line by line, so the review instructions' allowance for code too large to
+check does not apply to it. `full.diff`, the other prepared files and the tree are context, as in
+any review; `knowledge.md` and `touches.txt` cover your part. Before you report something as
+missing from the change, look for it in `full.diff`, and drop the finding when another part adds
+it.
 
 Report a finding only at a line `scope.diff` adds or shows. A problem your part's changes cause
 alone is yours even when it shows in code another part changes: report it at your line that
