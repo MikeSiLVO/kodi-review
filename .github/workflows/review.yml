@@ -501,6 +501,10 @@ jobs:
             echo "schema=$(jq -c . "$BOT/schema.json")" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
           fi
+          if [ -s .kodi-review-run/knowledge.md ]; then
+            printf '\n# knowledge.md\n\n' >> "$RUNNER_TEMP/instructions.md"
+            cat .kodi-review-run/knowledge.md >> "$RUNNER_TEMP/instructions.md"
+          fi
           find .kodi-review-run -mindepth 1 -empty ! -name new.diff -delete
           echo "files=$(cd .kodi-review-run && ls -dp -- * | paste -sd' ')" >> "$GITHUB_OUTPUT"
           mark=$(openssl rand -hex 8)

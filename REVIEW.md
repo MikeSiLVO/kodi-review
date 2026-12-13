@@ -61,9 +61,9 @@ These files in `.kodi-review-run/` were prepared for you:
   another name; search for those yourself.
 - `tests.txt`: the test files that include a header the diff touches. They state how that code
   is meant to behave; read the relevant ones before judging a change to it.
-- `knowledge.md`: facts about Kodi for every area whose paths or code the diff touches: real
-  inputs that break code, invariants, outside behavior, past traps
-  and conventions, one per line with what to check and where. Use them to choose the inputs and
+- `knowledge.md`, also at the end of these instructions: facts about Kodi for every area whose
+  paths or code the diff touches: real inputs that break code, invariants, outside behavior, past
+  traps and conventions, one per line with what to check and where. Use them to choose the inputs and
   invariants you trace. A fact is never a finding by itself: report only what you prove in this
   change's code. It lists the other areas' files, in `.kodi-review-run/knowledge/`, before the
   loaded facts; read one when the change calls into that area's code or changes data that code

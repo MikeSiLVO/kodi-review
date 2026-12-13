@@ -349,7 +349,7 @@ AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
              "discussion.md", "piers.txt", "related.md", "touches.txt", "tests.txt",
-             "knowledge.md", "original.diff", "new.diff", "full.diff")
+             "original.diff", "new.diff", "full.diff")
 PRELOAD_LIMIT = 40_000
 # the action passes its inputs as one JSON env var, and Linux refuses one over 128 KiB
 PRELOAD_JSON_LIMIT = 110_000
@@ -3219,8 +3219,7 @@ def cmd_preload():
     for name in PRELOADED:
         path = RUN_DIR / name
         text = path.read_text(errors="replace") if path.exists() else ""
-        limit = KNOWLEDGE_LIMIT if name == "knowledge.md" else PRELOAD_LIMIT
-        if text.strip() and len(text) <= limit:
+        if text.strip() and len(text) <= PRELOAD_LIMIT:
             parts[name] = f"<<<{name} {mark}>>>\n{text.rstrip()}\n<<<end {mark}>>>"
     sizes = {name: len(json.dumps(part)) for name, part in parts.items()}
     while sum(sizes.values()) > PRELOAD_JSON_LIMIT:
