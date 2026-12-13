@@ -2702,6 +2702,13 @@ class PartTests(unittest.TestCase):
         self.assertEqual([len(review.changed_lines(p)) for p in review.diff_parts(diff)],
                          [1_503, 1_500])
 
+    def test_small_last_part_joins_the_one_before(self):
+        """A small last part joins the part before it when both fit in one part's size."""
+        diff = self.section("xbmc/a.cpp", 1, 1_200) + self.section("xbmc/b.cpp", 1, 1_200) \
+            + self.section("xbmc/c.cpp", 1, 1_100) + self.section("xbmc/d.cpp", 1, 300)
+        self.assertEqual([len(review.changed_lines(p)) for p in review.diff_parts(diff)],
+                         [1_200, 1_200, 1_400])
+
     def test_hunk_cut_keeps_both_sides_numbered(self):
         """A cut hunk's pieces carry the old and new line numbers each side has reached."""
         body = "".join(f" c{n}\n-o{n}\n+n{n}\n+}}\n" for n in range(1, 401))

@@ -3413,13 +3413,15 @@ def diff_parts(diff):
     target = math.ceil(total / min(PART_MAX, math.ceil(total / PART_SIZE)))
     pieces = [(text, len(changed_lines(text))) for text in diff_pieces(diff, target)]
     while True:
-        parts, current, count = [], "", 0
+        parts, counts = [""], [0]
         for text, lines in pieces:
-            if count >= target // 2 and count + lines > target:
-                parts.append(current)
-                current, count = "", 0
-            current, count = current + text, count + lines
-        parts.append(current)
+            if counts[-1] >= target // 2 and counts[-1] + lines > target:
+                parts.append("")
+                counts.append(0)
+            parts[-1] += text
+            counts[-1] += lines
+        if len(parts) > 1 and counts[-2] + counts[-1] <= PART_SIZE:
+            parts[-2:] = [parts[-2] + parts[-1]]
         if len(parts) <= PART_MAX:
             return parts
         target = math.ceil(target * 1.1)
