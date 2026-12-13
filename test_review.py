@@ -2625,6 +2625,25 @@ class PreloadTests(unittest.TestCase):
         self.assertLess(review.PRELOAD_JSON_LIMIT - len(json.dumps(text)), 3_000)
         self.assertLessEqual(len(json.dumps(text)), review.PRELOAD_JSON_LIMIT)
 
+    def test_context_diff_not_read_whole(self):
+        """Beside a re-review's new.diff, the rest of full.diff is read only where needed."""
+        names = [f"xbmc/f{n}.cpp" for n in range(40)]
+        text, mark = self.preload({"new.diff": self.diff(names[:1], 5),
+                                   "full.diff": self.diff(names, 1_000)})
+        self.assertIn(f"<<<new.diff {mark}>>>", text)
+        self.assertIn(f"<<<full.diff sections not loaded {mark}>>>", text)
+        self.assertNotIn("Read the rest of each", text)
+        self.assertIn("From the rest of these, read what you need: full.diff.", text)
+
+    def test_answer_reads_what_the_question_needs(self):
+        """An answer run is never told to read a file to its end."""
+        names = [f"xbmc/f{n}.cpp" for n in range(40)]
+        text, _ = self.preload({"question.md": "Why?\n", "full.diff": self.diff(names, 1_000),
+                                "discussion.md": "d\n" * 5_000})
+        self.assertNotIn("Read the rest of each", text)
+        self.assertIn("From the rest of these, read what you need: full.diff, discussion.md.",
+                      text)
+
     def test_file_with_no_room_named(self):
         """A file nothing of which fits is named as not loaded."""
         text, mark = self.preload({"pr.json": "p" * 107_920, "tests.txt": "x.cpp\n" * 1_000})
@@ -2639,6 +2658,134 @@ class PreloadTests(unittest.TestCase):
                 mock.patch("builtins.print") as printed:
             review.cmd_preload()
         printed.assert_not_called()
+
+
+class PartTests(unittest.TestCase):
+    """A wide full review split into part runs and one run over the whole change."""
+
+    @staticmethod
+    def section(name, hunks, lines):
+        """Build one file's diff section with this many hunks, each adding this many lines."""
+        return (f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n"
+                + "".join(f"@@ -{n} +{n},{lines} @@ f{n}()\n" + "+x\n" * lines
+                          for n in range(1, hunks + 1)))
+
+    def test_narrow_diff_has_no_parts(self):
+        """A diff at or under the threshold, leaving out docs and PO, stays one run."""
+        diff = (self.section("xbmc/a.cpp", 1, review.PART_FROM)
+                + self.section("docs/manual.md", 1, 5_000)
+                + self.section("addons/x/strings.po", 1, 5_000))
+        self.assertEqual(review.diff_parts(diff), [])
+
+    def test_one_hunk_stays_one_run(self):
+        """A wide diff that cannot split, such as one new file, stays one run."""
+        self.assertEqual(review.diff_parts(self.section("xbmc/new.cpp", 1, 3_000)), [])
+
+    def test_wide_diff_split_in_order(self):
+        """A wide diff splits by file into at most the cap, in order, leaving out docs and PO."""
+        names = [f"xbmc/f{n:02}.cpp" for n in range(30)]
+        diff = "".join(self.section(name, 1, 300) for name in names)
+        diff += self.section("docs/a.md", 1, 50)
+        parts = review.diff_parts(diff)
+        self.assertGreater(len(parts), 1)
+        self.assertLessEqual(len(parts), review.PART_MAX)
+        self.assertEqual("".join(parts), diff.split("diff --git a/docs", 1)[0])
+        for part in parts:
+            self.assertLessEqual(len(review.changed_lines(part)), 1_500)
+
+    def test_large_file_split_at_hunks(self):
+        """A file over a part's size splits between hunks, each piece keeping the file header."""
+        diff = self.section("xbmc/big.cpp", 12, 300)
+        parts = review.diff_parts(diff)
+        self.assertGreater(len(parts), 1)
+        for part in parts:
+            self.assertTrue(part.startswith("diff --git a/xbmc/big.cpp b/xbmc/big.cpp\n"
+                                            "--- a/xbmc/big.cpp\n+++ b/xbmc/big.cpp\n@@ "))
+        self.assertEqual(sum(part.count("@@ -") for part in parts), 12)
+
+    def test_parts_written_for_a_full_review_only(self):
+        """Parts go to parts/ with their names printed; a re-review prints none."""
+        diff = "".join(self.section(f"xbmc/f{n}.cpp", 1, 1_000) for n in range(4))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(review, "RUN_DIR", Path(tmp)):
+            (Path(tmp) / "full.diff").write_text(diff)
+            with mock.patch("builtins.print") as printed:
+                review.cmd_parts()
+            names = json.loads(printed.call_args.args[0])
+            self.assertEqual(names, [str(n) for n in range(1, len(names) + 1)])
+            self.assertTrue((Path(tmp) / "parts" / f"{names[-1]}.diff").exists())
+            (Path(tmp) / "new.diff").write_text("")
+            with mock.patch("builtins.print") as printed:
+                review.cmd_parts()
+            printed.assert_not_called()
+
+    def test_part_run_scoped(self):
+        """A part run gets its diff as scope.diff, with knowledge and touches built from it."""
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "write_knowledge") as knowledge, \
+                mock.patch.object(review, "write_touches") as touches, \
+                mock.patch.object(sys, "argv", ["review.py", "part", "2"]):
+            (Path(tmp) / "parts").mkdir()
+            (Path(tmp) / "parts" / "1.diff").write_text("one")
+            (Path(tmp) / "parts" / "2.diff").write_text("two")
+            review.cmd_part()
+            self.assertEqual((Path(tmp) / "scope.diff").read_text(), "two")
+            self.assertFalse((Path(tmp) / "parts").exists())
+        knowledge.assert_called_once_with("two")
+        touches.assert_called_once_with("two")
+
+    def test_whole_run_gets_the_parts_results(self):
+        """The whole run's parts.json lists each part's files and findings, or marks it missing."""
+        finding = {"path": "xbmc/a.cpp", "line": 3, "severity": "Minor", "title": "t",
+                   "problem": "p", "fix": "f"}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(sys, "argv", ["review.py", "part", "whole"]):
+            run = Path(tmp)
+            (run / "parts").mkdir()
+            (run / "results").mkdir()
+            for number in (1, 2, 10):
+                (run / "parts" / f"{number}.diff").write_text(self.section(f"f{number}.cpp", 1, 1))
+            (run / "results" / "part-1.json").write_text(json.dumps({"findings": [finding]}))
+            (run / "results" / "part-2.json").write_text("")
+            (run / "results" / "part-10.json").write_text(json.dumps({"withheld": True}))
+            review.cmd_part()
+            parts = json.loads((run / "parts.json").read_text())
+            self.assertFalse((run / "results").exists())
+            self.assertFalse((run / "parts").exists())
+            self.assertEqual((run / "missing" / "2.diff").read_text(),
+                             self.section("f2.cpp", 1, 1))
+        self.assertEqual(parts["parts"], [{"part": 1, "files": ["f1.cpp"],
+                                           "findings": [finding], "set_aside": []}])
+        self.assertEqual(parts["missing"], [
+            {"part": 2, "files": ["f2.cpp"], "diff": "missing/2.diff"},
+            {"part": 10, "files": ["f10.cpp"], "diff": "missing/10.diff"}])
+
+    def test_merge_keeps_the_gravest_at_a_line(self):
+        """Parts' findings join the whole run's; at a shared line the gravest one is kept."""
+        def finding(line, severity, title):
+            return {"path": "a.cpp", "line": line, "severity": severity, "title": title}
+        parts = {"parts": [{"part": 1, "findings": [finding(3, "Minor", "part minor"),
+                                                    finding(9, "Moderate", "part only")]}]}
+        whole = {"verdict": "Needs more work",
+                 "findings": [finding(3, "Serious", "whole serious"), finding(5, "Minor", "own")]}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(review, "RUN_DIR", Path(tmp)):
+            (Path(tmp) / "parts.json").write_text(json.dumps(parts))
+            (Path(tmp) / "result.json").write_text(json.dumps(whole))
+            review.cmd_merge()
+            result = json.loads((Path(tmp) / "result.json").read_text())
+        self.assertEqual([f["title"] for f in result["findings"]],
+                         ["whole serious", "part only", "own"])
+        self.assertEqual(result["verdict"], "Needs more work")
+
+    def test_merge_leaves_an_unusable_result(self):
+        """A withheld or empty whole result stays as it is."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(review, "RUN_DIR", Path(tmp)):
+            (Path(tmp) / "parts.json").write_text(json.dumps({"parts": [], "missing": []}))
+            for text in ("", json.dumps({"withheld": True})):
+                (Path(tmp) / "result.json").write_text(text)
+                review.cmd_merge()
+                self.assertEqual((Path(tmp) / "result.json").read_text(), text)
 
 
 class TouchesTests(unittest.TestCase):

@@ -315,6 +315,9 @@ jobs:
     outputs:
       prepared: ${{ steps.prep.outputs.prepared }}
       head_sha: ${{ steps.refs.outputs.head_sha }}
+      parts: ${{ steps.prep.outputs.parts }}
+      model: ${{ env.MODEL }}
+      effort: ${{ env.EFFORT }}
     env:
       GH_TOKEN: ${{ github.token }}
       BOT: .kodi-review-bot
@@ -497,6 +500,7 @@ jobs:
             echo "task=Answer the question in question.md about" >> "$GITHUB_OUTPUT"
           elif [ -z "$ADDON_FOLDER" ]; then
             python3 "$BOT/review.py" touches || echo "Touches unavailable"
+            echo "parts=$(python3 "$BOT/review.py" parts)" >> "$GITHUB_OUTPUT"
             cp "$BOT/REVIEW.md" "$RUNNER_TEMP/instructions.md"
             echo "schema=$(jq -c . "$BOT/schema.json")" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
@@ -515,8 +519,17 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "prepared=true" >> "$GITHUB_OUTPUT"
 
+      - name: Hand the prepared inputs to the part runs
+        if: steps.prep.outputs.parts != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prep
+          include-hidden-files: true
+          retention-days: 1
+          path: .kodi-review-run/
+
       - name: Install bubblewrap for the subprocess env scrub
-        if: env.MODE != 'format'
+        if: env.MODE != 'format' && steps.prep.outputs.parts == ''
         run: |
           (cd "$BOT/vendor" && sha256sum -c --quiet SHA256SUMS)
           for deb in "$BOT"/vendor/*.deb; do sudo dpkg-deb -x "$deb" /; done
@@ -546,7 +559,7 @@ jobs:
 
       - name: Review
         id: claude
-        if: env.MODE != 'format'
+        if: env.MODE != 'format' && steps.prep.outputs.parts == ''
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
@@ -604,7 +617,9 @@ jobs:
           python3 "$BOT/review.py" format
 
       - name: Keep the result for the post job
-        if: always() && steps.prep.outcome == 'success' && env.MODE != 'format'
+        if: >-
+          always() && steps.prep.outcome == 'success' && env.MODE != 'format'
+          && steps.prep.outputs.parts == ''
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         run: python3 "$BOT/review.py" keep "$EXECUTION_FILE"
@@ -627,8 +642,47 @@ jobs:
             .kodi-review-run/question.json
             .kodi-review-run/format.json
 
+  part:
+    needs: review
+    if: needs.review.outputs.parts != ''
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        part: ${{ fromJSON(needs.review.outputs.parts || '[]') }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/review-part.yml
+    with:
+      part: ${{ matrix.part }}
+      repo: ${{ inputs.repo || 'xbmc/xbmc' }}
+      pr: ${{ inputs.pr }}
+      head_sha: ${{ needs.review.outputs.head_sha }}
+      model: ${{ needs.review.outputs.model }}
+      effort: ${{ needs.review.outputs.effort }}
+    secrets:
+      CLAUDE_TEAM_OAUTH_TOKEN: ${{ secrets.CLAUDE_TEAM_OAUTH_TOKEN }}
+
+  whole:
+    needs: [review, part]
+    if: ${{ !cancelled() && needs.review.result == 'success' && needs.review.outputs.parts != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/review-part.yml
+    with:
+      part: whole
+      repo: ${{ inputs.repo || 'xbmc/xbmc' }}
+      pr: ${{ inputs.pr }}
+      head_sha: ${{ needs.review.outputs.head_sha }}
+      model: ${{ needs.review.outputs.model }}
+      effort: ${{ needs.review.outputs.effort }}
+    secrets:
+      CLAUDE_TEAM_OAUTH_TOKEN: ${{ secrets.CLAUDE_TEAM_OAUTH_TOKEN }}
+
   post:
-    needs: [trigger, review]
+    needs: [trigger, review, whole]
     if: >-
       ${{ !cancelled() && needs.review.outputs.prepared == 'true'
       && (inputs.comment == '' && inputs.source != 'push' || needs.trigger.result == 'success') }}

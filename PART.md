@@ -1,0 +1,22 @@
+
+# One part of a wide pull request
+
+This pull request's diff is too wide to review well in one run, so it is split into parts, and a
+run like this one reviews each part. `scope.diff` holds your part: whole file sections of
+`full.diff`, or runs of hunks from a file too large for one part. Wherever these instructions
+say the diff you review, it is `scope.diff`; read all of it. `full.diff`, the other prepared
+files and the tree are context, as in any review; `knowledge.md` and `touches.txt` cover your
+part. Before you report something as missing from the change, look for it in `full.diff`, and
+drop the finding when another part adds it.
+
+Report a finding only at a line `scope.diff` adds or shows. A problem your part's changes cause
+alone is yours even when it shows in code another part changes: report it at your line that
+causes it and name where it shows. Leave a problem that needs another part's changes, alone or
+together with yours, to the other runs. Leave findings with `message` true to the run that
+reviews the change as a whole; a code problem a commit message misdescribes stays yours.
+
+After the parts, one more run reviews the change as a whole. It sees your findings, covers what
+crosses parts or has no line in the diff, such as a promise no single part's lines break, and
+writes the rest of the result. Trace the description's promises through your part's lines as
+any review does. Return only `findings` and `set_aside`; `set_aside` keeps its rules from the
+review instructions, for problems your part brings into view.
