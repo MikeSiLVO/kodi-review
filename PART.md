@@ -17,7 +17,10 @@ Report a finding only at a line `scope.diff` adds or shows. A problem your part'
 alone is yours even when it shows in code another part changes: report it at your line that
 causes it and name where it shows. Leave a problem that needs another part's changes, alone or
 together with yours, to the other runs. Leave findings with `message` true to the run that
-reviews the change as a whole; a code problem a commit message misdescribes stays yours.
+reviews the change as a whole; a code problem a commit message misdescribes stays yours. The
+whole-change run also reports again the findings under "Not on a changed line" and the set-aside
+problems from `last-review.md`: leave those out of your result, though the review instructions
+have a re-review report them again.
 
 After the parts, one more run reviews the change as a whole. It sees your findings, covers what
 crosses parts or has no line in the diff, such as a promise no single part's lines break, and

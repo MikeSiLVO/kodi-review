@@ -45,13 +45,13 @@
     "breaks": {"type": "array", "items": {"type": "string"}},
     "set_aside": {
       "type": "array",
-      "maxItems": 3,
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["title", "why"],
+        "required": ["title", "severity", "why"],
         "properties": {
           "title": {"type": "string", "maxLength": 100},
+          "severity": {"type": "string", "enum": ["Serious", "Moderate"]},
           "why": {"type": "string"}
         }
       }

@@ -1100,15 +1100,30 @@ class KnowledgeTests(unittest.TestCase):
                                       "</sub>"))
 
     def test_set_aside(self):
-        """Set-aside problems fold under Next with reasons, three at most; none adds no fold."""
-        aside = [{"title": f"Problem {n}.", "why": f"Reason {n}."} for n in range(1, 5)]
+        """Set-aside problems fold under Next with reasons, five at most; none adds no fold."""
+        aside = [{"title": f"Problem {n}.", "severity": "Moderate", "why": f"Reason {n}."}
+                 for n in range(1, 7)]
         text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
         self.assertIn("**Next:** A team member merges it.\n\n<details><summary>Also seen, not "
-                      "blocking (3)</summary>\n\n- **Problem 1.** Reason 1.\n- **Problem 2.** "
-                      "Reason 2.\n- **Problem 3.** Reason 3.\n\n</details>\n\n---\n\n", text)
-        self.assertNotIn("Problem 4", text)
+                      "blocking (5)</summary>\n\n- **Problem 1.** Reason 1.\n- **Problem 2.** "
+                      "Reason 2.\n- **Problem 3.** Reason 3.\n- **Problem 4.** Reason 4.\n- "
+                      "**Problem 5.** Reason 5.\n\n</details>\n\n---\n\n", text)
+        self.assertNotIn("Problem 6", text)
         self.assertNotIn("<details>", review.summary_text(dict(RESULT, set_aside=[]), {},
                                                           "f" * 40, [], ""))
+
+    def test_serious_set_aside(self):
+        """Serious set-asides show unfolded with advice, uncapped; the fold counts the rest."""
+        aside = [{"title": f"Crash {n}.", "severity": "Serious", "why": f"Base a.cpp:{n}."}
+                 for n in range(1, 7)] + [{"title": "Glitch", "severity": "Moderate",
+                                           "why": "Base b.cpp:9."}]
+        text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
+        self.assertIn("**Next:** A team member merges it.\n\n**Outside this pull request:** Crash 1. "
+                      "Base a.cpp:1. Worth fixing in a pull request of its own.\n\n", text)
+        self.assertIn("**Outside this pull request:** Crash 6. Base a.cpp:6. Worth fixing in a "
+                      "pull request of its own.\n\n<details><summary>Also seen, not blocking (1)"
+                      "</summary>\n\n- **Glitch.** Base b.cpp:9.\n\n</details>", text)
+        self.assertTrue(text.startswith("### Ready to merge\n"))
 
     def test_nothing_standing(self):
         """No Where it stands line drops its divider and heading; the feedback ask gets a line."""

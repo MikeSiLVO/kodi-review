@@ -8,7 +8,7 @@ part's `files` with the `findings` and `set_aside` its run returned, and in `mis
 whose run failed or gave no result, each with `diff`, the file holding exactly that part. The
 part runs' findings are posted with yours as they stand: never repeat one in `findings`, count
 each in `verdict` and `summary` as if it were yours, and choose `set_aside` from theirs and
-yours, still at most three.
+yours under the same limits, applied once to the whole change.
 
 Your review covers what no part sees alone: how changes in different parts work together, the
 description's promises against the whole change, commit messages and the title, and the rest of

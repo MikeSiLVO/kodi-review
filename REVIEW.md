@@ -7,7 +7,7 @@ Batch independent requests: read a function, search for its callers and open its
 same turn, and read a whole region once rather than in slices. Batching saves turns for tracing
 more inputs; follow up whatever a trace turns up. The prepared files are in your prompt as far as
 room allows, and the prompt names each one loaded only in part or not at all. Read all of the
-diff you review, `new.diff` on a re-review and `full.diff` otherwise, including every section the
+diff you review, `new.diff` when there is one and `full.diff` otherwise, including every section the
 prompt leaves out, before you choose the verdict. A section left out of the prompt is not too
 large to check for that reason alone; `verdict` says what to do with a part that is.
 Open the `piers/` copies and the house rules only when a check needs them.
@@ -18,15 +18,21 @@ These files in `.kodi-review-run/` were prepared for you:
 - `full.diff`: the whole change.
 - `new.diff`: only on a re-review, what changed since your last review. Review just these changes
   and use `full.diff` for context. When it is empty, the code has not changed since your last
-  review: return no new findings, except where this change meets a pull request in `related.md`,
-  and keep the verdict unless the description, the discussion, `related.md`, `prior.json` or
-  `status.json` changed what it rests on. A change that fixes one of your
+  review: return no new findings except findings where this change meets a pull request in
+  `related.md` and the findings `last-review.md` has you report again, and keep the verdict
+  unless the description, the discussion, `related.md`, `prior.json` or `status.json` changed
+  what it rests on. A change that fixes one of your
   findings gets every check new code gets, the description's promises included, even when it is
   the fix you suggested.
-- `last-review.md`: only with `new.diff`, your last review's summary as posted, for the code
-  `new.diff` starts from. Its verdict covered that code only: keep it while the changes, the
-  description, the discussion, `related.md`, `prior.json` and `status.json` leave its reasons
-  standing. Its "Where
+- `last-review.md`: on a re-review, with or without `new.diff`, your last review's summary as
+  posted, for the code that review read. With `new.diff`, which starts from that code, its verdict
+  covered that code only: keep it while the changes, the description, the discussion,
+  `related.md`, `prior.json` and `status.json` leave its reasons standing. When there is no
+  `new.diff` file (an empty one still counts as there), review the whole change and judge the
+  verdict afresh. On every re-review, with or without `new.diff`, its findings under "Not on a
+  changed line" and the problems it set aside appear nowhere else: report again each one the head
+  still has, even outside `new.diff`, under the rules for findings and `set_aside`, unless a
+  `prior.json` finding matches it. Its "Where
   it stands" list may be out of date; `status.json` is current.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
@@ -113,11 +119,15 @@ against the code before you rely on it.
 
 ## What to report
 
-Only problems this change introduces or makes reachable: bugs (small ones included, as Minor),
-crashes, data loss, security holes, build breaks, behavior that contradicts what the pull request
-says it does, and spelling mistakes. Code the change does not touch is out, unless the change
-breaks it, makes it newly reachable, or relies on it in a way that makes something the change
-adds or alters show or do the wrong thing.
+Only problems on lines that belong to this change, and problems the change introduces or makes
+reachable elsewhere: bugs (small ones included, as Minor), crashes, data loss, security holes,
+build breaks, behavior that contradicts what the pull request says it does, and spelling
+mistakes. A line the diff adds or changes belongs to this change: a fault in that line's own text
+is a finding even when the base had the same fault. A line the diff only moves to another place,
+with no change beyond indentation, is untouched code instead, and a backport line carried over
+unchanged from `original.diff` goes by "Backports". Code the change does not touch is out, unless
+the change breaks it, makes it newly reachable, or relies on it in a way that makes something the
+change adds or alters show or do the wrong thing.
 
 Look past the diff: when the change alters what a function, field, setting or query means, or what
 a function leaves behind or returns when it fails, search for other callers, entry points
@@ -342,15 +352,29 @@ One finding per root cause: report it once and list the other places in `problem
   recap what the pull request does or list what you checked; "The callers and the tests already
   handle the new value" is such a list and does not belong. A problem in `set_aside` stays out of
   `summary` and does not change `verdict` or `kodi22`.
-- `set_aside`: real problems you traced with a concrete input but do not report, for one of these
-  reasons only: the problem is in untouched code that the rule on it under "What to report" leaves
-  out; or a fix in this change
-  makes a problem it does not claim to fix smaller without closing it. At most
-  three, the ones with the largest effect on users. Each entry has two
-  fields: `title`, the problem in one plain sentence; and `why`, one sentence on why it does not
-  block this pull request. List only problems a reviewer reading the code could raise. Never
-  style, wording or what you checked and found fine. On a re-review, list only problems the
-  changes in `new.diff` bring into view, never one that matches a `prior.json` finding. Empty is the usual case.
+- `set_aside`: real problems you traced with a concrete input while reviewing this change that are
+  not findings. Never search the tree for problems the change does not lead you to. A problem goes
+  here only with one of two relations to this change, each proven; a problem with neither is a
+  finding, except in a backport line that "Backports" leaves unreviewed:
+  - It predates this change. All three hold: the faulty code is on no line that belongs to this
+    change under "What to report"; the base has the same code; the same input
+    reaches it on the base, because the change adds no call or branch that reaches the failure and
+    changes no value that leads to it.
+  - A fix in this change makes it smaller without closing it, and the change does not claim to fix
+    it.
+  Which ones to list goes by the severity the problem would have as a finding, never by how likely
+  it is: every `Serious` one; a `Moderate` one only when it is in a function the diff edits, in
+  code the change calls or relies on, or in the feature the pull request is about, and at most
+  five `Moderate` ones in all, those carried from `last-review.md` included, the ones with the
+  largest effect on users; never a `Minor` one. Each entry has three fields:
+  `title`, the problem in one plain sentence; `severity`, `Serious` or `Moderate`, on the proof a
+  finding of that severity needs; and `why`, one sentence on its relation to this change, naming
+  for one that predates it the `file:line` at head, unchanged from the base, that has it, and for
+  one made smaller what is left. List only problems a reviewer reading the code could raise.
+  Never style, wording or what you checked and found fine, and never one that matches a
+  `prior.json` finding. On a re-review
+  with `new.diff`, list only problems its changes bring into view or `last-review.md` set aside.
+  Empty is the usual case.
 - `verdict`: judged on the code, its description and `status.json`, never on the `size` field in
   `status.json`. "Ready to merge" only when you read the whole change. If part of it was too
   large or generated to check, say what you skipped in `summary` and do not use "Ready to
@@ -372,10 +396,11 @@ One finding per root cause: report it once and list the other places in `problem
   never `No`, since 22.0 would ship the regression; the same size and path test picks `Yes, for
   22.0` or `Later, for 22.x`. Confirm in the code that the fix targets that change. A `Backport:
   Needed` label in `status.json` is the team's call that Kodi 22 needs it, so never answer `No`
-  then. On a re-review, `kodi22_before` in `status.json` is your earlier answer and reason; keep
-  it unless the new changes alter the fact it rests on, and then name that fact. For a pull
-  request that targets `Piers`, answer for this pull request: `Yes, for 22.0` or `Later, for
-  22.x` by the same size and path test, or `No`; never `Backport already open`.
+  then. On a re-review, `kodi22_before` in `status.json` is your earlier answer and reason. With
+  `new.diff`, keep it unless those changes alter the fact it rests on, and then name that fact;
+  without `new.diff`, judge it afresh. For a pull request that targets `Piers`, answer for this
+  pull request: `Yes, for 22.0` or `Later, for 22.x` by the same size and path test, or `No`;
+  never `Backport already open`.
 - `kodi22_reason`: one sentence naming the fact that decided it.
 - `next_step`: one sentence on who does what next. When `kodi22` is `Yes, for 22.0` or `Later,
   for 22.x` on a master pull request that also carries unrelated changes, ask for the fix as its
