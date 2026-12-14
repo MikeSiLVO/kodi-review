@@ -1,11 +1,12 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["reply", "withdraw", "accept", "acknowledge"],
+  "required": ["reply", "withdraw", "accept", "acknowledge", "praise"],
   "properties": {
     "reply": {"type": "string", "maxLength": 6000},
     "withdraw": {"type": "string", "maxLength": 300},
     "accept": {"type": "string", "maxLength": 300},
-    "acknowledge": {"type": "boolean"}
+    "acknowledge": {"type": "boolean"},
+    "praise": {"type": "boolean"}
   }
 }

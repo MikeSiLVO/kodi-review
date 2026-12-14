@@ -2439,13 +2439,26 @@ class AnswerTests(unittest.TestCase):
                 shutil.rmtree(".kodi-review-run")
 
     def test_acceptance_with_resolving_posts_no_text(self):
-        """With a token that may resolve, an acceptance is a thumbs-up and a queued thread."""
+        """With a token that may resolve, an acceptance only settles and queues its thread."""
         asked = {"kind": "review", "comment": 3, "finding": 1, "asker": "dev", "quote": "q"}
         calls, _ = self.run_reply(asked, {"reply": "", "withdraw": "", "accept": "Merging."},
                                   "true")
-        self.assertEqual([c[0] for c in calls], ["POST", "GET", "PATCH"])
-        self.assertTrue(calls[0][1].endswith("/pulls/comments/3/reactions"))
+        self.assertEqual([c[0] for c in calls], ["GET", "PATCH"])
         self.assertEqual(json.loads(Path(".kodi-review-run/resolve.json").read_text()), [1])
+
+    def test_withdrawal_with_nothing_else_to_answer(self):
+        """A bare withdrawal posts nothing if the bot resolves, else a thumbs-up and fixed text."""
+        asked = {"kind": "review", "comment": 3, "finding": 1, "quote": "q"}
+        repo = review.REPO
+        thumbs = ("POST", f"/repos/{repo}/pulls/comments/3/reactions", {"content": "+1"})
+        text = ("POST", f"/repos/{repo}/pulls/7/comments/3/replies",
+                {"body": review.WITHDRAWN_REPLY.format("Freed later.")})
+        for can, posts in (("true", []), ("false", [thumbs, text])):
+            with self.subTest(can=can):
+                calls, _ = self.run_reply(asked, {"reply": "", "withdraw": "Freed later."}, can)
+                self.assertEqual([c for c in calls if c[0] == "POST"], posts)
+                self.assertEqual(calls[-1][0], "PATCH")
+                shutil.rmtree(".kodi-review-run")
 
     def test_acceptance_without_a_finding_is_a_plain_reply(self):
         """An acceptance asked in the conversation, with no finding, posts the reply as written."""
@@ -3044,13 +3057,13 @@ class FollowUpTests(unittest.TestCase):
         self.assertEqual([f["replied"] for f in found], [False, True])
 
     def test_settled_finding_with_a_reply_gets_one(self):
-        """Settling a finding replies in its thread only when a person replied there."""
+        """Settling replies only where a person replied and the bot can't resolve the thread."""
         prior = [{"id": "T1", "comment": 11, "replied": True},
                  {"id": "T2", "comment": 12, "replied": False}]
         notes = {tid: ("**Fixed in `b`.**\n\n", "Fixed in `b`.") for tid in ("T1", "T2")}
-        replies = f"/repos/{review.REPO}/pulls/7/comments/11/replies"
-        for can, body in (("false", f"Fixed in `b`. {review.RESOLVE_NOTE}"),
-                          ("true", "Fixed in `b`.")):
+        reply = [("POST", f"/repos/{review.REPO}/pulls/7/comments/11/replies",
+                  {"body": f"Fixed in `b`. {review.RESOLVE_NOTE}"})]
+        for can, expected in (("false", reply), ("true", [])):
             with tempfile.TemporaryDirectory() as tmp, \
                     mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                     mock.patch.object(review, "request", return_value={"body": "**Minor: A**"}) \
@@ -3058,27 +3071,36 @@ class FollowUpTests(unittest.TestCase):
                 self.assertEqual(review.mark_settled(prior, notes), ["T1", "T2"])
                 queued = json.loads((Path(tmp) / "resolve.json").read_text())
             posts = [c.args for c in req.call_args_list if c.args[0] == "POST"]
-            self.assertEqual(posts, [("POST", replies, {"body": body})])
+            self.assertEqual(posts, expected)
             self.assertEqual(queued, [11, 12])
 
     def test_resolve_only_own_settled_queued_threads(self):
-        """Only a queued, still open thread the bot started and settled is resolved."""
-        def thread(tid, comment, login="kodi-review", body="**Fixed in `b`.**\n\n**Minor: A**",
-                   resolved=False):
+        """Only a queued, open thread the bot settled resolves; its last reply gets a thumbs-up."""
+        def comment(number, login, body="by a person"):
             kind = "Bot" if login in ("kodi-review", "coderabbitai") else "User"
-            return {"id": tid, "isResolved": resolved, "comments": {"nodes": [
-                {"databaseId": comment, "body": body,
-                 "author": {"login": login, "__typename": kind}}]}}
-        threads = [thread("T1", 1), thread("T2", 2), thread("T3", 3, resolved=True),
-                   thread("T4", 4, login="coderabbitai"), thread("T5", 5, body="**Minor: A**"),
-                   thread("T6", 6, login="dev")]
+            return {"databaseId": number, "body": body,
+                    "author": {"login": login, "__typename": kind}}
+
+        def thread(tid, number, login="kodi-review", body="**Fixed in `b`.**\n\n**Minor: A**",
+                   resolved=False, replies=()):
+            return {"id": tid, "isResolved": resolved,
+                    "comments": {"nodes": [comment(number, login, body), *replies]}}
+        replies = [comment(11, "dev"), comment(12, "kodi-review"), comment(13, "author")]
+        threads = [thread("T1", 1, replies=replies), thread("T2", 2),
+                   thread("T3", 3, resolved=True), thread("T4", 4, login="coderabbitai"),
+                   thread("T5", 5, body="**Minor: A**"), thread("T6", 6, login="dev"),
+                   thread("T7", 7)]
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "review_threads", return_value=threads), \
+                mock.patch.object(review, "request") as req, \
                 mock.patch.object(review, "graphql") as gql:
-            (Path(tmp) / "resolve.json").write_text(json.dumps([1, 3, 4, 5, 6]))
+            (Path(tmp) / "resolve.json").write_text(json.dumps([1, 3, 4, 5, 6, 7]))
             review.cmd_resolve()
-        self.assertEqual([c.kwargs["id"] for c in gql.call_args_list], ["T1"])
+        self.assertEqual([c.kwargs["id"] for c in gql.call_args_list], ["T1", "T7"])
+        self.assertEqual([c.args for c in req.call_args_list],
+                         [("POST", f"/repos/{review.REPO}/pulls/comments/13/reactions",
+                           {"content": "+1"})])
 
     def test_push_recheck_needs_an_open_finding_and_room(self):
         """A push reviews first or with an open finding, below the daily limit, within size."""
@@ -3285,13 +3307,15 @@ class FollowUpTests(unittest.TestCase):
                 else:
                     self.assertRaises(SystemExit, review.cmd_trigger)
 
-    def test_acknowledgement_gets_a_thumbs_up_and_a_failure_stays_quiet(self):
-        """An acknowledged reply gets a thumbs-up and no text; an unfinished run posts nothing."""
+    def test_acknowledgement_waits_on_an_open_finding_and_a_failure_stays_quiet(self):
+        """An acknowledged reply gets a thumbs-up unless its finding is open; a failure is quiet."""
         thumbs = ("POST", f"/repos/{review.REPO}/pulls/comments/6/reactions", {"content": "+1"})
-        with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "question.json").write_text(
-                json.dumps({"kind": "review", "comment": 6, "finding": 4}))
-            for result, expected in [({"reply": "", "acknowledge": True}, [thumbs]), (None, [])]:
+        acked = {"reply": "", "acknowledge": True, "praise": True}
+        cases = [(None, acked, [thumbs]), (4, acked, []), (None, None, [])]
+        for finding, result, expected in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "question.json").write_text(
+                    json.dumps({"kind": "review", "comment": 6, "finding": finding}))
                 with mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                         mock.patch.object(review, "request") as req, \
                         mock.patch.dict(os.environ, {"FORK_PR": "7", "SOURCE": "reply",
@@ -3299,18 +3323,21 @@ class FollowUpTests(unittest.TestCase):
                     review.cmd_reply()
                 self.assertEqual([c.args for c in req.call_args_list], expected)
 
-    def test_mention_that_asks_nothing_gets_a_thumbs_up(self):
-        """A mention that only thanks gets a thumbs-up on the conversation comment and no text."""
-        thumbs = ("POST", f"/repos/{review.REPO}/issues/comments/6/reactions", {"content": "+1"})
-        with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "question.json").write_text(
-                json.dumps({"kind": "issue", "comment": 6, "finding": None}))
-            with mock.patch.object(review, "RUN_DIR", Path(tmp)), \
-                    mock.patch.object(review, "request") as req, \
-                    mock.patch.dict(os.environ, {"FORK_PR": "7", "SOURCE": "mention", "RESULT":
-                                                 json.dumps({"reply": "", "acknowledge": True})}):
-                review.cmd_reply()
-            self.assertEqual([c.args for c in req.call_args_list], [thumbs])
+    def test_mention_that_asks_nothing_gets_a_reaction(self):
+        """A mention that asks nothing gets a heart for praise, else a thumbs-up, and no text."""
+        path = f"/repos/{review.REPO}/issues/comments/6/reactions"
+        for praise, content in ((True, "heart"), (False, "+1")):
+            with tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, "question.json").write_text(
+                    json.dumps({"kind": "issue", "comment": 6, "finding": None}))
+                result = {"reply": "", "acknowledge": True, "praise": praise}
+                with mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                        mock.patch.object(review, "request") as req, \
+                        mock.patch.dict(os.environ, {"FORK_PR": "7", "SOURCE": "mention",
+                                                     "RESULT": json.dumps(result)}):
+                    review.cmd_reply()
+                self.assertEqual([c.args for c in req.call_args_list],
+                                 [("POST", path, {"content": content})])
 
     def test_earlier_kodi22_comes_from_the_last_summary(self):
         """A re-review gets the last summary's Kodi 22 line, either label; a first review none."""

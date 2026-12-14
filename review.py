@@ -299,6 +299,7 @@ MESSAGES_SCOPE = " (commit messages only since the last review)"
 NO_ANSWER = "I could not finish an answer. Ask again."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
+WITHDRAWN_REPLY = f"Withdrawn. {{}} {RESOLVE_NOTE}"
 REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
 FINDING_ASK = "@{} if you can share what doesn't look right here, reply and I'll check it again."
 FINDING_ASK_AUTHOR = ("@{} if you can share what doesn't look right here, reply and I'll read it "
@@ -2462,7 +2463,7 @@ def queued_ids(name):
 
 
 def cmd_resolve():
-    """Resolve the bot's threads this run settled; reopen the one it asked feedback in."""
+    """Resolve threads this run settled, thumbs-up last human reply; reopen its feedback thread."""
     queued, reopen = queued_ids("resolve.json"), queued_ids("reopen.json")
     if not (queued or reopen):
         return
@@ -2471,6 +2472,7 @@ def cmd_resolve():
             mark_thread(UNRESOLVE_MUTATION, "reopen", thread["id"])
         elif settled_here(thread, queued):
             mark_thread(RESOLVE_MUTATION, "resolve", thread["id"])
+            thumbs_up_reply(thread)
 
 
 def settled_here(thread, queued):
@@ -2480,6 +2482,16 @@ def settled_here(thread, queued):
     return (first.get("databaseId") in queued and not thread["isResolved"]
             and author.get("login") == BOT_ACTOR and author.get("__typename") == "Bot"
             and bool(SETTLED.match(first.get("body") or "")))
+
+
+def thumbs_up_reply(thread):
+    """Thumbs-up the newest reply a person wrote in a settled thread."""
+    people = [c for c in thread["comments"]["nodes"][1:] if written_by(c, "User")]
+    if people:
+        try:
+            react({"kind": "review", "comment": people[-1]["databaseId"]})
+        except urllib.error.URLError as err:
+            print(f"Could not react in {thread['id']}: {err}")
 
 
 def mark_thread(mutation, verb, thread_id):
@@ -2554,7 +2566,7 @@ def withdrawn_findings(prior, result, listed, fixed):
 
 
 def mark_settled(prior, notes):
-    """Mark each settled finding with its note, queue it to resolve, tell repliers; return ids."""
+    """Mark each settled finding, queue it to resolve, else ask its replier to; return ids."""
     findings = {f.get("id"): f for f in prior}
     marked = []
     for tid, (note, reply) in notes.items():
@@ -2565,10 +2577,9 @@ def mark_settled(prior, notes):
             request("PATCH", path, {"body": fold_finding(note, body)})
             marked.append(tid)
             queue_resolve(finding.get("comment"))
-            if finding.get("replied"):
-                extra = "" if can_resolve() else f" {RESOLVE_NOTE}"
+            if finding.get("replied") and not can_resolve():
                 request("POST", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments/"
-                        f"{finding.get('comment')}/replies", {"body": f"{reply}{extra}"})
+                        f"{finding.get('comment')}/replies", {"body": f"{reply} {RESOLVE_NOTE}"})
         except (urllib.error.URLError, KeyError, TypeError) as err:
             print(f"Could not mark {tid} settled: {err}")
     return marked
@@ -3185,32 +3196,49 @@ def settle_finding(asked, accept, withdraw):
             queue_resolve(asked["finding"])
 
 
-def thumbs_up(asked):
-    """React with a thumbs-up to the asking comment."""
+def react(asked, content="+1"):
+    """React to the asking comment, with a thumbs-up by default."""
     kind = "pulls" if asked["kind"] == "review" else "issues"
     request("POST", f"/repos/{REPO}/{kind}/comments/{asked['comment']}/reactions",
-            {"content": "+1"})
+            {"content": content})
+
+
+def acknowledge(asked, praise):
+    """Acknowledge with heart for conversation praise, none on an open finding, else a thumbs-up."""
+    if not asked.get("finding"):
+        react(asked, "heart" if praise and asked["kind"] == "issue" else "+1")
+
+
+def stays_quiet(asked, result):
+    """Whether a run with no text to post ends here, reacting first if it acknowledges."""
+    if result.get("acknowledge") is True:
+        acknowledge(asked, result.get("praise") is True)
+        return True
+    return os.environ.get("SOURCE") == "reply"
+
+
+def post_settle(asked, pr, text):
+    """Thumbs-up a bare settle and post its fixed text, only where the bot can't resolve."""
+    if not can_resolve():
+        react(asked)
+        post_reply(asked, pr, text)
 
 
 def cmd_reply():
-    """Reply, react or stay quiet; fixed text on accept; settle finding; withhold a leak, exit 1."""
+    """Reply, react or stay quiet; fixed text on settle; settle finding; withhold a leak, exit 1."""
     asked = json.loads((RUN_DIR / "question.json").read_text())
     result = reply_result()
     pr = os.environ["FORK_PR"]
     empty = not (result.get("reply") or "").strip()
-    accepting = bool((result.get("accept") or "").strip()) and bool(asked.get("finding"))
-    if empty and not accepting and result.get("acknowledge") is True:
-        thumbs_up(asked)
-        return
-    if empty and not accepting and os.environ.get("SOURCE") == "reply":
+    accepting, withdrawing = (bool((result.get(key) or "").strip()) and bool(asked.get("finding"))
+                              for key in ("accept", "withdraw"))
+    if empty and not (accepting or withdrawing) and stays_quiet(asked, result):
         return
     reply, withdraw, accept, leaked = reply_texts(result, asked)
-    if accepting and not leaked:
-        thumbs_up(asked)
-        if not can_resolve():
-            post_reply(asked, pr, ACCEPTED_REPLY)
-    else:
+    if leaked or not (accepting or withdrawing and empty):
         post_reply(asked, pr, reply)
+    else:
+        post_settle(asked, pr, ACCEPTED_REPLY if accepting else WITHDRAWN_REPLY.format(withdraw))
     settle_finding(asked, accept, withdraw)
     if leaked:
         sys.exit(1)
@@ -4030,7 +4058,7 @@ def log_command_feedback():
                  f"{login} sent feedback on {REPO} {noun} {pr}.\n\n{quote}\n\n"
                  f"{thread_link(thread, anchor)}",
                  f"{REPO}#{pr}/{login}", login, pr, feedback_issue(login, pr))
-    thumbs_up({"kind": kind, "comment": number})
+    react({"kind": kind, "comment": number})
 
 
 def skip_confused(path, text) -> NoReturn:
