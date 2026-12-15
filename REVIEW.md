@@ -148,6 +148,14 @@ the same time that used to run in turn:
   thread is stopping, and check that every caller handles it, destructors included, where an
   escaping exception calls std::terminate.
 
+When the change makes one thread wait for other threads to finish (a join, an exclusive lock over
+a lock they hold shared, a count or flag they clear), name what each of those other threads can
+itself wait on before it finishes, and show that each such wait ends without help from the thread
+waiting for them. A stop flag is sure to turn every caller away only when the caller reads it
+under the lock that the stop or its cleanup takes, or after raising the count or taking the shared
+lock that the stop waits on; a caller that read it before the stop with neither goes ahead. A
+wait that cannot end that way is a finding; name the interleaving as under Prove each one.
+
 When the change adds a write to state that another thread reads (nulling a pointer, clearing or
 freeing a container, resetting an object), check each reader on another thread in `touches.txt`,
 and readers through pointers or other names it lacks. The write and each such reader must hold
