@@ -151,23 +151,26 @@ class ReferenceTests(unittest.TestCase):
 
     def test_related_prs_share_files_or_the_author(self):
         """Open PRs sharing files or the author are listed closest first, with their diffs."""
-        def pr(number, author, paths, draft=False):
+        def pr(number, author, paths, draft=False, association="CONTRIBUTOR"):
             return {"number": number, "title": f"T{number}", "isDraft": draft,
-                    "author": {"login": author}, "files": {"nodes": [{"path": p} for p in paths]}}
+                    "author": {"login": author}, "authorAssociation": association,
+                    "files": {"nodes": [{"path": p} for p in paths]}}
         pages = [{"search": {"pageInfo": {"hasNextPage": True, "endCursor": "c"}, "nodes": [
-            pr(7, "me", ["a.cpp"]), pr(8, "other", ["z.cpp"]), pr(9, "other", ["a.cpp", "b.h"]),
-            None]}},
+            pr(7, "me", ["a.cpp"]), pr(8, "other", ["z.cpp"]),
+            pr(9, "other", ["a.cpp", "b.h"], association="MEMBER"), None]}},
             {"search": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
-                pr(10, "me", ["z.cpp"], draft=True), pr(11, "me", ["b.h"])]}}]
+                pr(10, "me", ["z.cpp"], draft=True), pr(11, "me", ["b.h"]),
+                pr(12, "merger", ["a.cpp"])]}}]
         files = {9: [{"filename": "a.cpp", "patch": "@@ -1 +1 @@\n-x\n+y"},
                      {"filename": "c.cpp", "patch": "@@ -1 +1 @@\n-p\n+q"}],
                  10: [{"filename": "z.cpp", "patch": "@@ -1 +1 @@\n-m\n+n"}],
-                 11: [], 7: []}
+                 11: [], 12: [], 7: []}
         diff = ("diff --git a/a.cpp b/a.cpp\n--- a/a.cpp\n+++ b/a.cpp\n"
                 "diff --git a/b.h b/b.h\n--- a/b.h\n+++ b/b.h\n")
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "graphql", side_effect=pages), \
+                mock.patch.object(review, "recent_mergers", return_value={"merger"}) as mergers, \
                 mock.patch.object(review, "request",
                                   side_effect=lambda _m, path: files[int(path.split("/")[-2])]):
             (Path(tmp) / "pr.json").write_text(json.dumps({"number": 7, "author": "me"}))
@@ -175,9 +178,11 @@ class ReferenceTests(unittest.TestCase):
             review.cmd_related()
             listed = (Path(tmp) / "related.md").read_text().splitlines()[2:]
             diffs = {p.name: p.read_text() for p in (Path(tmp) / "related").iterdir()}
-        self.assertEqual(listed, ["- #11 T11, same author; same files: b.h",
-                                  "- #9 T9; same files: a.cpp, b.h",
-                                  "- #10 T10, same author, draft"])
+        self.assertEqual(listed, ["- #11 T11, by me, same author; same files: b.h",
+                                  "- #9 T9, by other (team); same files: a.cpp, b.h",
+                                  "- #12 T12, by merger (team); same files: a.cpp",
+                                  "- #10 T10, by me, same author, draft"])
+        mergers.assert_called_once()
         self.assertEqual(diffs, {"9.diff": "--- a/a.cpp\n+++ b/a.cpp\n@@ -1 +1 @@\n-x\n+y",
                                  "10.diff": "--- a/z.cpp\n+++ b/z.cpp\n@@ -1 +1 @@\n-m\n+n"})
 

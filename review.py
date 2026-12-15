@@ -254,7 +254,7 @@ THREADS_QUERY = """query($owner: String!, $name: String!, $number: Int!, $after:
 RELATED_QUERY = """query($q: String!, $after: String) {
   search(query: $q, type: ISSUE, first: 100, after: $after) {
     pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number title isDraft author { login }
+    nodes { ... on PullRequest { number title isDraft author { login } authorAssociation
       files(first: 100) { nodes { path } } } } } }"""
 SHOWN_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on IssueComment { id isMinimized } } }"
 HIDE_MUTATION = """mutation($id: ID!) {
@@ -552,33 +552,44 @@ def cmd_related():
 
 def related_line(row):
     """Return a related PR's related.md line, its shared files cut to the first few."""
+    login = row["author"] + (TEAM_LABEL if row["team"] else "")
     kind = ", same author" if row["same"] else ""
     draft = ", draft" if row["draft"] else ""
     names, more = row["shared"][:RELATED_NAMES], len(row["shared"]) - RELATED_NAMES
     shared = (f"; same files: {', '.join(names)}{f' and {more} more' if more > 0 else ''}"
               if names else "")
-    return f"- #{row['number']} {row['title']}{kind}{draft}{shared}"
+    return f"- #{row['number']} {row['title']}, by {login}{kind}{draft}{shared}"
 
 
 def related_prs(number, author, ours):
     """Return recently updated open PRs sharing files or the author with this one, closest first."""
-    since = (datetime.now(timezone.utc) - timedelta(days=RELATED_DAYS)).date().isoformat()
-    query, after, found = f"repo:{UPSTREAM} is:pr is:open updated:>{since}", None, []
-    for _ in range(RELATED_PAGES):
-        page = graphql(RELATED_QUERY, q=query, after=after)["search"]
-        for pr in page["nodes"]:
-            if not pr or pr["number"] == number:
-                continue
-            shared = sorted(ours & {f["path"] for f in pr["files"]["nodes"]})
-            same = (pr["author"] or {}).get("login") == author
-            if shared or same:
-                found.append({"number": pr["number"], "title": pr["title"], "same": same,
-                              "draft": pr["isDraft"], "shared": shared})
-        if not page["pageInfo"]["hasNextPage"]:
-            break
-        after = page["pageInfo"]["endCursor"]
+    mergers = functools.cache(recent_mergers)
+    found = []
+    for pr in recent_open_prs():
+        if not pr or pr["number"] == number:
+            continue
+        shared = sorted(ours & {f["path"] for f in pr["files"]["nodes"]})
+        login = (pr["author"] or {}).get("login", "ghost")
+        if not shared and login != author:
+            continue
+        team = pr.get("authorAssociation") in ("MEMBER", "OWNER") or login in mergers()
+        found.append({"number": pr["number"], "title": pr["title"], "author": login,
+                      "team": team, "same": login == author, "draft": pr["isDraft"],
+                      "shared": shared})
     found.sort(key=lambda r: (not (r["shared"] and r["same"]), -len(r["shared"]), -r["number"]))
     return found[:RELATED_LIMIT]
+
+
+def recent_open_prs():
+    """Yield the open upstream PRs updated within the related window, up to the page limit."""
+    since = (datetime.now(timezone.utc) - timedelta(days=RELATED_DAYS)).date().isoformat()
+    query, after = f"repo:{UPSTREAM} is:pr is:open updated:>{since}", None
+    for _ in range(RELATED_PAGES):
+        page = graphql(RELATED_QUERY, q=query, after=after)["search"]
+        yield from page["nodes"]
+        if not page["pageInfo"]["hasNextPage"]:
+            return
+        after = page["pageInfo"]["endCursor"]
 
 
 def related_diff(row):

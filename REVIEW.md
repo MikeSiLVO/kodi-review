@@ -43,14 +43,21 @@ These files in `.kodi-review-run/` were prepared for you:
   you write, that Kodi 22 can take the change as it is: make it only with the `Merges` line,
   and when you write about taking the change without that line, name the files that conflict or
   were not checked. None of these lines says how one commit picked alone merges.
-- `related.md`: other open pull requests that change the same files, or by the same author, with
-  their changes in `related/<number>.diff`. Open a diff when its title or files suggest the two
+- `related.md`: other open pull requests that change the same files, or by the same author, each
+  with its author's login, marked `(team)` for a team member, and with their changes in
+  `related/<number>.diff`. Open a diff when its title or files suggest the two
   meet: one renames, removes or changes the meaning of something the other uses, both change
   the same lines, or both add ids to the same file. Where merging both as they stand would break the build or behavior, that is a
   finding at the line in this change where the two meet, naming the other pull request, at the
   severity it would have with both merged. This is an exception to judging against the merge
-  base, and the other pull request's code counts as a real caller. On a re-review, a finding
-  where the two meet counts even outside `new.diff`. A merge conflict alone is not a finding.
+  base, and the other pull request's code counts as a real caller. When `related.md` does not
+  mark the other pull request's author `(team)`, such a break, other than a shared id, is no
+  finding and goes in `summary` instead, where it does not change `verdict` or `kodi22`. This rule
+  alone
+  never settles a `prior.json` finding for such a break; the `fixed`, `withdrawn` and `stands`
+  rules still apply to it. On a re-review, a break where the two meet counts even outside
+  `new.diff`, as a finding or in `summary` by the rule above. A merge conflict alone is not a
+  finding.
   Ids are the one exception to both pull requests reporting where they meet: when this change
   and another pull request both add the same id that must be unique (a
   strings.po id, setting id, GUI_MSG or TMSG id, or explicitly numbered enum value), only one of
@@ -391,15 +398,18 @@ One finding per root cause: report it once and list the other places in `problem
 
 - `summary`: one or two sentences giving the reason for the verdict. With no findings and nothing
   in `stands`, say there are no blocking problems. Add a sentence only when it settles something still open: a point in
-  the discussion the code now settles or that is not a blocker, with the reason, or a part you
-  skipped that the verdict depends on. "No blocking problems." can be the whole summary. Never
+  the discussion the code now settles or that is not a blocker, with the reason, a part you
+  skipped that the verdict depends on, or a break that the `related.md` rule sends here: name
+  that pull request and how the two break. "No blocking problems."
+  can be the whole summary. Never
   recap what the pull request does or list what you checked; "The callers and the tests already
   handle the new value" is such a list and does not belong. A problem in `set_aside` stays out of
   `summary` and does not change `verdict` or `kodi22`.
 - `set_aside`: real problems you traced with a concrete input while reviewing this change that are
   not findings. Never search the tree for problems the change does not lead you to. A problem goes
   here only with one of two relations to this change, each proven; a problem with neither is a
-  finding, except in a backport line that "Backports" leaves unreviewed:
+  finding, except in a backport line that "Backports" leaves unreviewed and a break that the
+  `related.md` rule sends to `summary`:
   - It predates this change. All three hold: the faulty code is on no line that belongs to this
     change under "What to report"; the base has the same code; the same input
     reaches it on the base, because the change adds no call or branch that reaches the failure and
