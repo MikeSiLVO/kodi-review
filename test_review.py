@@ -170,7 +170,7 @@ class ReferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "graphql", side_effect=pages), \
-                mock.patch.object(review, "recent_mergers", return_value={"merger"}) as mergers, \
+                mock.patch.object(review, "team_people", return_value={"merger"}), \
                 mock.patch.object(review, "request",
                                   side_effect=lambda _m, path: files[int(path.split("/")[-2])]):
             (Path(tmp) / "pr.json").write_text(json.dumps({"number": 7, "author": "me"}))
@@ -182,7 +182,6 @@ class ReferenceTests(unittest.TestCase):
                                   "- #9 T9, by other (team); same files: a.cpp, b.h",
                                   "- #12 T12, by merger (team); same files: a.cpp",
                                   "- #10 T10, by me, same author, draft"])
-        mergers.assert_called_once()
         self.assertEqual(diffs, {"9.diff": "--- a/a.cpp\n+++ b/a.cpp\n@@ -1 +1 @@\n-x\n+y",
                                  "10.diff": "--- a/z.cpp\n+++ b/z.cpp\n@@ -1 +1 @@\n-m\n+n"})
 
@@ -1505,7 +1504,7 @@ class DiscussionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "paged", side_effect=[comments, [], []]), \
-                mock.patch.object(review, "team_logins", return_value=set()), \
+                mock.patch.object(review, "team_people", return_value=set()), \
                 mock.patch.object(review, "resolved_comments", return_value=frozenset()), \
                 mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
             (Path(tmp) / "pr.json").write_text(json.dumps({"commit_dates": dates}))
@@ -1530,7 +1529,7 @@ class DiscussionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "paged", side_effect=[[], comments, reviews]), \
-                mock.patch.object(review, "team_logins", return_value=set()), \
+                mock.patch.object(review, "team_people", return_value=set()), \
                 mock.patch.object(review, "resolved_comments", return_value=frozenset()), \
                 mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
             review.cmd_discussion()
@@ -1563,64 +1562,73 @@ class DiscussionTests(unittest.TestCase):
         self.assertEqual(review.discussion_text(comments).split("\n\n", 1)[1],
                          f"rabbit{review.CLAIM_LABEL}, 2026-01-01, a.cpp:7\n**Minor**\n\nClaim.\n")
 
-    def test_team_by_recent_merges(self):
-        """Commenters who merged within the latest events are team; others and bots are not."""
-        events = ([{"event": "merged", "actor": {"login": "lead"}}]
-                  + [{"event": "labeled", "actor": {"login": "dev"}}] * 99
-                  + [{"event": "merged", "actor": {"login": "merger"}},
-                     {"event": "merged", "actor": {"login": "rabbit"}}]
-                  + [{"event": "closed", "actor": {"login": "dev"}}] * 300
-                  + [{"event": "merged", "actor": {"login": "dev"}}])
+    def team_lookup(self, repo, writers):
+        """Run the team job's lookup with these people holding write access; return who it names."""
+        def page(path, more):
+            return {"repository": {"pullRequest": {
+                "author": {"login": "author"},
+                "participants": {"nodes": [{"login": "lead"}, {"login": "dev"}, None,
+                                           {"login": "jenkins4kodi"}]},
+                "files": {"pageInfo": {"hasNextPage": more, "endCursor": "c"},
+                          "nodes": [{"path": path}]}}}}
 
-        def page(method, path, body=None, raw=False):
-            """Answer each page of the issue events list."""
-            number = int(path.rsplit("page=", 1)[1])
-            return events[(number - 1) * 100:number * 100]
-        comments = [self.comment(i, user, kind, "2026-01-01T00:00:00Z", "x")
-                    for i, (user, kind) in enumerate([("lead", "User"), ("merger", "User"),
-                                                      ("dev", "User"), ("rabbit", "Bot")])]
-        with mock.patch.object(review, "request", side_effect=page) as request:
-            self.assertEqual(review.team_logins(comments), {"lead", "merger"})
-        self.assertEqual(request.call_count, 3)
+        def open_pr(number, login, path):
+            return {"number": number, "title": "T", "isDraft": False, "author": {"login": login},
+                    "files": {"nodes": [{"path": path}]}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "REPO", repo), \
+                mock.patch.object(review, "graphql",
+                                  side_effect=[page("a.cpp", True), page("b.h", False)]), \
+                mock.patch.object(review, "recent_open_prs", return_value=[
+                    open_pr(8, "related", "b.h"), open_pr(9, "elsewhere", "z.cpp")]), \
+                mock.patch.object(review, "repo_access", side_effect=lambda login:
+                                  "write" if login in writers else "read"), \
+                mock.patch.dict(os.environ, {"UPSTREAM_PR": "7",
+                                             "TEAM_FILE": str(Path(tmp) / "team.json")}):
+            review.cmd_team()
+            return review.team_people()
 
-    def test_team_lookup_failure(self):
-        """A refused events lookup marks nobody."""
-        refused = urllib.error.HTTPError("events", 403, "Forbidden", Message(), None)
-        comments = [self.comment(1, "lead", "User", "2026-01-01T00:00:00Z", "x")]
-        with mock.patch.object(review, "request", side_effect=refused):
-            self.assertEqual(review.team_logins(comments), set())
+    def test_team_is_who_can_write_to_the_repo(self):
+        """Writers on the PR or behind a related one are named, not others or the build login."""
+        writers = ["lead", "related", "elsewhere", "jenkins4kodi"]
+        self.assertEqual(self.team_lookup("xbmc/xbmc", writers), {"lead", "related"})
+        self.assertEqual(self.team_lookup("xbmc/xbmc", ["author"]), {"author"})
 
-    def test_reviewers_who_merge_are_team(self):
-        """A reviewer keeping org membership private is team when they merged a PR lately."""
+    def test_team_on_an_addon_repo(self):
+        """An add-on pull request names only the writers on it; it gets no related ones."""
+        self.assertEqual(self.team_lookup("xbmc/repo-scripts", ["lead", "related"]), {"lead"})
+
+    def test_no_team_file_marks_nobody(self):
+        """Without the team job's file the lookup returns nobody instead of failing."""
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"TEAM_FILE": str(Path(tmp) / "team.json")}):
+            self.assertEqual(review.team_people(), set())
+
+    def test_open_prs_are_searched_once_a_run(self):
+        """The open PR search is kept for the review job, which reads it instead of searching."""
+        page = {"search": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                           "nodes": [{"number": 8}]}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "graphql", return_value=page) as graphql, \
+                mock.patch.dict(os.environ, {"OPEN_PRS_FILE": str(Path(tmp) / "open.json")}):
+            self.assertEqual(review.recent_open_prs(), [{"number": 8}])
+            self.assertEqual(review.recent_open_prs(), [{"number": 8}])
+        graphql.assert_called_once()
+
+    def test_reviewers_who_can_write_are_team(self):
+        """A reviewer keeping org membership private is team when they can write to the repo."""
         def approval(login, association):
             return {"user": {"login": login}, "state": "APPROVED",
                     "author_association": association, "submitted_at": "2026-01-01T00:00:00Z"}
-        reviews = [approval("member", "MEMBER"), approval("merger", "CONTRIBUTOR"),
+        reviews = [approval("member", "MEMBER"), approval("writer", "CONTRIBUTOR"),
                    approval("dev", "CONTRIBUTOR")]
         with mock.patch.object(review, "paged", return_value=reviews), \
-                mock.patch.object(review, "recent_mergers", return_value={"merger"}) as mergers:
+                mock.patch.object(review, "team_people", return_value={"writer"}):
             self.assertEqual([r["team"] for r in review.review_status({"number": 7})],
                              [True, False, False])
             marked = review.team_reviews({"number": 7})
         self.assertEqual([(r["login"], r["team"]) for r in marked],
-                         [("member", True), ("merger", True), ("dev", False)])
-        self.assertEqual(mergers.call_count, 1)
-
-    def test_mergers_are_looked_up_once_a_job(self):
-        """The merge events are read once and kept for the job's later steps; failures are not."""
-        events = [{"event": "merged", "actor": {"login": "lead"}},
-                  {"event": "merged", "actor": None}]
-        refused = urllib.error.HTTPError("events", 403, "Forbidden", Message(), None)
-        with tempfile.TemporaryDirectory() as tmp:
-            kept = Path(tmp) / "mergers.json"
-            with mock.patch.dict(os.environ, {"MERGERS_FILE": str(kept)}):
-                with mock.patch.object(review, "paged", side_effect=refused):
-                    self.assertEqual(review.recent_mergers(), set())
-                self.assertFalse(kept.exists())
-                with mock.patch.object(review, "paged", return_value=events) as paged:
-                    self.assertEqual(review.recent_mergers(), {"lead"})
-                    self.assertEqual(review.recent_mergers(), {"lead"})
-                self.assertEqual(paged.call_count, 1)
+                         [("member", True), ("writer", True), ("dev", False)])
 
     def test_cap(self):
         """Older comments past the size cap are left out, and the cut is marked."""

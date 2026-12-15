@@ -3,7 +3,6 @@
 import bisect
 import functools
 import hashlib
-import itertools
 import json
 import math
 import os
@@ -256,6 +255,10 @@ RELATED_QUERY = """query($q: String!, $after: String) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number title isDraft author { login } authorAssociation
       files(first: 100) { nodes { path } } } } } }"""
+PEOPLE_QUERY = """query($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    author { login } participants(first: 100) { nodes { login } }
+    files(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { path } } } } }"""
 SHOWN_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on IssueComment { id isMinimized } } }"
 HIDE_MUTATION = """mutation($id: ID!) {
   minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { clientMutationId } }"""
@@ -343,7 +346,7 @@ OWN_LABEL = " (your earlier finding)"
 TEAM_LABEL = " (team)"
 REVIEW_STATES = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested",
                  "COMMENTED": "commented", "DISMISSED": "dismissed"}
-MERGE_EVENTS = 300
+BUILD_LOGINS = {"jenkins4kodi"}
 PRIOR_LIMIT = 600
 REVIEW_ASK = re.compile(r"[\s,:.!]*(?:review\b|$)", re.I)
 FORMAT_ASK = re.compile(r"[\s,:.!]*commits?[\s,:.!]*$", re.I)
@@ -563,7 +566,7 @@ def related_line(row):
 
 def related_prs(number, author, ours):
     """Return recently updated open PRs sharing files or the author with this one, closest first."""
-    mergers = functools.cache(recent_mergers)
+    writers = team_people()
     found = []
     for pr in recent_open_prs():
         if not pr or pr["number"] == number:
@@ -572,7 +575,7 @@ def related_prs(number, author, ours):
         login = (pr["author"] or {}).get("login", "ghost")
         if not shared and login != author:
             continue
-        team = pr.get("authorAssociation") in ("MEMBER", "OWNER") or login in mergers()
+        team = pr.get("authorAssociation") in ("MEMBER", "OWNER") or login in writers
         found.append({"number": pr["number"], "title": pr["title"], "author": login,
                       "team": team, "same": login == author, "draft": pr["isDraft"],
                       "shared": shared})
@@ -581,15 +584,21 @@ def related_prs(number, author, ours):
 
 
 def recent_open_prs():
-    """Yield the open upstream PRs updated within the related window, up to the page limit."""
+    """Return open upstream PRs updated in the related window, up to a page limit, kept if asked."""
+    kept = Path(os.environ["OPEN_PRS_FILE"]) if os.environ.get("OPEN_PRS_FILE") else None
+    if kept and kept.exists():
+        return json.loads(kept.read_text())
     since = (datetime.now(timezone.utc) - timedelta(days=RELATED_DAYS)).date().isoformat()
-    query, after = f"repo:{UPSTREAM} is:pr is:open updated:>{since}", None
+    query, after, found = f"repo:{UPSTREAM} is:pr is:open updated:>{since}", None, []
     for _ in range(RELATED_PAGES):
         page = graphql(RELATED_QUERY, q=query, after=after)["search"]
-        yield from page["nodes"]
+        found += page["nodes"]
         if not page["pageInfo"]["hasNextPage"]:
-            return
+            break
         after = page["pageInfo"]["endCursor"]
+    if kept:
+        kept.write_text(json.dumps(found))
+    return found
 
 
 def related_diff(row):
@@ -1354,10 +1363,9 @@ def review_status(pr):
 
 
 def team_reviews(pr):
-    """Return the standing reviews with recent mergers counted as team too, for the model."""
-    reviews = review_status(pr)
-    mergers = recent_mergers() if reviews else set()
-    return [dict(r, team=r["team"] or r["login"] in mergers) for r in reviews]
+    """Return the standing reviews with people who can write counted as team too, for the model."""
+    writers = team_people()
+    return [dict(r, team=r["team"] or r["login"] in writers) for r in review_status(pr)]
 
 
 def build_status(pr):
@@ -1598,27 +1606,36 @@ def claim_text(body):
     return re.sub(r"\n{3,}", "\n\n", body).strip()[:CLAIM_LIMIT]
 
 
-def team_logins(comments):
-    """Return the commenters who merged an upstream pull request lately; none if lookup fails."""
-    people = {c["user"]["login"] for c in comments
-              if (c.get("user") or {}).get("type") == "User" and c["user"].get("login")}
-    return people & recent_mergers()
+def team_people():
+    """Return the people the team job found can write to the repo; none when it left no file."""
+    found = Path(os.environ.get("TEAM_FILE") or "team.json")
+    return set(json.loads(found.read_text())) if found.is_file() else set()
 
 
-def recent_mergers():
-    """Return who merged an upstream pull request lately, kept for the job; none if lookup fails."""
-    kept = Path(os.environ["MERGERS_FILE"]) if os.environ.get("MERGERS_FILE") else None
-    if kept and kept.exists():
-        return set(json.loads(kept.read_text()))
-    try:
-        events = itertools.islice(paged(f"/repos/{UPSTREAM}/issues/events"), MERGE_EVENTS)
-        mergers = {login for e in events if e.get("event") == "merged"
-                   and (login := (e.get("actor") or {}).get("login"))}
-    except urllib.error.URLError:
-        return set()
-    if kept:
-        kept.write_text(json.dumps(sorted(mergers)))
-    return mergers
+def cmd_team():
+    """Write the team file: repo writers on this pull request or authoring a related one."""
+    number = int(os.environ["UPSTREAM_PR"])
+    author, people, paths = pr_people(number)
+    if REPO not in ADDON_REPOS:
+        people |= {row["author"] for row in related_prs(number, author, paths)}
+    # asked one by one, the collaborator list hides private org members from the App
+    found = [p for p in sorted(people - BUILD_LOGINS) if repo_access(p) in CAN_ASK]
+    Path(os.environ["TEAM_FILE"]).write_text(json.dumps(found) + "\n")
+
+
+def pr_people(number):
+    """Return the pull request's author, everyone taking part in it and the files it changes."""
+    owner, name = UPSTREAM.split("/")
+    paths, after = set(), None
+    while True:
+        data = graphql(PEOPLE_QUERY, owner=owner, name=name, number=number, after=after)
+        pr = data["repository"]["pullRequest"]
+        paths |= {f["path"] for f in pr["files"]["nodes"]}
+        if not pr["files"]["pageInfo"]["hasNextPage"]:
+            break
+        after = pr["files"]["pageInfo"]["endCursor"]
+    author = (pr["author"] or {}).get("login", "ghost")
+    return author, {author, *(p["login"] for p in pr["participants"]["nodes"] if p)}, paths
 
 
 def kept_comments(comments, by_id):
@@ -1709,7 +1726,7 @@ def cmd_discussion():
     dates = json.loads(facts.read_text())["commit_dates"] if facts.exists() else []
     RUN_DIR.mkdir(exist_ok=True)
     (RUN_DIR / "discussion.md").write_text(
-        discussion_text(comments, team_logins(comments), resolved_comments(), dates))
+        discussion_text(comments, team_people(), resolved_comments(), dates))
 
 
 def attachable_lines(patch):
@@ -1833,7 +1850,7 @@ def cmd_prior():
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     author = (pr.get("user") or {}).get("login")
     author_team = (pr.get("author_association") in ("MEMBER", "OWNER")
-                   or author in recent_mergers())
+                   or author in team_people())
     (RUN_DIR / "prior.json").write_text(
         json.dumps(earlier_findings(review_threads(), author, author_team), indent=1) + "\n")
 
@@ -4140,7 +4157,7 @@ def log_feedback(title, body, key, login, pr, issue=None):
 
 
 COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,
-            "piers": cmd_piers, "related": cmd_related,
+            "piers": cmd_piers, "related": cmd_related, "team": cmd_team,
             "touches": cmd_touches, "status": cmd_status,
             "discussion": cmd_discussion, "post": cmd_post, "render": cmd_render,
             "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,
