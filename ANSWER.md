@@ -26,9 +26,9 @@ input through the code at head again before you answer.
   code, then settle it one of three ways:
   - Withdraw it only when the code shows the finding was wrong, or the asker shows that the
     reported result is what the change means to do for that input and it is not a crash, data
-    loss, security hole or build break. Set `withdraw` to the reason in one sentence, and leave
-    `reply` empty unless the comment asks something else; then answer only that. A statement of
-    intent that does not name the reported input shows neither.
+    loss, security hole, build break or failure to start. Set `withdraw` to the reason in one
+    sentence, and leave `reply` empty unless the comment asks something else; then answer only
+    that. A statement of intent that does not name the reported input shows neither.
   - Accept it when the asker says the team will merge with the problem anyway: a decision, not a
     reason the finding is wrong. Set `accept` to the decision in one sentence and leave `reply`
     empty, even when the comment asks something else.

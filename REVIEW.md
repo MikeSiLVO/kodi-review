@@ -187,7 +187,7 @@ gave it.
 When a finding is a case the change makes worse, check whether it is the price of a case the change
 fixes (another platform, input or order that the description or `discussion.md` names). If so, say
 what the change fixes in `problem` and set the severity by the net effect for users. A crash, data
-loss, security hole or build break keeps its severity.
+loss, security hole, build break or failure to start keeps its severity.
 
 Test what the pull request says it does. For each behavior the title, description and commit
 messages promise, trace at least two concrete inputs (a size, a value, a user action, a setting)
@@ -225,6 +225,26 @@ the existing writers leave at that point. When the change stops calling somethin
 nothing relied on the rest of what it did, such as a later start or add that now finds the old
 state and returns early.
 
+The same holds when the change sends input, an event or a request by a new route in place of an
+old one (a key event replaced by a posted action, a direct call by a queued message, one API by
+another): follow the old route down to where the two meet and list what it did on the way, such
+as screensaver and idle timer resets, keymap translation, state updates and notifications. A step
+the new route skips is a finding when users, skins or add-ons get a different result without it,
+rated by that result, unless the change does the step elsewhere or the step no longer applies.
+
+When the change puts cleanup in a destructor or dealloc (removing an observer, unregistering a
+callback, stopping a timer), or a finding rests on a destructor or dealloc running at a given
+point, name what drops the last reference to that object there. A reference cycle keeps the
+object alive until code breaks it (sets one of the references to nil, resets one std::shared_ptr):
+an Objective-C object held strongly by an object it holds strongly (a controller that keeps its
+window in a strong ivar while the window holds it as rootViewController, a stored block that
+captures self), or two std::shared_ptr that own each other. The registration itself can hold the
+object too: a repeating NSTimer or a CADisplayLink retains its target, and NSNotificationCenter
+keeps an observer block that captures self. While such a cycle or registration stands, that
+object's destructor or dealloc never runs: each repeat of the setup leaves one more registration
+behind, a finding rated by what the leftover registrations still do when their event fires, and a
+problem that needs that destructor or dealloc to run is not a finding.
+
 When the change edits one branch of an if/else-if chain, a switch or a first-match list such as a
 skin variable, list the inputs that now reach a different branch and check each.
 
@@ -241,7 +261,8 @@ Never report:
 - requests to verify or confirm something: check it yourself or drop it
 - praise, or a restatement of what the diff does
 
-Intent excuses a design choice, never a crash, data loss, security hole or build break.
+Intent excuses a design choice, never a crash, data loss, security hole, build break or failure
+to start.
 
 Before you return, go back over every promise, every condition the change adds or alters and
 every branch chain it edits, and trace any that got fewer than two inputs. After that, an empty
@@ -348,7 +369,8 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
 - `line`: the line in the new version where the problem is. Use a line the diff adds or shows;
   if the problem is elsewhere, use the nearest changed line and name the real spot in `problem`.
 - `severity`: `Serious` only for a verified, reachable crash, data loss, security hole, build
-  break, or a change whose main stated purpose fails for the case it targets. Maintainers use it
+  break, Kodi failing to start on a platform or OS version the build still targets, or a change
+  whose main stated purpose fails for the case it targets. Maintainers use it
   as a merge gate, so never inflate it. `Moderate` (wrong behavior users can hit, a regression),
   `Minor` (spelling, small real defect).
 - `title`: the effect a user or developer sees, at most 80 characters, such as "3D output breaks
