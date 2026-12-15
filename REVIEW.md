@@ -23,7 +23,8 @@ These files in `.kodi-review-run/` were prepared for you:
   unless the description, the discussion, `related.md`, `prior.json` or `status.json` changed
   what it rests on. A change that fixes one of your
   findings gets every check new code gets, the description's promises included, even when it is
-  the fix you suggested.
+  the fix you suggested. Judge it against the problem the finding describes, not against your fix
+  text: a head that matches your fix still has the problem if any case of it remains.
 - `last-review.md`: on a re-review, with or without `new.diff`, your last review's summary as
   posted, for the code that review read. With `new.diff`, which starts from that code, its verdict
   covered that code only: keep it while the changes, the description, the discussion,
@@ -147,6 +148,15 @@ the same time that used to run in turn:
 - for each call that waits on the other thread, work out what it returns or throws once that
   thread is stopping, and check that every caller handles it, destructors included, where an
   escaping exception calls std::terminate.
+
+When the change adds work to, or lifts a guard on, code that runs on the GUI thread (a window or
+dialog's OnMessage, OnAction, OnInitWindow and what they call), follow the calls down to file,
+directory and network access. An access the change adds or makes newly reachable there that can
+reach another host (a path in a user source, a network path) freezes the GUI until the host answers or the protocol times out; it is a
+Moderate finding, not a performance point, unless the access itself runs off the GUI thread (a
+CJob, a thread of its own, the runnable of CGUIDialogBusy::Wait) and any wait for it on the GUI
+thread goes through CGUIDialogBusy::Wait, CGUIDialogBusy::WaitOnEvent or, where the tree has it,
+CGUIDialogBusy::WaitOnEventFor.
 
 When the change makes one thread wait for other threads to finish (a join, an exclusive lock over
 a lock they hold shared, a count or flag they clear), name what each of those other threads can
@@ -345,7 +355,11 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   with an HQ scaler". No file or function names unless the effect is a build break.
 - `problem`: what goes wrong and for whom, in one to three plain sentences.
 - `fix`: the concrete change, checked against the code: follow it through every path that reads
-  or writes the state it changes, not only the path the finding is about. A short snippet is fine.
+  or writes the state it changes, not only the path the finding is about. When it names a place in
+  the code (where a timer starts, a lock is taken, a check returns), read the calls around that
+  place in the same function and check that each one whose order matters lands on the side of that
+  place the finding needs; a fix meant to cover a whole (the frame's work, every caller) names a
+  place that covers that whole. A short snippet is fine.
 - `message`: true when the problem is in a commit message or the pull request title rather than
   the code; leave it out otherwise. A code problem a commit message misdescribes is a code finding.
 
