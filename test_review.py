@@ -1118,8 +1118,8 @@ class KnowledgeTests(unittest.TestCase):
                  for n in range(1, 7)] + [{"title": "Glitch", "severity": "Moderate",
                                            "why": "Base b.cpp:9."}]
         text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
-        self.assertIn("**Next:** A team member merges it.\n\n**Outside this pull request:** Crash 1. "
-                      "Base a.cpp:1. Worth fixing in a pull request of its own.\n\n", text)
+        self.assertIn("**Next:** A team member merges it.\n\n**Outside this pull request:** "
+                      "Crash 1. Base a.cpp:1. Worth fixing in a pull request of its own.\n\n", text)
         self.assertIn("**Outside this pull request:** Crash 6. Base a.cpp:6. Worth fixing in a "
                       "pull request of its own.\n\n<details><summary>Also seen, not blocking (1)"
                       "</summary>\n\n- **Glitch.** Base b.cpp:9.\n\n</details>", text)
