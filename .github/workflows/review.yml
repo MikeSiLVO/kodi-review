@@ -56,7 +56,7 @@ concurrency:
     || inputs.mode == 'help' || inputs.mode == 'refuse') && inputs.comment
     || inputs.mode == 'format' && 'format'
     || inputs.mode == 'skin' && 'skin' || inputs.mode == 'addon' && 'addon'
-    || inputs.mode == 'refresh' && 'refresh' || 'review' }}
+    || inputs.mode == 'refresh' && 'refresh' || inputs.sha && github.run_id || 'review' }}
   cancel-in-progress: false
 
 env:
