@@ -239,6 +239,13 @@ as screensaver and idle timer resets, keymap translation, state updates and noti
 the new route skips is a finding when users, skins or add-ons get a different result without it,
 rated by that result, unless the change does the step elsewhere or the step no longer applies.
 
+When the change adds a new route beside an old one that still delivers the same input, event or
+request (raw input registered while the window messages for the same button keep coming), trace
+one input that arrives by both routes, in each order: what acts on that input twice, and what the
+first arrival leaves waiting that the second resets (a short press held back until key-up, a
+timer). A result that differs from the old route alone is a finding, rated by that result, unless
+the description names that input and says the new result is wanted.
+
 When the change puts cleanup in a destructor or dealloc (removing an observer, unregistering a
 callback, stopping a timer), or a finding rests on a destructor or dealloc running at a given
 point, name what drops the last reference to that object there. A reference cycle keeps the
@@ -257,7 +264,9 @@ skin variable, list the inputs that now reach a different branch and check each.
 
 Never report:
 - behavior that the description or a code comment states is wanted for that specific input; a
-  general rule stated there does not cover inputs it does not name
+  general rule stated there does not cover inputs it does not name, and a statement that a lock,
+  bounds check or error handling is not needed (such as "one process, so nothing to lock") is a
+  claim to check against the code, never wanted behavior
 - style other than the comment check under Kodi checks, formatting, line length, a missing
   component prefix on a commit subject, the branch
   containing merge or fixup commits, refactors, shared helpers for near-duplicates, "consider" ideas,
@@ -283,7 +292,13 @@ survives. Test a reason to drop a candidate the same way before you rely on it. 
 against the merge base: a problem the base does not have is new, even when an older Kodi had it.
 
 - Name the real caller, input or user action that triggers it. If only a hypothetical future
-  caller could, drop it.
+  caller could, drop it, with one exception, the uncalled interface: an internal C++ interface the
+  change adds, with no caller outside tests yet, whose code breaks the contract the change itself
+  states for it (in its doc comment, the description or a commit message). Name a call that
+  contract allows and the wrong result that call gets. That finding is `Moderate`, never
+  `Serious`, even when the interface is the change's main stated purpose. A new JSON-RPC method,
+  Python API method, builtin or add-on API function is no such interface: clients, skins and
+  add-ons are its real callers.
 - A thread-safety claim names the two threads, the shared state and the exact order of events.
 - A claim about what a function, library, compiler or platform does rests on its definition or
   docs in the tree, or on an `external` fact in `knowledge.md`. Never infer behavior from a name.
@@ -318,7 +333,7 @@ against the merge base: a problem the base does not have is new, even when an ol
   reason, as the fix. Never cite AGENTS.md or suggest the author used an agent.
   Comments that state a contract or a reason are fine. Not in tests.
 - A doc comment, Doxygen block, help string or strings.po source reference that now contradicts
-  the code: Minor.
+  the code: Minor, unless the uncalled-interface exception under Prove each one covers it.
 - A type, function or object the file uses without including its header, reaching it through
   another include: Minor. Not a finding for a type that a Kodi header the file itself includes
   needs in its own declarations: any standard library type it names, or a Kodi class it holds by
@@ -377,9 +392,10 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   if the problem is elsewhere, use the nearest changed line and name the real spot in `problem`.
 - `severity`: `Serious` only for a verified, reachable crash, data loss, security hole, build
   break, Kodi failing to start on a platform or OS version the build still targets, or a change
-  whose main stated purpose fails for the case it targets. Maintainers use it
-  as a merge gate, so never inflate it. `Moderate` (wrong behavior users can hit, a regression),
-  `Minor` (spelling, small real defect).
+  whose main stated purpose fails for the case it targets. A reachable write outside a buffer, use
+  of freed memory, or data race that can corrupt memory counts as a crash even when it would not
+  crash every time. Maintainers use `Serious` as a merge gate, so never inflate it. `Moderate`
+  (wrong behavior users can hit, a regression), `Minor` (spelling, small real defect).
 - `title`: the effect a user or developer sees, at most 80 characters, such as "3D output breaks
   with an HQ scaler". No file or function names unless the effect is a build break.
 - `problem`: what goes wrong and for whom, in one to three plain sentences.
