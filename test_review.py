@@ -1906,6 +1906,24 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(lines[4], 'tokens {"output_tokens": 5} turns 2 cost 0.1')
         self.assertNotIn("secret", "\n".join(lines))
 
+    def test_thinking_text(self):
+        """Thinking, replies and calls keep their order; results, prompts and empty blocks go."""
+        messages = [
+            {"type": "user", "message": {"role": "user", "content": [
+                {"type": "text", "text": "the prompt"}]}},
+            {"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "Is the lock held?\n", "signature": "c2ln"},
+                {"type": "thinking", "thinking": "", "signature": "c2ln"},
+                {"type": "tool_use", "id": "u1", "name": "Read",
+                 "input": {"file_path": "a.cpp"}}]}},
+            {"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "u1", "content": "file body"}]}},
+            {"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "text", "text": "It is."}]}},
+            {"type": "result", "num_turns": 2}]
+        self.assertEqual(review.thinking_text(messages),
+                         "Is the lock held?\n\n> Read a.cpp\n\nReply: It is.")
+
 
 class TrimTests(unittest.TestCase):
     """Inputs trimmed before the reviewer reads them."""

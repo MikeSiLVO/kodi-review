@@ -3647,6 +3647,24 @@ def cmd_usage():
     print("\n".join(usage_lines(json.loads(Path(sys.argv[2]).read_text()))))
 
 
+def thinking_text(messages):
+    """Return the model's thinking, replies and tool calls in the order it made them."""
+    blocks = []
+    for message, part in content_parts(messages):
+        if message.get("role") != "assistant":
+            continue
+        if part.get("type") == "tool_use":
+            blocks.append(f"> {call_label(part)}")
+        elif text := (part.get("thinking") or part.get("text") or "").strip():
+            blocks.append(text if part["type"] == "thinking" else f"Reply: {text}")
+    return "\n\n".join(blocks)
+
+
+def cmd_thinking():
+    """Print the model's thinking, replies and calls, to encrypt and keep out of public logs."""
+    print(thinking_text(json.loads(Path(sys.argv[2]).read_text())))
+
+
 def refreshed_summary(body, problems, labels):
     """Return summary, Labels and rules wait refreshed; applied or area-settled suggestions cut."""
     line = LABELS_LINE.search(body)
@@ -4127,7 +4145,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "discussion": cmd_discussion, "post": cmd_post, "render": cmd_render,
             "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,
             "preload": cmd_preload, "keep": cmd_keep,
-            "usage": cmd_usage, "format": cmd_format,
+            "usage": cmd_usage, "thinking": cmd_thinking, "format": cmd_format,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
             "help": cmd_help, "resolve": cmd_resolve,
             "feedback": cmd_feedback, "refresh": cmd_refresh, "explain": cmd_explain,

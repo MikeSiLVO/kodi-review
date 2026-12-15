@@ -85,6 +85,7 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | --- | --- |
 | `REVIEW.md` | The reviewer's instructions |
 | `schema.json` | The result Claude returns |
+| `thinking.pem` | The public key each run encrypts the model's thinking with |
 | `ANSWER.md` | The instructions for answering a question, read before `REVIEW.md` |
 | `BUILDS.md` | The instructions for explaining a failed Jenkins build whose cause is in code |
 | `MESSAGES.md` | The instructions for rechecking a finding about a commit message after a push that only rewords commits |
@@ -124,6 +125,7 @@ The reviewer reads code and text written by strangers, so it gets as little as p
 - `CLAUDE.md`, `AGENTS.md`, `.claude` and `.mcp.json` are removed from the checkout, so a pull request cannot give the reviewer its own instructions, hooks or tools.
 - Output that looks like a credential is withheld. Mentions are unlinked before posting, and pull request and issue references are linked through `redirect.github.com`, which opens them without adding a reference to their page.
 - Only people with write access to the reviewed repo can start a review or an answer by mentioning the bot or replying under a finding, and only people with write access to this repo can dispatch one by hand. In the `AUTO_REVIEW_REPOS` repos a push starts a review unless the pull request is a draft, is Weblate's, is a bot's and has no review yet, or the push leaves the reviewed code as it was; elsewhere a push starts one only after a review, while findings are open. A commits check runs no model, so anyone may ask for one, once per head. None of it works outside the repos the relay lists.
+- A summary of the model's thinking, with its replies and tool calls, is kept for 90 days with each review and answer, to find out why it missed something. It is an artifact of the run, encrypted so only the maintainer can read it.
 - A skin check reads strangers' files, so the job that fetches and checks them holds no App token; a separate job posts the result. A download must be https to a public address, under 200 MB, and unpack to under 600 MB and 30,000 files with no links or paths outside its folder.
 - kdk runs in bubblewrap with no network, no environment, a read-only skin and one writable folder for its report, and ignores config files in the skin. If the sandbox cannot start, nothing is checked. Text from the skin is posted inside code spans.
 - The redelivery job holds the App's key, runs only this repo's own code on a schedule, and reads nothing but the App's list of deliveries: ids, events and status codes, no pull request content.
