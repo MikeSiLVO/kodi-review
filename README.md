@@ -77,7 +77,7 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 
 In the add-on repos `AUTO_REVIEW_REPOS` lists, the review also runs on its own. The add-on check comes first and starts the review once its comment is posted, and each push that changes the code gets a re-review. The review runs whatever the check found. Drafts and pull requests opened by a bot or Weblate get no automatic review.
 
-There, when the pull request's author or a team member explains with `@kodi-review feedback` why an error or a finding is wrong, a review runs to answer it, also on a commit already reviewed. Every add-on review checks the open feedback on its pull request against the code and answers it on the summary's Feedback line: it holds, partly holds, doesn't hold, or can't be settled from the pull request's code, and why. The answer also goes on the feedback issue, which stays open. Errors the code proves wrong no longer hold back the verdict, and a Minor or Moderate finding the code proves wrong is withdrawn.
+There, when the pull request's author or a team member explains with `@kodi-review feedback` why an error or a finding is wrong, a review runs to answer it, also on a commit already reviewed. Every add-on review checks the open feedback on its pull request against the code and answers it on the summary's Feedback line: it holds, partly holds, doesn't hold, or can't be settled from the pull request's code, and why. The answer also goes on the feedback issue, which stays open. The review also checks the add-on check's errors against the code on its own, and names the wrong ones with the reason on the summary's "Wrong in the add-on check" line. Errors the code proves wrong no longer hold back the verdict, and a Minor or Moderate finding the code proves wrong is withdrawn.
 
 ## Before submitting an add-on
 
@@ -95,6 +95,7 @@ There, when the pull request's author or a team member explains with `@kodi-revi
 | `MESSAGES.md` | The instructions for rechecking a finding about a commit message after a push that only rewords commits |
 | `answer.json` | The answer Claude returns |
 | `feedback.json` | The answer to each open feedback issue, part of an add-on review's result |
+| `checks.json` | The add-on check errors the review shows wrong, part of an add-on review's result |
 | `ADDON.md` | The add-on reviewer's instructions |
 | `ADDON_FACTS.md` | Facts about Kodi's Python API and add-on runtime that the add-on reviewer reads |
 | `knowledge/` | Facts about Kodi's code by area, loaded into a review when the pull request changes that area |

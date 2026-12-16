@@ -2043,9 +2043,12 @@ def status_lines(status, result):
     lines.append(reviews_line(status.get("reviews")))
     lines.append(builds_line(status.get("builds") or {}))
     lines.append(commits_status(status.get("format") or {}))
-    if errors := (status.get("addon") or {}).get("errors"):
+    addon = status.get("addon") or {}
+    if errors := addon.get("errors"):
         lines.append(f"**Add-on check:** {plural(errors, 'new error')}, "
                      "see the add-on check comment")
+    lines.append(listed("**Wrong in the add-on check:** {}", "**Wrong in the add-on check:**",
+                        addon.get("wrong") or []))
     lines.append(listed("**Feedback:** {}", "**Feedback:**", status.get("claims") or []))
     if status.get("conflicts"):
         lines.append(CONFLICTS_TEXT.format(status["base"]))
@@ -2660,7 +2663,7 @@ def cmd_post():
     status = load_status()
     status = dict(status, reviews=writer_reviews(status.get("reviews")),
                   format=posted_format(load_format(), head), claims=claim_lines(answers),
-                  addon=unanswered_errors(load_addon_check(), answers),
+                  addon=standing_errors(load_addon_check(), answers, result),
                   standing=standing_lines(standing))
     summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open,
                                     len(withdrawn)))
@@ -3638,7 +3641,7 @@ def cmd_render():
         return
     answers = claim_answers(result)
     status["claims"] = claim_lines(answers)
-    status["addon"] = unanswered_errors(load_addon_check(), answers)
+    status["addon"] = standing_errors(load_addon_check(), answers, result)
     _, loose = place_findings(result["findings"], {})
     print(unlinked(summary_text(result, status, status.get("head", ""), loose, "")))
 
@@ -4266,11 +4269,17 @@ def claim_lines(answers):
             f"{a['claim']['issue']}) {a['text']}" for a in answers]
 
 
-def unanswered_errors(check, answers):
-    """Return the add-on check's facts without the errors that feedback showed wrong."""
-    wrong = {rule for a in answers for rule in a["rules"]}
-    cleared = sum(count for rule, count in (check.get("rules") or {}).items() if rule in wrong)
-    return dict(check, errors=check["errors"] - cleared) if cleared else check
+def standing_errors(check, answers, result):
+    """Return the add-on check's facts without errors shown wrong, with the review's reasons."""
+    rules = check.get("rules") or {}
+    answered = {rule for a in answers for rule in a["rules"]}
+    wrong = {item["rule"]: item["reason"].strip() for item in result.get("wrong_checks") or []
+             if item["rule"] in rules and item["rule"] not in answered}
+    cleared = sum(count for rule, count in rules.items() if rule in answered or rule in wrong)
+    if not cleared:
+        return check
+    return dict(check, errors=check["errors"] - cleared,
+                wrong=[f"`{rule}`: {unlinked(reason)}" for rule, reason in wrong.items()])
 
 
 def post_claim_answers(answers, head):

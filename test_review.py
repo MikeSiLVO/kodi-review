@@ -4195,9 +4195,22 @@ class AddonReviewTests(unittest.TestCase):
         """A rule the feedback shows wrong leaves the count; the other rules' errors stay."""
         check = {"errors": 3, "rules": {"strings.missing-id": 2, "addon.schema": 1}}
         answers = [{"rules": ["strings.missing-id", "not.a-rule"]}]
-        self.assertEqual(review.unanswered_errors(check, answers)["errors"], 1)
-        self.assertEqual(review.unanswered_errors(check, [])["errors"], 3)
-        self.assertEqual(review.unanswered_errors({}, answers), {})
+        self.assertEqual(review.standing_errors(check, answers, {})["errors"], 1)
+        self.assertEqual(review.standing_errors(check, [], {})["errors"], 3)
+        self.assertEqual(review.standing_errors({}, answers, {}), {})
+
+    def test_errors_the_review_shows_wrong_are_named_once(self):
+        """The review's reason is shown for a listed rule, unless feedback already covers it."""
+        check = {"errors": 3, "rules": {"strings.missing-id": 2, "addon.schema": 1}}
+        result = {"wrong_checks": [{"rule": "strings.missing-id", "reason": "Read from @dep. "},
+                                   {"rule": "not.a-rule", "reason": "No."}]}
+        facts = review.standing_errors(check, [], result)
+        line = f"`strings.missing-id`: Read from @{chr(0x200B)}dep."
+        self.assertEqual((facts["errors"], facts["wrong"]), (1, [line]))
+        self.assertIn(f"**Wrong in the add-on check:** {line}",
+                      review.status_lines({"addon": facts}, {}))
+        answered = review.standing_errors(check, [{"rules": ["strings.missing-id"]}], result)
+        self.assertEqual((answered["errors"], answered["wrong"]), (1, []))
 
 
 class StandingTests(unittest.TestCase):

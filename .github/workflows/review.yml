@@ -568,6 +568,11 @@ jobs:
                 | .properties.withdrawn = $whole[0].properties.withdrawn
                 | .required += ["feedback"]' <<<"$schema")
             fi
+            if jq -e '.errors > 0' .kodi-review-run/addon-check.json > /dev/null 2>&1; then
+              schema=$(jq -c --slurpfile checks "$BOT/checks.json" \
+                '.properties.wrong_checks = $checks[0]
+                | .required += ["wrong_checks"]' <<<"$schema")
+            fi
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
           fi

@@ -1,0 +1,12 @@
+{
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["rule", "reason"],
+    "properties": {
+      "rule": {"type": "string"},
+      "reason": {"type": "string", "maxLength": 400}
+    }
+  }
+}
