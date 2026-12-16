@@ -76,8 +76,8 @@ SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
 ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins",
                "MikeSiLVO/repo-plugins")
-AUTO_REVIEW_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc", "MikeSiLVO/repo-scripts",
-                     "MikeSiLVO/repo-plugins")
+AUTO_REVIEW_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc", "xbmc/repo-scripts", "MikeSiLVO/repo-scripts",
+                     "xbmc/repo-plugins", "MikeSiLVO/repo-plugins")
 WEBLATE = "weblate"
 COMPARE_FILE_LIMIT = 300
 PIERS_FILE_LIMIT = 40

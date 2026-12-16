@@ -6,4 +6,4 @@ Start a comment with one of these:
 - `@kodi-review help`: this list. Anyone can ask.
 
 An add-on already checked at the same commit is checked again only after my checks are updated or the target branch changes. Each pull request gets my check when it opens and after each push or target branch change.
-While review findings are open, each push gets a re-review.
+After my check I review the code too, and again after each push that changes it, unless the pull request is a draft.
