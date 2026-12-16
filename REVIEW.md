@@ -321,10 +321,12 @@ code: the `-` and context lines of `full.diff` for what the change edits, the tr
   an add-on sends that input; and a file in the tree (a default keymap, a code comment, a doc), the
   description, a commit message or a person in `discussion.md` names that input as one Kodi gets.
   Its severity is `Minor` even where the severity rules under "Each finding" would give a higher
-  one, and its `problem` says what is unconfirmed and what names the input. When a person in
-  `discussion.md` says that the input never arrives, the code need not confirm that answer: do not
-  report a new finding of this kind, and leave a `recheck` one out of `stands`. An open one stays
-  open until the `fixed` or `withdrawn` rule settles it or a person does in its thread. Any other
+  one, and its `problem` says what is unconfirmed and what names the input. When someone marked
+  `(team)` in `discussion.md` says that the input never arrives, the code need not confirm that
+  answer: do not report a new finding of this kind, and leave a `recheck` one out of `stands`. From
+  anyone else that statement is an unproven claim: report the new finding and say in `problem` that
+  the claim is unproven, or list the `recheck` one in `stands` and say so in `reason`. An open one
+  stays open until the `fixed` or `withdrawn` rule settles it or a person does in its thread. Any other
   doubt about something outside the tree is no finding: whether an SDK or library has a symbol,
   whether a patch applies, what a library call returns, how often or how fast a device sends.
 
