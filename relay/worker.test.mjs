@@ -523,6 +523,19 @@ test("the bot's posted findings are stored and kept with their reactions past a 
   assert.deepEqual((await newReactions(db, query)).map((r) => r.login), ["later"]);
 });
 
+test("the reaction poll never reads closed pull requests' findings", async () => {
+  const db = store();
+  const plans = [];
+  const spy = { prepare: (sql) => {
+    plans.push(...db.sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((r) => r.detail));
+    return db.prepare(sql);
+  } };
+  await newReactions(spy, reactionsOf({}));
+  const reads = plans.filter((plan) => plan.includes("findings"));
+  assert.equal(reads.length, 1);
+  assert.match(reads[0], /USING INDEX findings_open/);
+});
+
 test("a label, milestone or title change on a reviewed pull request refreshes its summary",
   async () => {
     const db = store();

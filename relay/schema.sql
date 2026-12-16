@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS findings (
   closed INTEGER NOT NULL DEFAULT 0,
   finding INTEGER
 );
+CREATE INDEX IF NOT EXISTS findings_open ON findings (closed) WHERE closed = 0;
 CREATE TABLE IF NOT EXISTS reviewed (
   repo TEXT NOT NULL,
   pr INTEGER NOT NULL,

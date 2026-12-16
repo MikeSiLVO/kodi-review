@@ -485,8 +485,7 @@ async function sweep(env) {
 export async function newReactions(db, query) {
   const { results: findings } = await db.prepare(
     "SELECT node, comment, repo, pr, finding FROM findings WHERE closed = 0").all();
-  const { results: seenRows } = await db.prepare("SELECT s.comment, s.reaction, s.login "
-    + "FROM seen s JOIN findings f ON f.comment = s.comment WHERE f.closed = 0").all();
+  const { results: seenRows } = await db.prepare("SELECT comment, reaction, login FROM seen").all();
   const seen = new Set(seenRows.map((r) => `${r.comment} ${r.reaction} ${r.login}`));
   const fresh = [];
   for (let start = 0; start < findings.length; start += 100) {
