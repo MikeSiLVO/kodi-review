@@ -79,7 +79,7 @@ The review runs on its own while `AUTO_REVIEW_REPOS` lists the repo. The add-on 
 
 When the pull request's author or a team member explains with `@kodi-review feedback` why an error or a finding is wrong, a review runs to answer it, also on a commit already reviewed. Every add-on review checks the open feedback on its pull request against the code and answers it on the summary's Feedback line: it holds, partly holds, doesn't hold, or can't be settled from the pull request's code, and why. The answer also goes on the feedback issue, which stays open. The review also checks the add-on check's errors against the code on its own, and names the wrong ones with the reason on the summary's "Wrong in the add-on check" line. Errors the code proves wrong no longer hold back the verdict, and a Minor or Moderate finding the code proves wrong is withdrawn.
 
-Each add-on check rule whose errors a review shows wrong gets one issue in this repository, labeled `add-on check`, so the check can be fixed. Every new cause is added to it as a comment, and so is each further pull request that hits a known cause. Close the issue as completed once the bot runs a check with the fixes, or as not planned when its causes won't be fixed. A new cause always reopens it. A known cause reopens it only when it was closed as completed. An error cleared through `@kodi-review feedback` is on its feedback issue instead.
+Each add-on check rule whose errors a review shows wrong gets one issue in this repository, labeled `add-on check`, so the check can be fixed. Every new cause is added to it as a comment, and so is each further pull request that hits a known cause. Close the issue as completed once the bot runs a check with the fixes, or as not planned when its causes won't be fixed. A new cause always reopens it. A known cause reopens it only when it was closed as completed. An error cleared through `@kodi-review feedback` is on its feedback issue instead. The reviews judge errors only; run the `Ruling` workflow to have the bot log a wrong warning or hint, or any ruling the reviews did not log.
 
 ## Before submitting an add-on
 
@@ -121,7 +121,7 @@ Each add-on check rule whose errors a review shows wrong gets one issue in this 
 | `relay/wrangler.toml` | The Worker's address and settings |
 | `relay/schema.sql` | The Worker's D1 tables |
 | `relay/worker.test.mjs` | Worker tests: `node --test relay/worker.test.mjs` |
-| `.github/workflows/` | `review.yml` runs every review, check and answer, `feedback.yml` handles a 👎 or a feedback command, `redeliver.yml` replays missed deliveries, `tests.yml` runs the tests and `packages.yml` compares the pinned packages with Ubuntu's and the clang-format and lxml pins with PyPI's each week |
+| `.github/workflows/` | `review.yml` runs every review, check and answer, `feedback.yml` handles a 👎 or a feedback command, `ruling.yml` logs a wrong add-on check result by hand, `redeliver.yml` replays missed deliveries, `tests.yml` runs the tests and `packages.yml` compares the pinned packages with Ubuntu's and the clang-format and lxml pins with PyPI's each week |
 | `vendor/` | bubblewrap and socat for Ubuntu 24.04 and the kdk and lxml wheels, all checked against `SHA256SUMS` before install, and the hash pins for the clang-format and git-clang-format wheels |
 
 ## Security

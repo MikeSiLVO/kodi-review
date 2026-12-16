@@ -4393,6 +4393,16 @@ def post_ruling(rule, item, issue, head):
     request("POST", f"{path}/comments", {"body": body}, token=token)
 
 
+def cmd_ruling():
+    """Log a ruling a person verified; its cause is known when the issue has it in these words."""
+    rule, cause = os.environ["RULE"], os.environ["CAUSE"].strip()
+    issue = ruling_issues({rule}).get(rule)
+    line = f"{CAUSE_LEAD} {unlinked(cause)}"
+    known = issue is not None and any(line in text.splitlines() for text in issue["posts"])
+    post_ruling(rule, {"cause": cause, "reason": os.environ["REASON"], "known": known}, issue,
+                os.environ["HEAD_SHA"])
+
+
 def post_claim_answers(answers, head):
     """Post each answer on its feedback issue, over the one an earlier review left there."""
     repo, pr = os.environ.get("GITHUB_REPOSITORY", ""), os.environ["FORK_PR"]
@@ -4435,7 +4445,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "knowledge": cmd_knowledge, "tests": cmd_tests,
             "help": cmd_help, "resolve": cmd_resolve,
             "feedback": cmd_feedback, "claims": cmd_claims, "rulings": cmd_rulings,
-            "start": cmd_start,
+            "ruling": cmd_ruling, "start": cmd_start,
             "refresh": cmd_refresh, "explain": cmd_explain,
             "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge}
 

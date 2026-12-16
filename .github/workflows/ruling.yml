@@ -1,0 +1,59 @@
+name: Ruling
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "The repository the add-on check was wrong in"
+        required: true
+        type: choice
+        options:
+          - xbmc/repo-scripts
+          - xbmc/repo-plugins
+      pr:
+        description: "The pull request number"
+        required: true
+        type: string
+      sha:
+        description: "The commit the check ran on"
+        required: true
+        type: string
+      rule:
+        description: "The rule id, such as strings.missing-id"
+        required: true
+        type: string
+      cause:
+        description: "What the check got wrong, in a few words; reuse the words on the rule's issue for the same cause"
+        required: true
+        type: string
+      reason:
+        description: "The code that shows the check wrong, in Markdown"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  ruling:
+    if: github.repository_owner == 'MikeSiLVO'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the review bot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log the ruling on the rule's issue
+        env:
+          REVIEW_REPO: ${{ inputs.repo }}
+          FORK_PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.sha }}
+          RULE: ${{ inputs.rule }}
+          CAUSE: ${{ inputs.cause }}
+          REASON: ${{ inputs.reason }}
+          ISSUE_TOKEN: ${{ github.token }}
+        run: python3 review.py ruling

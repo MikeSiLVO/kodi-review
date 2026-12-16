@@ -4343,6 +4343,26 @@ class AddonReviewTests(unittest.TestCase):
         self.assertEqual([s[0] for s in self.rule_on(
             True, [self.ruling(state="closed", state_reason="completed")])], ["PATCH", "POST"])
 
+    def test_a_ruling_logged_by_hand_is_known_by_its_words(self):
+        """It opens the issue; the same words add another PR once, other words are a new cause."""
+        def log(issues, cause="strings-only add-on"):
+            """Return what logging the ruling by hand sends to GitHub."""
+            env = {"RULE": "strings.unused", "CAUSE": cause, "REASON": "Read by @skin.",
+                   "HEAD_SHA": "b" * 40}
+            with mock.patch.dict(os.environ, env):
+                return self.with_rulings(issues, (), review.cmd_ruling)[1]
+        [(_, path, sent)] = log([])
+        self.assertEqual((path, sent["title"]), ("/repos/o/bot/issues",
+                                                 "Add-on check: strings.unused"))
+        here = self.ruling(rule="strings.unused", body=sent["body"])
+        elsewhere = dict(here, body=sent["body"].replace("#7 -->", "#9 -->"))
+        self.assertEqual(log([here]), [])
+        for cause, lead in (("strings-only add-on", review.KNOWN_LEAD),
+                            ("strings-only", review.CAUSE_LEAD)):
+            [(_, path, sent)] = log([elsewhere], cause)
+            self.assertEqual(path, "/repos/o/bot/issues/21/comments")
+            self.assertIn(f"{lead} {cause}\n", sent["body"])
+
 
 class StandingTests(unittest.TestCase):
     """Findings a person resolved while the code still has them."""
