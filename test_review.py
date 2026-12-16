@@ -3244,7 +3244,8 @@ class FollowUpTests(unittest.TestCase):
             self.assert_skips_push()
         key, text = said.call_args.args
         self.assertEqual(key, f"limit until={room:%Y-%m-%dT%H:%M:%SZ}")
-        self.assertIn(f"after {room:%H:%M} UTC on {room:%B} {room.day}.", text)
+        self.assertIn(f" a day on this pull request. I'll review the latest changes after "
+                      f"{room:%H:%M} UTC on {room:%B} {room.day}.", text)
 
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
         """An auto review repo rechecks new code after a review; kept code refreshes the summary."""
@@ -4199,6 +4200,58 @@ class AddonReviewTests(unittest.TestCase):
                  (self.pr(user={"login": "x[bot]", "type": "Bot"}), [self.check()], True)]
         for pr, checks, waits in cases:
             self.assertEqual(bool(review.addon_wait(pr, checks)), waits, (pr, checks))
+
+    def titled(self, addon, hours):
+        """Return an add-on check naming the add-on, then a review of it, posted hours ago."""
+        at = f"{datetime.now(timezone.utc) - timedelta(hours=hours):%Y-%m-%dT%H:%M:%SZ}"
+        bot = {"user": {"type": "Bot"}, "created_at": at}
+        return [{**bot, "body": self.check()["body"].replace(
+                    "2 errors.", f"**Add-on check** · `{addon}` 1.0.0, a new add-on · Kodi 21")},
+                {**bot, "body": f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge"}]
+
+    def others(self, pulls, comments):
+        """Return the PR numbers and review counts found for script.a among the listed PRs."""
+        listed = [{"number": 6, "merged_at": None, "user": {"login": "dev"},
+                   "updated_at": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}", **pull}
+                  for pull in pulls]
+        with mock.patch.object(review, "paged", side_effect=[iter(listed), iter(comments)]):
+            found = review.other_reviews(self.pr(), self.titled("script.a", 0)[:1])
+        return {number: len(reviews) for number, reviews in found.items()}
+
+    def test_a_new_pull_request_counts_the_addons_other_ones(self):
+        """Its author's other unmerged PRs count, for reviews of this add-on in the last day."""
+        mine, switched = self.titled("script.a", 2), self.titled("script.b", 1)
+        self.assertEqual(self.others([{}], mine + self.titled("script.a", 1) + switched), {6: 2})
+        self.assertEqual(self.others([{}], mine + switched[:1]), {6: 1})
+        self.assertEqual(self.others([{}], switched), {})
+        self.assertEqual(self.others([{}], self.titled("script.a", 30)), {})
+        for pull in ({"number": 7}, {"merged_at": "2026-12-16T00:00:00Z"},
+                     {"user": {"login": "someone"}}, {"updated_at": "2026-12-01T00:00:00Z"}):
+            self.assertEqual(self.others([pull], mine), {}, pull)
+        self.assertEqual(review.other_reviews(self.pr(), [self.check()]), {})
+
+    def test_the_limit_holds_across_an_addons_pull_requests(self):
+        """Reviews on another PR use up the day for a new one, and the note names that PR."""
+        earlier = [c for h in (3, 2, 1) for c in self.titled("script.a", h)[1:]]
+        for others, stops in (({6: earlier}, True), ({6: earlier[:2]}, False)):
+            with mock.patch.object(review, "check_starts_review", return_value=True), \
+                    mock.patch.object(review, "request", return_value=self.pr()), \
+                    mock.patch.object(review, "summary_comments", return_value=[]), \
+                    mock.patch.object(review, "addon_comments", return_value=[self.check()]), \
+                    mock.patch.object(review, "open_claims", return_value=[]), \
+                    mock.patch.object(review, "other_reviews", return_value=others), \
+                    mock.patch.object(review, "counted_lines",
+                                      return_value=review.LARGE_FROM + 1), \
+                    mock.patch.object(review, "skip_run", side_effect=SystemExit), \
+                    mock.patch.object(review, "say_once") as said, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                if stops:
+                    self.assertRaises(SystemExit, review.check_recheck)
+                    self.assertIn("limit of 3 reviews a day on this add-on, counting #6. ",
+                                  said.call_args.args[1])
+                else:
+                    review.check_recheck()
+                    said.assert_not_called()
 
     def test_the_check_starts_the_review_on_auto_repos(self):
         """A posted check dispatches one push review on the run's ref; on other repos, none."""

@@ -74,6 +74,7 @@ SUBJECT_PREFIX = re.compile(r'(?:(?:Revert|Reapply) ")*'
 SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
 SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
+ADDON_TITLE = re.compile(r"^\*\*Add-on check\*\* · `([^`]+)`", re.M)
 ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins",
                "MikeSiLVO/repo-plugins")
 AUTO_REVIEW_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc", "xbmc/repo-scripts", "MikeSiLVO/repo-scripts",
@@ -344,8 +345,8 @@ BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
 LARGE_FROM = 5_000
 LARGE_RECHECK_LIMIT = 3
-LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this pull "
-              "request. I'll review the latest changes after {time} UTC on {day}.")
+LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this {place}. "
+              "I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
 SIZE_MARKER = "<!-- kodi-review refused size -->"
 RESUME_STEP = timedelta(minutes=1)  # the relay's cron that starts waiting reviews
@@ -2808,13 +2809,60 @@ def room_at(summaries, limit):
     return free + (datetime(2000, 1, 1, tzinfo=timezone.utc) - free) % RESUME_STEP
 
 
+def checked_addon(body):
+    """Return the id of the add-on an add-on check's title names, or an empty string."""
+    match = ADDON_TITLE.search(body)
+    return match[1] if match else ""
+
+
+def reviews_of(addon, comments):
+    """Return the bot's summaries whose last add-on check before them names the add-on."""
+    named, found = "", []
+    for comment in comments:
+        body = comment["body"] or ""
+        if comment["user"]["type"] != "Bot":
+            continue
+        if ADDON_MARKER.match(body):
+            named = checked_addon(body)
+        elif named == addon and MARKER.match(body):
+            found.append(comment)
+    return found
+
+
+def other_reviews(pr, checks):
+    """Return the add-on's last-day reviews on its author's other unmerged PRs to the branch."""
+    if not (addon := checked_addon(checks[-1]["body"])):
+        return {}
+    since = f"{datetime.now(timezone.utc) - timedelta(days=1):%Y-%m-%dT%H:%M:%SZ}"
+    branch = urllib.parse.quote(pr["base"]["ref"])
+    found = {}
+    for other in paged(f"/repos/{REPO}/pulls?state=all&base={branch}&sort=updated&direction=desc"):
+        if other["updated_at"] < since:
+            break
+        if (other["number"] == pr["number"] or other["merged_at"]
+                or other["user"]["login"] != pr["user"]["login"]):
+            continue
+        comments = paged(f"/repos/{REPO}/issues/{other['number']}/comments")
+        if recent := [c for c in reviews_of(addon, comments) if c["created_at"] >= since]:
+            found[other["number"]] = recent
+    return found
+
+
+def limit_place(others):
+    """Name what the daily limit counts: the pull request, or the add-on and its other ones."""
+    if not check_starts_review():
+        return "pull request"
+    return f"add-on, counting {', '.join(f'#{n}' for n in sorted(others))}" if others else "add-on"
+
+
 def check_recheck():
     """Check an automatic review may run; kept code moves the summary, limit and size get a note."""
     summaries = summary_comments()
-    claims = []
+    pr, checks, claims = None, [], []
     if check_starts_review():
         pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
-        if reason := addon_wait(pr, addon_comments()):
+        checks = addon_comments()
+        if reason := addon_wait(pr, checks):
             skip_run(reason)
         claims = open_claims(pr["number"])
     if (summaries and REPO not in AUTO_REVIEW_REPOS
@@ -2824,9 +2872,11 @@ def check_recheck():
         skip_kept_code()
     lines = counted_lines()
     limit = LARGE_RECHECK_LIMIT if lines > LARGE_FROM else RECHECK_LIMIT
-    if room := room_at(summaries, limit):
+    others = other_reviews(pr, checks) if pr else {}
+    if room := room_at(sum(others.values(), summaries), limit):
         say_once(f"limit until={room:%Y-%m-%dT%H:%M:%SZ}", LIMIT_NOTE.format(
-            limit=limit, time=f"{room:%H:%M}", day=f"{room:%B} {room.day}"))
+            limit=limit, place=limit_place(others), time=f"{room:%H:%M}",
+            day=f"{room:%B} {room.day}"))
         skip_run(f"{limit} reviews in the last day; the next waits until {room:%H:%M} UTC.")
     if refusal := size_refusal(lines):
         say_once("size", f"No automatic review. {refusal}")
