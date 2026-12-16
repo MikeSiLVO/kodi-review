@@ -300,8 +300,8 @@ SETTLED = re.compile(r"^\*\*(Fixed in|Withdrawn:|Accepted by)[^\n]*\n\n"
 SETTLED_STATUS = {"Fixed in": "fixed", "Withdrawn:": "withdrawn", "Accepted by": "accepted"}
 MESSAGE_MARK = "<!-- kodi-review message -->"
 MESSAGES_EFFORT = "low"
-CHANGES_SCOPE = " (changes since the last review only)"
-MESSAGES_SCOPE = " (commit messages only since the last review)"
+CHANGES_SCOPE = ", changes since the last review only"
+MESSAGES_SCOPE = ", commit messages only since the last review"
 NO_ANSWER = "I could not finish an answer. Ask again."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
@@ -2419,12 +2419,14 @@ def reviewer_model(effort=""):
         return ""
     name = " ".join(part.capitalize() for part in model.split("-")[:2])
     version = ".".join(model.split("-")[2:])
-    return f" by {name} {version} at {effort} effort"
+    return f" · {name} {version} at {effort} effort"
 
 
-def earlier_note(count, state):
-    """Return the footer's count of earlier findings in a state, or nothing for none."""
-    return f" {count} earlier finding{'s' if count != 1 else ''} {state}." if count else ""
+def earlier_lines(fixed, withdrawn, still_open):
+    """Format the Earlier findings line, a count for each state that has any; empty with none."""
+    counts = ((fixed, "fixed"), (withdrawn, "withdrawn"), (still_open, "still open"))
+    found = ", ".join(f"{count} {state}" for count, state in counts if count)
+    return [f"**Earlier findings:** {found}"] if found else []
 
 
 def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), withdrawn=0):
@@ -2441,17 +2443,16 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
         items = "\n".join(f"- **{a['title'].rstrip('.')}.** {a['why']}" for a in folded)
         parts.append(f"<details><summary>{SET_ASIDE_TITLE} ({len(folded)})</summary>\n\n{items}"
                      "\n\n</details>")
-    if lines := status_lines(status, result):
+    earlier = earlier_lines(fixed, withdrawn, len(still_open))
+    if lines := earlier + status_lines(status, result):
         parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
     effort = MESSAGES_EFFORT if scope == MESSAGES_SCOPE else ""
-    footer = f"Reviewed up to {head[:12]}{scope}{reviewer_model(effort)}."
+    footer = [f"Reviewed up to {head[:12]}{scope}{reviewer_model(effort)}"]
     if status.get("knowledge"):
-        footer += f" Kodi context: {', '.join(status['knowledge'])}."
-    footer += (earlier_note(fixed, "fixed") + earlier_note(withdrawn, "withdrawn")
-               + earlier_note(len(still_open), "still open"))
+        footer.append(f"Kodi context: {', '.join(status['knowledge'])}")
     if counted["findings"]:
-        footer += f"<br>{FEEDBACK_FOOTER}"
-    parts.append(f"<sub>{footer}</sub>")
+        footer.append(FEEDBACK_FOOTER)
+    parts.append(f"<sub>{'<br>'.join(footer)}</sub>")
     if mark := masters_mark(status.get("backport")):
         parts.append(mark)
     return "\n\n".join(parts)

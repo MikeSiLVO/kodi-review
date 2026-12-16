@@ -351,7 +351,7 @@ class RenderTests(unittest.TestCase):
                                         "Fixes the crash.\n\n**Next:** A team member merges it."
                                         "\n\n---\n\n"))
         self.assertIn("**Where it stands**\n- **Reviews:**", text)
-        self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff.</sub>"))
+        self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff</sub>"))
 
     def test_verdict_line_counts(self):
         """The verdict line counts problems by severity, naming a lone one's severity alone."""
@@ -616,7 +616,7 @@ class FormatTests(unittest.TestCase):
                       "  ```diff\n  diff --git", text)
         self.assertIn("  </details>\n\n  <details><summary>Apply it</summary>", text)
         self.assertIn("  ```\n\n  </details>\n- **Kodi 22 (Piers):**", text)
-        self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff.</sub>"))
+        self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff</sub>"))
 
     def test_next_asks(self):
         """Next opens with the formatting patch, merge and fixup commits, any mix, or nothing."""
@@ -1098,10 +1098,25 @@ class KnowledgeTests(unittest.TestCase):
                 os.chdir(cwd)
 
     def test_footer(self):
-        """The summary names the knowledge the review loaded."""
-        text = review.summary_text(RESULT, {"knowledge": ["video/library"]}, "f" * 40, [], "")
-        self.assertTrue(text.endswith("Reviewed up to ffffffffffff. Kodi context: video/library."
-                                      "</sub>"))
+        """The summary names the knowledge the review loaded, on its own line."""
+        text = review.summary_text(RESULT, {"knowledge": ["video/library", "threads"]}, "f" * 40,
+                                   [], "")
+        self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff<br>"
+                                      "Kodi context: video/library, threads</sub>"))
+
+    def test_earlier_findings_line(self):
+        """Earlier findings open Where it stands, stay out of the footer and survive a refresh."""
+        result = {k: v for k, v in RESULT.items() if not k.startswith("kodi22")}
+        text = review.summary_text(result, {}, "f" * 40, [], "", fixed=2, withdrawn=1,
+                                   still_open=[{"severity": "Minor"}])
+        line = "- **Earlier findings:** 2 fixed, 1 withdrawn, 1 still open\n"
+        self.assertIn(f"\n\n---\n\n**Where it stands**\n{line}\n<sub>Reviewed up to "
+                      f"ffffffffffff<br>{review.FEEDBACK_FOOTER}</sub>", text)
+        approved = review.refreshed_reviews(text, [{"login": "a", "state": "APPROVED",
+                                                    "team": True}])
+        self.assertIn(f"**Where it stands**\n{line}- **Reviews:** approved by a\n\n<sub>", approved)
+        self.assertEqual(review.refreshed_reviews(approved, []), text)
+        self.assertNotIn("Earlier findings", review.summary_text(result, {}, "f" * 40, [], ""))
 
     def test_set_aside(self):
         """Set-aside problems fold under Next with reasons, five at most; none adds no fold."""
@@ -1137,7 +1152,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertNotIn("Where it stands", text)
         self.assertNotIn("---", text)
         self.assertTrue(text.endswith("**Next:** A team member merges it.\n\n<sub>Reviewed up to "
-                                      f"ffffffffffff.<br>{review.FEEDBACK_FOOTER}</sub>"))
+                                      f"ffffffffffff<br>{review.FEEDBACK_FOOTER}</sub>"))
         approved = review.refreshed_reviews(text, [{"login": "a", "state": "APPROVED",
                                                     "team": True}])
         self.assertIn("merges it.\n\n---\n\n**Where it stands**\n- **Reviews:** approved by a\n\n"
@@ -1420,10 +1435,10 @@ class UnlinkedTests(unittest.TestCase):
         status = {"knowledge": []}
         with mock.patch.dict(os.environ, {"MODEL": "claude-opus-5-5", "EFFORT": "xhigh"}):
             text = review.summary_text(RESULT, status, "b" * 40, [], "")
-        self.assertIn(f"Reviewed up to {'b' * 12} by Claude Opus 5.5 at xhigh effort.", text)
+        self.assertIn(f"Reviewed up to {'b' * 12} · Claude Opus 5.5 at xhigh effort</sub>", text)
         with mock.patch.dict(os.environ, {"MODEL": ""}):
             text = review.summary_text(RESULT, status, "b" * 40, [], "")
-        self.assertIn(f"Reviewed up to {'b' * 12}.", text)
+        self.assertIn(f"Reviewed up to {'b' * 12}</sub>", text)
 
     def test_finding_title(self):
         """A finding opens with its severity and title in bold, then the detail and the fix."""
@@ -1695,7 +1710,7 @@ class PriorTests(unittest.TestCase):
                                                           "Details</summary>\n\nWhy.\n\n"
                                                           "**Fix:** F\n\n</details>"})])
         body = request.call_args.args[2]["body"]
-        self.assertIn("1 earlier finding fixed. 1 earlier finding still open.", body)
+        self.assertIn("- **Earlier findings:** 1 fixed, 1 still open\n", body)
         self.assertIn("### Needs more work · 1 problem (Moderate)", body)
 
     def test_post_withdraws_listed_findings_short_of_serious(self):
@@ -1720,7 +1735,7 @@ class PriorTests(unittest.TestCase):
             "body": "**Withdrawn:** The description wants it.\n\n**Minor: A**\n\n<details>"
                     "<summary>Details</summary>\n\nWhy.\n\n</details>"})])
         body = request.call_args.args[2]["body"]
-        self.assertIn("1 earlier finding withdrawn. 1 earlier finding still open.", body)
+        self.assertIn("- **Earlier findings:** 1 withdrawn, 1 still open\n", body)
         self.assertIn("### Needs more work · 1 problem (Serious)", body)
 
     def test_a_message_finding_is_marked_and_read_back(self):
@@ -1789,9 +1804,9 @@ class PriorTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"MODEL": "claude-opus-5-5", "EFFORT": "xhigh"}):
             text = review.summary_text(RESULT, {}, "f" * 40, [], review.MESSAGES_SCOPE)
             full = review.summary_text(RESULT, {}, "f" * 40, [], review.CHANGES_SCOPE)
-        self.assertIn("Reviewed up to ffffffffffff (commit messages only since the last review) "
-                      "by Claude Opus 5.5 at low effort.", text)
-        self.assertIn("(changes since the last review only) by Claude Opus 5.5 at xhigh effort.",
+        self.assertIn("Reviewed up to ffffffffffff, commit messages only since the last review "
+                      "· Claude Opus 5.5 at low effort<", text)
+        self.assertIn(", changes since the last review only · Claude Opus 5.5 at xhigh effort<",
                       full)
 
 
@@ -1799,7 +1814,7 @@ class MarkFixedTests(unittest.TestCase):
     """Marking earlier findings fixed when GitHub refuses."""
 
     def test_refused_edit_not_counted(self):
-        """A refused edit is logged, the step goes on, and the footer claims none."""
+        """A refused edit is logged, the step goes on, and the summary counts none as fixed."""
         def refuse(method, path, body=None, raw=False):
             """Refuse every request for a review comment."""
             if "/pulls/comments/" in path:
@@ -1814,7 +1829,7 @@ class MarkFixedTests(unittest.TestCase):
                                              "RESULT": json.dumps(result)}), \
                 mock.patch("builtins.print"):
             review.cmd_post()
-        self.assertNotIn("fixed.", request.call_args.args[2]["body"])
+        self.assertNotIn("1 fixed", request.call_args.args[2]["body"])
 
 
 class RepeatTests(unittest.TestCase):
@@ -1840,7 +1855,7 @@ class RepeatTests(unittest.TestCase):
         self.assertEqual([c["line"] for c in posted], [3])
         summary = request.call_args_list[1].args[2]["body"]
         self.assertIn("### Needs more work · 2 problems (1 Serious, 1 Moderate)", summary)
-        self.assertIn("1 earlier finding still open.", summary)
+        self.assertIn("- **Earlier findings:** 1 still open\n", summary)
 
     def test_settled_spot_holds_without_counting(self):
         """An accepted finding blocks a repeat at its spot, uncounted; a fixed one does neither."""
