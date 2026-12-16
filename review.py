@@ -340,7 +340,7 @@ LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day
 LIMIT_MARKER = "<!-- kodi-review refused limit "
 SIZE_MARKER = "<!-- kodi-review refused size -->"
 RESUME_STEP = timedelta(minutes=1)  # the relay's cron that starts waiting reviews
-SIZE_LIMIT = 15_000
+SIZE_LIMIT = 20_000
 NOT_COUNTED = re.compile(r"(^|/)docs/|\.(md|po|pot)$")
 SIZE_CLASSES = (("small", 50), ("medium", 500))
 SKIP_EXIT = 3

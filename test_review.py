@@ -2060,8 +2060,8 @@ class TriggerTests(unittest.TestCase):
         large = [{"filename": "xbmc/a.cpp", "additions": review.SIZE_LIMIT, "deletions": 1}]
         for mode, body in (("review", "@kodi-review review"), ("answer", "@kodi-review why?")):
             calls, code = self.run_trigger(self.comment(body), mode=mode, files=large)
-            self.assertEqual(code, "skipped: This pull request changes 15,001 lines, over my limit "
-                                   "of 15,000 for one run. Docs, Markdown and translations don't "
+            self.assertEqual(code, "skipped: This pull request changes 20,001 lines, over my limit "
+                                   "of 20,000 for one run. Docs, Markdown and translations don't "
                                    "count.")
             self.assertIn(("POST", f"/repos/{review.REPO}/issues/7/comments"), calls)
         left_out = [{"filename": name, "additions": review.SIZE_LIMIT, "deletions": 0}
