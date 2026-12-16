@@ -183,6 +183,7 @@ NEXT_LINE = re.compile(rf"^(- )?\*\*Next:\*\* (?:The author {AUTHOR_ASK}"
                        rf"(?:(?:, | and ){AUTHOR_ASK})*\. )?", re.M)
 READY_HEADING = re.compile(r"^### Ready to merge(?: once (.*))?$", re.M)
 VERDICT_HEADING = re.compile(r"^### (.+?)(?: · (\d+) problems? \(([^)]*)\))?$", re.M)
+CLEAN_LEAD = r"No (?:blocking problems|problems found in this change)\."
 BUILD_LEAD = "The test builds fail on this pull request's code."
 BUILD_NEXT = "The author fixes the build break. "
 ABI = re.compile(r'<backwards-compatibility abi="(?P<value>[\d.]+)"')
@@ -3983,7 +3984,8 @@ def with_build_findings(body, findings):
     line = "### " + verdict_line({"verdict": verdict,
                                   "findings": [{"severity": s} for s in severities]}, {})
     body = body[:heading.start()] + line + body[heading.end():]
-    body = body.replace(f"{line}\nNo blocking problems.", f"{line}\n{BUILD_LEAD}", 1)
+    body = re.sub(rf"^({re.escape(line)}\n){CLEAN_LEAD}", rf"\g<1>{BUILD_LEAD}", body,
+                  count=1, flags=re.M)
     if found := NEXT_LINE.search(body):
         body = body[:found.end()] + BUILD_NEXT + body[found.end():]
     return body

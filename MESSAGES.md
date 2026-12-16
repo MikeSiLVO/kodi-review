@@ -18,7 +18,7 @@ For each finding whose `status` is `open` and `message` is true: when the new me
 
 The last review's result, changed only where a fixed finding changes it:
 - `verdict`: the verdict in the last heading, without its `·` count or its "once" clause. It becomes `Ready to merge` only when it was `Merge after small fixes` or `Needs more work`, every finding whose `status` is `open` is in `fixed`, the last summary lists no finding as resolved but still standing, and the last summary names no part of the change the last review skipped.
-- `summary`: the last summary without what it says about a fixed finding. When nothing is left, "No blocking problems."
+- `summary`: the last summary without what it says about a fixed finding. When that leaves nothing, or only a sentence saying there are no blocking problems: write "No problems found in this change." if every finding whose `status` is `open` is in `fixed` and the last summary lists no finding as resolved but still standing; otherwise say in one sentence what the worst finding still open or standing is, from its `finding` text in `prior.json`.
 - `next_step`: the text after **Next:**, without any sentence asking the author to apply the formatting patch, rebase out merge commits or squash fixup commits, and without the steps a fixed finding asked for.
 - `kodi22`: the answer that opens the Kodi 22 (Piers) line: `Yes, for 22.0`, `Later, for 22.x`, `No` or `Backport already open`; `kodi22_reason`: the rest of that line.
 - `labels`: the label names after "suggest" in the Labels line, else none.

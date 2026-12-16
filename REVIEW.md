@@ -412,15 +412,17 @@ One finding per root cause: report it once and list the other places in `problem
 
 ## The rest of the result
 
-- `summary`: one or two sentences giving the reason for the verdict. With no findings and nothing
-  in `stands`, say there are no blocking problems. Add a sentence only when it settles something still open: a point in
-  the discussion the code now settles or that is not a blocker, with the reason, a part you
-  skipped that the verdict depends on, or a break that the `related.md` rule sends here: name
-  that pull request and how the two break. "No blocking problems."
-  can be the whole summary. Never
-  recap what the pull request does or list what you checked; "The callers and the tests already
-  handle the new value" is such a list and does not belong. A problem in `set_aside` stays out of
-  `summary` and does not change `verdict` or `kodi22`.
+- `summary`: one or two sentences giving the reason for the verdict. With no findings, no
+  `prior.json` finding still open and nothing in `stands`, open with exactly "No problems found in
+  this change."; it can be the whole summary. Otherwise say what the problem is, or the worst ones
+  when there are several. Never write that there are no blocking problems or no other blocking
+  problems: the reader is left to guess which problems do not block. Add a sentence only when it
+  settles something still open: a point in the discussion the code now settles or that is not a
+  blocker, with the reason, a part you skipped that the verdict depends on, or a break that the
+  `related.md` rule sends here: name that pull request and how the two break. Never recap what the
+  pull request does or list what you checked; "The callers and the tests already handle the new
+  value" is such a list and does not belong. A problem in `set_aside` stays out of `summary` and
+  does not change `verdict` or `kodi22`.
 - `set_aside`: real problems you traced with a concrete input while reviewing this change that are
   not findings. Never search the tree for problems the change does not lead you to. A problem goes
   here only with one of two relations to this change, each proven; a problem with neither is a

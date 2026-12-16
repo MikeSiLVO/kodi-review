@@ -3284,10 +3284,10 @@ class FollowUpTests(unittest.TestCase):
         """The newest finished summary goes to last-review.md without its marker, else no file."""
         def summary(text):
             return {"user": {"type": "Bot"}, "body": f"<!-- kodi-review sha={'a' * 40} -->\n{text}"}
-        done = summary("### Ready to merge\nNo blocking problems.")
+        done = summary("### Ready to merge\nNo problems found.")
         unfinished = summary("The review did not finish, so nothing was posted. Re-run it.")
         for summaries, expected in (([summary("### Needs more work · 1 problem"), done, unfinished],
-                                     "### Ready to merge\nNo blocking problems.\n"),
+                                     "### Ready to merge\nNo problems found.\n"),
                                     ([unfinished], None)):
             with tempfile.TemporaryDirectory() as tmp, \
                     mock.patch.object(review, "RUN_DIR", Path(tmp)), \
@@ -3687,7 +3687,7 @@ class RefreshTests(unittest.TestCase):
 
     def summary(self, heading, labels_line):
         """Return a finished summary shaped like the bot posts it."""
-        return ("<!-- kodi-review sha= -->\n" + heading + "\nNo blocking problems.\n\n---\n\n"
+        return ("<!-- kodi-review sha= -->\n" + heading + "\nNo problems found.\n\n---\n\n"
                 "**Where it stands**\n- **Test builds:** pending (Jenkins)\n"
                 + labels_line + "- **Size:** small, 3 lines\n- **Next:** Merge it.\n\n"
                 "<sub>Reviewed up to abc.</sub>")
@@ -4100,12 +4100,14 @@ class RefreshTests(unittest.TestCase):
 
     def test_build_findings_join_the_summary_verdict(self):
         """Build findings count in the heading, replace a no-problems lead and join Next."""
-        ready = ("<!-- kodi-review sha=a -->\n### Ready to merge once the test builds pass\n"
-                 "No blocking problems.\n\n**Next:** A maintainer merges it.\n")
         serious = [{"severity": "Serious"}]
-        self.assertEqual(review.with_build_findings(ready, serious), (
-            "<!-- kodi-review sha=a -->\n### Needs more work · 1 problem (Serious)\n"
-            f"{review.BUILD_LEAD}\n\n**Next:** {review.BUILD_NEXT}A maintainer merges it.\n"))
+        for lead in ("No problems found in this change.", "No blocking problems."):
+            ready = ("<!-- kodi-review sha=a -->\n### Ready to merge once the test builds pass\n"
+                     f"{lead} The race is settled.\n\n**Next:** A maintainer merges it.\n")
+            self.assertEqual(review.with_build_findings(ready, serious), (
+                "<!-- kodi-review sha=a -->\n### Needs more work · 1 problem (Serious)\n"
+                f"{review.BUILD_LEAD} The race is settled.\n\n"
+                f"**Next:** {review.BUILD_NEXT}A maintainer merges it.\n"))
         small = ("### Merge after small fixes · 2 problems (1 Moderate, 1 Minor)\nTwo slips.\n\n"
                  "**Next:** The author applies the formatting patch above. Then merge.\n")
         self.assertEqual(review.with_build_findings(small, serious), (
@@ -4120,7 +4122,7 @@ class RefreshTests(unittest.TestCase):
         """The summary of the failed head is patched; one for another head is left alone."""
         for sha, patched in (("a" * 40, True), ("b" * 40, False)):
             summary = {"id": 5, "body": f"<!-- kodi-review sha={sha} -->\n### Ready to merge\n"
-                                        "No blocking problems.\n"}
+                                        "No problems found in this change.\n"}
             with mock.patch.object(review, "finished_summary", return_value=summary), \
                     mock.patch.object(review, "request") as request:
                 review.update_build_summary("a" * 40, [{"severity": "Serious"}])
