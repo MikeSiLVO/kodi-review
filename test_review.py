@@ -3174,8 +3174,10 @@ class FollowUpTests(unittest.TestCase):
         """A push reviews first or with an open finding, below the daily limit, within size."""
         busy = [{"created_at": datetime.now(timezone.utc).isoformat()}] * review.RECHECK_LIMIT
         found, large, once = [self.thread("kodi-review")], review.SIZE_LIMIT + 1, busy[:1]
+        few = busy[:review.LARGE_RECHECK_LIMIT]
         cases = [([], once, 0, True), (found, busy, 0, True), (found, once, large, True),
-                 ([], [], large, True), (found, once, review.SIZE_LIMIT, False), ([], [], 0, False)]
+                 ([], [], large, True), (found, once, review.SIZE_LIMIT, False), ([], [], 0, False),
+                 (found, few, review.LARGE_FROM, False), (found, few, review.LARGE_FROM + 1, True)]
         for threads, summaries, lines, stops in cases:
             with mock.patch.object(review, "review_threads", return_value=threads), \
                     mock.patch.object(review, "summary_comments", return_value=summaries), \
@@ -3188,21 +3190,22 @@ class FollowUpTests(unittest.TestCase):
                     self.assert_skips_push()
                 else:
                     review.cmd_trigger()
-            self.assertEqual(said.called, summaries == busy or lines == large)
+            self.assertEqual(said.called, stops and (lines == large or summaries != once))
 
     def test_limit_note_names_when_a_review_frees_up(self):
         """At limit a push names the resume step after oldest counted review turns a day old."""
         now = datetime.now(timezone.utc)
         summaries = [{"created_at": (now - timedelta(hours=h)).isoformat()}
                      for h in (30, 23, 20, 10, 5, 1)]
-        room = review.room_at(summaries)
+        room = review.room_at(summaries, 5)
         assert room is not None
         self.assertTrue(timedelta(0) <= room - (now + timedelta(hours=1)) < review.RESUME_STEP)
         self.assertEqual((room.second, room.microsecond), (0, 0))
-        self.assertIsNone(review.room_at(summaries[2:]))
+        self.assertIsNone(review.room_at(summaries[2:], 5))
         found = [self.thread("kodi-review")]
         with mock.patch.object(review, "review_threads", return_value=found), \
                 mock.patch.object(review, "summary_comments", return_value=summaries), \
+                mock.patch.object(review, "counted_lines", return_value=0), \
                 mock.patch.object(review, "code_unchanged", return_value=False), \
                 mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
                 mock.patch.object(review, "say_once") as said, \

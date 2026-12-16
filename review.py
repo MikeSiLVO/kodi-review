@@ -335,6 +335,8 @@ CLAIM_VERDICTS = {"holds": "holds.", "partly": "partly holds.", "wrong": "doesn'
                   "unclear": "can't be settled from this pull request's code."}
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
+LARGE_FROM = 5_000
+LARGE_RECHECK_LIMIT = 3
 LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this pull "
               "request. I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
@@ -2785,14 +2787,14 @@ def cmd_messages():
     print(MESSAGES_EFFORT)
 
 
-def room_at(summaries):
-    """Return the first resume step once the daily review limit frees a slot, or None while free."""
+def room_at(summaries, limit):
+    """Return the first resume step once a daily review slot frees up, or None if one is free."""
     since = datetime.now(timezone.utc) - timedelta(days=1)
     recent = sorted(t for t in (datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
                                 for c in summaries) if t > since)
-    if len(recent) < RECHECK_LIMIT:
+    if len(recent) < limit:
         return None
-    free = recent[-RECHECK_LIMIT] + timedelta(days=1)
+    free = recent[-limit] + timedelta(days=1)
     return free + (datetime(2000, 1, 1, tzinfo=timezone.utc) - free) % RESUME_STEP
 
 
@@ -2810,11 +2812,13 @@ def check_recheck():
         skip_run("No open findings on this pull request, so a push needs no recheck.")
     if summaries and not any(claim["unanswered"] for claim in claims):
         skip_kept_code()
-    if room := room_at(summaries):
+    lines = counted_lines()
+    limit = LARGE_RECHECK_LIMIT if lines > LARGE_FROM else RECHECK_LIMIT
+    if room := room_at(summaries, limit):
         say_once(f"limit until={room:%Y-%m-%dT%H:%M:%SZ}", LIMIT_NOTE.format(
-            limit=RECHECK_LIMIT, time=f"{room:%H:%M}", day=f"{room:%B} {room.day}"))
-        skip_run(f"{RECHECK_LIMIT} reviews in the last day; the next waits until {room:%H:%M} UTC.")
-    if refusal := size_refusal():
+            limit=limit, time=f"{room:%H:%M}", day=f"{room:%B} {room.day}"))
+        skip_run(f"{limit} reviews in the last day; the next waits until {room:%H:%M} UTC.")
+    if refusal := size_refusal(lines):
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
 
@@ -2877,9 +2881,8 @@ def compat_status(pr):
     return marks
 
 
-def size_refusal():
+def size_refusal(lines):
     """Return why the pull request is too large for one model run, or an empty string."""
-    lines = counted_lines()
     if lines <= SIZE_LIMIT:
         return ""
     return (f"This pull request changes {lines:,} lines, over my limit of {SIZE_LIMIT:,} for one "
@@ -3180,7 +3183,7 @@ def cmd_trigger():
     refuse_unneeded(comment, asked, reply)
     if mode == "refuse":
         sys.exit("Refused by the relay, but this run finds nothing to refuse.")
-    if mode in ("review", "answer") and (refusal := size_refusal()):
+    if mode in ("review", "answer") and (refusal := size_refusal(counted_lines())):
         refuse("size", refusal)
     if reply or asked == "help":
         return
