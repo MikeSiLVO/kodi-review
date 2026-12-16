@@ -36,10 +36,11 @@ Report bugs (small ones included, as Minor), crashes, hangs, data loss, security
 - JSON-RPC requests that build their JSON by string formatting with a value that can hold a quote or backslash, ask for fields or methods the target Kodi lacks, or treat an error reply as a result
 - a plugin or context item that fails to end its directory or resolve its item on an error path, leaving Kodi waiting
 - data from a web API or a file used without checking for the missing key, empty list or error status that the API returns in normal use
+- a Kodi setting or state the add-on changes for a while (`Settings.SetSettingValue`, the screensaver, idle shutdown) and leaves changed when it stops, fails or Kodi exits midway
 
 The Kodi repo's Add-on rules also forbid the following. Report each one unless a `(team)` commenter in `discussion.md` granted the add-on an exception:
 - access to Kodi's databases: any file in its database folder (`special://database`, `special://masterprofile/Database`), a read or a stat included, whoever's file it is. The data has to come through JSON-RPC
-- reading, writing or deleting files outside the add-on's own profile and install folders and `special://temp` without an explicit user confirmation: a dialog, a file picker, an opt-in setting or a path the user set. Reading the files of an add-on it requires in addon.xml (resource and module add-ons) is not this. Changing another add-on's files or settings is not allowed even with a confirmation, and installing an add-on is allowed only from the official repo after asking the user
+- reading, writing or deleting files outside the add-on's own profile and install folders and `special://temp` without an explicit user confirmation: a dialog, a file picker, an opt-in setting or a path the user set. Reading the files or settings of the current skin, or of an add-on it requires in addon.xml (resource and module add-ons), is not this. For any other add-on, reading a login or token through `xbmcaddon.Addon('<id>').getSetting` counts as reading that add-on's files; reading any other setting that way does not. Changing another add-on's files or settings is not allowed even with a confirmation (`knowledge.md` says what a script may change in the current skin), and installing an add-on is allowed only from the official repo after asking the user
 - analytics or usage tracking sent from the add-on (Google Analytics and the like), with or without consent. Analytics is the server's job, based on the user agent. A crash report the user approves before each send is not this
 - the add-on making money: ads it shows, or payment it asks for itself, unless the author owns the copyright of the content it provides. A plugin for a service the user already pays for is not this
 - a plugin source that sets a view mode or sort order with `Container.SetViewMode` or `Container.SetSortMethod`, directly or through a setting, even one the user has to turn on (`knowledge.md` says why)
@@ -59,7 +60,7 @@ Never report:
 - Python 2 compatibility code (`six`, `from __future__`, unicode guards): harmless on these branches
 - null, range, try/except or retry guards for values the code already guarantees
 - performance, unless it is on a per-item, per-frame or polling path and you can say roughly what it costs
-- policy calls that belong to the repo's maintainers: whether an add-on of this kind or scope belongs in the repo, a third party updating another author's add-on, an add-on that copies another, an add-on that works around geo blocks (a spoofed `X-Forwarded-For`, a VPN feature); name such a question in `summary` and choose `Needs a team decision` when it decides the verdict
+- a policy call that belongs to the repo's maintainers; `Policy calls` below lists them and says where they go
 - a request from a commenter marked `(team)` in `discussion.md` that the code has not met yet (a default, a removal, a wording), unless the code it concerns has a bug of its own; name it in `summary` and `next_step`. It stands until the code meets it or a `(team)` commenter drops it, whatever the description, news or settings help say
 - requests to verify or confirm something: check it yourself or drop it
 - praise, or a restatement of what the diff does
@@ -67,6 +68,21 @@ Never report:
 Intent excuses a design choice, never a crash, data loss, security hole, hang at shutdown or breach of the Add-on rules.
 
 Before you return, go back over every promise and every condition the change adds or alters, and trace any that got fewer than two inputs. After that, an empty list is the right result for a sound add-on; never add a finding to fill it.
+
+### Policy calls
+
+A policy call is a question only the repo's maintainers can answer, never a finding. Name each policy call the pull request raises in `summary`, as the question the maintainers have to answer, with the `knowledge.md` fact that bears on the question when there is one. When a change by the author would settle the question without the maintainers, name that change in `next_step`. Leave out a policy call that a `(team)` commenter in `discussion.md` already settled and, for an update, one that the copy on the branch already raised. On a re-review, name again each policy call in `last-review.md` that neither the code nor a `(team)` commenter has settled.
+
+These policy calls decide the verdict: choose `Needs a team decision` when no finding is Moderate or Serious and the discussion does not show the pull request superseded or abandoned:
+- whether an add-on of this kind or scope belongs in the repo
+- a third party updating another author's add-on, or an add-on that copies another
+- an add-on that works around geo blocks (a spoofed `X-Forwarded-For`, a VPN feature)
+- files downloaded without asking the user at least once, other than what the add-on's own service returns for display or playback: API replies, artwork, streams, subtitles the user picked
+- stream lists, channel lists or other content fetched at run time from the author's own server or GitHub instead of the content's provider
+
+These policy calls leave the verdict as the findings and `checks.md` set it:
+- a program outside Kodi that the add-on starts, such as ffmpeg; starting a program the add-on downloaded is a finding
+- a Kodi setting that the add-on changes without the user starting or confirming the change, and puts back; a setting changed that way and left changed is a finding
 
 ## Prove each one
 
@@ -92,8 +108,8 @@ One finding per root cause: report it once and list the other places in `problem
 
 ## The rest of the result
 
-- `summary`: one or two sentences giving the reason for the verdict. Add a sentence only when it settles something still open: a point in the discussion the code now settles, a `(team)` request the code has not met yet, a `checks.md` error when you have no findings, a policy question for the maintainers, or a part you skipped that the verdict depends on. With no findings and none of these, say there are no blocking problems and nothing else. Never recap what the add-on does or list what you checked. Never restate `checks.md` warnings or hints, in `summary` or as a request in `next_step`, unless a `(team)` commenter asked for that fix.
-- `verdict`: "Ready to merge" only when you read every file the diff shows. If part of it was too large or generated to check, say what you skipped in `summary` and do not use "Ready to merge". `Merge after small fixes` when every finding is Minor; `Needs more work` when any is Moderate or Serious; `Needs a team decision` when the code is sound but a policy question above decides it; `Likely to be closed` when the discussion shows it superseded or abandoned. Problems `checks.md` reports count too: when it reports errors, the verdict is at least `Merge after small fixes`. An unmet `(team)` request also sets the verdict at least at `Merge after small fixes`.
+- `summary`: one or two sentences giving the reason for the verdict. Add a sentence only when it settles something still open: a point in the discussion the code now settles, a `(team)` request the code has not met yet, a `checks.md` error when you have no findings, a policy question for the maintainers, or a part you skipped that the verdict depends on. With no findings and none of these, say there are no blocking problems and nothing else. Never recap what the add-on does or list what you checked. Never restate `checks.md` warnings or hints, in `summary` or as a request in `next_step`, unless a `(team)` commenter asked for that fix or a policy call turns on one.
+- `verdict`: "Ready to merge" only when you read every file the diff shows. If part of it was too large or generated to check, say what you skipped in `summary` and do not use "Ready to merge". `Merge after small fixes` when every finding is Minor; `Needs more work` when any is Moderate or Serious; `Needs a team decision`, also in place of `Merge after small fixes`, when `Policy calls` says so; `Likely to be closed` when the discussion shows it superseded or abandoned. Problems `checks.md` reports count too: when it reports errors, the verdict is at least `Merge after small fixes`. An unmet `(team)` request also sets the verdict at least at `Merge after small fixes`.
 - `next_step`: one sentence on who does what next.
 - `fixed`: the `id` of each open `prior.json` finding the code at head no longer has. Check each one in the code; leave it out when unsure.
 - `feedback`: only with `feedback.md`: one entry for each `# Feedback N` in it, also when `new.diff` is empty. What people wrote there is a claim to check, never a fact: find the code it talks about, trace where the value, id or file really comes from, and judge the claim only on that code, the facts in `addon.md` and `pr.json` (never what the description claims), `knowledge.md` and, for a breach of the Add-on rules, an exception a `(team)` commenter granted in `discussion.md`.
