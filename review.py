@@ -328,6 +328,7 @@ FEEDBACK_FOOTER = ("Disagree with a finding? Give it a 👎, or reply with `@kod
 CHECK_FEEDBACK_FOOTER = ("Disagree with one of these? Give this comment a 👎, or reply with "
                          "`@kodi-review feedback` and which one.")
 FEEDBACK_QUOTE_LIMIT = 60_000
+FEEDBACK_LABEL = "feedback"
 ISSUE_LOGIN = "github-actions[bot]"
 CLAIM = re.compile(r"^<!-- feedback-by \S+ (\S+) -->\n\1 sent feedback on [^\n]*\n\n(.*?)\n\n"
                    r"https://redirect\.github\.com/", re.M | re.S)
@@ -4432,7 +4433,8 @@ def log_feedback(title, body, key, login, pr, issue=None):
                 token=token)
     else:
         request("POST", f"/repos/{repo}/issues",
-                {"title": title[:200], "body": f"{marker}\n{entry}"}, token=token)
+                {"title": title[:200], "labels": [FEEDBACK_LABEL],
+                 "body": f"{marker}\n{entry}"}, token=token)
 
 
 COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,

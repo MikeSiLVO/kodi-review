@@ -3524,7 +3524,8 @@ class FeedbackTests(unittest.TestCase):
         (method, path, issue), token = calls[4]
         self.assertEqual((method, path, token), ("POST", "/repos/MikeSiLVO/kodi-review/issues",
                                                  "issues"))
-        self.assertEqual(issue["title"], "👎 from dev: Minor: Leak in PR 30999")
+        self.assertEqual((issue["title"], issue["labels"]),
+                         ("👎 from dev: Minor: Leak in PR 30999", ["feedback"]))
         self.assertIn("I asked them why", issue["body"])
         self.assertIn("https://redirect.github.com/xbmc/xbmc/pull/7#discussion_r5", issue["body"])
         self.assertTrue(issue["body"].startswith("<!-- feedback xbmc/xbmc#5 -->\n"

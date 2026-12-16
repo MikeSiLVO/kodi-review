@@ -29,7 +29,7 @@ A 👎 from a team member or the pull request's author on an open finding gets a
 
 ## Feedback
 
-`@kodi-review feedback` followed by text, at the start of a comment, adds the text to the asker's newest open feedback issue for that pull request or issue in this repository, or opens one. It works in every repository the bot runs in, on repo-skins issues, and after the pull request closes. Only team members and the pull request's or issue's author can use it; anyone else, or the command with no text, gets a 😕 reaction and nothing is logged. The copied text pings no one, and the issue links back to the comment. The comment gets a 👍 once it is logged.
+`@kodi-review feedback` followed by text, at the start of a comment, adds the text to the asker's newest open feedback issue for that pull request or issue in this repository, or opens one. It works in every repository the bot runs in, on repo-skins issues, and after the pull request closes. Only team members and the pull request's or issue's author can use it; anyone else, or the command with no text, gets a 😕 reaction and nothing is logged. The copied text pings no one, and the issue links back to the comment. The comment gets a 👍 once it is logged. Every issue opened for this command or for a 👎 is labeled `feedback`.
 
 ## Help
 
