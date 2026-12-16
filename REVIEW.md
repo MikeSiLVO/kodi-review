@@ -148,6 +148,17 @@ that alters the live value (for a list, one item's state as well as which items 
 that something updates the stored copy on it; for each event without such an update, name the
 readers that now see a stale value.
 
+When the change lets a value that could not change after startup change while Kodi runs (an
+`advancedsettings.xml` option turned into a GUI setting), find every branch on that value and list
+the state each branch sets. For each branch, trace a switch to another value while that branch's
+state is set. It is a finding when nothing resets that state after the switch and the leftover
+state makes existing or new code do the wrong thing under the new value.
+
+When the change turns on by default an option that was off by default, read all the code that the
+option turns on, untouched code included, and trace it with the option on. Wrong behavior there is
+a finding, never a `set_aside` entry: the change makes it reachable for users who never set the
+option.
+
 When the change moves code to another thread, search the code that now runs there, beyond the diff,
 for calls that only work on the old thread, and name each one. When it makes two threads run at
 the same time that used to run in turn:
@@ -198,11 +209,13 @@ fixes (another platform, input or order that the description or `discussion.md` 
 what the change fixes in `problem` and set the severity by the net effect for users. A crash, data
 loss, security hole, build break or failure to start keeps its severity.
 
-Test what the pull request says it does. For each behavior the title, description and commit
-messages promise, trace at least two concrete inputs (a size, a value, a user action, a setting)
-through the changed code to what the user sees: the case the description has in mind, and one it
-does not mention (another mode, layout, setting, platform, caller or item type). A promise the
-code does not keep for either input is a finding. Clearing one input does not clear the promise.
+Test what the pull request says it does. For each behavior that the title, the description, the
+commit messages and the English texts for users that the change adds or alters (a setting's label
+and help, a dialog) promise, trace at least two concrete inputs (a size, a value, a user action, a
+setting) through the changed code to what the user sees: the case the text has in mind, and one
+it does not mention (another mode, layout, setting, profile, platform, caller or item type). A
+promise the code does not keep for either input is a finding. Clearing one input does not clear
+the promise.
 
 When the description shows the failure only on an older release, such as a Kodi 21 build, check
 that the bug is still on the target branch: trace the failing input from where it enters Kodi (the
@@ -457,9 +470,9 @@ One finding per root cause: report it once and list the other places in `problem
   - It predates this change. All four hold: the faulty code is on no line that belongs to this
     change under "What to report"; the base has the same code; the same input
     reaches it on the base, because the change adds no call or branch that reaches the failure and
-    changes no value that leads to it; and the title, the description and the commit messages promise
-    no other result for that input. A promise covers every input its words can cover, unless another
-    sentence there limits it.
+    changes no value that leads to it; and the title, the description, the commit messages and the
+    English texts for users that the change adds or alters promise no other result for that input.
+    A promise covers every input its words can cover, unless another sentence there limits it.
   - A fix in this change makes it smaller without closing it, and the change does not claim to fix
     it.
   Which ones to list goes by the severity the problem would have as a finding, never by how likely
