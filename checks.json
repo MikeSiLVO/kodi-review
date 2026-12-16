@@ -3,10 +3,12 @@
   "items": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["rule", "reason"],
+    "required": ["rule", "reason", "cause", "known"],
     "properties": {
       "rule": {"type": "string"},
-      "reason": {"type": "string", "maxLength": 400}
+      "reason": {"type": "string", "maxLength": 400},
+      "cause": {"type": "string", "maxLength": 100},
+      "known": {"type": "boolean"}
     }
   }
 }

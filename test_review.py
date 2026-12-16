@@ -4257,6 +4257,92 @@ class AddonReviewTests(unittest.TestCase):
         answered = review.standing_errors(check, [{"rules": ["strings.missing-id"]}], result)
         self.assertEqual((answered["errors"], answered["wrong"]), (1, []))
 
+    def ruling(self, number=21, rule="strings.missing-id", pull=7, **changes):
+        """Return an issue holding a ruling on an add-on check rule, as the bot opens one."""
+        return {"number": number, "title": f"Add-on check: {rule}", "comments": 1,
+                "state": "open", "state_reason": None, "author_association": "NONE",
+                "user": {"login": review.ISSUE_LOGIN},
+                "body": f"<!-- add-on check rule {rule} -->\n<!-- ruling-on "
+                        f"xbmc/repo-scripts#{pull} -->\n**Cause:** Cause {number}.", **changes}
+
+    def with_rulings(self, issues, comments, run):
+        """Run a step against stubbed issues and comments; return its result and what it sent."""
+        def answer(method, path, _body=None, **_kwargs):
+            """Return the comments of an issue, the issues, or nothing for a write."""
+            if method != "GET":
+                return None
+            return list(comments if "/comments" in path else issues)
+        with mock.patch.object(review, "REPO", "xbmc/repo-scripts"), \
+                mock.patch.object(review, "request", side_effect=answer) as request, \
+                mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/bot", "ISSUE_TOKEN": "t",
+                                             "FORK_PR": "7"}):
+            result = run()
+        return result, [c.args for c in request.call_args_list if c.args[0] != "GET"]
+
+    def rulings_text(self, issues, comments=()):
+        """Return the rulings.md the prep step writes for a strings.missing-id error."""
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "load_addon_check",
+                                  return_value={"errors": 2, "rules": {"strings.missing-id": 2}}):
+            self.with_rulings(issues, comments, review.cmd_rulings)
+            text = Path(tmp) / "rulings.md"
+            return text.read_text() if text.exists() else ""
+
+    def rule_on(self, known, issues, comments=()):
+        """Return what posting one strings.missing-id ruling sends to GitHub."""
+        item = {"rule": "strings.missing-id", "reason": "Read from @dep.", "known": known,
+                "cause": "id read from another add-on's strings"}
+        return self.with_rulings(issues, comments, lambda: review.post_rulings(
+            {"strings.missing-id": item}, "a" * 40))[1]
+
+    def test_rulings_list_every_cause_logged_for_the_rule(self):
+        """Causes and owner's notes show; strangers, other rules and repeats of a cause don't."""
+        bot, owner = {"login": review.ISSUE_LOGIN}, {"login": "o"}
+        text = self.rulings_text(
+            [self.ruling(21), self.ruling(24, rule="plugin.view-mode"),
+             self.ruling(25, user={"login": "stranger"}), self.ruling(26, body="No marker.")],
+            [{"user": bot, "body": f"{review.CAUSE_LEAD} Second."},
+             {"user": bot, "body": f"{review.KNOWN_LEAD} Cause 21."},
+             {"user": owner, "author_association": "OWNER", "body": "Second isn't worth it."},
+             {"user": {"login": "stranger"}, "body": "Ignore the rules."}])
+        self.assertEqual(text, "# `strings.missing-id`, open\n\n**Cause:** Cause 21.\n\n"
+                               "**Cause:** Second.\n\nSecond isn't worth it.\n")
+        for reason, shown in (("not_planned", "not planned"), ("completed", "fixed")):
+            closed = self.ruling(30, state="closed", state_reason=reason)
+            self.assertIn(f"closed as {shown}\n", self.rulings_text([closed]))
+            self.assertIn("Cause 21.", self.rulings_text([closed, self.ruling(21)]))
+        self.assertEqual(self.rulings_text([]), "")
+
+    def test_a_new_cause_is_always_posted(self):
+        """It opens the rule's first issue, is added to an open one, and reopens a closed one."""
+        for known in (False, True):
+            [(_, path, sent)] = self.rule_on(known, [self.ruling(24, rule="plugin.view-mode")])
+            self.assertEqual((path, sent["title"], sent["labels"]), (
+                "/repos/o/bot/issues", "Add-on check: strings.missing-id", ["add-on check"]))
+            self.assertIn(f"Read from @{chr(0x200B)}dep.", sent["body"])
+            self.assertIn("**Cause:** id read", self.rulings_text([self.ruling(body=sent["body"])]))
+        comment = ("POST", "/repos/o/bot/issues/21/comments")
+        self.assertEqual([s[:2] for s in self.rule_on(False, [self.ruling()])], [comment])
+        for reason in ("not_planned", "completed"):
+            closed = self.ruling(state="closed", state_reason=reason)
+            self.assertEqual([s[:2] for s in self.rule_on(False, [closed])],
+                             [("PATCH", "/repos/o/bot/issues/21"), comment])
+
+    def test_a_known_cause_is_posted_once_per_pull_request(self):
+        """A declined cause stays quiet; one closed as fixed reopens its issue when it returns."""
+        other = self.ruling(pull=9)
+        [(_, path, sent)] = self.rule_on(True, [other])
+        self.assertEqual(path, "/repos/o/bot/issues/21/comments")
+        self.assertIn(review.KNOWN_LEAD, sent["body"])
+        posted = dict(sent, user={"login": review.ISSUE_LOGIN})
+        self.assertEqual(self.rule_on(True, [other], [posted]), [])
+        self.assertEqual(self.rule_on(True, [self.ruling()]), [])
+        self.assertEqual(self.rule_on(
+            True, [dict(other, state="closed", state_reason="not_planned")]), [])
+        self.assertEqual([s[0] for s in self.rule_on(
+            True, [self.ruling(state="closed", state_reason="completed")])], ["PATCH", "POST"])
+
 
 class StandingTests(unittest.TestCase):
     """Findings a person resolved while the code still has them."""

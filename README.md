@@ -79,6 +79,8 @@ The review runs on its own while `AUTO_REVIEW_REPOS` lists the repo. The add-on 
 
 When the pull request's author or a team member explains with `@kodi-review feedback` why an error or a finding is wrong, a review runs to answer it, also on a commit already reviewed. Every add-on review checks the open feedback on its pull request against the code and answers it on the summary's Feedback line: it holds, partly holds, doesn't hold, or can't be settled from the pull request's code, and why. The answer also goes on the feedback issue, which stays open. The review also checks the add-on check's errors against the code on its own, and names the wrong ones with the reason on the summary's "Wrong in the add-on check" line. Errors the code proves wrong no longer hold back the verdict, and a Minor or Moderate finding the code proves wrong is withdrawn.
 
+Each add-on check rule whose errors a review shows wrong gets one issue in this repository, labeled `add-on check`, so the check can be fixed. Every new cause is added to it as a comment, and so is each further pull request that hits a known cause. Close the issue as completed once the bot runs a check with the fixes, or as not planned when its causes won't be fixed. A new cause always reopens it. A known cause reopens it only when it was closed as completed. An error cleared through `@kodi-review feedback` is on its feedback issue instead.
+
 ## Before submitting an add-on
 
 `python3 preflight.py <add-on repo> <branch>` runs the add-on check on an add-on's git repo as it would run on a pull request to that branch of xbmc/repo-scripts, or xbmc/repo-plugins for a plugin, and prints the comment. Nothing is pushed or posted. It checks what `git archive` ships at `HEAD`, or at the commit or tag `--ref` names, without development files such as `.github`, `tests` and `README.md`. `--review` adds the add-on review and prints its summary with every finding, using the Claude account signed in on that machine. It needs git, a signed-in `gh` and bubblewrap, and the Claude CLI for `--review`.
@@ -95,7 +97,7 @@ When the pull request's author or a team member explains with `@kodi-review feed
 | `MESSAGES.md` | The instructions for rechecking a finding about a commit message after a push that only rewords commits |
 | `answer.json` | The answer Claude returns |
 | `feedback.json` | The answer to each open feedback issue, part of an add-on review's result |
-| `checks.json` | The add-on check errors the review shows wrong, part of an add-on review's result |
+| `checks.json` | The add-on check errors the review shows wrong, each with its cause and whether that cause is logged already, part of an add-on review's result |
 | `ADDON.md` | The add-on reviewer's instructions |
 | `ADDON_FACTS.md` | Facts about Kodi's Python API and add-on runtime that the add-on reviewer reads |
 | `knowledge/` | Facts about Kodi's code by area, loaded into a review when the pull request changes that area |

@@ -573,6 +573,7 @@ jobs:
               schema=$(jq -c --slurpfile checks "$BOT/checks.json" \
                 '.properties.wrong_checks = $checks[0]
                 | .required += ["wrong_checks"]' <<<"$schema")
+              python3 "$BOT/review.py" rulings || echo "Earlier rulings unavailable"
             fi
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"

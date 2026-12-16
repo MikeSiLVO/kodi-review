@@ -334,6 +334,11 @@ CLAIM = re.compile(r"^<!-- feedback-by \S+ (\S+) -->\n\1 sent feedback on [^\n]*
 ANSWER_MARKER = "<!-- kodi-review feedback answer -->"
 CLAIM_VERDICTS = {"holds": "holds.", "partly": "partly holds.", "wrong": "doesn't hold.",
                   "unclear": "can't be settled from this pull request's code."}
+RULING_LABEL = "add-on check"
+RULING = re.compile(r"^<!-- add-on check rule (\S+) -->$", re.M)
+RULING_LIMIT = 1500
+CAUSE_LEAD = "**Cause:**"
+KNOWN_LEAD = "**Known cause:**"
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
 LARGE_FROM = 5_000
@@ -371,8 +376,8 @@ AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
              "parts.json", "scope.diff", "new.diff", "touches.txt", "tests.txt",
-             "feedback.md", "discussion.md", "piers.txt", "related.md", "original.diff",
-             "full.diff")
+             "feedback.md", "rulings.md", "discussion.md", "piers.txt", "related.md",
+             "original.diff", "full.diff")
 # the action passes its inputs as one JSON env var, and Linux refuses one over 128 KiB
 PRELOAD_JSON_LIMIT = 110_000
 PRELOAD_HEAD_ROOM = 2_000
@@ -2636,7 +2641,7 @@ def mark_settled(prior, notes):
 
 
 def cmd_post():
-    """Post and settle findings, answer feedback, or note a failure; exit 1 on a credential."""
+    """Post and settle findings, answer feedback, log rulings or a failure; exit 1 on credential."""
     head = os.environ["HEAD_SHA"]
     result = load_result()
     if result is None:
@@ -2664,6 +2669,7 @@ def cmd_post():
     still_open = [{"severity": severity} for severity in finding_spots(prior, settled).values()]
     still_open += [{"severity": f["severity"]} for f in standing]
     answers = claim_answers(result)
+    rulings = wrong_rulings(load_addon_check(), answers, result)
     status = load_status()
     status = dict(status, reviews=writer_reviews(status.get("reviews")),
                   format=posted_format(load_format(), head), claims=claim_lines(answers),
@@ -2675,7 +2681,7 @@ def cmd_post():
         comment["body"] = unlinked(comment["body"])
     reply = standing_reply(standing)
     texts = ([summary] + [c["body"] for c in inline] + ([reply[1]] if reply else [])
-             + list(withdrawn.values()))
+             + list(withdrawn.values()) + [item.get("cause") or "" for item in rulings.values()])
     if any(CREDENTIAL.search(text) for text in texts):
         post_summary(reviewed_sha(), WITHHELD, final=False)
         sys.exit(1)
@@ -2694,6 +2700,7 @@ def cmd_post():
         post_standing_reply(*reply)
     post_summary(head, summary)
     post_claim_answers(answers, head)
+    post_rulings(rulings, head)
 
 
 def spoken(body):
@@ -4285,17 +4292,105 @@ def claim_lines(answers):
             f"{a['claim']['issue']}) {a['text']}" for a in answers]
 
 
+def wrong_rulings(check, answers, result):
+    """Return the review's ruling on each rule it shows wrong that no feedback answer covers."""
+    answered = {rule for a in answers for rule in a["rules"]}
+    return {item["rule"]: item for item in result.get("wrong_checks") or []
+            if item["rule"] in (check.get("rules") or {}) and item["rule"] not in answered}
+
+
 def standing_errors(check, answers, result):
     """Return the add-on check's facts without errors shown wrong, with the review's reasons."""
     rules = check.get("rules") or {}
     answered = {rule for a in answers for rule in a["rules"]}
-    wrong = {item["rule"]: item["reason"].strip() for item in result.get("wrong_checks") or []
-             if item["rule"] in rules and item["rule"] not in answered}
+    wrong = wrong_rulings(check, answers, result)
     cleared = sum(count for rule, count in rules.items() if rule in answered or rule in wrong)
     if not cleared:
         return check
     return dict(check, errors=check["errors"] - cleared,
-                wrong=[f"`{rule}`: {unlinked(reason)}" for rule, reason in wrong.items()])
+                wrong=[f"`{rule}`: {unlinked(item['reason'].strip())}"
+                       for rule, item in wrong.items()])
+
+
+def ruling_on(pr):
+    """Return the hidden line a ruling's issue or comment carries for its pull request."""
+    return f"<!-- ruling-on {REPO}#{pr} -->"
+
+
+def is_ours(post):
+    """Whether the bot or the repository's owner wrote the issue or comment."""
+    return post["user"]["login"] == ISSUE_LOGIN or post.get("author_association") == "OWNER"
+
+
+def ruling_issues(rules):
+    """Return each rule's issue, open over closed, with what the bot and the owner wrote on it."""
+    repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["ISSUE_TOKEN"]
+    query = urllib.parse.urlencode({"labels": RULING_LABEL, "state": "all", "per_page": 100})
+    listed = request("GET", f"/repos/{repo}/issues?{query}", token=token)
+    found = {}
+    for issue in sorted(listed, key=lambda i: (i["state"] == "open", i["number"])):
+        rule = RULING.search(issue.get("body") or "")
+        if rule and rule[1] in rules and is_ours(issue):
+            found[rule[1]] = issue
+    for issue in found.values():
+        comments = request("GET", f"/repos/{repo}/issues/{issue['number']}/comments?per_page=100",
+                           token=token) if issue.get("comments") else []
+        issue["posts"] = [post.get("body") or "" for post in [issue, *comments] if is_ours(post)]
+    return found
+
+
+def cmd_rulings():
+    """Write the causes logged for the check's error rules, and owner's notes, to rulings.md."""
+    parts = []
+    for rule, issue in ruling_issues(load_addon_check().get("rules") or {}).items():
+        state = "open" if issue["state"] == "open" else "closed as " + (
+            "not planned" if issue.get("state_reason") == "not_planned" else "fixed")
+        parts.append(f"# `{rule}`, {state}")
+        parts += [HTML_COMMENT.sub("", text).strip()[:RULING_LIMIT] for text in issue["posts"]
+                  if KNOWN_LEAD not in text]
+    if parts:
+        (RUN_DIR / "rulings.md").write_text("\n\n".join(parts) + "\n")
+
+
+def post_rulings(rulings, head):
+    """Post the review's rulings on their rules' issues; a GitHub error is printed, not raised."""
+    if not rulings:
+        return
+    try:
+        issues = ruling_issues(rulings)
+        for rule, item in rulings.items():
+            post_ruling(rule, item, issues.get(rule), head)
+    except urllib.error.URLError as err:
+        print(f"Could not log the rulings on the add-on check: {err}")
+
+
+def is_settled(issue):
+    """Whether a cause on the issue needs no post: declined, or posted for this pull request."""
+    if issue["state"] != "open":
+        return issue.get("state_reason") == "not_planned"
+    return any(ruling_on(os.environ["FORK_PR"]) in text for text in issue["posts"])
+
+
+def post_ruling(rule, item, issue, head):
+    """Post a ruling on its rule's issue, opened or reopened, unless its known cause is settled."""
+    repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["ISSUE_TOKEN"]
+    pr = os.environ["FORK_PR"]
+    known = issue is not None and item.get("known") is True
+    link = f"[{REPO} PR {pr}](https://redirect.github.com/{REPO}/pull/{pr})"
+    body = (f"{ruling_on(pr)}\n{KNOWN_LEAD if known else CAUSE_LEAD} "
+            f"{unlinked((item.get('cause') or 'not given').strip())}\n\n"
+            f"{link} at `{head[:12]}`: {unlinked(item['reason'].strip())}")
+    if issue is None:
+        request("POST", f"/repos/{repo}/issues",
+                {"title": f"Add-on check: {rule}", "labels": [RULING_LABEL],
+                 "body": f"<!-- add-on check rule {rule} -->\n{body}"}, token=token)
+        return
+    if known and is_settled(issue):
+        return
+    path = f"/repos/{repo}/issues/{issue['number']}"
+    if issue["state"] != "open":
+        request("PATCH", path, {"state": "open"}, token=token)
+    request("POST", f"{path}/comments", {"body": body}, token=token)
 
 
 def post_claim_answers(answers, head):
@@ -4339,7 +4434,8 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "usage": cmd_usage, "thinking": cmd_thinking, "format": cmd_format,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
             "help": cmd_help, "resolve": cmd_resolve,
-            "feedback": cmd_feedback, "claims": cmd_claims, "start": cmd_start,
+            "feedback": cmd_feedback, "claims": cmd_claims, "rulings": cmd_rulings,
+            "start": cmd_start,
             "refresh": cmd_refresh, "explain": cmd_explain,
             "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge}
 
