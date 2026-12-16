@@ -124,6 +124,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_TEAM_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
+          allowed_bots: github-actions
           settings: '{"permissions": {"blockReadsOutsideWorkingDirectories": true}}'
           display_report: "false"
           show_full_output: "false"
