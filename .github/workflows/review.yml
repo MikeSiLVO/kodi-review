@@ -375,6 +375,7 @@ jobs:
     outputs:
       prepared: ${{ steps.prep.outputs.prepared }}
       head_sha: ${{ steps.refs.outputs.head_sha }}
+      folder: ${{ steps.refs.outputs.folder }}
       parts: ${{ steps.prep.outputs.parts }}
       model: ${{ env.MODEL }}
       effort: ${{ env.EFFORT }}
@@ -575,6 +576,9 @@ jobs:
             fi
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
+            parts=$(python3 "$BOT/review.py" parts)
+            echo "parts=$parts" >> "$GITHUB_OUTPUT"
+            if [ -n "$parts" ]; then echo "$schema" > .kodi-review-run/schema.json; fi
           fi
           if [ -z "$ADDON_FOLDER" ]; then
             for rules in AGENTS.md docs/CODE_GUIDELINES.md; do
@@ -776,6 +780,7 @@ jobs:
     uses: ./.github/workflows/review-part.yml
     with:
       part: ${{ matrix.part }}
+      folder: ${{ needs.review.outputs.folder }}
       repo: ${{ inputs.repo || 'xbmc/xbmc' }}
       pr: ${{ inputs.pr }}
       head_sha: ${{ needs.review.outputs.head_sha }}
@@ -793,6 +798,7 @@ jobs:
     uses: ./.github/workflows/review-part.yml
     with:
       part: whole
+      folder: ${{ needs.review.outputs.folder }}
       repo: ${{ inputs.repo || 'xbmc/xbmc' }}
       pr: ${{ inputs.pr }}
       head_sha: ${{ needs.review.outputs.head_sha }}

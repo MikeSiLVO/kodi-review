@@ -374,6 +374,7 @@ PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review
 PRELOAD_JSON_LIMIT = 110_000
 PRELOAD_HEAD_ROOM = 2_000
 PART_FROM = 2_000
+ADDON_PART_FROM = 5_000
 PART_SIZE = 1_500
 PART_MAX = 8
 BOT_MENTION = re.compile(r"(?<![\w-])@kodi-review(?![\w-])", re.I)
@@ -3531,7 +3532,7 @@ def diff_parts(diff):
     """Split wide diff's counted files into parts even in changed lines; none if narrow."""
     total = sum(len(changed_lines(diff[start:end])) for start, end, path in diff_sections(diff)
                 if not NOT_COUNTED.search(path))
-    if total <= PART_FROM:
+    if total <= (ADDON_PART_FROM if REPO in ADDON_REPOS else PART_FROM):
         return []
     target = math.ceil(total / min(PART_MAX, math.ceil(total / PART_SIZE)))
     pieces = [(text, len(changed_lines(text))) for text in diff_pieces(diff, target)]
@@ -3580,8 +3581,9 @@ def cmd_part():
     if part != "whole":
         scope = (RUN_DIR / "parts" / f"{int(part)}.diff").read_text(errors="replace")
         (RUN_DIR / "scope.diff").write_text(scope)
-        write_knowledge(scope)
-        write_touches(scope)
+        if REPO not in ADDON_REPOS:
+            write_knowledge(scope)
+            write_touches(scope)
     else:
         done, missing = [], []
         for path in diffs:

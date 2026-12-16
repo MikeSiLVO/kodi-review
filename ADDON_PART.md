@@ -1,0 +1,8 @@
+
+# One part of a large add-on
+
+This pull request's diff is too large to review well in one run, so it is split into parts, and a run like this one reviews each part. `scope.diff` holds your part: whole file sections of `full.diff`, or a stretch of a file too large for one part, cut between hunks or inside a hunk; a piece cut inside a hunk starts under a new hunk header giving the old and new file line numbers where it starts. Wherever these instructions say the diff you review, `full.diff` included, it is `scope.diff`; read all of it. A part is sized to be traced line by line, so what the review instructions say about a section too large to check does not apply to it. `full.diff`, the other prepared files and the add-on's folder are context, as in any review. Before you report something as missing from the add-on, look for it in the add-on's folder, and drop the finding when it is there.
+
+Report a finding only at a line `scope.diff` adds or shows. A problem your part's code causes alone is yours even when it shows in code outside your part: report it at your line that causes it and name where it shows. Leave a problem that code outside your part causes, alone or together with yours, to the other runs. The limit of twelve findings is for your part alone.
+
+After the parts, one more run reviews the add-on as a whole. It sees your findings, reports the problems that cross parts, and writes the rest of the result: the verdict, the summary with its policy calls and the Add-on rules breaches the copy on the branch already has, and the answers to `checks.md` and `feedback.md`. Trace the promises of the description, the news and the settings through your part's lines as any review does. Return only `findings`.

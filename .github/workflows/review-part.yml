@@ -22,6 +22,11 @@ on:
       effort:
         required: true
         type: string
+      folder:
+        description: "The add-on's folder in an add-on repo, empty elsewhere"
+        required: false
+        type: string
+        default: ""
     secrets:
       CLAUDE_TEAM_OAUTH_TOKEN:
         required: true
@@ -36,6 +41,8 @@ jobs:
     env:
       BOT: .kodi-review-bot
       PART: ${{ inputs.part }}
+      REVIEW_REPO: ${{ inputs.repo }}
+      ADDON_FOLDER: ${{ inputs.folder }}
     steps:
       - name: Check out the pull request code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,6 +51,8 @@ jobs:
           ref: ${{ inputs.head_sha }}
           fetch-depth: 1
           persist-credentials: false
+          sparse-checkout: ${{ inputs.folder }}
+          filter: ${{ inputs.folder && 'blob:none' || '' }}
 
       - name: Remove agent config from the pull request code
         run: |
@@ -78,16 +87,22 @@ jobs:
         run: |
           set -euo pipefail
           python3 "$BOT/review.py" part "$PART"
+          rules=REVIEW.md prefix=
+          cp "$BOT/schema.json" "$RUNNER_TEMP/schema.json"
+          if [ -n "$ADDON_FOLDER" ]; then
+            rules=ADDON.md prefix=ADDON_
+            mv .kodi-review-run/schema.json "$RUNNER_TEMP/schema.json"
+          fi
           if [ "$PART" = whole ]; then
-            cat "$BOT/REVIEW.md" "$BOT/WHOLE.md" > "$RUNNER_TEMP/instructions.md"
-            echo "schema=$(jq -c . "$BOT/schema.json")" >> "$GITHUB_OUTPUT"
+            cat "$BOT/$rules" "$BOT/${prefix}WHOLE.md" > "$RUNNER_TEMP/instructions.md"
+            echo "schema=$(jq -c . "$RUNNER_TEMP/schema.json")" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
           else
-            cat "$BOT/REVIEW.md" "$BOT/PART.md" > "$RUNNER_TEMP/instructions.md"
+            cat "$BOT/$rules" "$BOT/${prefix}PART.md" > "$RUNNER_TEMP/instructions.md"
             schema=$(jq -c '{type, additionalProperties, required: ["findings"],
-              properties: {findings: (.properties.findings | del(.items.properties.message)),
-              set_aside: .properties.set_aside}}' \
-              "$BOT/schema.json")
+              properties: (.properties | {findings: (.findings | del(.items.properties.message)),
+              set_aside} | with_entries(select(.value != null)))}' \
+              "$RUNNER_TEMP/schema.json")
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review part $PART of" >> "$GITHUB_OUTPUT"
           fi

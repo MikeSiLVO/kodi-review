@@ -2738,6 +2738,14 @@ class PartTests(unittest.TestCase):
                 + self.section("addons/x/strings.po", 1, 5_000))
         self.assertEqual(review.diff_parts(diff), [])
 
+    def test_addon_diff_split_from_its_own_size(self):
+        """An add-on's diff stays one run at its own, higher threshold and splits past it."""
+        diff = self.section("script.x/lib/a.py", 10, review.ADDON_PART_FROM // 10)
+        with mock.patch.object(review, "REPO", "xbmc/repo-scripts"):
+            self.assertEqual(review.diff_parts(diff), [])
+            diff += self.section("script.x/b.py", 1, 1)
+            self.assertGreater(len(review.diff_parts(diff)), 1)
+
     def test_new_file_split_inside_its_hunk(self):
         """A wide new file splits after a closing brace into hunks numbered on from each other."""
         lines = ["+}\n" if n % 10 == 0 else "+x\n" for n in range(1, 3_001)]
@@ -2829,6 +2837,20 @@ class PartTests(unittest.TestCase):
             self.assertFalse((Path(tmp) / "parts").exists())
         knowledge.assert_called_once_with("two")
         touches.assert_called_once_with("two")
+
+    def test_addon_part_keeps_its_prepared_knowledge(self):
+        """An add-on's part run keeps the prepared knowledge.md and gets no touches.txt."""
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "REPO", "xbmc/repo-plugins"), \
+                mock.patch.object(sys, "argv", ["review.py", "part", "1"]):
+            (Path(tmp) / "parts").mkdir()
+            (Path(tmp) / "parts" / "1.diff").write_text(self.section("plugin.x/a.py", 1, 1))
+            (Path(tmp) / "knowledge.md").write_text("add-on facts")
+            review.cmd_part()
+            self.assertEqual((Path(tmp) / "knowledge.md").read_text(), "add-on facts")
+            self.assertEqual({path.name for path in Path(tmp).iterdir()},
+                             {"knowledge.md", "scope.diff"})
 
     def test_whole_run_gets_the_parts_results(self):
         """The whole run's parts.json lists each part's files and findings, or marks it missing."""
