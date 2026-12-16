@@ -2749,10 +2749,20 @@ def code_unchanged(sha):
         return False
     try:
         before = compared(sha)["files"]
+        if len(before) >= COMPARE_FILE_LIMIT:
+            return REPO in ADDON_REPOS and same_folders(sha, [*before, *changed_files()])
     except OSError:
         return False
-    return (len(before) < COMPARE_FILE_LIMIT
-            and change_shape(before) == change_shape(changed_files()))
+    return change_shape(before) == change_shape(changed_files())
+
+
+def same_folders(sha, files):
+    """Whether the files' top-level folders hold the same content at a commit and at the head."""
+    names = {f["filename"].split("/")[0] for f in files}
+    refs = (sha, f"refs/pull/{os.environ['FORK_PR']}/head")
+    trees = [request("GET", f"/repos/{REPO}/git/trees/{ref}")["tree"] for ref in refs]
+    then, now = ({e["path"]: e["sha"] for e in tree if e["path"] in names} for tree in trees)
+    return then == now
 
 
 @functools.cache

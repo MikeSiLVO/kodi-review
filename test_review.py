@@ -3296,6 +3296,23 @@ class FollowUpTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {"FORK_PR": "7"}):
             self.assertFalse(review.code_unchanged("a" * 40))
 
+    def test_a_large_addon_is_unchanged_by_its_folder(self):
+        """Past the compare limit an add-on's folder decides; another add-on's update doesn't."""
+        def tree(**folders):
+            return {"tree": [{"path": path, "sha": sha} for path, sha in folders.items()]}
+        many = [{"filename": f"mine/{i}", "status": "added"}
+                for i in range(review.COMPARE_FILE_LIMIT)]
+        for now, same in ((tree(mine="1", other="3"), True), (tree(mine="2", other="2"), False)):
+            review.compared.cache_clear()
+            replies = [{"base": {"ref": "omega"}}, {"files": many}, tree(mine="1", other="2"), now]
+            with mock.patch.object(review, "REPO", "xbmc/repo-scripts"), \
+                    mock.patch.object(review, "request", side_effect=replies) as request, \
+                    mock.patch.object(review, "changed_files", return_value=many), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                self.assertEqual(review.code_unchanged("a" * 40), same)
+            self.assertEqual([c.args[1].split("/trees/")[1] for c in request.call_args_list[2:]],
+                             ["a" * 40, "refs/pull/7/head"])
+
     def test_last_review_is_the_newest_finished_summary(self):
         """The newest finished summary goes to last-review.md without its marker, else no file."""
         def summary(text):
