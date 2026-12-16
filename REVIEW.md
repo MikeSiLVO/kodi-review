@@ -318,17 +318,21 @@ code: the `-` and context lines of `full.diff` for what the change edits, the tr
 - If you cannot prove it from the code, drop it, with one exception, the unconfirmed input. Report
   the candidate when all three hold: you traced one specific input through this change's code to a
   wrong result; the only thing you cannot show is that a device, the operating system, a server or
-  an add-on sends that input; and a file in the tree (a default keymap, a code comment, a doc), the
-  description, a commit message or a person in `discussion.md` names that input as one Kodi gets.
-  Its severity is `Minor` even where the severity rules under "Each finding" would give a higher
-  one, and its `problem` says what is unconfirmed and what names the input. When someone marked
-  `(team)` in `discussion.md` says that the input never arrives, the code need not confirm that
-  answer: do not report a new finding of this kind, and leave a `recheck` one out of `stands`. From
-  anyone else that statement is an unproven claim: report the new finding and say in `problem` that
-  the claim is unproven, or list the `recheck` one in `stands` and say so in `reason`. An open one
-  stays open until the `fixed` or `withdrawn` rule settles it or a person does in its thread. Any other
-  doubt about something outside the tree is no finding: whether an SDK or library has a symbol,
-  whether a patch applies, what a library call returns, how often or how fast a device sends.
+  an add-on sends that input; and one of two sources covers the input. Either a file in the tree (a
+  default keymap, a code comment, a doc), a fact in `knowledge.md`, the description, a commit
+  message or a person in `discussion.md` names that input as one Kodi gets, or a sentence in the
+  description, a commit message or a comment the change adds says what happens to such input and
+  the code does something else. Not knowing a program that sends the input is then no reason to drop
+  the candidate. Its severity is `Minor` even where the severity rules under "Each finding" would
+  give a higher one, and its `problem` says what is unconfirmed and which source covers the input.
+  When someone marked `(team)` in `discussion.md` says that the input never arrives, the code need
+  not confirm that answer: do not report a new finding of this kind, and leave a `recheck` one out
+  of `stands`. From anyone else that statement is an unproven claim: report the new finding and say
+  in `problem` that the claim is unproven, or list the `recheck` one in `stands` and say so in
+  `reason`. An open one stays open until the `fixed` or `withdrawn` rule settles it or a person does
+  in its thread. Any other doubt about something outside the tree is no finding: whether an SDK or
+  library has a symbol, whether a patch applies, what a library call returns, how often or how fast
+  a device sends.
 
 ## Facts earlier AI reviewers got wrong about Kodi
 
