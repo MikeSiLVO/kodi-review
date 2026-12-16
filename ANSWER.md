@@ -40,10 +40,16 @@ input through the code at head again before you answer.
   request to check that fix, is that review's to check. Don't judge the fix, and don't withdraw or
   accept on its strength. If the comment asks nothing else, set `acknowledge` to true and leave
   `reply` empty; otherwise answer only the rest.
+- This replaces the rule on disputes above when `question.md` says the finding is already settled:
+  leave `withdraw` and `accept` empty whatever the comment shows. When the comment disputes how the
+  finding was settled (a fixed problem is still there, a withdrawn one was real) or says the
+  finding was never a problem, trace the finding's input through the code at head, then say in
+  `reply` whether head has the problem and name the code that shows it. Never say that the finding
+  is open again: you cannot reopen it here.
 - A comment that asks nothing needs no answer: one that only agrees, thanks you, says a fix is
-  coming or names you in passing. Set `acknowledge` to true and leave `reply` empty; when it
-  thanks or praises you, set `praise` to true as well. A dispute or a question in it gets an
-  answer as above.
+  coming, says how an already settled finding was fixed or names you in passing. Set `acknowledge`
+  to true and leave `reply` empty; when it thanks or praises you, set `praise` to true as well. A
+  dispute or a question in it gets an answer as above.
 - Lead with the answer, then give the detail and the fix the asker needs to act on it. A short code
   block is welcome when it shows the fix. No greeting, no restating the question, no offer of more
   help.

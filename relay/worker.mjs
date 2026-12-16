@@ -21,6 +21,7 @@ const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
 const WEBLATE = "weblate";
 const BOT = "kodi-review[bot]";
 const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
+const SETTLED = /^\*\*(Fixed in|Withdrawn:|Accepted by)[^\n]*\n\n\*\*(Serious|Moderate|Minor)\b/;
 const STANDS = /^<!-- kodi-review stands -->/;
 const SUMMARY = /^<!-- kodi-review sha=/;
 const CHECK_COMMENT = /^<!-- kodi-review (?:format sha=|skin |addon )/;
@@ -259,7 +260,8 @@ async function replyRuns(event, payload, get) {
       || STRANGERS.has(comment.author_association)) return null;
   const repo = payload.repository.full_name;
   const parent = await get(`/repos/${repo}/pulls/comments/${comment.in_reply_to_id}`);
-  return parent?.user?.login === BOT && FINDING.test(parent.body || "")
+  const body = parent?.body || "";
+  return parent?.user?.login === BOT && (FINDING.test(body) || SETTLED.test(body))
     ? [{ pr: String(payload.pull_request.number), repo, comment: `review/${comment.id}`,
       mode: "answer", source: "reply" }] : null;
 }

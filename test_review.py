@@ -2413,6 +2413,22 @@ class AnswerTests(unittest.TestCase):
             text = Path(".kodi-review-run/question.md").read_text()
             self.assertEqual(review.REVIEW_DUE in text, due)
 
+    def test_reply_to_a_settled_finding_names_its_status_and_settles_nothing(self):
+        """A settled finding's thread names how it was settled and leaves nothing to settle."""
+        asked = self.line_comment(2, "dev", "Agreed, reworded.", reply_to=1)
+        for note, status in ((review.FIXED_NOTE.format("abc"), "fixed"),
+                             (review.WITHDRAWN_NOTE.format("Freed later."), "withdrawn"),
+                             (review.ACCEPTED_NOTE.format("dev", "Merging."), "accepted")):
+            finding = self.line_comment(1, "kodi-review[bot]", f"{note}**Minor: Leak**", "Bot")
+            with mock.patch.object(review, "request", return_value=asked), \
+                    mock.patch.object(review, "paged", return_value=[asked, finding]), \
+                    mock.patch.dict(os.environ, {"COMMENT": "review/2", "FORK_PR": "7"}):
+                review.cmd_question()
+            saved = json.loads(Path(".kodi-review-run/question.json").read_text())
+            self.assertIsNone(saved["finding"])
+            self.assertIn(f"already settled as {status}, so leave withdraw and accept empty",
+                          Path(".kodi-review-run/question.md").read_text())
+
     def test_question_in_conversation_has_no_finding(self):
         """A question in the main conversation can settle nothing."""
         asked = {"id": 9, "body": "@kodi-review summarize it", "user": {"login": "dev"}}
@@ -3353,13 +3369,15 @@ class FollowUpTests(unittest.TestCase):
                 else:
                     review.cmd_trigger()
 
-    def test_reply_needs_an_open_finding_above_it_and_gets_no_reaction(self):
-        """A writer's reply to the bot's open finding starts a run; other replies do not."""
+    def test_reply_needs_a_finding_above_it_and_gets_no_reaction(self):
+        """A writer's reply to the bot's finding, settled or not, starts a run; others do not."""
         reply = {"body": "Agreed.", "in_reply_to_id": 4, "user": {"login": "dev"},
                  "pull_request_url": "https://api.github.com/repos/o/r/pulls/7"}
         env = {"COMMENT": "review/6", "FORK_PR": "7", "MODE": "answer", "SOURCE": "reply"}
-        for login, starts in [("kodi-review[bot]", True), ("dev", False)]:
-            parent = {"user": {"login": login}, "body": "**Minor: A**"}
+        bot, fixed = "kodi-review[bot]", "**Fixed in `abc`.**\n\n**Minor: A**"
+        for login, body, starts in [(bot, "**Minor: A**", True), (bot, fixed, True),
+                                    (bot, "Noted.", False), ("dev", "**Minor: A**", False)]:
+            parent = {"user": {"login": login}, "body": body}
             calls = []
 
             def fake(method, path, body=None, raw=False, parent=parent, calls=calls):

@@ -2961,13 +2961,14 @@ def cmd_start():
 
 
 def replies_to_finding(comment):
-    """Whether a review comment replies to one of the bot's unsettled findings."""
+    """Whether a review comment replies to one of the bot's findings, open or settled."""
     parent = comment.get("in_reply_to_id")
     if not parent:
         return False
     first = fetch_comment(f"/repos/{REPO}/pulls/comments/{parent}")
+    body = first.get("body") or ""
     return ((first.get("user") or {}).get("login") == BOT_LOGIN
-            and bool(PRIOR_SEVERITY.match(first.get("body") or "")))
+            and bool(PRIOR_SEVERITY.match(body) or SETTLED.match(body)))
 
 
 def skin_comments():
@@ -3066,12 +3067,12 @@ def check_format_recheck():
 
 
 def check_asks_here(comment, kind, mention, reply):
-    """Check the comment mentions the bot or replies to an open finding on this PR, else skip."""
+    """Check the comment mentions the bot or replies to its finding on this PR, else skip."""
     pr_url = comment.get("issue_url") or comment.get("pull_request_url") or ""
     if not (mention or reply) or not pr_url.endswith(f"/{os.environ['FORK_PR']}"):
         skip_run("The comment does not ask the bot anything on this pull request.")
     if reply and (kind != "review" or not replies_to_finding(comment)):
-        skip_run("The comment does not reply to an open finding of the bot.")
+        skip_run("The comment does not reply to a finding of the bot.")
 
 
 def asked_command(body, mention):
@@ -3226,7 +3227,7 @@ def cmd_question():
 
 
 def thread_question(asked):
-    """Describe where a review-thread question was asked, with the thread; return its finding."""
+    """Describe where a thread question was asked, with the thread; return its open finding."""
     top = asked.get("in_reply_to_id") or asked["id"]
     thread = sorted((c for c in paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments")
                      if top in (c["id"], c.get("in_reply_to_id"))), key=lambda c: c["created_at"])
@@ -3234,11 +3235,19 @@ def thread_question(asked):
     line = asked.get("line") or asked.get("original_line")
     where = (f"Asked in the thread on {asked.get('path')}, line {line}. "
              + ("Its first comment is your finding; withdraw or accept only that one."
-                if finding else "No finding of yours is open there, so leave withdraw and "
-                "accept empty.")
+                if finding else settled_opening(thread[0] if thread else {}))
              + (f" {REVIEW_DUE}" if finding and review_due() else "")
              + f"\n\nThe thread, oldest first:\n\n{thread_text(thread)}")
     return where, finding
+
+
+def settled_opening(first):
+    """Say how the bot's finding opening a thread was settled, or that none of its is open there."""
+    settled = SETTLED.match(first.get("body") or "")
+    if settled and (first.get("user") or {}).get("login") == BOT_LOGIN:
+        return (f"Its first comment is your finding, already settled as "
+                f"{SETTLED_STATUS[settled[1]]}, so leave withdraw and accept empty.")
+    return "No finding of yours is open there, so leave withdraw and accept empty."
 
 
 def opening_finding(thread, asked):

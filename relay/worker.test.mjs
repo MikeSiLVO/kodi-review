@@ -448,14 +448,18 @@ test("a push sends one dispatch per run", async (t) => {
     ["format", "review", "skin"]);
 });
 
-test("a member's reply in an open finding's thread asks for an answer", async () => {
-  const finding = { user: { login: "kodi-review[bot]" }, body: "**Moderate: Leak**\n\nDetail." };
-  const get = lookup({ "/repos/xbmc/xbmc/pulls/comments/4": finding });
-  assert.deepEqual(await followUp("pull_request_review_comment", threadReply(), REPOS, get), [
-    { pr: "8", repo: "xbmc/xbmc", comment: "review/6", mode: "answer", source: "reply" }]);
+test("a member's reply to an open or settled finding asks for an answer", async () => {
+  for (const status of ["", "**Fixed in `abc`.**\n\n", "**Withdrawn:** Freed later.\n\n",
+    "**Accepted by dev:** Merging with it.\n\n"]) {
+    const finding = { user: { login: "kodi-review[bot]" },
+      body: `${status}**Moderate: Leak**\n\nDetail.` };
+    const get = lookup({ "/repos/xbmc/xbmc/pulls/comments/4": finding });
+    assert.deepEqual(await followUp("pull_request_review_comment", threadReply(), REPOS, get), [
+      { pr: "8", repo: "xbmc/xbmc", comment: "review/6", mode: "answer", source: "reply" }]);
+  }
 });
 
-test("replies elsewhere, by strangers or bots, or to settled findings are ignored", async () => {
+test("replies by strangers or bots, or to anything but the bot's findings are ignored", async () => {
   const base = threadReply();
   const finding = { user: { login: "kodi-review[bot]" }, body: "**Minor: Typo**" };
   const get = lookup({ "/repos/xbmc/xbmc/pulls/comments/4": finding });
@@ -468,7 +472,8 @@ test("replies elsewhere, by strangers or bots, or to settled findings are ignore
     assert.equal(await followUp("pull_request_review_comment", payload, REPOS, get), null);
   }
   for (const parent of [{ user: { login: "coderabbitai[bot]" }, body: "**Minor: x**" },
-    { user: { login: "kodi-review[bot]" }, body: "**Fixed in `abc`.**\n\n**Minor: x**" }]) {
+    { user: { login: "coderabbitai[bot]" }, body: "**Fixed in `abc`.**\n\n**Minor: x**" },
+    { user: { login: "kodi-review[bot]" }, body: "That's outside this pull request." }]) {
     const other = lookup({ "/repos/xbmc/xbmc/pulls/comments/4": parent });
     assert.equal(await followUp("pull_request_review_comment", base, REPOS, other), null);
   }
