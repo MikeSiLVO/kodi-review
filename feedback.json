@@ -1,0 +1,14 @@
+{
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["issue", "verdict", "reason", "rules"],
+    "properties": {
+      "issue": {"type": "integer"},
+      "verdict": {"enum": ["holds", "partly", "wrong", "unclear"]},
+      "reason": {"type": "string", "maxLength": 600},
+      "rules": {"type": "array", "items": {"type": "string"}}
+    }
+  }
+}

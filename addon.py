@@ -850,8 +850,10 @@ def cmd_prep():
         check_sandbox(scratch / "probe")
         result = addon_result(head_tree, copy, folder, branch)
         (RUN_DIR / "checks.md").write_text(checks_text(result))
-        errors = sum(r["status"] == "new" and r["severity"] == "error" for r in result["rows"])
-        (RUN_DIR / "addon-check.json").write_text(json.dumps({"errors": errors}) + "\n")
+        rules = Counter(r["rule"] for r in result["rows"]
+                        if r["status"] == "new" and r["severity"] == "error")
+        (RUN_DIR / "addon-check.json").write_text(
+            json.dumps({"errors": rules.total(), "rules": rules}) + "\n")
     except (SkinError, subprocess.CalledProcessError, OSError, ValueError) as err:
         print(f"The add-on check did not run: {err!r}")
         result = {**report_facts({}, folder), "folder": folder, "bundled": [],

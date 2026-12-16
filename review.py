@@ -76,7 +76,9 @@ SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
 ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins",
                "MikeSiLVO/repo-plugins")
-AUTO_REVIEW_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
+AUTO_REVIEW_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc", "MikeSiLVO/repo-scripts",
+                     "MikeSiLVO/repo-plugins")
+WEBLATE = "weblate"
 COMPARE_FILE_LIMIT = 300
 PIERS_FILE_LIMIT = 40
 RELATED_DAYS = 30
@@ -325,6 +327,12 @@ FEEDBACK_FOOTER = ("Disagree with a finding? Give it a 👎, or reply with `@kod
 CHECK_FEEDBACK_FOOTER = ("Disagree with one of these? Give this comment a 👎, or reply with "
                          "`@kodi-review feedback` and which one.")
 FEEDBACK_QUOTE_LIMIT = 60_000
+ISSUE_LOGIN = "github-actions[bot]"
+CLAIM = re.compile(r"^<!-- feedback-by \S+ (\S+) -->\n\1 sent feedback on [^\n]*\n\n(.*?)\n\n"
+                   r"https://redirect\.github\.com/", re.M | re.S)
+ANSWER_MARKER = "<!-- kodi-review feedback answer -->"
+CLAIM_VERDICTS = {"holds": "holds.", "partly": "partly holds.", "wrong": "doesn't hold.",
+                  "unclear": "can't be settled from this pull request's code."}
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 5
 LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this pull "
@@ -360,7 +368,8 @@ AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
              "parts.json", "scope.diff", "new.diff", "touches.txt", "tests.txt",
-             "discussion.md", "piers.txt", "related.md", "original.diff", "full.diff")
+             "feedback.md", "discussion.md", "piers.txt", "related.md", "original.diff",
+             "full.diff")
 # the action passes its inputs as one JSON env var, and Linux refuses one over 128 KiB
 PRELOAD_JSON_LIMIT = 110_000
 PRELOAD_HEAD_ROOM = 2_000
@@ -1088,7 +1097,7 @@ def copies_original():
 def machine_commit(commit):
     """Whether Weblate or a bot account wrote the commit, whose subject nobody can change."""
     author = (commit.get("author") or {}).get("login") or ""
-    return author == "weblate" or author.endswith("[bot]")
+    return author == WEBLATE or author.endswith("[bot]")
 
 
 def commit_rows(commits, shown, later, apply, version, copied):
@@ -2037,6 +2046,7 @@ def status_lines(status, result):
     if errors := (status.get("addon") or {}).get("errors"):
         lines.append(f"**Add-on check:** {plural(errors, 'new error')}, "
                      "see the add-on check comment")
+    lines.append(listed("**Feedback:** {}", "**Feedback:**", status.get("claims") or []))
     if status.get("conflicts"):
         lines.append(CONFLICTS_TEXT.format(status["base"]))
     lines.append(labels_line(status, result))
@@ -2619,7 +2629,7 @@ def mark_settled(prior, notes):
 
 
 def cmd_post():
-    """Post new findings, settle earlier ones, or note a failure; exit 1 on a credential."""
+    """Post and settle findings, answer feedback, or note a failure; exit 1 on a credential."""
     head = os.environ["HEAD_SHA"]
     result = load_result()
     if result is None:
@@ -2646,9 +2656,11 @@ def cmd_post():
              else CHANGES_SCOPE if (RUN_DIR / "new.diff").exists() else "")
     still_open = [{"severity": severity} for severity in finding_spots(prior, settled).values()]
     still_open += [{"severity": f["severity"]} for f in standing]
+    answers = claim_answers(result)
     status = load_status()
     status = dict(status, reviews=writer_reviews(status.get("reviews")),
-                  format=posted_format(load_format(), head), addon=load_addon_check(),
+                  format=posted_format(load_format(), head), claims=claim_lines(answers),
+                  addon=unanswered_errors(load_addon_check(), answers),
                   standing=standing_lines(standing))
     summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open,
                                     len(withdrawn)))
@@ -2674,6 +2686,7 @@ def cmd_post():
     if reply:
         post_standing_reply(*reply)
     post_summary(head, summary)
+    post_claim_answers(answers, head)
 
 
 def spoken(body):
@@ -2780,12 +2793,18 @@ def room_at(summaries):
 
 
 def check_recheck():
-    """Check a push may review; kept code moves the summary, limit and size get one note each."""
+    """Check an automatic review may run; kept code moves the summary, limit and size get a note."""
     summaries = summary_comments()
+    claims = []
+    if check_starts_review():
+        pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+        if reason := addon_wait(pr, addon_comments()):
+            skip_run(reason)
+        claims = open_claims(pr["number"])
     if (summaries and REPO not in AUTO_REVIEW_REPOS
             and not any(f["status"] == "open" for f in earlier_findings(review_threads()))):
         skip_run("No open findings on this pull request, so a push needs no recheck.")
-    if summaries:
+    if summaries and not any(claim["unanswered"] for claim in claims):
         skip_kept_code()
     if room := room_at(summaries):
         say_once(f"limit until={room:%Y-%m-%dT%H:%M:%SZ}", LIMIT_NOTE.format(
@@ -2886,12 +2905,52 @@ def check_skin_recheck():
 
 
 def check_addon_recheck():
-    """Check a push may recheck the add-on: skip it on a current check."""
+    """Check a push may recheck the add-on: a current check skips it and may start the review."""
     checks = addon_comments()
-    head, mark = current_pull()
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    head, mark = pr["head"]["sha"], pull_mark(pr["head"]["sha"], pr["base"]["ref"])
     marker = ADDON_MARKER.match(checks[-1]["body"]) if checks else None
     if marker and marker[2] == mark and marker[3].strip() == addon_build():
+        if check_starts_review():
+            start_review(pr, checks)
         skip_run(f"The add-on check of {head[:12]} is already posted.")
+
+
+def check_starts_review():
+    """Whether the repository's automatic reviews start from its add-on check."""
+    return REPO in ADDON_REPOS and REPO in AUTO_REVIEW_REPOS
+
+
+def addon_wait(pr, checks):
+    """Say why an add-on gets no automatic review yet, or an empty string when it does."""
+    author = pr.get("user") or {}
+    if pr["state"] != "open" or pr.get("draft"):
+        return "The pull request is closed or a draft."
+    if author.get("type") == "Bot" or author.get("login") == WEBLATE:
+        return "A bot opened the pull request."
+    marker = ADDON_MARKER.match(checks[-1]["body"]) if checks else None
+    if not marker or marker[2] != pull_mark(pr["head"]["sha"], pr["base"]["ref"]):
+        return "The add-on check of this commit isn't posted yet."
+    return ""
+
+
+def start_review(pr, checks):
+    """Start a checked add-on's automatic review, unless it gets none yet."""
+    if reason := addon_wait(pr, checks):
+        print(f"No review started. {reason}")
+        return
+    request("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/review.yml"
+            "/dispatches", {"ref": os.environ["GITHUB_REF_NAME"], "inputs": {
+                "pr": str(pr["number"]), "repo": REPO, "mode": "review", "source": "push"}},
+            token=os.environ["RUN_TOKEN"])
+    print("Started the review.")
+
+
+def cmd_start():
+    """Start the automatic review once the add-on check is posted, whatever the check found."""
+    if check_starts_review():
+        pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+        start_review(pr, addon_comments())
 
 
 def replies_to_finding(comment):
@@ -3567,7 +3626,6 @@ def cmd_render():
     status_file, result_file = Path(sys.argv[2]), Path(sys.argv[3])
     status = json.loads(status_file.read_text()) if status_file.exists() else {}
     status["format"] = load_format()
-    status["addon"] = load_addon_check()
     try:
         result = json.loads(result_file.read_text())
     except (OSError, json.JSONDecodeError):
@@ -3578,6 +3636,9 @@ def cmd_render():
     if not isinstance(result, dict) or any(key not in result for key in required()):
         print("The review did not finish.")
         return
+    answers = claim_answers(result)
+    status["claims"] = claim_lines(answers)
+    status["addon"] = unanswered_errors(load_addon_check(), answers)
     _, loose = place_findings(result["findings"], {})
     print(unlinked(summary_text(result, status, status.get("head", ""), loose, "")))
 
@@ -4090,7 +4151,7 @@ def command_text(body):
 
 
 def log_command_feedback():
-    """Log a feedback command's text on asker's newest issue for the thread, else a new one."""
+    """Log a feedback command on asker's newest issue or a new one; may start the review."""
     kind, number = asking_comment()
     path = f"/repos/{REPO}/{'issues' if kind == 'issue' else 'pulls'}/comments/{number}"
     comment = fetch_comment(path)
@@ -4110,6 +4171,7 @@ def log_command_feedback():
                  f"{thread_link(thread, anchor)}",
                  f"{REPO}#{pr}/{login}", login, pr, feedback_issue(login, pr))
     react({"kind": kind, "comment": number})
+    cmd_start()
 
 
 def skip_confused(path, text) -> NoReturn:
@@ -4140,6 +4202,93 @@ def feedback_issue(login, pr):
     return None
 
 
+def open_claims(pr):
+    """Return the open issues with feedback people explained on the thread, and the bot's answer."""
+    repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["ISSUE_TOKEN"]
+    found = []
+    for issue in request("GET", f"/repos/{repo}/issues?state=open&per_page=100", token=token):
+        if feedback_by(pr) not in (issue.get("body") or ""):
+            continue
+        posts = [p for p in [issue, *request(
+            "GET", f"/repos/{repo}/issues/{issue['number']}/comments?per_page=100", token=token)]
+            if (p.get("user") or {}).get("login") == ISSUE_LOGIN]
+        claims = [{"login": m[1], "text": m[2], "at": p["created_at"]} for p in posts
+                  if (m := CLAIM.search(p.get("body") or ""))]
+        answer = next((p for p in posts if (p.get("body") or "").startswith(ANSWER_MARKER)), None)
+        if claims:
+            found.append({"issue": issue["number"], "claims": claims,
+                          "answer": answer and {"id": answer["id"], "text": answer["body"]},
+                          "unanswered": not answer or claims[-1]["at"] > answer["updated_at"]})
+    return found
+
+
+def cmd_claims():
+    """Write the open feedback with earlier answers to feedback.md, and its facts for the post."""
+    claims = open_claims(os.environ["FORK_PR"])
+    if not claims:
+        return
+    parts = []
+    for claim in claims:
+        parts.append(f"# Feedback {claim['issue']}")
+        parts += [f"From {c['login']}, {c['at'][:10]}:\n\n{c['text']}" for c in claim["claims"]]
+        if claim["answer"]:
+            told = claim["answer"]["text"].removeprefix(ANSWER_MARKER).strip()
+            parts.append(f"Your answer at an earlier review:\n\n{told}")
+    (RUN_DIR / "feedback.md").write_text("\n\n".join(parts) + "\n")
+    (RUN_DIR / "claims.json").write_text(json.dumps(claims, indent=1) + "\n")
+
+
+def load_claims():
+    """Load the open feedback the prep step listed, or none."""
+    try:
+        return json.loads((RUN_DIR / "claims.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def claim_answers(result):
+    """Pair the review's answers with the feedback the prep step listed, one per issue."""
+    listed = {claim["issue"]: claim for claim in load_claims()}
+    answers = {}
+    for item in result.get("feedback") or []:
+        if claim := listed.get(item.get("issue")):
+            who = joined(dict.fromkeys(c["login"] for c in claim["claims"]))
+            answers[claim["issue"]] = {
+                "claim": claim, "who": who, "rules": item.get("rules") or [],
+                "text": f"{CLAIM_VERDICTS[item['verdict']]} {unlinked(item['reason'].strip())}"}
+    return list(answers.values())
+
+
+def claim_lines(answers):
+    """Format each feedback answer for the summary, linked to its issue."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    return [f"{a['who']}'s [feedback](https://redirect.github.com/{repo}/issues/"
+            f"{a['claim']['issue']}) {a['text']}" for a in answers]
+
+
+def unanswered_errors(check, answers):
+    """Return the add-on check's facts without the errors that feedback showed wrong."""
+    wrong = {rule for a in answers for rule in a["rules"]}
+    cleared = sum(count for rule, count in (check.get("rules") or {}).items() if rule in wrong)
+    return dict(check, errors=check["errors"] - cleared) if cleared else check
+
+
+def post_claim_answers(answers, head):
+    """Post each answer on its feedback issue, over the one an earlier review left there."""
+    repo, pr = os.environ.get("GITHUB_REPOSITORY", ""), os.environ["FORK_PR"]
+    link = f"[{REPO} PR {pr}](https://redirect.github.com/{REPO}/pull/{pr})"
+    for a in answers:
+        body = f"{ANSWER_MARKER}\nMy review of {link} at `{head[:12]}`: this {a['text']}"
+        kept = a["claim"]["answer"]
+        path = (f"/repos/{repo}/issues/comments/{kept['id']}" if kept
+                else f"/repos/{repo}/issues/{a['claim']['issue']}/comments")
+        try:
+            request("PATCH" if kept else "POST", path, {"body": body},
+                    token=os.environ["ISSUE_TOKEN"])
+        except urllib.error.URLError as err:
+            print(f"Could not answer on feedback issue {a['claim']['issue']}: {err}")
+
+
 def log_feedback(title, body, key, login, pr, issue=None):
     """Log feedback in the bot's own repository: on the given or keyed open issue, or a new one."""
     repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["ISSUE_TOKEN"]
@@ -4165,7 +4314,8 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "usage": cmd_usage, "thinking": cmd_thinking, "format": cmd_format,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
             "help": cmd_help, "resolve": cmd_resolve,
-            "feedback": cmd_feedback, "refresh": cmd_refresh, "explain": cmd_explain,
+            "feedback": cmd_feedback, "claims": cmd_claims, "start": cmd_start,
+            "refresh": cmd_refresh, "explain": cmd_explain,
             "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge}
 
 if __name__ == "__main__":

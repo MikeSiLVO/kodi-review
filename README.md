@@ -73,7 +73,11 @@ The comment has the skin check's layout: a line of counts, then the new errors, 
 
 ## Add-on review
 
-On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone with write access reviews the add-on's code as a review runs on xbmc/xbmc: findings as line comments, a summary at the end, and a re-review on each push while findings are open. It reads the pull request's changes to the add-on folder, without translations, binaries and bundled third-party code. It doesn't repeat what the add-on check reports, but the check's errors count in its verdict. Questions and replies under findings get no answer there, and there is no commits check.
+On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone with write access reviews the add-on's code as a review runs on xbmc/xbmc: findings as line comments, a summary at the end, and a re-review on each push while findings are open. The review reads the pull request's changes to the add-on folder, without translations, binaries and bundled third-party code. It doesn't repeat what the add-on check reports, but the check's errors count in its verdict. Questions and replies under findings get no answer there, and there is no commits check.
+
+In the add-on repos `AUTO_REVIEW_REPOS` lists, the review also runs on its own. The add-on check comes first and starts the review once its comment is posted, and each push that changes the code gets a re-review. The review runs whatever the check found. Drafts and pull requests opened by a bot or Weblate get no automatic review.
+
+There, when the pull request's author or a team member explains with `@kodi-review feedback` why an error or a finding is wrong, a review runs to answer it, also on a commit already reviewed. Every add-on review checks the open feedback on its pull request against the code and answers it on the summary's Feedback line: it holds, partly holds, doesn't hold, or can't be settled from the pull request's code, and why. The answer also goes on the feedback issue, which stays open. Errors the code proves wrong no longer hold back the verdict, and a Minor or Moderate finding the code proves wrong is withdrawn.
 
 ## Before submitting an add-on
 
@@ -90,6 +94,7 @@ On xbmc/repo-scripts and xbmc/repo-plugins, `@kodi-review` alone from someone wi
 | `BUILDS.md` | The instructions for explaining a failed Jenkins build whose cause is in code |
 | `MESSAGES.md` | The instructions for rechecking a finding about a commit message after a push that only rewords commits |
 | `answer.json` | The answer Claude returns |
+| `feedback.json` | The answer to each open feedback issue, part of an add-on review's result |
 | `ADDON.md` | The add-on reviewer's instructions |
 | `ADDON_FACTS.md` | Facts about Kodi's Python API and add-on runtime that the add-on reviewer reads |
 | `knowledge/` | Facts about Kodi's code by area, loaded into a review when the pull request changes that area |

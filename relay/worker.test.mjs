@@ -382,6 +382,12 @@ test("a script repo pull request asks for an add-on check, and takes reviews, ad
     const clean = lookup({ [path]: [summary("Ready to merge")] });
     assert.deepEqual(await followUp("pull_request", payload("synchronize"), repos, clean, [],
       repos), [run("addon")]);
+    assert.equal(await followUp("pull_request", payload("ready_for_review"), repos, open, [],
+      repos), null);
+    for (const event of ["opened", "reopened", "ready_for_review", "synchronize"].map(payload)) {
+      assert.deepEqual(await followUp("pull_request", event, repos, open, [], repos, repos),
+        [run("addon")], `the check starts the review: ${event.action}`);
+    }
     const reply = threadReply({ repository: { full_name: "xbmc/repo-scripts" } });
     const finding = lookup({ "/repos/xbmc/repo-scripts/pulls/comments/4":
       { user: { login: "kodi-review[bot]" }, body: "**Moderate** Leaks." } });

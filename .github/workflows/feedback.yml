@@ -47,6 +47,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      actions: write
     steps:
       - name: Check out the review bot
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,4 +94,5 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || steps.skin_app.outputs.token }}
           ISSUE_TOKEN: ${{ github.token }}
+          RUN_TOKEN: ${{ github.token }}
         run: python3 bot/review.py feedback || [ $? = 3 ]

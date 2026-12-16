@@ -4093,6 +4093,113 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(self.explain([]), [])
 
 
+class AddonReviewTests(unittest.TestCase):
+    """Automatic add-on reviews: what they wait for, and the feedback they answer."""
+
+    MARK = "a" * 40 + "@omega"
+
+    def pr(self, **changes):
+        """Return an open pull request by a person, changed as given."""
+        return {"number": 7, "state": "open", "user": {"login": "dev", "type": "User"},
+                "head": {"sha": "a" * 40}, "base": {"ref": "omega"}, **changes}
+
+    def check(self, mark=MARK):
+        """Return a posted add-on check that found errors."""
+        return {"body": f"<!-- kodi-review addon sha={mark} kdk=1 style=a -->\n2 errors."}
+
+    def entry(self, text="The ids are shared.", at="2026-12-14T10:00:00Z", **changes):
+        """Return a feedback entry as the workflow logs one."""
+        return {"number": 18, "created_at": at, "user": {"login": review.ISSUE_LOGIN},
+                "body": "<!-- feedback xbmc/repo-scripts#7/dev -->\n"
+                        "<!-- feedback-by xbmc/repo-scripts#7 dev -->\n"
+                        f"dev sent feedback on xbmc/repo-scripts PR 7.\n\n> {text}\n\n"
+                        "https://redirect.github.com/xbmc/repo-scripts/pull/7#issuecomment-5",
+                **changes}
+
+    def answer(self, at):
+        """Return the bot's answer on the issue, last edited at the given time."""
+        return {"id": 90, "user": {"login": review.ISSUE_LOGIN}, "created_at": at,
+                "updated_at": at, "body": f"{review.ANSWER_MARKER}\nthis holds. Yes."}
+
+    def claims(self, issues, comments=()):
+        """Return the open feedback read from stubbed GitHub replies."""
+        with mock.patch.object(review, "request", side_effect=[list(issues), list(comments)]), \
+                mock.patch.object(review, "REPO", "xbmc/repo-scripts"), \
+                mock.patch.dict(os.environ, {"ISSUE_TOKEN": "t", "GITHUB_REPOSITORY": "o/bot"}):
+            return review.open_claims(7)
+
+    def test_an_automatic_review_waits_for_the_check_not_its_fixes(self):
+        """A check with errors lets it run; no check of the head, a draft, close or bot don't."""
+        cases = [(self.pr(), [self.check()], False), (self.pr(), [], True),
+                 (self.pr(), [self.check(mark="b" * 40 + "@omega")], True),
+                 (self.pr(draft=True), [self.check()], True),
+                 (self.pr(state="closed"), [self.check()], True),
+                 (self.pr(user={"login": "weblate", "type": "User"}), [self.check()], True),
+                 (self.pr(user={"login": "x[bot]", "type": "Bot"}), [self.check()], True)]
+        for pr, checks, waits in cases:
+            self.assertEqual(bool(review.addon_wait(pr, checks)), waits, (pr, checks))
+
+    def test_the_check_starts_the_review_on_auto_repos(self):
+        """A posted check dispatches one push review on the run's ref; on other repos, none."""
+        env = {"FORK_PR": "7", "GITHUB_REPOSITORY": "o/bot", "GITHUB_REF_NAME": "main",
+               "RUN_TOKEN": "run"}
+        for auto, starts in (((review.REPO,), True), ((), False)):
+            with mock.patch.object(review, "ADDON_REPOS", (review.REPO,)), \
+                    mock.patch.object(review, "AUTO_REVIEW_REPOS", auto), \
+                    mock.patch.object(review, "addon_comments", return_value=[self.check()]), \
+                    mock.patch.object(review, "request", return_value=self.pr()) as request, \
+                    mock.patch("builtins.print"), mock.patch.dict(os.environ, env):
+                review.cmd_start()
+            sent = [c for c in request.call_args_list if c.args[0] == "POST"]
+            self.assertEqual([(c.args[1], c.args[2], c.kwargs["token"]) for c in sent], [
+                ("/repos/o/bot/actions/workflows/review.yml/dispatches",
+                 {"ref": "main", "inputs": {"pr": "7", "repo": review.REPO, "mode": "review",
+                                            "source": "push"}}, "run")] if starts else [])
+
+    def test_open_feedback_lists_explained_claims_and_when_they_were_answered(self):
+        """Only the workflow's explained entries for the PR count; one after the answer waits."""
+        self.assertEqual(self.claims([self.entry(body="<!-- feedback-by xbmc/repo-scripts#8 dev -->"
+                                                 )]), [])
+        thumb = self.entry(body="<!-- feedback-by xbmc/repo-scripts#7 dev -->\ndev gave 👎 to x.")
+        self.assertEqual(self.claims([thumb]), [])
+        self.assertEqual(self.claims([self.entry(user={"login": "stranger"})]), [])
+        [claim] = self.claims([self.entry()])
+        self.assertEqual((claim["issue"], claim["claims"][0]["login"], claim["claims"][0]["text"],
+                          claim["unanswered"]), (18, "dev", "> The ids are shared.", True))
+        for at, waiting in (("2026-12-15T00:00:00Z", False), ("2026-12-13T00:00:00Z", True)):
+            [claim] = self.claims([self.entry()], [self.answer(at)])
+            self.assertEqual((claim["unanswered"], claim["answer"]["id"]), (waiting, 90))
+
+    def test_feedback_answers_reach_the_summary_and_their_issue(self):
+        """A listed issue's answer is posted once and edited later; unknown issues are dropped."""
+        claims = self.claims([self.entry()])
+        result = {"feedback": [
+            {"issue": 18, "verdict": "holds", "reason": "The ids come from @dep.", "rules": ["a"]},
+            {"issue": 99, "verdict": "wrong", "reason": "No.", "rules": []}]}
+        with mock.patch.object(review, "load_claims", return_value=claims), \
+                mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/bot", "FORK_PR": "7",
+                                             "ISSUE_TOKEN": "t"}):
+            answers = review.claim_answers(result)
+            self.assertEqual(review.claim_lines(answers), [
+                "dev's [feedback](https://redirect.github.com/o/bot/issues/18) holds. "
+                f"The ids come from @{chr(0x200B)}dep."])
+            for kept, sent in ((None, ("POST", "/repos/o/bot/issues/18/comments")),
+                               ({"id": 90}, ("PATCH", "/repos/o/bot/issues/comments/90"))):
+                answers[0]["claim"]["answer"] = kept
+                with mock.patch.object(review, "request") as request:
+                    review.post_claim_answers(answers, "a" * 40)
+                self.assertEqual(request.call_args.args[:2], sent)
+                self.assertIn("this holds. The ids", request.call_args.args[2]["body"])
+
+    def test_errors_shown_wrong_stop_counting(self):
+        """A rule the feedback shows wrong leaves the count; the other rules' errors stay."""
+        check = {"errors": 3, "rules": {"strings.missing-id": 2, "addon.schema": 1}}
+        answers = [{"rules": ["strings.missing-id", "not.a-rule"]}]
+        self.assertEqual(review.unanswered_errors(check, answers)["errors"], 1)
+        self.assertEqual(review.unanswered_errors(check, [])["errors"], 3)
+        self.assertEqual(review.unanswered_errors({}, answers), {})
+
+
 class StandingTests(unittest.TestCase):
     """Findings a person resolved while the code still has them."""
 

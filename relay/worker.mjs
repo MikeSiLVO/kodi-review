@@ -192,17 +192,17 @@ async function reviewed(db, repo, number) {
 }
 
 /** Return runs a PR opening, push, base change, leaving draft or rule change starts, or null. */
-async function prRuns(payload, get, skinRepo, addonRepo, autoRepo, db) {
+async function prRuns(payload, get, skinRepo, autoRepo, db) {
   const repo = payload.repository.full_name;
   const pr = payload.pull_request;
-  const run = (mode) => ({ pr: String(pr.number), repo, comment: "", mode, source: "push" });
-  const retargeted = payload.action === "edited" && Boolean(payload.changes?.base);
-  const retitled = payload.action === "edited" && Boolean(payload.changes?.title);
+  const run = pushRun(payload);
+  const retargeted = edited(payload, "base");
+  const retitled = edited(payload, "title");
   const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
   if (skinRepo) return checked ? [run("skin")] : null;
-  const runs = checkRuns(payload, addonRepo, checked || addonRepo && retitled);
+  const runs = checkRuns(payload, checked);
   const ruled = RULE_ACTIONS.has(payload.action) || retitled;
-  if (ruled && !addonRepo && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
+  if (ruled && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
   const automatic = autoRepo && !pr.draft && pr.user?.login !== WEBLATE;
   const unreviewed = automatic && retargeted && db && !await reviewed(db, repo, pr.number);
   if (automatic && (AUTO_ACTIONS.has(payload.action) || unreviewed)
@@ -213,9 +213,30 @@ async function prRuns(payload, get, skinRepo, addonRepo, autoRepo, db) {
   return runs.length ? runs.map(run) : null;
 }
 
-/** Return the check mode the event starts: the add-on check, or the commits check elsewhere. */
-function checkRuns(payload, addonRepo, checked) {
-  if (addonRepo) return checked ? ["addon"] : [];
+/** Whether the event edits that part of the pull request, its base or title. */
+function edited(payload, field) {
+  return payload.action === "edited" && Boolean(payload.changes?.[field]);
+}
+
+/** Return a function giving the inputs a pull request event dispatches each mode with. */
+function pushRun(payload) {
+  return (mode) => ({ pr: String(payload.pull_request.number), repo: payload.repository.full_name,
+    comment: "", mode, source: "push" });
+}
+
+/** Return runs an add-on PR event starts, or null; on auto repos the check starts the review. */
+async function addonRuns(payload, get, autoRepo) {
+  const checked = CHECK_ACTIONS.has(payload.action) || edited(payload, "base")
+    || edited(payload, "title") || autoRepo && payload.action === "ready_for_review";
+  const runs = checked ? ["addon"] : [];
+  if (payload.action === "synchronize" && !autoRepo) {
+    runs.push(...await pushRuns(payload.repository.full_name, payload.pull_request, false, get));
+  }
+  return runs.length ? runs.map(pushRun(payload)) : null;
+}
+
+/** Return the commits check when a PR leaves draft, or off draft opens, is pushed or retargets. */
+function checkRuns(payload, checked) {
   const ready = checked && !payload.pull_request.draft || payload.action === "ready_for_review";
   return ready ? ["format"] : [];
 }
@@ -261,7 +282,9 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   if (!allowed.includes(repo) || !pr || pr.state !== "open") return null;
   const addonRepo = addonRepos.includes(repo);
   if (event === "pull_request") {
-    return prRuns(payload, get, skinRepos.includes(repo), addonRepo, autoRepos.includes(repo), db);
+    const autoRepo = autoRepos.includes(repo);
+    return addonRepo ? addonRuns(payload, get, autoRepo)
+      : prRuns(payload, get, skinRepos.includes(repo), autoRepo, db);
   }
   if (event === "pull_request_review") return verdictRuns(payload, skinRepos.includes(repo), db);
   return addonRepo ? null : replyRuns(event, payload, get);

@@ -85,6 +85,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      issues: read
     outputs:
       reaction: ${{ steps.mark.outputs.id }}
       explain: ${{ steps.refresh.outputs.explain }}
@@ -129,6 +130,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || steps.issue_app.outputs.token }}
           RUN_TOKEN: ${{ github.token }}
+          ISSUE_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force && '1' || '' }}
         run: |
           status=0
@@ -369,6 +371,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
     outputs:
       prepared: ${{ steps.prep.outputs.prepared }}
       head_sha: ${{ steps.refs.outputs.head_sha }}
@@ -478,6 +481,7 @@ jobs:
           REVIEWS_FILE: ${{ runner.temp }}/reviews.json
           THREADS_FILE: ${{ runner.temp }}/threads.json
           COMMENTS_FILE: ${{ runner.temp }}/comments.json
+          ISSUE_TOKEN: ${{ github.token }}
           FULL: ${{ inputs.full && '1' || '' }}
         run: |
           set -euo pipefail
@@ -505,6 +509,9 @@ jobs:
             [ -n "$FULL" ] || prev=$(python3 "$BOT/review.py" prev)
             python3 "$BOT/review.py" prior || echo "Earlier findings unavailable"
             python3 "$BOT/review.py" discussion || echo "Discussion unavailable"
+            if [ -n "$ADDON_FOLDER" ]; then
+              python3 "$BOT/review.py" claims || echo "Feedback unavailable"
+            fi
             # a push that only rewords commits under an open message finding gets a small check
             if [ "$MODE" = review ] && [ "$SOURCE" = push ] && [ -z "$ADDON_FOLDER" ] \
                 && effort=$(python3 "$BOT/review.py" messages) && [ -n "$effort" ]; then
@@ -536,6 +543,11 @@ jobs:
               if [ -f .kodi-review-run/new.diff ] || [ -z "$ADDON_FOLDER" ]; then
                 python3 "$BOT/review.py" last-review || echo "Last review unavailable"
               fi
+            # feedback on an already reviewed commit is answered without judging the code again
+            elif [ "$prev" = "$HEAD_SHA" ] && [ "$SOURCE" = push ] \
+                && [ -f .kodi-review-run/feedback.md ]; then
+              : > .kodi-review-run/new.diff
+              python3 "$BOT/review.py" last-review || echo "Last review unavailable"
             fi
           elif [ -z "$ADDON_FOLDER" ]; then
             gh api -H "Accept: application/vnd.github.diff" \
@@ -550,6 +562,12 @@ jobs:
               .properties.stands, .properties.set_aside, .properties.withdrawn)
               | .required -= ["kodi22", "kodi22_reason"]' \
               "$BOT/schema.json")
+            if [ -f .kodi-review-run/feedback.md ]; then
+              schema=$(jq -c --slurpfile feedback "$BOT/feedback.json" \
+                --slurpfile whole "$BOT/schema.json" '.properties.feedback = $feedback[0]
+                | .properties.withdrawn = $whole[0].properties.withdrawn
+                | .required += ["feedback"]' <<<"$schema")
+            fi
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
           fi
@@ -733,6 +751,8 @@ jobs:
             .kodi-review-run/messages.md
             .kodi-review-run/question.json
             .kodi-review-run/format.json
+            .kodi-review-run/addon-check.json
+            .kodi-review-run/claims.json
 
   part:
     needs: review
@@ -783,6 +803,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      issues: write
     env:
       HEAD_SHA: ${{ needs.review.outputs.head_sha }}
     steps:
@@ -844,6 +865,7 @@ jobs:
         if: ${{ !inputs.dry_run && inputs.sha == '' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE_TOKEN: ${{ github.token }}
           CAN_RESOLVE: ${{ steps.resolver.outcome == 'success' }}
           FORCE: ${{ inputs.force && '1' || '' }}
         run: |
@@ -1011,6 +1033,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: write
     steps:
       - name: Check out the review bot
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1062,3 +1085,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || steps.issue_app.outputs.token }}
         run: python3 "bot/$MODE.py" post
+
+      - name: Start the review that follows the add-on check
+        if: ${{ !inputs.dry_run && inputs.mode == 'addon' && inputs.source == 'push' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          RUN_TOKEN: ${{ github.token }}
+        run: python3 bot/review.py start
