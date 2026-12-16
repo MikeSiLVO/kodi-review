@@ -33,7 +33,9 @@ These files in `.kodi-review-run/` were prepared for you:
   verdict afresh. On every re-review, with or without `new.diff`, its findings under "Not on a
   changed line" and the problems it set aside appear nowhere else: report again each one the head
   still has, even outside `new.diff`, under the rules for findings and `set_aside`, unless a
-  `prior.json` finding matches it. Its "Where
+  `prior.json` finding matches it. That your last review set a problem aside proves nothing: prove
+  the problem's relation to this change again, and report the problem as a finding when that proof
+  fails. The summary's "Where
   it stands" list may be out of date; `status.json` is current.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
@@ -274,14 +276,17 @@ Never report:
 - null, range, try/catch or retry guards for values the code already guarantees
 - performance, unless it is on a per-frame, per-item or per-query path and you can say roughly
   what it costs
-- requests to verify or confirm something: check it yourself or drop it
+- requests to verify or confirm something: check it yourself or drop it, unless the candidate is
+  the unconfirmed input under Prove each one, which is reported as a finding and not as a request
 - praise, or a restatement of what the diff does
 
 Intent excuses a design choice, never a crash, data loss, security hole, build break or failure
 to start.
 
 Before you return, go back over every promise, every condition the change adds or alters and
-every branch chain it edits, and trace any that got fewer than two inputs. After that, an empty
+every branch chain it edits, and trace any that got fewer than two inputs. Settle every candidate
+you noted on the way and neither proved nor disproved, the ones about the change's own tests
+included. After that, an empty
 list is the right result for a sound change; never add a finding to fill it.
 
 ## Prove each one
@@ -290,6 +295,10 @@ For every candidate, read the code the claim depends on (the function, the calle
 involved, the tests that cover it) and try to show the claim is wrong. Keep it only if it
 survives. Test a reason to drop a candidate the same way before you rely on it. Judge both
 against the merge base: a problem the base does not have is new, even when an older Kodi had it.
+A reason that rests on how often an input occurs ("usually", "almost never", "every caller") is
+proven only when you have read every place in the tree that sets or passes that input. A reason
+that the base does the same is proven only when you have traced the same input through the base's
+code: the `-` and context lines of `full.diff` for what the change edits, the tree for the rest.
 
 - Name the real caller, input or user action that triggers it. If only a hypothetical future
   caller could, drop it, with one exception, the uncalled interface: an internal C++ interface the
@@ -306,7 +315,18 @@ against the merge base: a problem the base does not have is new, even when an ol
   exists or does not; only the tree and the files prepared for you count.
 - A suggested fix must change the outcome, keep earlier fixes working, compile against the real
   signatures, and leave every input outside the bug's case behaving as before.
-- If you cannot prove it from the code, drop it.
+- If you cannot prove it from the code, drop it, with one exception, the unconfirmed input. Report
+  the candidate when all three hold: you traced one specific input through this change's code to a
+  wrong result; the only thing you cannot show is that a device, the operating system, a server or
+  an add-on sends that input; and a file in the tree (a default keymap, a code comment, a doc), the
+  description, a commit message or a person in `discussion.md` names that input as one Kodi gets.
+  Its severity is `Minor` even where the severity rules under "Each finding" would give a higher
+  one, and its `problem` says what is unconfirmed and what names the input. When a person in
+  `discussion.md` says that the input never arrives, the code need not confirm that answer: do not
+  report a new finding of this kind, and leave a `recheck` one out of `stands`. An open one stays
+  open until the `fixed` or `withdrawn` rule settles it or a person does in its thread. Any other
+  doubt about something outside the tree is no finding: whether an SDK or library has a symbol,
+  whether a patch applies, what a library call returns, how often or how fast a device sends.
 
 ## Facts earlier AI reviewers got wrong about Kodi
 
@@ -428,10 +448,12 @@ One finding per root cause: report it once and list the other places in `problem
   here only with one of two relations to this change, each proven; a problem with neither is a
   finding, except in a backport line that "Backports" leaves unreviewed and a break that the
   `related.md` rule sends to `summary`:
-  - It predates this change. All three hold: the faulty code is on no line that belongs to this
+  - It predates this change. All four hold: the faulty code is on no line that belongs to this
     change under "What to report"; the base has the same code; the same input
     reaches it on the base, because the change adds no call or branch that reaches the failure and
-    changes no value that leads to it.
+    changes no value that leads to it; and the title, the description and the commit messages promise
+    no other result for that input. A promise covers every input its words can cover, unless another
+    sentence there limits it.
   - A fix in this change makes it smaller without closing it, and the change does not claim to fix
     it.
   Which ones to list goes by the severity the problem would have as a finding, never by how likely
@@ -479,7 +501,11 @@ One finding per root cause: report it once and list the other places in `problem
   own first commit, so Kodi 22 can take the fix alone, unless the commit messages in `pr.json` show
   the fix already in a commit of its own.
 - `fixed`: the `id` of each `prior.json` finding, open or with `recheck` true, that the code at
-  head no longer has. Check each one in the code; leave it out when unsure.
+  head no longer has. Check each one in the code; leave it out when unsure. When head still has
+  the problem for one of the finding's inputs and only something outside the tree decides whether
+  that input arrives (holding a button now works only on a device that resends its report), the
+  finding is not fixed: leave its `id` out. While that finding is open or in `stands`, count it in
+  `verdict` and name in `summary` the input that still fails.
 - `withdrawn`: each `prior.json` finding, open or with `recheck` true, that is not Serious and
   whose exact case the description or a code comment at head states as wanted: its `id`, and
   `reason`, one sentence naming the description or the comment's file and what the text says. A
