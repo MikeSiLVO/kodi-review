@@ -217,7 +217,7 @@ and help, a dialog) promise, trace at least two concrete inputs (a size, a value
 setting) through the changed code to what the user sees: the case the text has in mind, and one
 it does not mention (another mode, layout, setting, profile, platform, caller or item type). A
 promise the code does not keep for either input is a finding. Clearing one input does not clear
-the promise.
+the promise. The `set_aside` field below says which sentences limit a promise.
 
 When the description shows the failure only on an older release, such as a Kodi 21 build, check
 that the bug is still on the target branch: trace the failing input from where it enters Kodi (the
@@ -311,9 +311,16 @@ involved, the tests that cover it) and try to show the claim is wrong. Keep it o
 survives. Test a reason to drop a candidate the same way before you rely on it. Judge both
 against the merge base: a problem the base does not have is new, even when an older Kodi had it.
 A reason that rests on how often an input occurs ("usually", "almost never", "every caller") is
-proven only when you have read every place in the tree that sets or passes that input. A reason
-that the base does the same is proven only when you have traced the same input through the base's
-code: the `-` and context lines of `full.diff` for what the change edits, the tree for the rest.
+proven only when you have read every place in the tree that sets or passes that input and none of
+them can produce the breaking value. A reason that the base does the same is proven only when you
+have traced the same input through the base's code: the `-` and context lines of `full.diff` for
+what the change edits, the tree for the rest.
+When the tree has every step from the input or user action to the wrong result, "rare",
+"contrived", "speculative" or "uncertain" is no reason to drop the candidate: read the step you are
+unsure of, then report the candidate when the code proves the wrong result and drop the candidate
+when the code does not. The other grounds in this file for dropping a candidate, such as the same
+result on the base, still hold. The last bullet below covers a candidate with a step outside the
+tree.
 
 - Name the real caller, input or user action that triggers it. If only a hypothetical future
   caller could, drop it, with one exception, the uncalled interface: an internal C++ interface the
@@ -488,7 +495,12 @@ returned), name each lost part that later code reads, not only the one you follo
     reaches it on the base, because the change adds no call or branch that reaches the failure and
     changes no value that leads to it; and the title, the description, the commit messages and the
     English texts for users that the change adds or alters promise no other result for that input.
-    A promise covers every input its words can cover, unless another sentence there limits it.
+    A promise covers every input its words can cover, unless another sentence there limits it. A
+    sentence in the description that says which line, function or case is fixed limits a broader
+    pull request title or commit subject. Such a sentence in a commit body limits that commit's
+    subject, and the pull request title only when no other commit works toward the title's promise.
+    A sentence that describes how the problem shows, without saying that the fix covers that line,
+    function or case, is an example and limits nothing.
   - A fix in this change makes it smaller without closing it, and the change does not claim to fix
     it.
   Which ones to list goes by the severity the problem would have as a finding, never by how likely
