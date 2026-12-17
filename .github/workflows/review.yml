@@ -582,11 +582,9 @@ jobs:
             if [ -n "$parts" ]; then echo "$schema" > .kodi-review-run/schema.json; fi
           fi
           if [ -z "$ADDON_FOLDER" ]; then
-            for rules in AGENTS.md docs/CODE_GUIDELINES.md; do
-              out=".kodi-review-run/$(basename "$rules")"
-              gh api -H "Accept: application/vnd.github.raw" \
-                "repos/$UPSTREAM/contents/$rules?ref=$BASE_SHA" > "$out" || rm -f "$out"
-            done
+            gh api -H "Accept: application/vnd.github.raw" \
+              "repos/$UPSTREAM/contents/docs/CODE_GUIDELINES.md?ref=$BASE_SHA" \
+              > .kodi-review-run/CODE_GUIDELINES.md || rm -f .kodi-review-run/CODE_GUIDELINES.md
             python3 "$BOT/review.py" piers
             python3 "$BOT/review.py" related || echo "Related pull requests unavailable"
             python3 "$BOT/review.py" tests || echo "Tests unavailable"
