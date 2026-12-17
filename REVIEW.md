@@ -17,13 +17,14 @@ These files in `.kodi-review-run/` were prepared for you:
 - `pr.json`: the number, title, description, commit messages, the newest commit's date (`last_commit`), author, target branch and `draft`.
 - `full.diff`: the whole change.
 - `new.diff`: only on a re-review, what changed since your last review. Review just these changes
-  and use `full.diff` for context. When it is empty, the code has not changed since your last
-  review: return no new findings except findings where this change meets a pull request in
-  `related.md` and the findings `last-review.md` has you report again, and keep the verdict
-  unless the description, the discussion, `related.md`, `prior.json` or `status.json` changed
-  what it rests on. A change that fixes one of your
-  findings gets every check new code gets, the description's promises included, even when it is
-  the fix you suggested. Judge it against the problem the finding describes, not against your fix
+  and use `full.diff` for context. A problem that someone raises in `discussion.md` and the code
+  proves falls under the rules for findings and `set_aside` even outside `new.diff`. When
+  `new.diff` is empty, the code has not changed since your last review: return no new findings
+  except findings where this change meets a pull request in `related.md`, findings for problems
+  raised in `discussion.md` and the findings `last-review.md` has you report again, and keep the
+  verdict unless the description, the discussion, `related.md`, `prior.json` or `status.json`
+  changed what the verdict rests on. A change that fixes one of your findings gets every check
+  new code gets, the description's promises included, even when it is the fix you suggested. Judge it against the problem the finding describes, not against your fix
   text: a head that matches your fix still has the problem if any case of it remains.
 - `last-review.md`: on a re-review, with or without `new.diff`, your last review's summary as
   posted, for the code that review read. With `new.diff`, which starts from that code, its verdict
@@ -31,12 +32,13 @@ These files in `.kodi-review-run/` were prepared for you:
   `related.md`, `prior.json` and `status.json` leave its reasons standing. When there is no
   `new.diff` file (an empty one still counts as there), review the whole change and judge the
   verdict afresh. On every re-review, with or without `new.diff`, its findings under "Not on a
-  changed line" and the problems it set aside appear nowhere else: report again each one the head
-  still has, even outside `new.diff`, under the rules for findings and `set_aside`, unless a
-  `prior.json` finding matches it. That your last review set a problem aside proves nothing: prove
-  the problem's relation to this change again, and report the problem as a finding when that proof
-  fails. The summary's "Where
-  it stands" list may be out of date; `status.json` is current.
+  changed line", the problems it set aside and any problem its summary calls real without a
+  finding, other than a break the `related.md` rule sent there, appear nowhere else: report again
+  each one the head still has, even outside `new.diff`, under the rules for findings and
+  `set_aside`, unless a `prior.json` finding matches it. That your last review kept a problem out of
+  its findings proves nothing: prove the problem's relation to this change again, and report the
+  problem as a finding when that proof fails. The summary's "Where it stands" list may be out of
+  date; `status.json` is current.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
   the whole change merges into Kodi 22, as a cherry-pick would: `Merges into Kodi 22 without
@@ -437,17 +439,26 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   (wrong behavior users can hit, a regression), `Minor` (spelling, small real defect).
 - `title`: the effect a user or developer sees, at most 80 characters, such as "3D output breaks
   with an HQ scaler". No file or function names unless the effect is a build break.
-- `problem`: what goes wrong and for whom, in one to three plain sentences.
+- `problem`: what goes wrong and for whom, in one to three plain sentences. A list of the other
+  places, inputs or lost parts with the same root cause may follow.
 - `fix`: the concrete change, checked against the code: follow it through every path that reads
   or writes the state it changes, not only the path the finding is about. When it names a place in
   the code (where a timer starts, a lock is taken, a check returns), read the calls around that
   place in the same function and check that each one whose order matters lands on the side of that
   place the finding needs; a fix meant to cover a whole (the frame's work, every caller) names a
-  place that covers that whole. A short snippet is fine.
+  place that covers that whole. A short snippet is fine. Authors paste a snippet as written, so
+  trace the snippet's own failures too (an event the snippet waits for never comes, the time
+  limit runs out, a call fails), and use only files, functions and libraries the tree has, unless
+  `fix` says to add them. All these checks, and the rule on suggested fixes under "Prove each
+  one", cover every code change you tell the author to make, also in `next_step`, `summary`, the
+  `reason` of a `stands` entry or a thread reply.
 - `message`: true when the problem is in a commit message or the pull request title rather than
   the code; leave it out otherwise. A code problem a commit message misdescribes is a code finding.
 
-One finding per root cause: report it once and list the other places in `problem`.
+One finding per root cause: report it once, name in `problem` each other place and input you traced
+to that cause, and make `fix` close all of them. When the cause loses a whole object or set (a
+CFileItem rebuilt from its path alone loses what GetProperty(), GetMimeType() and ContentLookup()
+returned), name each lost part that later code reads, not only the one you followed.
 
 ## The rest of the result
 
@@ -456,11 +467,16 @@ One finding per root cause: report it once and list the other places in `problem
   this change."; it can be the whole summary. Otherwise say what the problem is, or the worst ones
   when there are several. Never write that there are no blocking problems or no other blocking
   problems: the reader is left to guess which problems do not block. Add a sentence only when it
-  settles something still open: a point in the discussion the code now settles or that is not a
-  blocker, with the reason, a part you skipped that the verdict depends on, or a break that the
-  `related.md` rule sends here: name that pull request and how the two break. Never recap what the
-  pull request does or list what you checked; "The callers and the tests already handle the new
-  value" is such a list and does not belong. A problem in `set_aside` stays out of `summary` and
+  settles something still open: a point in the discussion that the code disproves or now settles,
+  or that is a preference and no defect, with the reason, a part you skipped that the verdict
+  depends on, or a break that the `related.md` rule sends here: name that pull request and how the
+  two break. A problem you proved, whoever raised the problem, never goes in `summary` alone, such
+  as with the note that the problem is real but does not block: report a finding, at the severity
+  "Each finding" gives, unless a `prior.json` finding matches the problem, or the "Never
+  report" list or the rules for `set_aside`, backports or `related.md` say the problem is no
+  finding. Never recap what the pull
+  request does or list what you checked; "The callers and the tests already handle the new value"
+  is such a list and does not belong. A problem in `set_aside` stays out of `summary` and
   does not change `verdict` or `kodi22`.
 - `set_aside`: real problems you traced with a concrete input while reviewing this change that are
   not findings. Never search the tree for problems the change does not lead you to. A problem goes
@@ -486,7 +502,8 @@ One finding per root cause: report it once and list the other places in `problem
   one made smaller what is left. List only problems a reviewer reading the code could raise.
   Never style, wording or what you checked and found fine, and never one that matches a
   `prior.json` finding. On a re-review
-  with `new.diff`, list only problems its changes bring into view or `last-review.md` set aside.
+  with `new.diff`, list only problems its changes bring into view, problems raised in
+  `discussion.md` and problems the `last-review.md` rule has you report again.
   Empty is the usual case.
 - `verdict`: judged on the code, its description and `status.json`, never on the `size` field in
   `status.json`. "Ready to merge" only when you read the whole change. If part of it was too
