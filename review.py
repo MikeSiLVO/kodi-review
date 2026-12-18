@@ -382,6 +382,10 @@ LARGE_RECHECK_LIMIT = 3
 LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this {place}. "
               "I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
+QUEUED_MARKER = "<!-- kodi-review refused queued "
+QUEUED_NOTE = "The review is queued and will run again on its own."
+QUEUE_RETRY = timedelta(minutes=30)
+OUT_OF_USAGE = re.compile(r"hit your .{0,30}limit|usage limit", re.I)
 SIZE_MARKER = "<!-- kodi-review refused size -->"
 RESUME_STEP = timedelta(minutes=1)  # the relay's cron that starts waiting reviews
 SIZE_LIMIT = 20_000
@@ -469,10 +473,11 @@ def paged(path):
 
 
 def summary_comments(notes=False):
-    """Return the bot's summary comments, oldest first, with limit and size notes if asked."""
+    """Return the bot's summary comments, oldest first, with limit, size, queued notes if asked."""
     return [c for c in paged(f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments")
             if c["user"]["type"] == "Bot" and (MARKER.match(c["body"]) or notes and c["body"]
-                                               .startswith((LIMIT_MARKER, SIZE_MARKER)))]
+                                               .startswith((LIMIT_MARKER, SIZE_MARKER,
+                                                            QUEUED_MARKER)))]
 
 
 def summary_comment():
@@ -1862,12 +1867,12 @@ def attachable_lines(patch):
 
 
 def load_result():
-    """Load the structured review result or the withheld marker; None when missing or malformed."""
+    """Load the review result, or the withheld or queued marker; None when missing or malformed."""
     try:
         result = json.loads(os.environ.get("RESULT") or "null")
     except json.JSONDecodeError:
         return None
-    if isinstance(result, dict) and result.get("withheld") is True:
+    if isinstance(result, dict) and True in (result.get("withheld"), result.get("queued")):
         return result
     if not isinstance(result, dict) or any(key not in result for key in required()):
         return None
@@ -2631,6 +2636,35 @@ def held_since(notes):
     return datetime.fromisoformat(last["created_at"].replace("Z", "+00:00"))
 
 
+def posted_no_review(result):
+    """Whether the unfinished, queued or withheld note went up; withheld also exits 1."""
+    if result is None:
+        unfinished = "The review did not finish, so nothing was posted. Re-run it."
+        post_summary(reviewed_sha(), unfinished, final=False)
+    elif result.get("queued"):
+        queue_again()
+    elif result.get("withheld"):
+        post_summary(reviewed_sha(), WITHHELD, final=False)
+        sys.exit(1)
+    else:
+        return False
+    return True
+
+
+def queue_again():
+    """Queue the review again for the relay: post the queued note, or move its time on."""
+    now = datetime.now(timezone.utc) + QUEUE_RETRY
+    due = now + (datetime(2000, 1, 1, tzinfo=timezone.utc) - now) % RESUME_STEP
+    body = f"{QUEUED_MARKER}until={due:%Y-%m-%dT%H:%M:%SZ} -->\n{QUEUED_NOTE}"
+    path = f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments"
+    notes = [c for c in paged(path)
+             if c["user"]["type"] == "Bot" and (c["body"] or "").startswith(QUEUED_MARKER)]
+    if notes:
+        request("PATCH", f"/repos/{REPO}/issues/comments/{notes[-1]['id']}", {"body": body})
+    else:
+        request("POST", path, {"body": body})
+
+
 def post_summary(sha, text, final=True, earlier=None):
     """Post a summary tagged with its commit; a finished one hides earlier summaries and notes."""
     if earlier is None:
@@ -2800,13 +2834,8 @@ def cmd_post():
     """Post and settle findings, answer feedback, log rulings or a failure; exit 1 on credential."""
     head = os.environ["HEAD_SHA"]
     result = load_result()
-    if result is None:
-        unfinished = "The review did not finish, so nothing was posted. Re-run it."
-        post_summary(reviewed_sha(), unfinished, final=False)
+    if posted_no_review(result) or result is None:
         return
-    if result.get("withheld"):
-        post_summary(reviewed_sha(), WITHHELD, final=False)
-        sys.exit(1)
     prior = load_prior()
     listed = {f.get("id") for f in prior if f.get("status", "open") == "open" or f.get("recheck")}
     fixed = [tid for tid in dict.fromkeys(result.get("fixed") or []) if tid in listed]
@@ -3966,7 +3995,7 @@ def usage_lines(messages):
 
 
 def cmd_keep():
-    """Keep run's result in result.json or withheld marker; seal dropped plus recalled apart."""
+    """Keep result, withheld or queued marker in result.json; seal dropped plus recalled apart."""
     try:
         messages = json.loads(Path(sys.argv[2]).read_text())
     except (OSError, IndexError, json.JSONDecodeError):
@@ -3974,6 +4003,8 @@ def cmd_keep():
     found = [m.get("structured_output") for m in messages
              if isinstance(m, dict) and m.get("type") == "result"]
     result = found[-1] if found else None
+    if result is None and out_of_usage(messages):
+        result = {"queued": True}
     dropped = result.pop("dropped", None) if isinstance(result, dict) else None
     text = json.dumps(result, ensure_ascii=False) if result is not None else ""
     if CREDENTIAL.search(text):
@@ -3982,6 +4013,17 @@ def cmd_keep():
     (RUN_DIR / "result.json").write_text(text)
     if isinstance(dropped, list) and not CREDENTIAL.search(json.dumps(dropped)):
         seal(with_recalled(dropped))
+
+
+def out_of_usage(messages):
+    """Whether the run stopped by its second turn because the account's usage ran out."""
+    ends = [m for m in messages if isinstance(m, dict) and m.get("type") == "result"]
+    if not ends or not ends[-1].get("is_error") or (ends[-1].get("num_turns") or 0) > 2:
+        return False
+    texts = [str(ends[-1].get("result") or "")]
+    texts += [part.get("text") or "" for message, part in content_parts(messages)
+              if message.get("role") == "assistant" and part.get("type") == "text"]
+    return any(OUT_OF_USAGE.search(text) for text in texts)
 
 
 def with_recalled(dropped):

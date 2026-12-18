@@ -723,6 +723,21 @@ test("a backport keeps its summary's master PRs; their reviews, replies or close
     assert.deepEqual(rows(), []);
   });
 
+test("a queued note stores its time, and an edit of it moves the time on", async () => {
+  const db = store();
+  const note = (due) => `<!-- kodi-review refused queued until=${due} -->\nQueued.`;
+  const due = () => db.sqlite.prepare("SELECT due FROM waiting").all().map((r) => r.due);
+  assert.equal(await track("issue_comment", botNote(note("2026-12-18T19:00:00Z")), REPOS, db),
+    true);
+  assert.deepEqual(due(), ["2026-12-18T19:00:00Z"]);
+  const edited = { ...botNote(note("2026-12-18T19:30:00Z")), action: "edited" };
+  assert.equal(await track("issue_comment", edited, REPOS, db), true);
+  assert.deepEqual(due(), ["2026-12-18T19:30:00Z"]);
+  const deleted = { ...botNote(note("2026-12-18T20:00:00Z")), action: "deleted" };
+  assert.equal(await track("issue_comment", deleted, REPOS, db), false);
+  assert.deepEqual(due(), ["2026-12-18T19:30:00Z"]);
+});
+
 test("a limit note stores its pull request until the review is due, and starts it then",
   async (t) => {
     t.mock.method(console, "log", () => {});

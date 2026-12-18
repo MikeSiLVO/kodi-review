@@ -1346,6 +1346,28 @@ class SettledVerdictTests(unittest.TestCase):
         self.assertEqual(self.settle("Needs a maintainer decision"), "Needs a maintainer decision")
 
 
+class QueuedReviewTests(unittest.TestCase):
+    """A review the account's usage stopped, which the relay starts again."""
+
+    def test_note_posted_once_then_moved_on(self):
+        """The first stop posts the queued note; a later one edits its time on that note."""
+        posted = []
+        with mock.patch.object(review, "paged", side_effect=lambda _: posted), \
+                mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                mock.patch.object(review, "request") as request, \
+                mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
+                                             "RESULT": json.dumps({"queued": True})}):
+            review.cmd_post()
+            method, path, body = request.call_args.args
+            self.assertEqual((method, path), ("POST", "/repos/xbmc/xbmc/issues/7/comments"))
+            self.assertRegex(body["body"], r"^<!-- kodi-review refused queued until="
+                             r"\d{4}-\d\d-\d\dT\d\d:\d\d:00Z -->\nThe review is queued")
+            posted.append({"id": 5, "user": {"type": "Bot"}, "body": body["body"]})
+            review.cmd_post()
+            method, path, _ = request.call_args.args
+            self.assertEqual((method, path), ("PATCH", "/repos/xbmc/xbmc/issues/comments/5"))
+
+
 class ErroredReviewPostTests(unittest.TestCase):
     """A review post that errors, though GitHub may still have created the review."""
 
@@ -2749,6 +2771,18 @@ class KeepTests(unittest.TestCase):
                     mock.patch.object(sys, "argv", ["review.py", "keep", str(execution)]):
                 review.cmd_keep()
             return (run / "result.json").read_text()
+
+    def test_out_of_usage_queues(self):
+        """A run stopped at once by the account's usage is kept as queued; other stops are not."""
+        reply = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": "You've hit your 5-hour limit · resets 6:10pm (UTC)"}]}}
+        stop = {"type": "result", "subtype": "success", "is_error": True, "num_turns": 1}
+        self.assertEqual(json.loads(self.keep([reply, stop])), {"queued": True})
+        self.assertEqual(self.keep([reply, {**stop, "num_turns": 40}]), "")
+        self.assertEqual(self.keep([reply, {**stop, "is_error": False}]), "")
+        plain = {**reply, "message": {"role": "assistant", "content": [
+            {"type": "text", "text": "The usage of this limit field is wrong."}]}}
+        self.assertEqual(self.keep([plain, stop]), "")
 
     def test_result_kept(self):
         """The last result message's structured output is kept as JSON."""

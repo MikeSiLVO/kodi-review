@@ -34,7 +34,7 @@ const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestone
 const VERDICT_STATES = new Set(["approved", "changes_requested"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
-const LIMIT_NOTE = /^<!-- kodi-review refused limit until=(\S+) -->/;
+const LIMIT_NOTE = /^<!-- kodi-review refused (limit|queued) until=(\S+) -->/;
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
 const SWEEP_CRON = "17 4 * * *";
@@ -341,7 +341,7 @@ async function trackSummary(payload, repo, db, sha) {
   return true;
 }
 
-/** Store the bot's checks, its finished or moved summaries and its limit notes. */
+/** Store the bot's checks, its finished or moved summaries and its limit and queued notes. */
 async function trackIssueComment(payload, repo, db) {
   const comment = payload.comment;
   if (comment?.user?.login !== BOT) return false;
@@ -355,8 +355,9 @@ async function trackIssueComment(payload, repo, db) {
   if (!payload.issue.pull_request) return false;
   const reviewedSha = FINISHED_SUMMARY.exec(comment.body || "")?.[1];
   if (reviewedSha !== undefined) return trackSummary(payload, repo, db, reviewedSha);
-  const due = LIMIT_NOTE.exec(comment.body || "")?.[1];
-  if (!created || !due) return false;
+  const [, kind, due] = LIMIT_NOTE.exec(comment.body || "") || [];
+  // a queued review that fails again moves its note's time on instead of posting a new note
+  if (!due || !(created || (kind === "queued" && payload.action === "edited"))) return false;
   await db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
     .bind(repo, number, due).run();
   return true;
