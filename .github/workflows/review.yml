@@ -995,7 +995,12 @@ jobs:
           REACTION: ${{ needs.trigger.outputs.reaction }}
         run: |
           [[ "$UPSTREAM_PR" =~ ^[0-9]+$ && "$REACTION" =~ ^[0-9]+$ ]] || exit 1
-          gh api --method DELETE "repos/$UPSTREAM/issues/$UPSTREAM_PR/reactions/$REACTION"
+          # a re-run finds the mark already gone
+          if ! out=$(gh api --method DELETE \
+              "repos/$UPSTREAM/issues/$UPSTREAM_PR/reactions/$REACTION" 2>&1); then
+            echo "$out"
+            grep -q "HTTP 404" <<< "$out" || exit 1
+          fi
 
   # GitHub mails on a failed run, never a cancelled one
   queued:
