@@ -1,6 +1,5 @@
 """Offline tests for the local add-on check and review run."""
 
-import json
 import re
 import unittest
 
@@ -11,7 +10,7 @@ class WorkflowTests(unittest.TestCase):
     """The review job's schema, model and effort, as the local run asks for them."""
 
     def test_schema_drops(self):
-        """The add-on schema matches the review job's: same fields left out, same reasons added."""
+        """The add-on schema matches the review job's: same fields left out, each reason once."""
         text = (preflight.BOT / ".github" / "workflows" / "review.yml").read_text()
         deleted = re.search(r"del\((\.properties\.kodi22[^)]*)\)", text)
         assert deleted
@@ -20,11 +19,10 @@ class WorkflowTests(unittest.TestCase):
         schema = preflight.addon_schema()
         self.assertFalse(set(preflight.ADDON_SCHEMA_DROPS) & set(schema["properties"]))
         self.assertFalse({"kodi22", "kodi22_reason"} & set(schema["required"]))
-        added = re.search(r'\.properties\.dropped\.items\.properties\.reason\.enum \+= (\[.*?\])',
-                          text)
-        assert added
+        self.assertNotIn("reason.enum +=", text)
         reasons = schema["properties"]["dropped"]["items"]["properties"]["reason"]["enum"]
-        self.assertTrue(set(json.loads(added[1])) <= set(reasons))
+        self.assertEqual(len(reasons), len(set(reasons)))
+        self.assertTrue({"limit", "excepted"} <= set(reasons))
 
     def test_model_and_effort(self):
         """Command takes the job's model and the given effort; the job's default effort is valid."""

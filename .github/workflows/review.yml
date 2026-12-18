@@ -572,9 +572,7 @@ jobs:
             cp "$BOT/ADDON.md" "$RUNNER_TEMP/instructions.md"
             schema=$(jq -c 'del(.properties.kodi22, .properties.kodi22_reason, .properties.breaks,
               .properties.stands, .properties.set_aside, .properties.withdrawn)
-              | .required -= ["kodi22", "kodi22_reason"]
-              | .properties.dropped.items.properties.reason.enum += ["limit", "excepted"]' \
-              "$BOT/schema.json")
+              | .required -= ["kodi22", "kodi22_reason"]' "$BOT/schema.json")
             if [ -f .kodi-review-run/feedback.md ]; then
               schema=$(jq -c --slurpfile feedback "$BOT/feedback.json" \
                 --slurpfile whole "$BOT/schema.json" '.properties.feedback = $feedback[0]
