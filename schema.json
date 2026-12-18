@@ -70,7 +70,7 @@
           "reason": {
             "type": "string",
             "enum": ["disproved", "unreachable", "wanted", "predates", "covered", "unproven",
-                     "preference"]
+                     "preference", "limit", "excepted"]
           },
           "proof": {"type": "string"}
         }
