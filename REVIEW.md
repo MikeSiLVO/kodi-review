@@ -441,7 +441,8 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
 - A change that fixes one of your findings gets every check new code gets, the description's
   promises included, even when it is the fix you suggested. Judge it against the problem the
   finding describes, not against your fix text: a head that matches your fix still has the
-  problem if any case of it remains.
+  problem if any case of it remains. Look for that case also outside the lines the fix changed,
+  in every other branch or caller that produces the finding's wrong result.
 
 ## Facts earlier AI reviewers got wrong about Kodi
 
