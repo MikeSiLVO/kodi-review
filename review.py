@@ -292,7 +292,7 @@ RELATED_QUERY = """query($q: String!, $after: String) {
   search(query: $q, type: ISSUE, first: 100, after: $after) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number title isDraft author { login } authorAssociation
-      headRefOid commits { totalCount } files(first: 100) { nodes { path } } } } } }"""
+      headRefOid baseRefName commits { totalCount } files(first: 100) { nodes { path } } } } } }"""
 PEOPLE_QUERY = """query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     author { login } participants(first: 100) { nodes { login } }
@@ -622,34 +622,75 @@ def cmd_carried():
         return
     path = RUN_DIR / "full.diff"
     ours = {name for _, _, name in diff_sections(path.read_text(errors="replace"))}
-    wholes = {}
-    for pr in carried_candidates(recent_open_prs(), facts["number"], ours):
-        commits = pr["commits"]["totalCount"]
-        deepen(pr["headRefOid"], commits)
-        if ids := change_ids(pr["headRefOid"], commits):
-            wholes.setdefault(ids[-1], pr["number"])
-    if not wholes:
+    if not (prs := carried_candidates(recent_open_prs(), facts["number"], ours)):
         return
     deepen(head, count)
     if not (ids := change_ids(head, count)):
         return
+    prefixes = {ids[done - 1]: done for done in range(1, count)}
+    found = {}
+    for changes in (head_changes, reviewed_changes):
+        for number, sha, commits in changes(prs):
+            done = prefixes.get(whole_id(sha, commits), 0)
+            if done > found.get("commits", 0):
+                found = {"pr": number, "commits": done}
+        if found:
+            break
+    if not found:
+        return
+    done = found["commits"]
     shas = git("rev-list", "--reverse", f"--max-count={count}", head).split()
-    for done in range(count - 1, 0, -1):
-        if number := wholes.get(ids[done - 1]):
-            path.write_text(git("diff", shas[done - 1], head))
-            facts["carried"] = {"pr": number, "commits": done}
-            for key in ("commits", "commit_dates"):
-                facts[key] = facts.get(key, [])[done:]
-            (RUN_DIR / "pr.json").write_text(json.dumps(facts, indent=1) + "\n")
-            print(f"Commits 1 to {done} make #{number}'s change; full.diff starts after them")
-            return
+    path.write_text(git("diff", shas[done - 1], head))
+    facts["carried"] = found
+    for key in ("commits", "commit_dates"):
+        facts[key] = facts.get(key, [])[done:]
+    (RUN_DIR / "pr.json").write_text(json.dumps(facts, indent=1) + "\n")
+    print(f"Commits 1 to {done} make #{found['pr']}'s change; full.diff starts after them")
+
+
+def head_changes(prs):
+    """Each candidate's number, head and commit count."""
+    for pr in prs:
+        yield pr["number"], pr["headRefOid"], pr["commits"]["totalCount"]
+
+
+def reviewed_changes(prs):
+    """Each candidate's number, last commit the bot reviewed and its commit count, when not head."""
+    for pr in prs:
+        sha = last_reviewed(pr["number"])
+        if not sha or sha == pr["headRefOid"]:
+            continue
+        base = pr.get("baseRefName") or "master"
+        try:
+            commits = request("GET", f"/repos/{REPO}/compare/{base}...{sha}?per_page=1")
+        except urllib.error.HTTPError:
+            continue
+        if 0 < commits["total_commits"] <= CARRIED_COMMITS:
+            yield pr["number"], sha, commits["total_commits"]
+
+
+def last_reviewed(number):
+    """The commit of the bot's newest summary on another PR, or empty."""
+    shas = [m.group(1) for c in paged(f"/repos/{REPO}/issues/{number}/comments")
+            if c["user"]["type"] == "Bot" and (m := MARKER.match(c["body"] or ""))]
+    return next((sha for sha in reversed(shas) if sha), "")
+
+
+def whole_id(sha, commits):
+    """Patch-id of the change that many commits up to the commit make; empty when unreadable."""
+    try:
+        deepen(sha, commits)
+        ids = change_ids(sha, commits)
+    except subprocess.CalledProcessError:
+        return ""
+    return ids[-1] if ids else ""
 
 
 def carried_candidates(prs, number, ours):
-    """Other open PRs whose files all sit in this one's diff, each within the commit cap."""
+    """Other open PRs out of draft whose files all sit in this one's diff, within the commit cap."""
     found = []
     for pr in prs:
-        if not pr or pr["number"] == number or not pr.get("headRefOid"):
+        if not pr or pr["number"] == number or not pr.get("headRefOid") or pr.get("isDraft"):
             continue
         paths = {f["path"] for f in pr["files"]["nodes"]}
         if paths and paths <= ours and 0 < pr["commits"]["totalCount"] <= CARRIED_COMMITS:

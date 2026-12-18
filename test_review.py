@@ -162,9 +162,9 @@ class ReferenceTests(unittest.TestCase):
             review.git(*commit, message)
             return review.git("rev-parse", "HEAD").strip()
 
-        def pr(number, head, commits, paths):
+        def pr(number, head, commits, paths, draft=False):
             return {"number": number, "headRefOid": head, "commits": {"totalCount": commits},
-                    "files": {"nodes": [{"path": p} for p in paths]}}
+                    "isDraft": draft, "files": {"nodes": [{"path": p} for p in paths]}}
 
         with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
@@ -178,13 +178,18 @@ class ReferenceTests(unittest.TestCase):
                 base = review.git("rev-parse", "HEAD").strip()
                 save("part one", **{"a.cpp": "1\n2\n"})
                 other = save("part two", **{"b.cpp": "x\n"})
+                moved = save("part two fixed", **{"b.cpp": "y\n"})
                 review.git("checkout", "-q", base)
                 squash = save("IGNORE: parts squashed", **{"a.cpp": "1\n2\n", "b.cpp": "x\n"})
                 head = save("own part", **{"a.cpp": "1\n2\n3\n"})
                 run = Path(tmp, "run")
                 run.mkdir()
-                for prs, carried in (([pr(30, other, 2, ["a.cpp", "b.cpp"])], True),
-                                     ([pr(30, other, 1, ["b.cpp"])], False)):
+                both = ["a.cpp", "b.cpp"]
+                for prs, reviewed, carried in (([pr(30, other, 2, both)], "", True),
+                                               ([pr(30, moved, 3, both)], other, True),
+                                               ([pr(30, moved, 3, both)], moved, False),
+                                               ([pr(30, other, 2, both, draft=True)], "", False),
+                                               ([pr(30, other, 1, ["b.cpp"])], "", False)):
                     full = review.git("diff", base, head)
                     (run / "full.diff").write_text(full)
                     (run / "pr.json").write_text(json.dumps(
@@ -192,6 +197,9 @@ class ReferenceTests(unittest.TestCase):
                     with mock.patch.object(review, "RUN_DIR", run), \
                             mock.patch.object(review, "deepen"), \
                             mock.patch.object(review, "recent_open_prs", return_value=prs), \
+                            mock.patch.object(review, "last_reviewed", return_value=reviewed), \
+                            mock.patch.object(review, "request",
+                                              return_value={"total_commits": 2}), \
                             mock.patch.dict(os.environ, {"HEAD_SHA": head, "REPLAY_SHA": ""}), \
                             mock.patch("builtins.print"):
                         review.cmd_carried()
