@@ -185,11 +185,13 @@ class ReferenceTests(unittest.TestCase):
                 run = Path(tmp, "run")
                 run.mkdir()
                 both = ["a.cpp", "b.cpp"]
-                for prs, reviewed, carried in (([pr(30, other, 2, both)], "", True),
-                                               ([pr(30, moved, 3, both)], other, True),
-                                               ([pr(30, moved, 3, both)], moved, False),
-                                               ([pr(30, other, 2, both, draft=True)], "", False),
-                                               ([pr(30, other, 1, ["b.cpp"])], "", False)):
+                for prs, reviewed, carried, mode in (
+                        ([pr(30, other, 2, both)], "", True, "review"),
+                        ([pr(30, other, 2, both)], "", False, "answer"),
+                        ([pr(30, moved, 3, both)], other, True, "review"),
+                        ([pr(30, moved, 3, both)], moved, False, "review"),
+                        ([pr(30, other, 2, both, draft=True)], "", False, "review"),
+                        ([pr(30, other, 1, ["b.cpp"])], "", False, "review")):
                     full = review.git("diff", base, head)
                     (run / "full.diff").write_text(full)
                     (run / "pr.json").write_text(json.dumps(
@@ -200,7 +202,8 @@ class ReferenceTests(unittest.TestCase):
                             mock.patch.object(review, "last_reviewed", return_value=reviewed), \
                             mock.patch.object(review, "request",
                                               return_value={"total_commits": 2}), \
-                            mock.patch.dict(os.environ, {"HEAD_SHA": head, "REPLAY_SHA": ""}), \
+                            mock.patch.dict(os.environ, {"HEAD_SHA": head, "REPLAY_SHA": "",
+                                                         "MODE": mode}), \
                             mock.patch("builtins.print"):
                         review.cmd_carried()
                     facts = json.loads((run / "pr.json").read_text())

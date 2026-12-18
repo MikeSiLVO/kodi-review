@@ -618,7 +618,8 @@ def cmd_carried():
     """Start full.diff and pr.json commits past leading commits making another PR's whole change."""
     facts = json.loads((RUN_DIR / "pr.json").read_text())
     count, head = len(facts["commits"]), os.environ["HEAD_SHA"]
-    if os.environ.get("REPLAY_SHA") or not 1 < count <= CARRIED_COMMITS:
+    if (os.environ.get("MODE", "review") != "review" or os.environ.get("REPLAY_SHA")
+            or not 1 < count <= CARRIED_COMMITS):
         return
     path = RUN_DIR / "full.diff"
     ours = {name for _, _, name in diff_sections(path.read_text(errors="replace"))}
