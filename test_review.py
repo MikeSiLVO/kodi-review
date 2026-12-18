@@ -3878,10 +3878,11 @@ class RequestRetryTests(unittest.TestCase):
         self.assertEqual(self.call("GET", self.error(502), reset, b'{"ok": 1}'),
                          ({"ok": 1}, 3, [2, 5]))
 
-    def test_a_read_gives_up_after_two_retries(self):
-        """A third failure is raised."""
-        result, tries, _ = self.call("GET", *[self.error(503)] * 3)
-        self.assertEqual((getattr(result, "code", None), tries), (503, 3))
+    def test_a_read_gives_up_after_its_retries(self):
+        """The failure after the last retry is raised."""
+        tries = len(review.READ_RETRY_PAUSES) + 1
+        result, count, _ = self.call("GET", *[self.error(503)] * tries)
+        self.assertEqual((getattr(result, "code", None), count), (503, tries))
 
     def test_client_errors_and_writes_are_not_retried(self):
         """A 4xx answer, or any failed write, is raised at once."""

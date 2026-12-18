@@ -431,7 +431,7 @@ BOT_MENTION = re.compile(r"(?<![\w-])@kodi-review(?![\w-])", re.I)
 QUOTED = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`|<!--.*?-->|^[ \t]*>[^\n]*", re.S | re.M)
 ASKER = re.compile(r"(issue|review)/(\d+)")
 CAN_ASK = ("admin", "write")
-READ_RETRY_PAUSES = (2, 5)
+READ_RETRY_PAUSES = (2, 5, 15, 30, 60)
 
 
 def request(method, path, body=None, raw=False, token=None) -> Any:
