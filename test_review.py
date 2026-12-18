@@ -3405,7 +3405,7 @@ class FollowUpTests(unittest.TestCase):
             self.assertEqual(queued, [11, 12])
 
     def test_resolve_only_own_settled_queued_threads(self):
-        """Only a queued, open thread the bot settled resolves; its last reply gets a thumbs-up."""
+        """A queued thread the bot settled resolves if open; its last reply gets a thumbs-up."""
         def comment(number, login, body="by a person"):
             kind = "Bot" if login in ("kodi-review", "coderabbitai") else "User"
             return {"databaseId": number, "body": body,
@@ -3417,7 +3417,8 @@ class FollowUpTests(unittest.TestCase):
                     "comments": {"nodes": [comment(number, login, body), *replies]}}
         replies = [comment(11, "dev"), comment(12, "kodi-review"), comment(13, "author")]
         threads = [thread("T1", 1, replies=replies), thread("T2", 2),
-                   thread("T3", 3, resolved=True), thread("T4", 4, login="coderabbitai"),
+                   thread("T3", 3, resolved=True, replies=[comment(31, "author")]),
+                   thread("T4", 4, login="coderabbitai"),
                    thread("T5", 5, body="**Minor: A**"), thread("T6", 6, login="dev"),
                    thread("T7", 7)]
         with tempfile.TemporaryDirectory() as tmp, \
@@ -3429,8 +3430,8 @@ class FollowUpTests(unittest.TestCase):
             review.cmd_resolve()
         self.assertEqual([c.kwargs["id"] for c in gql.call_args_list], ["T1", "T7"])
         self.assertEqual([c.args for c in req.call_args_list],
-                         [("POST", f"/repos/{review.REPO}/pulls/comments/13/reactions",
-                           {"content": "+1"})])
+                         [("POST", f"/repos/{review.REPO}/pulls/comments/{number}/reactions",
+                           {"content": "+1"}) for number in (13, 31)])
 
     def test_push_recheck_needs_an_open_finding_and_room(self):
         """A push reviews first or with an open finding, below the daily limit, within size."""

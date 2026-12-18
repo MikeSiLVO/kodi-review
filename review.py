@@ -2587,15 +2587,16 @@ def cmd_resolve():
         if thread["id"] in reopen and thread["isResolved"]:
             mark_thread(UNRESOLVE_MUTATION, "reopen", thread["id"])
         elif settled_here(thread, queued):
-            mark_thread(RESOLVE_MUTATION, "resolve", thread["id"])
+            if not thread["isResolved"]:
+                mark_thread(RESOLVE_MUTATION, "resolve", thread["id"])
             thumbs_up_reply(thread)
 
 
 def settled_here(thread, queued):
-    """Whether the open thread starts with the bot's settled finding that this run queued."""
+    """Whether the thread starts with the bot's settled finding that this run queued."""
     first = (thread["comments"]["nodes"] or [{}])[0]
     author = first.get("author") or {}
-    return (first.get("databaseId") in queued and not thread["isResolved"]
+    return (first.get("databaseId") in queued
             and author.get("login") == BOT_ACTOR and author.get("__typename") == "Bot"
             and bool(SETTLED.match(first.get("body") or "")))
 
