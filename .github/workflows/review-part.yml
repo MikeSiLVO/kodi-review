@@ -32,6 +32,10 @@ on:
         required: true
       LEDGER_KEY:
         required: false
+    outputs:
+      queued:
+        description: "true when the account's usage stopped the run, so the relay starts it again"
+        value: ${{ jobs.run.outputs.queued }}
 
 jobs:
   run:
@@ -40,6 +44,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      queued: ${{ steps.finished.outputs.queued }}
     env:
       BOT: .kodi-review-bot
       PART: ${{ inputs.part }}
@@ -145,6 +151,7 @@ jobs:
 
       - name: Review
         id: claude
+        continue-on-error: true
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
@@ -255,3 +262,10 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
           path: ${{ runner.temp }}/review
+
+      - name: Fail a review that did not finish, unless it is queued
+        id: finished
+        if: ${{ !cancelled() && steps.claude.outcome == 'failure' }}
+        run: |
+          jq -e '.queued == true' .kodi-review-run/result.json > /dev/null
+          echo "queued=true" >> "$GITHUB_OUTPUT"

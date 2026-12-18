@@ -374,6 +374,7 @@ jobs:
       issues: read
     outputs:
       prepared: ${{ steps.prep.outputs.prepared }}
+      queued: ${{ steps.finished.outputs.queued }}
       head_sha: ${{ steps.refs.outputs.head_sha }}
       folder: ${{ steps.refs.outputs.folder }}
       parts: ${{ steps.prep.outputs.parts }}
@@ -670,6 +671,7 @@ jobs:
       - name: Review
         id: claude
         if: env.MODE != 'format' && steps.prep.outputs.parts == ''
+        continue-on-error: true
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
@@ -779,6 +781,13 @@ jobs:
             .kodi-review-run/addon-check.json
             .kodi-review-run/claims.json
             .kodi-review-run/ledger.enc
+
+      - name: Fail a review that did not finish, unless it is queued
+        id: finished
+        if: ${{ !cancelled() && steps.claude.outcome == 'failure' }}
+        run: |
+          jq -e '.queued == true' .kodi-review-run/result.json > /dev/null
+          echo "queued=true" >> "$GITHUB_OUTPUT"
 
   part:
     needs: review
@@ -987,6 +996,25 @@ jobs:
         run: |
           [[ "$UPSTREAM_PR" =~ ^[0-9]+$ && "$REACTION" =~ ^[0-9]+$ ]] || exit 1
           gh api --method DELETE "repos/$UPSTREAM/issues/$UPSTREAM_PR/reactions/$REACTION"
+
+  # GitHub mails on a failed run, never a cancelled one
+  queued:
+    needs: [review, whole, post, record, unmark]
+    if: >-
+      ${{ !cancelled() && (needs.review.outputs.queued == 'true'
+      || needs.whole.outputs.queued == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Mark the run as queued
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "::notice::Queued after a usage limit; the review runs again on its own."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          sleep 60
 
   check:
     if: >-
