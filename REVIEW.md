@@ -335,7 +335,9 @@ Exits:
   call, how often or how fast a device sends. A race is never such a step once the tree or `lib/`
   shows which thread runs each access: when one thread writes shared state that another reads
   without the ordering "Where to look" asks for, the code shows the race, and what the race does
-  under a given compiler or standard library only sets the severity "Each finding" gives.
+  under a given compiler or standard library only sets the severity "Each finding" gives. Nor is
+  which callers or inputs in the tree reach the candidate's code: read them, then leave at
+  `unreachable` with the check that stops each one, or go on to the next step.
 
 ### 3. Never report
 
