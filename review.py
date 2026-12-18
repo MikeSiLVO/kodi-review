@@ -2480,6 +2480,25 @@ def hide_summaries(comments):
                 print(f"Could not delete summary {comment['id']}: {refused}")
 
 
+def post_review(head, comments):
+    """Post line comments as one review; a 5xx or network error passes if the review landed."""
+    path = f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/reviews"
+    # margin for a runner clock ahead of GitHub's
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+    try:
+        request("POST", path, {"commit_id": head, "event": "COMMENT", "comments": comments})
+    except OSError as err:
+        if isinstance(err, urllib.error.HTTPError) and err.code < 500:
+            raise
+        for pause in READ_RETRY_PAUSES:
+            time.sleep(pause)
+            if any((r.get("user") or {}).get("login") == BOT_LOGIN and r.get("commit_id") == head
+                   and (r.get("submitted_at") or "") >= since for r in paged(path)):
+                print(f"The review landed despite the error ({err})", file=sys.stderr)
+                return
+        raise
+
+
 def post_summary(sha, text, final=True):
     """Post a summary tagged with its commit; a finished one hides earlier summaries and notes."""
     earlier = summary_comments(notes=True) if final else []
@@ -2697,8 +2716,7 @@ def cmd_post():
                                         sum(tid in marked for tid in fixed), still_open,
                                         sum(tid in marked for tid in withdrawn)))
     if inline:
-        request("POST", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/reviews",
-                {"commit_id": head, "event": "COMMENT", "comments": inline})
+        post_review(head, inline)
     if reply:
         post_standing_reply(*reply)
     post_summary(head, summary)

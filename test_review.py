@@ -1269,6 +1269,61 @@ class SettledVerdictTests(unittest.TestCase):
         self.assertEqual(self.settle("Needs a maintainer decision"), "Needs a maintainer decision")
 
 
+class ErroredReviewPostTests(unittest.TestCase):
+    """A review post that errors, though GitHub may still have created the review."""
+
+    HEAD = "b" * 40
+    LATER = "2999-01-01T00:00:00Z"
+
+    def post(self, error, reviews):
+        """Post through cmd_post with the review post failing; return request mock, keep paged's."""
+        def answer(method, path, body=None, **_):
+            if method == "POST" and path.endswith("/reviews"):
+                raise error
+
+        finding = {"path": "a.cpp", "line": 2, "severity": "Minor", "title": "Typo",
+                   "problem": "A typo.", "fix": "Fix it."}
+        files = [{"filename": "a.cpp", "patch": "@@ -1,2 +1,3 @@\n x\n+y\n z"}]
+        with mock.patch.object(review, "summary_comments", return_value=[]), \
+                mock.patch.object(review, "changed_files", return_value=files), \
+                mock.patch.object(review, "paged", return_value=reviews) as self.paged, \
+                mock.patch.object(review.time, "sleep"), \
+                mock.patch.object(review, "request", side_effect=answer) as request, \
+                mock.patch.dict(os.environ, {"HEAD_SHA": self.HEAD, "FORK_PR": "7", "RESULT":
+                                             json.dumps(dict(RESULT, findings=[finding]))}):
+            review.cmd_post()
+        return request
+
+    def test_landed_review_goes_on_to_the_summary(self):
+        """A 502 or a lost connection on a review the bot finds on the head still gets a summary."""
+        ours = {"user": {"login": review.BOT_LOGIN}, "commit_id": self.HEAD,
+                "submitted_at": self.LATER}
+        for error in (urllib.error.HTTPError("/reviews", 502, "Bad Gateway", Message(), None),
+                      urllib.error.URLError("timed out")):
+            method, path, body = self.post(error, [ours]).call_args.args
+            self.assertEqual(method, "POST")
+            self.assertTrue(path.endswith("/issues/7/comments"))
+            self.assertTrue(body["body"].startswith(f"<!-- kodi-review sha={self.HEAD} -->"))
+
+    def test_missing_review_fails(self):
+        """Another bot's review, an older one or a deleted user's does not count as landed."""
+        error = urllib.error.HTTPError("/reviews", 502, "Bad Gateway", Message(), None)
+        others = [{"user": {"login": "coderabbitai[bot]"}, "commit_id": self.HEAD,
+                   "submitted_at": self.LATER},
+                  {"user": {"login": review.BOT_LOGIN}, "commit_id": self.HEAD,
+                   "submitted_at": "2000-01-01T00:00:00Z"},
+                  {"user": None, "commit_id": self.HEAD, "submitted_at": self.LATER}]
+        with self.assertRaises(urllib.error.HTTPError):
+            self.post(error, others)
+
+    def test_client_error_fails_without_looking(self):
+        """A 4xx answer fails the post at once, with no look for a landed review."""
+        error = urllib.error.HTTPError("/reviews", 422, "Unprocessable", Message(), None)
+        with self.assertRaises(urllib.error.HTTPError):
+            self.post(error, [])
+        self.paged.assert_not_called()
+
+
 class FailedRunTests(unittest.TestCase):
     """Failed runs, which keep the recorded commit."""
 
