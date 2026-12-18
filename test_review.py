@@ -3075,6 +3075,23 @@ class LedgerTests(unittest.TestCase):
             self.assertNotIn(b"a.cpp:9", ledger)
             self.assertEqual(review.unseal(ledger), self.DROPPED)
 
+    def test_keep_adds_back_recalled_entries_the_run_left_out(self):
+        """A recalled entry the result does not return under its id stays in the ledger."""
+        answered = dict(self.DROPPED[0], id="d1", reason="unreachable")
+        missed = dict(self.DROPPED[0], id="d2", place="b.cpp:4")
+        output = dict(RESULT, dropped=[answered] + self.DROPPED)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, self.KEY):
+            run, execution = Path(tmp, "run"), Path(tmp, "execution.json")
+            run.mkdir()
+            (run / "dropped.json").write_text(json.dumps([dict(answered, reason="unproven"),
+                                                          missed]))
+            execution.write_text(json.dumps([{"type": "result", "structured_output": output}]))
+            with mock.patch.object(review, "RUN_DIR", run), \
+                    mock.patch.object(sys, "argv", ["review.py", "keep", str(execution)]):
+                review.cmd_keep()
+            self.assertEqual(review.unseal((run / review.LEDGER).read_bytes()),
+                             [answered] + self.DROPPED + [missed])
+
     def test_no_key_no_ledger(self):
         """Without the key the dropped list is still kept out of the result, and nowhere else."""
         output = dict(RESULT, dropped=self.DROPPED)

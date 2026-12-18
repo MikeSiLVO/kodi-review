@@ -3902,7 +3902,7 @@ def usage_lines(messages):
 
 
 def cmd_keep():
-    """Keep the run's result in result.json, or a withheld marker; seal its dropped list apart."""
+    """Keep run's result in result.json or withheld marker; seal dropped plus recalled apart."""
     try:
         messages = json.loads(Path(sys.argv[2]).read_text())
     except (OSError, IndexError, json.JSONDecodeError):
@@ -3917,7 +3917,17 @@ def cmd_keep():
     RUN_DIR.mkdir(exist_ok=True)
     (RUN_DIR / "result.json").write_text(text)
     if isinstance(dropped, list) and not CREDENTIAL.search(json.dumps(dropped)):
-        seal(dropped)
+        seal(with_recalled(dropped))
+
+
+def with_recalled(dropped):
+    """Return the dropped list with every recalled entry the run left out added back unchanged."""
+    try:
+        recalled = json.loads((RUN_DIR / "dropped.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return dropped
+    returned = {item.get("id") for item in dropped if isinstance(item, dict)}
+    return dropped + [entry for entry in recalled if entry.get("id") not in returned]
 
 
 def seal(items):
