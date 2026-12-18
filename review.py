@@ -2476,6 +2476,9 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
         parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
     effort = MESSAGES_EFFORT if scope == MESSAGES_SCOPE else ""
     footer = [f"Reviewed up to {head[:12]}{scope}{reviewer_model(effort)}"]
+    if held := status.get("held"):
+        footer.append(f"Held by the daily review limit from {held:%H:%M} UTC "
+                      f"on {held:%B} {held.day}")
     if status.get("knowledge"):
         footer.append(f"Kodi context: {', '.join(status['knowledge'])}")
     if counted["findings"]:
@@ -2526,9 +2529,18 @@ def post_review(head, comments):
         raise
 
 
-def post_summary(sha, text, final=True):
+def held_since(notes):
+    """When the daily limit began holding this push's review, or None when it held none."""
+    last = notes[-1] if notes else {"body": ""}
+    if os.environ.get("SOURCE") != "push" or not last["body"].startswith(LIMIT_MARKER):
+        return None
+    return datetime.fromisoformat(last["created_at"].replace("Z", "+00:00"))
+
+
+def post_summary(sha, text, final=True, earlier=None):
     """Post a summary tagged with its commit; a finished one hides earlier summaries and notes."""
-    earlier = summary_comments(notes=True) if final else []
+    if earlier is None:
+        earlier = summary_comments(notes=True) if final else []
     request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
             {"body": f"<!-- kodi-review sha={sha} -->\n{text}"})
     if earlier:
@@ -2719,11 +2731,12 @@ def cmd_post():
     still_open += [{"severity": f["severity"]} for f in standing]
     answers = claim_answers(result)
     rulings = wrong_rulings(load_addon_check(), answers, result)
+    earlier = summary_comments(notes=True)
     status = load_status()
     status = dict(status, reviews=writer_reviews(status.get("reviews")),
                   format=posted_format(load_format(), head), claims=claim_lines(answers),
                   addon=standing_errors(load_addon_check(), answers, result),
-                  standing=standing_lines(standing))
+                  standing=standing_lines(standing), held=held_since(earlier))
     summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open,
                                     len(withdrawn)))
     for comment in inline:
@@ -2746,7 +2759,7 @@ def cmd_post():
         post_review(head, inline)
     if reply:
         post_standing_reply(*reply)
-    post_summary(head, summary)
+    post_summary(head, summary, earlier=earlier)
     post_claim_answers(answers, head)
     post_rulings(rulings, head)
 

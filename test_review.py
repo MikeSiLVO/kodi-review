@@ -1401,6 +1401,18 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual([c["id"] for c in review.summary_comments()], [1])
             self.assertEqual([c["id"] for c in review.summary_comments(notes=True)], [1, 3, 4])
 
+    def test_held_review_names_the_limit(self):
+        """A push review after a limit note says in the footer when the limit began holding it."""
+        note = {"id": 3, "node_id": "N3", "user": {"type": "Bot"},
+                "created_at": "2026-12-17T14:27:38Z", "body": f"{review.LIMIT_MARKER}until=x -->"}
+        with mock.patch.dict(os.environ, {"SOURCE": "push"}):
+            held = review.held_since([self.summary(1), note])
+            self.assertIsNone(review.held_since([note, self.summary(2)]))
+        with mock.patch.dict(os.environ, {"SOURCE": "mention"}):
+            self.assertIsNone(review.held_since([self.summary(1), note]))
+        text = review.summary_text(RESULT, {"held": held}, "f" * 40, [], "")
+        self.assertIn("<br>Held by the daily review limit from 14:27 UTC on December 17", text)
+
     def test_refused_hide_deletes(self):
         """A summary GitHub refuses to hide is deleted instead."""
         rest, _ = self.post([self.summary(1), self.summary(2)], refuse=True)
@@ -3308,6 +3320,7 @@ class WithheldTests(unittest.TestCase):
         result = dict(RESULT, summary="Found ghp_" + "a" * 36 + " in the log.")
         comment = {"id": 1, "body": f"<!-- kodi-review sha={'a' * 40} -->\nold"}
         with mock.patch.object(review, "summary_comment", return_value=comment), \
+                mock.patch.object(review, "summary_comments", return_value=[comment]), \
                 mock.patch.object(review, "changed_files", return_value=[]), \
                 mock.patch.object(review, "request") as request, \
                 mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
