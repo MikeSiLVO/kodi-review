@@ -3105,16 +3105,46 @@ def check_recheck():
     if summaries and not any(claim["unanswered"] for claim in claims):
         skip_kept_code()
     lines = counted_lines()
-    limit = LARGE_RECHECK_LIMIT if lines > LARGE_FROM else RECHECK_LIMIT
-    others = other_reviews(pr, checks) if pr else {}
-    if room := room_at(sum(others.values(), summaries), limit):
-        say_once(f"limit until={room:%Y-%m-%dT%H:%M:%SZ}", LIMIT_NOTE.format(
-            limit=limit, place=limit_place(others), time=f"{room:%H:%M}",
-            day=f"{room:%B} {room.day}"))
-        skip_run(f"{limit} reviews in the last day; the next waits until {room:%H:%M} UTC.")
+    if hold := daily_hold(summaries, lines, pr, checks):
+        say_once(hold[0], hold[1])
+        skip_run(hold[2])
     if refusal := size_refusal(lines):
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
+
+
+def daily_hold(summaries, lines, pr=None, checks=()):
+    """Return the limit note's key and text and the skip reason while the daily limit holds."""
+    limit = LARGE_RECHECK_LIMIT if lines > LARGE_FROM else RECHECK_LIMIT
+    others = other_reviews(pr, checks) if pr and checks else {}
+    if not (room := room_at(sum(others.values(), summaries), limit)):
+        return None
+    return (f"limit until={room:%Y-%m-%dT%H:%M:%SZ}",
+            LIMIT_NOTE.format(limit=limit, place=limit_place(others), time=f"{room:%H:%M}",
+                              day=f"{room:%B} {room.day}"),
+            f"{limit} reviews in the last day; the next waits until {room:%H:%M} UTC.")
+
+
+def check_limits(asked):
+    """Check an ask fits: refuse past the size limit, hold an unforced review ask past the daily."""
+    lines = counted_lines()
+    if refusal := size_refusal(lines):
+        refuse("size", refusal)
+    if asked == "review" and os.environ.get("FORCE") != "1":
+        hold_asked_review(lines)
+
+
+def hold_asked_review(lines):
+    """Hold a review ask by the daily limit in an auto review repo: note it, refuse the ask."""
+    if REPO not in AUTO_REVIEW_REPOS:  # a resumed push review there needs an open finding
+        return
+    pr, checks = None, []
+    if check_starts_review():
+        pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+        checks = addon_comments()
+    if hold := daily_hold(summary_comments(), lines, pr, checks):
+        say_once(hold[0], hold[1])
+        refuse(hold[0], hold[2])
 
 
 def say_once(key, text):
@@ -3471,7 +3501,7 @@ def refuse_unneeded(comment, asked, reply):
 
 
 def cmd_trigger():
-    """Exit unless allowed; tell refused mentions why, 0 if relay; react to non-help mentions."""
+    """Exit unless allowed; tell refused mentions why, 0 if relay; react unless help or a reply."""
     if os.environ.get("SOURCE") == "push":
         check_push()
         return
@@ -3494,8 +3524,8 @@ def cmd_trigger():
         sys.exit("Refused by the relay, but this run finds nothing to refuse.")
     if asked == "review" and os.environ.get("FORCE") != "1":
         refuse_reviewed(comment)
-    if mode in ("review", "answer") and (refusal := size_refusal(counted_lines())):
-        refuse("size", refusal)
+    if mode in ("review", "answer"):
+        check_limits(asked)
     if reply or asked == "help":
         return
     try:

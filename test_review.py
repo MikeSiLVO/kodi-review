@@ -2264,6 +2264,28 @@ class TriggerTests(unittest.TestCase):
             self.assertEqual(calls[-1],
                              ("POST", f"/repos/{review.REPO}/issues/comments/5/reactions"))
 
+    def test_review_ask_is_held_by_the_daily_limit(self):
+        """In an auto review repo the daily limit holds a review ask as a push; force skips it."""
+        now = datetime.now(timezone.utc)
+        asked = dict(self.comment(), created_at=f"{now:%Y-%m-%dT%H:%M:%SZ}")
+        busy = [("b" * 40, f"{now - timedelta(hours=h):%Y-%m-%dT%H:%M:%SZ}")
+                for h in range(1, review.RECHECK_LIMIT + 1)]
+        for repo, summaries, force, held in (("xbmc/xbmc", busy, False, True),
+                                             ("xbmc/xbmc", busy[1:], False, False),
+                                             ("xbmc/xbmc", busy, True, False),
+                                             ("o/r", busy, False, False)):
+            with mock.patch.object(review, "REPO", repo), \
+                    mock.patch.object(review, "say_once") as said:
+                code = self.run_trigger(asked, summaries=summaries, force=force)[1]
+            self.assertEqual(said.called, held, (repo, len(summaries), force))
+            if held:
+                key, note = said.call_args.args
+                self.assertTrue(key.startswith("limit until="), key)
+                self.assertIn("I'll review the latest changes after", note)
+                self.assertIn("reviews in the last day; the next waits until", str(code))
+            else:
+                self.assertIsNone(code, (repo, len(summaries), force))
+
     def test_large_pull_request_is_refused(self):
         """Review or question over the size limit is refused; docs, Markdown and PO don't count."""
         large = [{"filename": "xbmc/a.cpp", "additions": review.SIZE_LIMIT, "deletions": 1}]
