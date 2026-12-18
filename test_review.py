@@ -3020,6 +3020,42 @@ class PartTests(unittest.TestCase):
         self.assertEqual([len(review.changed_lines(p)) for p in review.diff_parts(diff)],
                          [1_200, 1_200, 1_400])
 
+    @staticmethod
+    def rebased(was, now, full):
+        """Run the rebased command on these diffs; return new.diff's text, or None if not made."""
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            (run / "was.diff").write_text(was)
+            (run / "now.diff").write_text(now)
+            (run / "full.diff").write_text(full)
+            argv = ["review.py", "rebased", str(run / "was.diff"), str(run / "now.diff")]
+            with mock.patch.object(review, "RUN_DIR", run), mock.patch.object(sys, "argv", argv), \
+                    mock.patch("builtins.print"):
+                review.cmd_rebased()
+            new = run / "new.diff"
+            return new.read_text() if new.exists() else None
+
+    def test_rebase_reviews_only_the_files_it_altered(self):
+        """A conflicted rebase's new.diff holds full.diff's files whose own change it altered."""
+        def file(name, at, *rows):
+            return (f"diff --git a/{name} b/{name}\nindex {at}1..{at}2 100644\n--- a/{name}\n"
+                    f"+++ b/{name}\n@@ -{at},2 +{at},3 @@ f()\n" + "".join(f"{r}\n" for r in rows))
+        moved = file("xbmc/moved.cpp", 10, " a", "+b", " c")
+        altered = file("xbmc/altered.cpp", 5, " a", "-b", "+c")
+        added = ("diff --git a/xbmc/added.cpp b/xbmc/added.cpp\nnew file mode 100644\n"
+                 "--- /dev/null\n+++ b/xbmc/added.cpp\n@@ -0,0 +1 @@\n+x\n")
+        carried = file("xbmc/carried.cpp", 3, " a", "+b", " c")
+        was = (file("xbmc/moved.cpp", 1, " a", "+b", " c") + file("xbmc/altered.cpp", 5,
+               " a", "-b", "+B") + file("xbmc/carried.cpp", 3, " a", "+B", " c"))
+        now = moved + altered + added + carried
+        self.assertEqual(self.rebased(was, now, moved + altered + added), altered + added)
+        self.assertEqual(self.rebased(now, now, moved + altered + added), "")
+
+    def test_wide_rebase_keeps_the_full_review(self):
+        """A rebase that altered a wide diff's worth of files keeps the full review: no new.diff."""
+        wide = self.section("xbmc/a.cpp", 1, review.PART_FROM + 1)
+        self.assertIsNone(self.rebased("", wide, wide))
+
     def test_hunk_cut_keeps_both_sides_numbered(self):
         """A cut hunk's pieces carry the old and new line numbers each side has reached."""
         body = "".join(f" c{n}\n-o{n}\n+n{n}\n+}}\n" for n in range(1, 401))

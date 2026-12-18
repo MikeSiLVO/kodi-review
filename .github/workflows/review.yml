@@ -546,11 +546,18 @@ jobs:
               # last review's change on current base; its commit may be rebased or force-pushed away
               if [ -n "$prev_base" ] \
                   && git fetch -q --no-tags --depth=1 ${ADDON_FOLDER:+--filter=blob:none} origin \
-                    "$prev" "$prev_base" "$BASE_SHA" \
-                  && was=$(git merge-tree --write-tree --merge-base="$prev_base" "$BASE_SHA" \
+                    "$prev" "$prev_base" "$BASE_SHA"; then
+                if was=$(git merge-tree --write-tree --merge-base="$prev_base" "$BASE_SHA" \
                     "$prev"); then
-                git diff "$was" "$HEAD_SHA" "${limit[@]}" > .kodi-review-run/new.diff \
-                  || rm -f .kodi-review-run/new.diff
+                  git diff "$was" "$HEAD_SHA" "${limit[@]}" > .kodi-review-run/new.diff \
+                    || rm -f .kodi-review-run/new.diff
+                # replay conflicts like the rebase did: review only the files the rebase altered
+                elif git diff "$prev_base" "$prev" "${limit[@]}" > "$RUNNER_TEMP/was.diff" \
+                    && git diff "$BASE_SHA" "$HEAD_SHA" "${limit[@]}" > "$RUNNER_TEMP/now.diff"
+                then
+                  python3 "$BOT/review.py" rebased "$RUNNER_TEMP/was.diff" \
+                    "$RUNNER_TEMP/now.diff" || rm -f .kodi-review-run/new.diff
+                fi
               fi
               [ -f .kodi-review-run/new.diff ] || echo "::notice::Full review: the change" \
                 "reviewed at ${prev:0:12} could not be replayed on base ${BASE_SHA:0:12}"

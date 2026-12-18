@@ -3888,6 +3888,28 @@ def cmd_parts():
         print(json.dumps([str(number) for number in range(1, len(parts) + 1)]))
 
 
+def change_by_file(diff):
+    """Map each file of a diff to its section's stable patch-id, or the section without one."""
+    return {name: patch_id(diff[start:end]) or diff[start:end]
+            for start, end, name in diff_sections(diff)}
+
+
+def cmd_rebased():
+    """Write new.diff: full.diff's, else the new diff's, files a rebase altered; none if wide."""
+    was, now = (change_by_file(Path(name).read_text(errors="replace")) for name in sys.argv[2:4])
+    full = RUN_DIR / "full.diff"
+    diff = (full if full.exists() else Path(sys.argv[3])).read_text(errors="replace")
+    moved = {name for name, change in now.items() if was.get(name) != change}
+    sections = [(diff[start:end], name) for start, end, name in diff_sections(diff)]
+    kept = [text for text, name in sections if name in moved]
+    if diff_parts("".join(kept)):
+        print(f"The rebase altered {len(kept)} files, too wide for new.diff: full review")
+        return
+    (RUN_DIR / "new.diff").write_text("".join(kept))
+    print(f"The rebase altered the change in {len(kept)} of {len(sections)} files; "
+          "new.diff holds those")
+
+
 def part_result(number):
     """Load one part run's kept result, or None when the run returned nothing usable."""
     try:
@@ -4917,6 +4939,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "ruling": cmd_ruling, "start": cmd_start,
             "refresh": cmd_refresh, "explain": cmd_explain,
             "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
+            "rebased": cmd_rebased,
             "recall": cmd_recall, "libs": cmd_libs}
 
 if __name__ == "__main__":
