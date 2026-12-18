@@ -37,7 +37,7 @@ A 👎 from a team member or the pull request's author on an open finding gets a
 
 ## When nothing runs
 
-An ask that won't run gets a reply saying why: the pull request or issue is closed, it was asked on an issue rather than a pull request, the command doesn't run in that repository, it needs write access, or that commit is already checked. Each reason is given once per thread; asking again gets a 😕 reaction instead. A reply under a finding from someone without write access gets no answer.
+An ask that won't run gets a reply saying why: the pull request or issue is closed, it was asked on an issue rather than a pull request, the command doesn't run in that repository, it needs write access, that commit is already checked, or a review of the head posted after the ask already answers it (the reply links that review). Each reason is given once per thread; asking again gets a 😕 reaction instead. A reply under a finding from someone without write access gets no answer.
 
 A comment, opening or push that GitHub fails to deliver to the bot is sent again within about 10 minutes, up to three tries in all, while it is under two hours old.
 

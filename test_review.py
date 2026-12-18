@@ -2070,12 +2070,12 @@ class TriggerTests(unittest.TestCase):
 
     def run_trigger(self, comment, access: str | None = "write", asker="issue/5", mode="review",
                     posted=(), skins=(), source="mention", build="kdk=1 style=a", thread=None,
-                    told=(), addons=(), base="omega", force=False, files=()):
+                    told=(), addons=(), base="omega", force=False, files=(), summaries=()):
         """Run trigger on fake replies, saving output; return requests and exit code or skip."""
         calls, refusals = [], []
 
         def reply(method, path, body=None, raw=False):
-            """Reply like GitHub for the comment, the commenter's access and the bot's checks."""
+            """Reply like GitHub for the comment, the commenter's access and the bot's comments."""
             calls.append((method, path))
             if comment is None:
                 refusals.append(urllib.error.HTTPError(path, 404, "Not Found", Message(), None))
@@ -2100,7 +2100,10 @@ class TriggerTests(unittest.TestCase):
                            for sha in skins]
                         + [{"user": {"type": "Bot"},
                             "body": f"<!-- kodi-review addon sha={sha}@omega kdk=1 style=a -->"}
-                           for sha in addons])
+                           for sha in addons]
+                        + [{"user": {"type": "Bot"}, "body": f"<!-- kodi-review sha={sha} -->",
+                            "created_at": when, "html_url": "https://github.com/o/r/pull/7#c"}
+                           for sha, when in summaries])
             if path.endswith("/permission"):
                 if access is None:
                     refusals.append(urllib.error.HTTPError(path, 404, "Not Found", Message(), None))
@@ -2136,6 +2139,20 @@ class TriggerTests(unittest.TestCase):
         calls, code = self.run_trigger(self.comment())
         self.assertIsNone(code)
         self.assertEqual(calls[-1], ("POST", f"/repos/{review.REPO}/issues/comments/5/reactions"))
+
+    def test_review_ask_answered_by_a_later_summary_of_the_head_is_refused(self):
+        """A review ask a later summary of the head answers gets its link; others run."""
+        asked = dict(self.comment(), created_at="2026-12-17T14:50:00Z")
+        calls, code = self.run_trigger(asked, summaries=[("a" * 40, "2026-12-17T14:55:00Z")])
+        self.assertIn("is already posted: https://github.com/o/r/pull/7#c", str(code))
+        self.assertEqual(calls[-1], ("POST", f"/repos/{review.REPO}/issues/7/comments"))
+        for summaries, force in (([("a" * 40, "2026-12-17T14:40:00Z")], False),
+                                 ([("b" * 40, "2026-12-17T14:55:00Z")], False),
+                                 ([("a" * 40, "2026-12-17T14:55:00Z")], True)):
+            calls, code = self.run_trigger(asked, summaries=summaries, force=force)
+            self.assertIsNone(code, summaries)
+            self.assertEqual(calls[-1],
+                             ("POST", f"/repos/{review.REPO}/issues/comments/5/reactions"))
 
     def test_large_pull_request_is_refused(self):
         """Review or question over the size limit is refused; docs, Markdown and PO don't count."""

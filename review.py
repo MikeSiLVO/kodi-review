@@ -3261,6 +3261,20 @@ def refuse_formatted():
                f"The commits check of `{head[:12]}` is already posted.")
 
 
+def refuse_reviewed(comment):
+    """Refuse a review ask a summary of the head, posted after the ask, already answers."""
+    summary = summary_comment()
+    if not summary or summary["created_at"] < comment["created_at"]:
+        return
+    match = MARKER.match(summary["body"])
+    if not match:
+        return
+    head = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["head"]["sha"]
+    if match.group(1) == head:
+        refuse(f"reviewed sha={head}",
+               f"The review of `{head[:12]}` is already posted: {summary['html_url']}")
+
+
 def refuse_access(comment, asked, again, reply):
     """Refuse an ask from a commenter without write access; skip quietly on such a reply."""
     login = (comment.get("user") or {}).get("login", "")
@@ -3312,6 +3326,8 @@ def cmd_trigger():
     refuse_unneeded(comment, asked, reply)
     if mode == "refuse":
         sys.exit("Refused by the relay, but this run finds nothing to refuse.")
+    if asked == "review" and os.environ.get("FORCE") != "1":
+        refuse_reviewed(comment)
     if mode in ("review", "answer") and (refusal := size_refusal(counted_lines())):
         refuse("size", refusal)
     if reply or asked == "help":
