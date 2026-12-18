@@ -2798,6 +2798,13 @@ class PreloadTests(unittest.TestCase):
         self.assertIn("Not loaded: full.diff, tests.txt.", text)
         self.assertNotIn("sections left out", text)
 
+    def test_private_file_only_named(self):
+        """A private file's text stays out of the preload, which names it for a Read."""
+        text, _ = self.preload({"pr.json": "{}\n", "dropped.json": '[{"id": "d1"}]\n'})
+        self.assertNotIn('"d1"', text)
+        self.assertIn("Not loaded: dropped.json.", text)
+        self.assertIn("continuing wherever a Read stops short: dropped.json.", text)
+
     def test_nothing_to_load(self):
         """Without prepared files nothing is printed."""
         with tempfile.TemporaryDirectory() as tmp, \

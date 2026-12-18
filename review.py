@@ -402,9 +402,11 @@ LEADING_QUOTES = re.compile(r"(?:[ \t]*(?:>[^\n]*)?\n)*")
 AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
-             "dropped.json", "parts.json", "scope.diff", "new.diff", "touches.txt", "tests.txt",
+             "parts.json", "scope.diff", "new.diff", "touches.txt", "tests.txt",
              "feedback.md", "rulings.md", "discussion.md", "piers.txt", "related.md",
              "original.diff", "full.diff")
+# the action's inputs show in the public run log; these are named for a Read instead
+UNLOGGED = ("dropped.json",)
 # the action passes its inputs as one JSON env var, and Linux refuses one over 128 KiB
 PRELOAD_JSON_LIMIT = 110_000
 PRELOAD_HEAD_ROOM = 2_000
@@ -3590,17 +3592,19 @@ def preload_head(whole, partly, missing, mark):
 
 
 def cmd_preload():
-    """Print prepared files between this run's markers, whole by value, then starts of the rest."""
+    """Print prepared files between markers, whole or in part by value; private ones by name."""
     mark = secrets.token_hex(8)
     texts = {}
-    for name in preload_order():
+    for name in [*preload_order(), *UNLOGGED]:
         path = RUN_DIR / name
         text = path.read_text(errors="replace") if path.exists() else ""
         if text.strip():
             texts[name] = text
+    unlogged = [name for name in UNLOGGED if texts.pop(name, None)]
     blocks, whole, partly, missing = preload_fill(texts, mark)
     if blocks:
-        print(preload_head(whole, partly, missing, mark) + "\n\n" + "\n\n".join(blocks))
+        head = preload_head(whole, partly, [*missing, *unlogged], mark)
+        print(head + "\n\n" + "\n\n".join(blocks))
 
 
 def hunk_pieces(hunk, size):
