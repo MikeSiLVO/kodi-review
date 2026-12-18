@@ -2992,6 +2992,145 @@ class PartTests(unittest.TestCase):
                 self.assertEqual((Path(tmp) / "result.json").read_text(), text)
 
 
+class LedgerTests(unittest.TestCase):
+    """Dropped candidates kept encrypted for the next review and never in the public result."""
+
+    KEY = {"LEDGER_KEY": "test key"}
+    DROPPED = [{"id": "", "place": "a.cpp:3", "problem": "p", "reason": "disproved",
+                "proof": "a.cpp:9 checks it"}]
+
+    def sealed(self, items):
+        """Return ledger bytes sealing the given candidates under the test key."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, self.KEY), \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)):
+            review.seal(items)
+            return (Path(tmp) / review.LEDGER).read_bytes()
+
+    def test_keep_moves_dropped_into_the_ledger(self):
+        """The result loses its dropped list, which goes to the encrypted ledger only."""
+        output = dict(RESULT, dropped=self.DROPPED)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, self.KEY):
+            run, execution = Path(tmp, "run"), Path(tmp, "execution.json")
+            execution.write_text(json.dumps([{"type": "result", "structured_output": output}]))
+            with mock.patch.object(review, "RUN_DIR", run), \
+                    mock.patch.object(sys, "argv", ["review.py", "keep", str(execution)]):
+                review.cmd_keep()
+            self.assertEqual(json.loads((run / "result.json").read_text()), RESULT)
+            ledger = (run / review.LEDGER).read_bytes()
+            self.assertNotIn(b"a.cpp:9", ledger)
+            self.assertEqual(review.unseal(ledger), self.DROPPED)
+
+    def test_no_key_no_ledger(self):
+        """Without the key the dropped list is still kept out of the result, and nowhere else."""
+        output = dict(RESULT, dropped=self.DROPPED)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"LEDGER_KEY": ""}):
+            run, execution = Path(tmp, "run"), Path(tmp, "execution.json")
+            execution.write_text(json.dumps([{"type": "result", "structured_output": output}]))
+            with mock.patch.object(review, "RUN_DIR", run), \
+                    mock.patch.object(sys, "argv", ["review.py", "keep", str(execution)]):
+                review.cmd_keep()
+            self.assertNotIn("dropped", json.loads((run / "result.json").read_text()))
+            self.assertFalse((run / review.LEDGER).exists())
+
+    def test_wrong_key_reads_nothing(self):
+        """A ledger sealed under another key, or garbage, unseals to an empty list."""
+        ledger = self.sealed(self.DROPPED)
+        with mock.patch.dict(os.environ, {"LEDGER_KEY": "other"}):
+            self.assertEqual(review.unseal(ledger), [])
+        with mock.patch.dict(os.environ, self.KEY):
+            self.assertEqual(review.unseal(b"not a ledger"), [])
+
+    def test_merge_adds_the_parts_ledgers(self):
+        """The whole run's ledger ends up with its own entries and every part's."""
+        part = [dict(self.DROPPED[0], place="b.cpp:1")]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, self.KEY):
+            run, parts = Path(tmp, "run"), Path(tmp, "ledgers")
+            run.mkdir()
+            parts.mkdir()
+            (run / review.LEDGER).write_bytes(self.sealed(self.DROPPED))
+            (parts / "ledger-2.enc").write_bytes(self.sealed(part))
+            with mock.patch.object(review, "RUN_DIR", run), \
+                    mock.patch.object(sys, "argv", ["review.py", "merge", str(parts)]):
+                review.cmd_merge()
+            self.assertEqual(review.unseal((run / review.LEDGER).read_bytes()),
+                             self.DROPPED + part)
+
+    def test_recall_numbers_entries_and_keeps_a_copy_for_the_whole_run(self):
+        """Recall writes dropped.json with fresh ids; the whole run reads the copy it kept."""
+        ledger = self.sealed(self.DROPPED * 2)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, self.KEY), \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "fetch_ledger", return_value=ledger), \
+                mock.patch("builtins.print"):
+            with mock.patch.object(sys, "argv", ["review.py", "recall"]):
+                review.cmd_recall()
+            first = (Path(tmp) / "dropped.json").read_text()
+            (Path(tmp) / "dropped.json").unlink()
+            with mock.patch.object(sys, "argv", ["review.py", "recall", "kept"]):
+                review.cmd_recall()
+            self.assertEqual((Path(tmp) / "dropped.json").read_text(), first)
+        self.assertEqual([entry["id"] for entry in json.loads(first)], ["d1", "d2"])
+
+    def test_fetch_takes_the_newest_live_ledger(self):
+        """An expired ledger is skipped and the newest remaining one is downloaded."""
+        artifacts = {"artifacts": [
+            {"id": 1, "created_at": "2026-12-01T00:00:00Z", "expired": False},
+            {"id": 3, "created_at": "2026-12-09T00:00:00Z", "expired": True},
+            {"id": 2, "created_at": "2026-12-05T00:00:00Z", "expired": False}]}
+        archive = io.BytesIO()
+        with review.zipfile.ZipFile(archive, "w") as zipped:
+            zipped.writestr(review.LEDGER, b"sealed")
+        done = subprocess.CompletedProcess([], 0, stdout=archive.getvalue())
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/bot", "FORK_PR": "7"}), \
+                mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                mock.patch.object(review, "request", return_value=artifacts) as listed, \
+                mock.patch.object(review.subprocess, "run", return_value=done) as run:
+            self.assertEqual(review.fetch_ledger(), b"sealed")
+        self.assertIn("name=ledger-xbmc-xbmc-7", listed.call_args.args[1])
+        self.assertEqual(run.call_args.args[0][-1], "repos/o/bot/actions/artifacts/2/zip")
+
+    def test_libs_follow_the_calls_in_the_diff(self):
+        """FFmpeg comes for a libav call, the kernel's DRM files for GBM code, neither otherwise."""
+        cases = {"+  avcodec_send_packet(ctx, pkt);\n": (1, 0),
+                 "diff --git a/xbmc/windowing/gbm/DRMAtomic.cpp b/x\n": (0, 1),
+                 "+  int a = b;\n": (0, 0)}
+        for diff, (ffmpeg, linux) in cases.items():
+            with self.subTest(diff=diff), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "fetch_ffmpeg") as got_ffmpeg, \
+                    mock.patch.object(review, "fetch_linux") as got_linux:
+                (Path(tmp) / "full.diff").write_text(diff)
+                review.cmd_libs()
+                self.assertEqual((got_ffmpeg.call_count, got_linux.call_count), (ffmpeg, linux))
+
+    def ffmpeg(self, archive, digest):
+        """Run the FFmpeg fetch on a served tarball and pinned hash; return the .c files it left."""
+        pinned = f"LIBNAME=ffmpeg\nVERSION=9.1\nSHA512={digest}\n".encode()
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = archive
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "LIB_DIR", Path(tmp, "lib")), \
+                mock.patch.dict(os.environ, {"BASE_SHA": "b" * 40}), \
+                mock.patch.object(review, "request", return_value=pinned), \
+                mock.patch.object(review.urllib.request, "urlopen", return_value=response), \
+                mock.patch("builtins.print"):
+            review.fetch_ffmpeg()
+            return sorted(str(path.relative_to(tmp)) for path in Path(tmp).rglob("*.c"))
+
+    def test_ffmpeg_unpacks_only_the_libraries_of_a_matching_archive(self):
+        """A verified archive yields its library folders; a mismatched digest unpacks nothing."""
+        archive = io.BytesIO()
+        with review.tarfile.open(fileobj=archive, mode="w:xz") as tar:
+            for name in ("ffmpeg-9.1/libavcodec/decode.c", "ffmpeg-9.1/fftools/ffmpeg.c"):
+                info = review.tarfile.TarInfo(name)
+                info.size = 4
+                tar.addfile(info, io.BytesIO(b"int;"))
+        data = archive.getvalue()
+        digest = review.hashlib.sha512(data).hexdigest()
+        self.assertEqual(self.ffmpeg(data, digest), ["lib/ffmpeg-9.1/libavcodec/decode.c"])
+        self.assertEqual(self.ffmpeg(data, "0" * 128), [])
+
+
 class TouchesTests(unittest.TestCase):
     """The state and functions a change touches, with their uses, listed before the review."""
 

@@ -56,11 +56,13 @@ def workflow_value(pattern):
 
 
 def addon_schema():
-    """Return the review schema with the fields an add-on review leaves out."""
+    """Return the review schema as an add-on review uses it: fields left out, reasons added."""
     schema = json.loads((BOT / "schema.json").read_text())
     for name in ADDON_SCHEMA_DROPS:
         schema["properties"].pop(name, None)
     schema["required"] = [r for r in schema["required"] if r not in ("kodi22", "kodi22_reason")]
+    schema["properties"]["dropped"]["items"]["properties"]["reason"]["enum"] += ["limit",
+                                                                                "excepted"]
     return schema
 
 

@@ -30,6 +30,8 @@ on:
     secrets:
       CLAUDE_TEAM_OAUTH_TOKEN:
         required: true
+      LEDGER_KEY:
+        required: false
 
 jobs:
   run:
@@ -82,10 +84,22 @@ jobs:
           path: .kodi-review-run/results
           merge-multiple: true
 
+      - name: Recall the candidates the last review dropped
+        if: inputs.part == 'whole'
+        continue-on-error: true
+        env:
+          LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
+        run: python3 "$BOT/review.py" recall kept
+
       - name: Prepare the run
         id: prep
         run: |
           set -euo pipefail
+          rm -f .kodi-review-run/.dropped.enc
+          mkdir -p "$RUNNER_TEMP/ledgers"
+          if [ -d .kodi-review-run/results ]; then
+            find .kodi-review-run/results -name 'ledger-*.enc' -exec mv -t "$RUNNER_TEMP/ledgers" {} +
+          fi
           python3 "$BOT/review.py" part "$PART"
           rules=REVIEW.md prefix=
           cp "$BOT/schema.json" "$RUNNER_TEMP/schema.json"
@@ -99,9 +113,9 @@ jobs:
             echo "task=Review" >> "$GITHUB_OUTPUT"
           else
             cat "$BOT/$rules" "$BOT/${prefix}PART.md" > "$RUNNER_TEMP/instructions.md"
-            schema=$(jq -c '{type, additionalProperties, required: ["findings"],
+            schema=$(jq -c '{type, additionalProperties, required: ["findings", "dropped"],
               properties: (.properties | {findings: (.findings | del(.items.properties.message)),
-              set_aside} | with_entries(select(.value != null)))}' \
+              set_aside, dropped} | with_entries(select(.value != null)))}' \
               "$RUNNER_TEMP/schema.json")
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review part $PART of" >> "$GITHUB_OUTPUT"
@@ -195,13 +209,17 @@ jobs:
         if: always() && steps.prep.outcome == 'success'
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
         run: |
           python3 "$BOT/review.py" keep "$EXECUTION_FILE"
           if [ "$PART" = whole ]; then
-            python3 "$BOT/review.py" merge
+            python3 "$BOT/review.py" merge "$RUNNER_TEMP/ledgers"
           else
             mkdir -p "$RUNNER_TEMP/part"
             cp .kodi-review-run/result.json "$RUNNER_TEMP/part/part-$PART.json"
+            if [ -f .kodi-review-run/ledger.enc ]; then
+              cp .kodi-review-run/ledger.enc "$RUNNER_TEMP/part/ledger-$PART.enc"
+            fi
           fi
 
       - name: Hand the part's result to the whole run
@@ -211,7 +229,7 @@ jobs:
           name: part-${{ inputs.part }}
           retention-days: 1
           if-no-files-found: warn
-          path: ${{ runner.temp }}/part/part-${{ inputs.part }}.json
+          path: ${{ runner.temp }}/part/
 
       - name: Get the review job's files for the post job
         if: always() && inputs.part == 'whole' && steps.prep.outcome == 'success'
@@ -222,7 +240,11 @@ jobs:
 
       - name: Hand the result to the post job
         if: always() && inputs.part == 'whole' && steps.prep.outcome == 'success'
-        run: cp .kodi-review-run/result.json "$RUNNER_TEMP/review/result.json"
+        run: |
+          cp .kodi-review-run/result.json "$RUNNER_TEMP/review/result.json"
+          if [ -f .kodi-review-run/ledger.enc ]; then
+            cp .kodi-review-run/ledger.enc "$RUNNER_TEMP/review/ledger.enc"
+          fi
 
       - name: Upload the result for the post job
         if: always() && inputs.part == 'whole' && steps.prep.outcome == 'success'

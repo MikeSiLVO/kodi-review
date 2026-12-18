@@ -3,6 +3,7 @@
 import bisect
 import functools
 import hashlib
+import io
 import json
 import math
 import os
@@ -11,11 +12,13 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatch
@@ -242,6 +245,28 @@ MENTION = re.compile(r"(?<![\w/])@(?=[A-Za-z0-9])")
 CREDENTIAL = re.compile(r"sk-ant-|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_")
 WITHHELD = ("Withheld: the review output contained something that looks like a credential. "
             "Check the run.")
+LEDGER = "ledger.enc"
+RECALLED = ".dropped.enc"
+LEDGER_CIPHER = ("openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000",
+                 "-pass", "env:LEDGER_KEY")
+LIB_DIR = RUN_DIR / "lib"
+FFMPEG_CALLS = re.compile(r"\b(?:avcodec|avformat|avfilter|avutil|av_frame|av_packet|av_buffer"
+                          r"|av_hwdevice|av_hwframe|sws|swr)_\w+\s*\(|\bAV(?:CodecContext|Frame"
+                          r"|Packet|FormatContext|Stream|PixelFormat|BufferRef|HWDeviceContext"
+                          r"|HWFramesContext)\b")
+FFMPEG_VERSION_FILE = "tools/depends/target/ffmpeg/FFMPEG-VERSION"
+FFMPEG_MIRROR = "https://mirrors.kodi.tv/build-deps/sources"
+FFMPEG_DIRS = ("libavcodec", "libavformat", "libavfilter", "libavutil", "libswscale",
+               "libswresample")
+DRM_CALLS = re.compile(r"^diff --git a/xbmc/windowing/gbm/|\bdrmMode\w+\s*\(|\bDRM_MODE_[A-Z_]+",
+                       re.M)
+LINUX_TAG = "v6.18"
+LINUX_FILES = ("drivers/gpu/drm/drm_atomic.c", "drivers/gpu/drm/drm_atomic_helper.c",
+               "drivers/gpu/drm/drm_atomic_uapi.c", "drivers/gpu/drm/drm_crtc.c",
+               "drivers/gpu/drm/drm_plane.c", "drivers/gpu/drm/drm_connector.c",
+               "include/drm/drm_atomic.h", "include/drm/drm_atomic_helper.h",
+               "include/drm/drm_crtc.h", "include/drm/drm_connector.h", "include/drm/drm_plane.h",
+               "include/drm/drm_modeset_helper_vtables.h", "include/uapi/drm/drm_mode.h")
 PRIOR_SEVERITY = re.compile(r"^\*\*(Serious|Moderate|Minor)\b")
 RABBIT = r"auto-generated comment: release notes by coderabbit\.ai -->"
 RABBIT_NOTES = re.compile(rf"<!-- This is an {RABBIT}.*?<!-- end of {RABBIT}", re.S)
@@ -377,7 +402,7 @@ LEADING_QUOTES = re.compile(r"(?:[ \t]*(?:>[^\n]*)?\n)*")
 AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
-             "parts.json", "scope.diff", "new.diff", "touches.txt", "tests.txt",
+             "dropped.json", "parts.json", "scope.diff", "new.diff", "touches.txt", "tests.txt",
              "feedback.md", "rulings.md", "discussion.md", "piers.txt", "related.md",
              "original.diff", "full.diff")
 # the action passes its inputs as one JSON env var, and Linux refuses one over 128 KiB
@@ -3706,7 +3731,9 @@ def cmd_part():
 
 
 def cmd_merge():
-    """Add the parts' findings to the whole run's result, keeping the gravest at a shared line."""
+    """Merge part findings and ledgers into the whole run's, keeping the gravest at a line."""
+    if len(sys.argv) > 2:
+        merge_ledgers(Path(sys.argv[2]))
     path = RUN_DIR / "result.json"
     try:
         result = json.loads(path.read_text())
@@ -3811,18 +3838,157 @@ def usage_lines(messages):
 
 
 def cmd_keep():
-    """Keep the run's result in result.json, or only a withheld marker if it holds a credential."""
+    """Keep the run's result in result.json, or a withheld marker; seal its dropped list apart."""
     try:
         messages = json.loads(Path(sys.argv[2]).read_text())
     except (OSError, IndexError, json.JSONDecodeError):
         messages = []
     found = [m.get("structured_output") for m in messages
              if isinstance(m, dict) and m.get("type") == "result"]
-    text = json.dumps(found[-1], ensure_ascii=False) if found and found[-1] is not None else ""
+    result = found[-1] if found else None
+    dropped = result.pop("dropped", None) if isinstance(result, dict) else None
+    text = json.dumps(result, ensure_ascii=False) if result is not None else ""
     if CREDENTIAL.search(text):
         text = json.dumps({"withheld": True})
     RUN_DIR.mkdir(exist_ok=True)
     (RUN_DIR / "result.json").write_text(text)
+    if isinstance(dropped, list) and not CREDENTIAL.search(json.dumps(dropped)):
+        seal(dropped)
+
+
+def seal(items):
+    """Seal dropped candidates into ledger.enc with LEDGER_KEY; no key or cipher error, no file."""
+    if not os.environ.get("LEDGER_KEY"):
+        return
+    run = subprocess.run(LEDGER_CIPHER, input=json.dumps(items, ensure_ascii=False).encode(),
+                         capture_output=True, check=False)
+    if run.returncode:
+        print("Could not encrypt the dropped candidates.", file=sys.stderr)
+        return
+    RUN_DIR.mkdir(exist_ok=True)
+    (RUN_DIR / LEDGER).write_bytes(run.stdout)
+
+
+def unseal(data):
+    """Unseal a ledger's dropped candidates; empty without a key or for a bad ledger."""
+    if not data or not os.environ.get("LEDGER_KEY"):
+        return []
+    run = subprocess.run([*LEDGER_CIPHER, "-d"], input=data, capture_output=True, check=False)
+    try:
+        items = json.loads(run.stdout) if not run.returncode else []
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return []
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def merge_ledgers(folder):
+    """Merge the part ledgers into the whole run's ledger."""
+    parts = sorted(folder.glob("ledger-*.enc"))
+    if not parts:
+        return
+    own = RUN_DIR / LEDGER
+    items = unseal(own.read_bytes()) if own.exists() else []
+    for path in parts:
+        items += unseal(path.read_bytes())
+    seal(items)
+
+
+def fetch_ledger():
+    """Fetch the newest unexpired ledger a posted review left for this pull request, or None."""
+    bot = os.environ["GITHUB_REPOSITORY"]
+    name = f"ledger-{REPO.replace('/', '-')}-{os.environ['FORK_PR']}"
+    listing = request("GET", f"/repos/{bot}/actions/artifacts?name={name}&per_page=100") or {}
+    live = [a for a in listing.get("artifacts", []) if not a.get("expired")]
+    if not live:
+        return None
+    newest = max(live, key=lambda a: a.get("created_at") or "")
+    # gh drops the token on the redirect to storage; urllib would forward it there
+    download = subprocess.run(["gh", "api", f"repos/{bot}/actions/artifacts/{newest['id']}/zip"],
+                              capture_output=True, check=False)
+    try:
+        return zipfile.ZipFile(io.BytesIO(download.stdout)).read(LEDGER)
+    except (zipfile.BadZipFile, KeyError):
+        return None
+
+
+def cmd_recall():
+    """Recall dropped candidates into dropped.json, fetched and kept, or from the kept copy."""
+    kept = RUN_DIR / RECALLED
+    if sys.argv[2:] == ["kept"]:
+        data = kept.read_bytes() if kept.exists() else None
+    else:
+        data = fetch_ledger()
+        if data:
+            RUN_DIR.mkdir(exist_ok=True)
+            kept.write_bytes(data)
+    items = unseal(data)
+    print(f"{len(items)} dropped candidates recalled")
+    if items:
+        fields = ("place", "problem", "reason", "proof")
+        entries = [{"id": f"d{n}", **{key: item.get(key, "") for key in fields}}
+                   for n, item in enumerate(items, 1)]
+        RUN_DIR.mkdir(exist_ok=True)
+        (RUN_DIR / "dropped.json").write_text(json.dumps(entries, ensure_ascii=False, indent=1))
+
+
+def cmd_libs():
+    """Fetch into lib/ the source of the libraries the diff calls, for claims about them."""
+    try:
+        diff = (RUN_DIR / "full.diff").read_text(errors="replace")
+    except OSError:
+        return
+    if FFMPEG_CALLS.search(diff):
+        fetch_ffmpeg()
+    if DRM_CALLS.search(diff):
+        fetch_linux()
+
+
+def fetch_ffmpeg():
+    """Fetch into lib/ the FFmpeg libraries Kodi pins at the base commit, once the hash matches."""
+    try:
+        pinned = request("GET", f"/repos/{UPSTREAM}/contents/{FFMPEG_VERSION_FILE}"
+                         f"?ref={os.environ['BASE_SHA']}", raw=True).decode()
+        fields = dict(line.split("=", 1) for line in pinned.splitlines() if "=" in line)
+        name = f"{fields['LIBNAME']}-{fields['VERSION']}"
+        ask = urllib.request.Request(f"{FFMPEG_MIRROR}/{name}.tar.xz",
+                                     headers={"User-Agent": "kodi-review"})
+        with urllib.request.urlopen(ask, timeout=120) as resp:
+            data = resp.read()
+    except (OSError, KeyError) as err:
+        print(f"FFmpeg source unavailable: {err}", file=sys.stderr)
+        return
+    if hashlib.sha512(data).hexdigest() != fields.get("SHA512", "").strip().lower():
+        print(f"{name}.tar.xz does not match its pinned SHA512; not unpacked.", file=sys.stderr)
+        return
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as tar:
+            wanted = [m for m in tar.getmembers()
+                      if m.name.partition("/")[2].split("/")[0] in FFMPEG_DIRS]
+            tar.extractall(LIB_DIR, members=wanted, filter="data")
+    except tarfile.TarError as err:
+        print(f"{name}.tar.xz not unpacked: {err}", file=sys.stderr)
+        return
+    print(f"FFmpeg {fields['VERSION']} source in {LIB_DIR / name}")
+
+
+def fetch_linux():
+    """Fetch the kernel's DRM core and headers at a fixed tag into lib/."""
+    root = LIB_DIR / f"linux-{LINUX_TAG}"
+    fetched = 0
+    for path in LINUX_FILES:
+        ask = urllib.request.Request(
+            f"https://raw.githubusercontent.com/torvalds/linux/{LINUX_TAG}/{path}",
+            headers={"User-Agent": "kodi-review"})
+        try:
+            with urllib.request.urlopen(ask, timeout=60) as resp:
+                data = resp.read()
+        except OSError as err:
+            print(f"{path} unavailable: {err}", file=sys.stderr)
+            continue
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(data)
+        fetched += 1
+    print(f"Linux {LINUX_TAG}: {fetched} of {len(LINUX_FILES)} DRM files in {root}")
 
 
 def cmd_usage():
@@ -4528,7 +4694,8 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "feedback": cmd_feedback, "claims": cmd_claims, "rulings": cmd_rulings,
             "ruling": cmd_ruling, "start": cmd_start,
             "refresh": cmd_refresh, "explain": cmd_explain,
-            "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge}
+            "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
+            "recall": cmd_recall, "libs": cmd_libs}
 
 if __name__ == "__main__":
     COMMANDS[sys.argv[1]]()

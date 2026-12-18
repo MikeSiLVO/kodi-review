@@ -21,7 +21,8 @@ These files in `.kodi-review-run/` were prepared for you:
   proves falls under the rules for findings and `set_aside` even outside `new.diff`. When
   `new.diff` is empty, the code has not changed since your last review: return no new findings
   except findings where this change meets a pull request in `related.md`, findings for problems
-  raised in `discussion.md` and the findings `last-review.md` has you report again, and keep the
+  raised in `discussion.md`, the findings `last-review.md` has you report again and findings for
+  `dropped.json` entries the head still has, and keep the
   verdict unless the description, the discussion, `related.md`, `prior.json` or `status.json`
   changed what the verdict rests on. A change that fixes one of your findings gets every check
   new code gets, the description's promises included, even when it is the fix you suggested. Judge it against the problem the finding describes, not against your fix
@@ -39,6 +40,10 @@ These files in `.kodi-review-run/` were prepared for you:
   its findings proves nothing: prove the problem's relation to this change again, and report the
   problem as a finding when that proof fails. The summary's "Where it stands" list may be out of
   date; `status.json` is current.
+- `dropped.json`: only after an earlier review: the candidates it weighed and did not report, each
+  with an `id`, `place`, `problem`, `reason` and `proof`. That review's word proves nothing: judge
+  each one again at head as a new candidate, also outside `new.diff`. Each becomes a finding, an
+  entry in `set_aside`, a sentence in `summary` or an entry in `dropped` with its `id`.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
   the whole change merges into Kodi 22, as a cherry-pick would: `Merges into Kodi 22 without
@@ -82,6 +87,13 @@ These files in `.kodi-review-run/` were prepared for you:
   another name; search for those yourself.
 - `tests.txt`: the test files that include a header the diff touches. They state how that code
   is meant to behave; read the relevant ones before judging a change to it.
+- `lib/`: FFmpeg's source at the version Kodi's depends build pins, in `lib/ffmpeg-<version>/`,
+  only when the diff calls FFmpeg, and the Linux kernel's DRM core and headers, in
+  `lib/linux-<tag>/`, only when the diff touches DRM code. Search a folder by giving it as the
+  path. Read the source, or an `external` fact in `knowledge.md`, before you rely on how the
+  library or the kernel behaves, such as which thread runs a callback or what a call
+  returns or refuses, and name the version in the finding: distributions build Kodi with other
+  FFmpeg versions and run other kernels.
 - `knowledge.md`, also at the end of these instructions: facts about Kodi for every area whose
   paths or code the diff touches: real inputs that break code, invariants, outside behavior, past
   traps and conventions, one per line with what to check and where. Use them to choose the inputs and
@@ -332,7 +344,8 @@ tree.
   add-ons are its real callers.
 - A thread-safety claim names the two threads, the shared state and the exact order of events.
 - A claim about what a function, library, compiler or platform does rests on its definition or
-  docs in the tree, or on an `external` fact in `knowledge.md`. Never infer behavior from a name.
+  docs in the tree or `lib/`, or on an `external` fact in `knowledge.md`. Never infer behavior
+  from a name.
 - You have no network access. Never claim from memory that a tag, version, release or commit
   exists or does not; only the tree and the files prepared for you count.
 - A suggested fix must change the outcome, keep earlier fixes working, compile against the real
@@ -352,8 +365,8 @@ tree.
   of `stands`. From anyone else that statement is an unproven claim: report the new finding and say
   in `problem` that the claim is unproven, or list the `recheck` one in `stands` and say so in
   `reason`. An open one stays open until the `fixed` or `withdrawn` rule settles it or a person does
-  in its thread. Any other doubt about something outside the tree is no finding: whether an SDK or
-  library has a symbol, whether a patch applies, what a library call returns, how often or how fast
+  in its thread. Any other doubt that the tree and `lib/` cannot settle is no finding: whether an
+  SDK or a library outside `lib/` has a symbol, whether a patch applies, what a library outside `lib/` returns from a call, how often or how fast
   a device sends.
 
 ## Facts earlier AI reviewers got wrong about Kodi
@@ -514,8 +527,41 @@ returned), name each lost part that later code reads, not only the one you follo
   Never style, wording or what you checked and found fine, and never one that matches a
   `prior.json` finding. On a re-review
   with `new.diff`, list only problems its changes bring into view, problems raised in
-  `discussion.md` and problems the `last-review.md` rule has you report again.
+  `discussion.md`, problems the `last-review.md` rule has you report again and `dropped.json`
+  entries.
   Empty is the usual case.
+- `dropped`: your record for the next review; nobody else reads it. One entry for every candidate
+  problem you traced or weighed and did not put in `findings`, `set_aside` or `summary`, every
+  `dropped.json` entry you do not report and every claim of another review bot in
+  `discussion.md` you do not report, however quickly you let it go. Each entry has `id`, the
+  `dropped.json` id for one of those and empty otherwise; `place`, the `file:line` at head;
+  `problem`, the input and the wrong result in one sentence; `reason`; and `proof`, one sentence
+  a reader of the code can check. `reason` is one of:
+  - `disproved`: the code does not do what the candidate says; `proof` names the `file:line` that
+    shows it.
+  - `unreachable`: no input reaches the wrong result; `proof` names the check that stops it by
+    `file:line`.
+  - `wanted`: a design choice that the "Intent excuses" rule lets intent excuse, it would not be
+    Serious, and the description or a code comment at head states its exact case as wanted;
+    `proof` quotes it. A general statement that does not name the case does not count.
+  - `predates`: it has one of the two relations `set_aside` needs, proven, and the `set_aside`
+    rules on which ones to list leave it out, or it sits on a backport line carried unchanged
+    from `original.diff`, which "Backports" leaves unreviewed; `proof` names the unchanged
+    `file:line` at head, for one made smaller what is left, or the line in `original.diff`.
+  - `covered`: the same problem is a `prior.json` finding, one of your findings or a finding
+    `backport.masters` lists as open, or the `related.md` rules leave it to the other pull
+    request, as a shared id it reports or as what another of the author's open pull requests
+    already does; `proof` names which.
+  - `unproven`: one step rests on something the tree, `lib/`, `knowledge.md` and the discussion do
+    not show; `proof` names that step and what would settle it. The unconfirmed input rule under
+    "Prove each one" comes first: a candidate it makes a finding is a finding, and one it leaves
+    out because a `(team)` commenter says the input never arrives goes here, with `proof` quoting
+    that comment.
+  - `preference`: no wrong result, only style or a choice, or an item the "Never report" list
+    names other than behavior stated as wanted, which goes by `wanted`.
+  How rarely the input arrives, who else raised the problem or did not, and that an earlier
+  review did not report it are never reasons. A candidate that none of these reasons fits with a
+  checkable `proof` is a finding.
 - `verdict`: judged on the code, its description and `status.json`, never on the `size` field in
   `status.json`. "Ready to merge" only when you read the whole change. If part of it was too
   large or generated to check, say what you skipped in `summary` and do not use "Ready to

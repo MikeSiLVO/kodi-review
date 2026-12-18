@@ -25,5 +25,7 @@ have a re-review report them again.
 After the parts, one more run reviews the change as a whole. It sees your findings, covers what
 crosses parts or has no line in the diff, such as a promise no single part's lines break, and
 writes the rest of the result. Trace the description's promises through your part's lines as
-any review does. Return only `findings` and `set_aside`; `set_aside` keeps its rules from the
-review instructions, for problems your part brings into view.
+any review does. Return only `findings`, `set_aside` and `dropped`; `set_aside` and `dropped`
+keep their rules from the review instructions, for problems your part brings into view. A
+problem you leave to the other runs goes in neither `findings` nor `dropped`, and so does what
+the review instructions send to `summary` alone, which the whole run writes.

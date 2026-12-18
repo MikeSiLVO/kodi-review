@@ -470,6 +470,15 @@ jobs:
           name: team
           path: ${{ runner.temp }}
 
+      - name: Recall the candidates the last review dropped
+        if: env.MODE == 'review' && env.REPLAY_SHA == ''
+        continue-on-error: true
+        env:
+          LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
+        run: |
+          mkdir -p .kodi-review-run
+          python3 "$BOT/review.py" recall
+
       - name: Prepare the review inputs
         id: prep
         env:
@@ -517,9 +526,11 @@ jobs:
             if [ "$MODE" = review ] && [ "$SOURCE" = push ] && [ -z "$ADDON_FOLDER" ] \
                 && effort=$(python3 "$BOT/review.py" messages) && [ -n "$effort" ]; then
               python3 "$BOT/review.py" last-review || echo "Last review unavailable"
+              rm -f .kodi-review-run/dropped.json
               cp "$BOT/MESSAGES.md" "$RUNNER_TEMP/instructions.md"
               {
-                echo "schema=$(jq -c . "$BOT/schema.json")"
+                echo "schema=$(jq -c 'del(.properties.dropped) | .required -= ["dropped"]' \
+                  "$BOT/schema.json")"
                 echo "task=Recheck the reworded commit messages of"
                 echo "effort=$effort"
                 echo "files=last-review.md prior.json messages.md pr.json"
@@ -561,7 +572,8 @@ jobs:
             cp "$BOT/ADDON.md" "$RUNNER_TEMP/instructions.md"
             schema=$(jq -c 'del(.properties.kodi22, .properties.kodi22_reason, .properties.breaks,
               .properties.stands, .properties.set_aside, .properties.withdrawn)
-              | .required -= ["kodi22", "kodi22_reason"]' \
+              | .required -= ["kodi22", "kodi22_reason"]
+              | .properties.dropped.items.properties.reason.enum += ["limit", "excepted"]' \
               "$BOT/schema.json")
             if [ -f .kodi-review-run/feedback.md ]; then
               schema=$(jq -c --slurpfile feedback "$BOT/feedback.json" \
@@ -589,6 +601,7 @@ jobs:
             python3 "$BOT/review.py" related || echo "Related pull requests unavailable"
             python3 "$BOT/review.py" tests || echo "Tests unavailable"
             python3 "$BOT/review.py" knowledge || echo "Knowledge unavailable"
+            python3 "$BOT/review.py" libs || echo "Library sources unavailable"
           fi
           if [ -z "$ADDON_FOLDER" ] && [ "$MODE" = answer ]; then
             cat "$BOT/ANSWER.md" "$BOT/REVIEW.md" > "$RUNNER_TEMP/instructions.md"
@@ -622,7 +635,9 @@ jobs:
           name: prep
           include-hidden-files: true
           retention-days: 1
-          path: .kodi-review-run/
+          path: |
+            .kodi-review-run/
+            !.kodi-review-run/dropped.json
 
       - name: Install bubblewrap for the subprocess env scrub
         if: env.MODE != 'format' && steps.prep.outputs.parts == ''
@@ -742,6 +757,7 @@ jobs:
           && steps.prep.outputs.parts == ''
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
         run: python3 "$BOT/review.py" keep "$EXECUTION_FILE"
 
       - name: Hand the result to the post job
@@ -763,6 +779,7 @@ jobs:
             .kodi-review-run/format.json
             .kodi-review-run/addon-check.json
             .kodi-review-run/claims.json
+            .kodi-review-run/ledger.enc
 
   part:
     needs: review
@@ -787,6 +804,7 @@ jobs:
       effort: ${{ needs.review.outputs.effort }}
     secrets:
       CLAUDE_TEAM_OAUTH_TOKEN: ${{ secrets.CLAUDE_TEAM_OAUTH_TOKEN }}
+      LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
 
   whole:
     needs: [review, part]
@@ -805,6 +823,7 @@ jobs:
       effort: ${{ needs.review.outputs.effort }}
     secrets:
       CLAUDE_TEAM_OAUTH_TOKEN: ${{ secrets.CLAUDE_TEAM_OAUTH_TOKEN }}
+      LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
 
   post:
     needs: [trigger, review, whole]
@@ -847,6 +866,7 @@ jobs:
         run: |
           echo "owner=${UPSTREAM%%/*}" >> "$GITHUB_OUTPUT"
           echo "name=${UPSTREAM#*/}" >> "$GITHUB_OUTPUT"
+          echo "ledger=ledger-${REVIEW_REPO//\//-}-$FORK_PR" >> "$GITHUB_OUTPUT"
 
       - name: Get an App token
         id: app
@@ -874,6 +894,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Post the review or the answer
+        id: post
         if: ${{ !inputs.dry_run && inputs.sha == '' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -890,6 +911,15 @@ jobs:
               python3 bot/review.py refresh || echo "Could not refresh the summary." ;;
             *) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py post ;;
           esac
+
+      - name: Keep the dropped candidates for the next review
+        if: steps.post.outcome == 'success' && hashFiles('.kodi-review-run/ledger.enc') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.target.outputs.ledger }}
+          include-hidden-files: true
+          retention-days: 90
+          path: .kodi-review-run/ledger.enc
 
       - name: Resolve the threads this run settled and reopen the one it asked feedback in
         if: >-

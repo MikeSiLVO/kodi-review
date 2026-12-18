@@ -7,7 +7,8 @@ part and leaving to you a problem that needs another part's changes. `parts.json
 part's `files` with the `findings` and `set_aside` its run returned, and in `missing` the parts
 whose run failed or gave no result, each with `diff`, the file holding exactly that part. The
 part runs' findings are posted with yours as they stand: never repeat one in `findings`, count
-each in `verdict` and `summary` as if it were yours, and choose `set_aside` from theirs and
+each in `verdict`, `summary` and the `covered` reason of `dropped` as if it were yours, and
+choose `set_aside` from theirs and
 yours under the same limits, applied once to the whole change.
 
 Your review covers what no part sees alone: how changes in different parts work together, the
@@ -16,4 +17,5 @@ the result. Report any other problem you find that no part reported. Review your
 review would, each part in `missing` and each file of the diff that no part lists: docs,
 Markdown and PO files go to no part. The part runs' reading of their files counts as yours, for
 reading all of the diff and for `Ready to merge`; read the rest of `full.diff` where what you
-review needs it.
+review needs it. Only you have `dropped.json`: judge each of its entries, whichever part's code
+it sits in. The part runs' own `dropped` entries reach the next review without you.
