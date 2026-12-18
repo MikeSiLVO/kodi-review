@@ -149,6 +149,64 @@ class ReferenceTests(unittest.TestCase):
             review.cmd_piers()
         self.assertEqual(request.call_args.args[1], "/repos/xbmc/xbmc/contents/a.cpp?ref=Piers")
 
+    def test_carried_commits_leave_the_diff(self):
+        """Leading commits that make another open PR's whole change move full.diff past them."""
+        cwd = os.getcwd()
+        commit = ("-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false",
+                  "commit", "-qm")
+
+        def save(message, **files):
+            for name, text in files.items():
+                Path(name).write_text(text)
+            review.git("add", "-A")
+            review.git(*commit, message)
+            return review.git("rev-parse", "HEAD").strip()
+
+        def pr(number, head, commits, paths):
+            return {"number": number, "headRefOid": head, "commits": {"totalCount": commits},
+                    "files": {"nodes": [{"path": p} for p in paths]}}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                review.git("init", "-q")
+                root = save("root", **{"a.cpp": "1\n"})
+                side = save("side", **{"c.cpp": "s\n"})
+                review.git("checkout", "-q", root)
+                save("main", **{"d.cpp": "m\n"})
+                review.git(*commit[:-2], "merge", "-q", "--no-edit", side)
+                base = review.git("rev-parse", "HEAD").strip()
+                save("part one", **{"a.cpp": "1\n2\n"})
+                other = save("part two", **{"b.cpp": "x\n"})
+                review.git("checkout", "-q", base)
+                squash = save("IGNORE: parts squashed", **{"a.cpp": "1\n2\n", "b.cpp": "x\n"})
+                head = save("own part", **{"a.cpp": "1\n2\n3\n"})
+                run = Path(tmp, "run")
+                run.mkdir()
+                for prs, carried in (([pr(30, other, 2, ["a.cpp", "b.cpp"])], True),
+                                     ([pr(30, other, 1, ["b.cpp"])], False)):
+                    full = review.git("diff", base, head)
+                    (run / "full.diff").write_text(full)
+                    (run / "pr.json").write_text(json.dumps(
+                        {"number": 31, "commits": ["IGNORE: parts squashed", "own part"]}))
+                    with mock.patch.object(review, "RUN_DIR", run), \
+                            mock.patch.object(review, "deepen"), \
+                            mock.patch.object(review, "recent_open_prs", return_value=prs), \
+                            mock.patch.dict(os.environ, {"HEAD_SHA": head, "REPLAY_SHA": ""}), \
+                            mock.patch("builtins.print"):
+                        review.cmd_carried()
+                    facts = json.loads((run / "pr.json").read_text())
+                    if carried:
+                        self.assertEqual((run / "full.diff").read_text(),
+                                         review.git("diff", squash, head))
+                        self.assertEqual(facts["carried"], {"pr": 30, "commits": 1})
+                        self.assertEqual(facts["commits"], ["own part"])
+                    else:
+                        self.assertEqual((run / "full.diff").read_text(), full)
+                        self.assertNotIn("carried", facts)
+            finally:
+                os.chdir(cwd)
+
     def test_related_prs_share_files_or_the_author(self):
         """Open PRs sharing files or the author are listed closest first, with their diffs."""
         def pr(number, author, paths, draft=False, association="CONTRIBUTOR"):

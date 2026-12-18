@@ -14,8 +14,8 @@ Open the `piers/` copies and the house rules only when a check needs them.
 
 These files in `.kodi-review-run/` were prepared for you:
 
-- `pr.json`: the number, title, description, commit messages, the newest commit's date (`last_commit`), author, target branch and `draft`.
-- `full.diff`: the whole change.
+- `pr.json`: the number, title, description, commit messages, the newest commit's date (`last_commit`), author, target branch and `draft`. A `carried` field, `{"pr": <number>, "commits": <count>}`, means the oldest `carried.commits` commits of this pull request make exactly pull request `carried.pr`'s whole change, which is reviewed on its own; their messages are left out of `pr.json`, and a promise in the title or description that they keep counts as kept. Leave `carried.pr` out of the checks under "Other open pull requests".
+- `full.diff`: the whole change, or with `carried` only what the commits after the carried ones change; then "the merge base" below means the carried pull request's head, which the `-` and context lines show. The carried code is in the checkout to read as context and counts as untouched code under "On this change's code". `touches.txt`, `tests.txt` and the `piers.txt` merge lines come from `full.diff`.
 - `new.diff`: only on a re-review, what changed since your last review. "Re-reviews" says how to
   use it.
 - `last-review.md`: on a re-review, with or without `new.diff`, your last review's summary as
@@ -563,7 +563,8 @@ returned), name each lost part that later code reads, not only the one you follo
   problems: the reader is left to guess which problems do not block. Add a sentence only when it
   settles something still open: a point in the discussion that the code disproves or now settles,
   or that is a preference and no defect, with the reason, a part you skipped that the verdict
-  depends on, or a break that "Summary only" sends here. A problem you proved, whoever raised the
+  depends on, a break that "Summary only" sends here, or with `carried` one sentence naming
+  `carried.pr` as reviewed on its own. A problem you proved, whoever raised the
   problem, goes where "Deciding each candidate" sends it, never in `summary` alone, such as with
   the note that the problem is real but does not block. Never recap what the pull
   request does or list what you checked; "The callers and the tests already handle the new value"

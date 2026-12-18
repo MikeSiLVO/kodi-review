@@ -514,6 +514,7 @@ jobs:
                 git fetch -q --no-tags --depth=1 origin "$BASE_SHA"
                 git diff "$BASE_SHA" "$HEAD_SHA" > .kodi-review-run/full.diff
               fi
+              python3 "$BOT/review.py" carried || echo "Carried commits unavailable"
             fi
             prev=
             [ -n "$FULL" ] || prev=$(python3 "$BOT/review.py" prev)

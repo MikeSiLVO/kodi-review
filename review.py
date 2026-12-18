@@ -98,6 +98,7 @@ RELATED_PAGES = 5
 RELATED_LIMIT = 10
 RELATED_NAMES = 5
 RELATED_DIFF_LIMIT = 20_000
+CARRIED_COMMITS = 50
 SOURCES = ("*.c", "*.cc", "*.cpp", "*.h", "*.hpp", "*.inl", "*.m", "*.mm")
 SECTION = re.compile(r"^diff --git a/\S+ b/(\S+)$", re.M)
 HUNK_FUNCTION = re.compile(r"^@@ [^@\n]* @@ [^(\n]*?(\w+)\s*\(", re.M)
@@ -291,7 +292,7 @@ RELATED_QUERY = """query($q: String!, $after: String) {
   search(query: $q, type: ISSUE, first: 100, after: $after) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number title isDraft author { login } authorAssociation
-      files(first: 100) { nodes { path } } } } } }"""
+      headRefOid commits { totalCount } files(first: 100) { nodes { path } } } } } }"""
 PEOPLE_QUERY = """query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     author { login } participants(first: 100) { nodes { login } }
@@ -606,6 +607,69 @@ def cmd_related():
             dest.parent.mkdir(exist_ok=True)
             dest.write_text(text)
     (RUN_DIR / "related.md").write_text("\n".join(lines) + "\n")
+
+
+def cmd_carried():
+    """Start full.diff and pr.json commits past leading commits making another PR's whole change."""
+    facts = json.loads((RUN_DIR / "pr.json").read_text())
+    count, head = len(facts["commits"]), os.environ["HEAD_SHA"]
+    if os.environ.get("REPLAY_SHA") or not 1 < count <= CARRIED_COMMITS:
+        return
+    path = RUN_DIR / "full.diff"
+    ours = {name for _, _, name in diff_sections(path.read_text(errors="replace"))}
+    wholes = {}
+    for pr in carried_candidates(recent_open_prs(), facts["number"], ours):
+        commits = pr["commits"]["totalCount"]
+        deepen(pr["headRefOid"], commits)
+        if ids := change_ids(pr["headRefOid"], commits):
+            wholes.setdefault(ids[-1], pr["number"])
+    if not wholes:
+        return
+    deepen(head, count)
+    if not (ids := change_ids(head, count)):
+        return
+    shas = git("rev-list", "--reverse", f"--max-count={count}", head).split()
+    for done in range(count - 1, 0, -1):
+        if number := wholes.get(ids[done - 1]):
+            path.write_text(git("diff", shas[done - 1], head))
+            facts["carried"] = {"pr": number, "commits": done}
+            for key in ("commits", "commit_dates"):
+                facts[key] = facts.get(key, [])[done:]
+            (RUN_DIR / "pr.json").write_text(json.dumps(facts, indent=1) + "\n")
+            print(f"Commits 1 to {done} make #{number}'s change; full.diff starts after them")
+            return
+
+
+def carried_candidates(prs, number, ours):
+    """Other open PRs whose files all sit in this one's diff, each within the commit cap."""
+    found = []
+    for pr in prs:
+        if not pr or pr["number"] == number or not pr.get("headRefOid"):
+            continue
+        paths = {f["path"] for f in pr["files"]["nodes"]}
+        if paths and paths <= ours and 0 < pr["commits"]["totalCount"] <= CARRIED_COMMITS:
+            found.append(pr)
+    return found
+
+
+def deepen(head, count):
+    """Deepen the clone to cover a change of that many commits and the commit below it."""
+    git("fetch", "-q", "--no-tags", f"--depth={count + 1}", "origin", head)
+
+
+def change_ids(head, count):
+    """Patch-ids of each leading run of the last that many commits; [] on a merge or short log."""
+    shas = git("rev-list", "--reverse", f"--max-count={count + 1}", head).split()
+    if len(shas) != count + 1 or git("rev-list", "--merges", f"{shas[0]}..{head}").strip():
+        return []
+    return [patch_id(git("diff", shas[0], sha)) for sha in shas[1:]]
+
+
+def patch_id(diff):
+    """Git's stable patch-id of a diff, the same for the same change on another base."""
+    out = subprocess.run(["git", "patch-id", "--stable"], input=diff, capture_output=True,
+                         text=True, check=True).stdout.split()
+    return out[0] if out else ""
 
 
 def related_line(row):
@@ -4757,7 +4821,7 @@ def log_feedback(title, body, key, login, pr, issue=None):
 
 
 COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,
-            "piers": cmd_piers, "related": cmd_related, "team": cmd_team,
+            "piers": cmd_piers, "related": cmd_related, "carried": cmd_carried, "team": cmd_team,
             "touches": cmd_touches, "status": cmd_status,
             "discussion": cmd_discussion, "post": cmd_post, "render": cmd_render,
             "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,
