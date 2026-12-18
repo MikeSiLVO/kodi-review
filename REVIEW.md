@@ -332,7 +332,10 @@ Exits:
   `proof` naming that step and what would settle it, or quoting the `(team)` comment that says
   the input never arrives. Such doubts are never findings: whether an SDK or a library outside
   `lib/` has a symbol, whether a patch applies, what a library outside `lib/` returns from a
-  call, how often or how fast a device sends.
+  call, how often or how fast a device sends. A race is never such a step once the tree or `lib/`
+  shows which thread runs each access: when one thread writes shared state that another reads
+  without the ordering "Where to look" asks for, the code shows the race, and what the race does
+  under a given compiler or standard library only sets the severity "Each finding" gives.
 
 ### 3. Never report
 
