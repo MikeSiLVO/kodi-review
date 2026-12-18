@@ -3903,8 +3903,8 @@ class FollowUpTests(unittest.TestCase):
 class RequestRetryTests(unittest.TestCase):
     """Retrying GitHub API reads that fail on GitHub's side or the network."""
 
-    def call(self, method, *outcomes):
-        """Call request on faked errors or bodies in turn; return result, tries and pauses."""
+    def call(self, method, *outcomes, run=None):
+        """Call request or a callable on faked replies in turn; return result, tries, pauses."""
         tries = []
 
         def opened(req):
@@ -3921,7 +3921,7 @@ class RequestRetryTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), \
                 mock.patch("sys.stderr", new_callable=io.StringIO):
             try:
-                result = review.request(method, "/repos/x/y")
+                result = run() if run else review.request(method, "/repos/x/y")
             except OSError as err:
                 result = err
         return result, len(tries), [c.args[0] for c in slept.call_args_list]
@@ -3946,6 +3946,15 @@ class RequestRetryTests(unittest.TestCase):
         """A 4xx answer, or any failed write, is raised at once."""
         self.assertEqual(self.call("GET", self.error(404))[1:], (1, []))
         self.assertEqual(self.call("POST", self.error(502))[1:], (1, []))
+
+    def test_a_graphql_query_retries_and_a_mutation_does_not(self):
+        """A GraphQL query is a read sent as a POST and retries a 5xx; a mutation is a write."""
+        read = self.call("POST", self.error(502), b'{"data": {"a": 1}}',
+                         run=lambda: review.graphql("query { viewer { login } }"))
+        self.assertEqual(read, ({"a": 1}, 2, [2]))
+        write = self.call("POST", self.error(502),
+                          run=lambda: review.graphql(review.HIDE_MUTATION, id="x"))
+        self.assertEqual(write[1:], (1, []))
 
 
 class FeedbackTests(unittest.TestCase):

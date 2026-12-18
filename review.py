@@ -434,8 +434,8 @@ CAN_ASK = ("admin", "write")
 READ_RETRY_PAUSES = (2, 5, 15, 30, 60)
 
 
-def request(method, path, body=None, raw=False, token=None) -> Any:
-    """Request an API endpoint, retrying GET on 5xx or network error; return JSON or file bytes."""
+def request(method, path, body=None, raw=False, token=None, read=False) -> Any:
+    """Request an API endpoint, retrying a read on 5xx or network error; return JSON or bytes."""
     accept = "application/vnd.github.raw+json" if raw else "application/vnd.github+json"
     req = urllib.request.Request(
         path if path.startswith("http") else API + path,
@@ -443,22 +443,27 @@ def request(method, path, body=None, raw=False, token=None) -> Any:
         method=method,
         headers={"Authorization": f"Bearer {token or os.environ['GH_TOKEN']}", "Accept": accept,
                  "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "kodi-review"})
-    # a write that errored may still have landed, and a 4xx answer won't change
-    pauses = list(READ_RETRY_PAUSES) if method == "GET" else []
-    while True:
-        try:
-            with urllib.request.urlopen(req) as resp:
-                data = resp.read()
-            break
-        except OSError as err:
-            if not pauses or (isinstance(err, urllib.error.HTTPError) and err.code < 500):
-                raise
-            pause = pauses.pop(0)
-            print(f"GET {path} failed ({err}), retrying in {pause} s", file=sys.stderr)
-            time.sleep(pause)
+    # a write that errored may still have landed
+    data = send_request(req, list(READ_RETRY_PAUSES) if method == "GET" or read else [])
     if raw:
         return data
     return json.loads(data) if data else None
+
+
+def send_request(req, pauses):
+    """Send a request and return its body, retrying on 5xx or network error after each pause."""
+    while True:
+        try:
+            with urllib.request.urlopen(req) as resp:
+                return resp.read()
+        except OSError as err:
+            # a 4xx answer won't change
+            if not pauses or (isinstance(err, urllib.error.HTTPError) and err.code < 500):
+                raise
+            pause = pauses.pop(0)
+            print(f"{req.get_method()} {req.selector} failed ({err}), retrying in {pause} s",
+                  file=sys.stderr)
+            time.sleep(pause)
 
 
 def paged(path):
@@ -1927,8 +1932,9 @@ def required():
 
 
 def graphql(query, **variables):
-    """Run a GitHub GraphQL query or mutation and return its data."""
-    reply = request("POST", "/graphql", {"query": query, "variables": variables})
+    """Run a GitHub GraphQL query, retried as a read, or a mutation; return its data."""
+    reply = request("POST", "/graphql", {"query": query, "variables": variables},
+                    read=not query.lstrip().startswith("mutation"))
     if reply.get("errors"):
         raise RuntimeError(reply["errors"])
     return reply["data"]
