@@ -619,7 +619,7 @@ class FormatTests(unittest.TestCase):
         self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff</sub>"))
 
     def test_next_asks(self):
-        """Next opens with the formatting patch, merge and fixup commits, any mix, or nothing."""
+        """Next opens with each error's ask, or nothing; warnings alone close it with a note."""
         merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
         fixup = review.bot_row("Commits", "pr.fixup-commit", "error", "f")
         cases = ((self.facts(PATCH), "The author applies the formatting patch. "),
@@ -634,6 +634,15 @@ class FormatTests(unittest.TestCase):
                   "squashes the fixup commits. "),
                  ({"rows": [review.bot_row("Commits", "pr.commit-subject", "warning", "s")]},
                   ""))
+        formatted = review.bot_row("Commits", "format.commit", "warning", "c")
+        notes = (({"rows": [merge]}, ""),
+                 ({"rows": [dict(formatted, count=2)]}, " The commits check's warnings, 2 commits "
+                  "not clang-formatted on their own, are worth a look before merging."),
+                 ({"rows": [formatted, cases[-1][0]["rows"][0]]}, " The commits check's warnings, "
+                  "a commit not clang-formatted on its own and a subject with no component prefix, "
+                  "are worth a look before merging."))
+        for facts, note in notes:
+            self.assertEqual(review.commits_warning_note(facts), note)
         for facts, opening in cases:
             self.assertEqual(review.commits_next(facts), opening)
             line = f"- **Next:** {opening}"
@@ -739,7 +748,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(review.refreshed_commits(failing, self.facts()), clean)
 
     def test_refreshed_summary_with_next_above(self):
-        """Next above the separator is rewritten in place; a line with no later one goes last."""
+        """Next above the separator and its warning note are rewritten; a lone line goes last."""
         status = {"builds": {"count": 1, "failing": [], "pending": []}}
         clean = review.summary_text(RESULT, status, "f" * 40, [], "")
         merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
@@ -747,6 +756,16 @@ class FormatTests(unittest.TestCase):
         self.assertIn("\n\n**Next:** The author rebases to drop the merge commit. A team member "
                       "merges it.\n\n---\n\n", failing)
         self.assertEqual(review.refreshed_commits(failing, self.facts()), clean)
+        subject = review.bot_row("Commits", "pr.commit-subject", "warning", "s")
+        warned = review.refreshed_commits(clean, {"rows": [subject], "posted": "#issuecomment-5"})
+        self.assertIn("A team member merges it. The commits check's [warning](#issuecomment-5), "
+                      "a subject with no component prefix, is worth a look before merging.\n\n",
+                      warned)
+        self.assertNotIn("worth a look", review.refreshed_commits(warned, {"rows": [merge]}))
+        self.assertEqual(review.refreshed_commits(warned, self.facts()), clean)
+        posted = dict(status, format={"rows": [subject], "posted": "#issuecomment-5"})
+        self.assertIn("merges it. The commits check's [warning](#issuecomment-5), a subject",
+                      review.summary_text(RESULT, posted, "f" * 40, [], ""))
         last = review.with_status_line(clean, review.CONFLICTS_LINE, re.compile("(?!)"),
                                        "**Conflicts:** yes")
         self.assertIn("Piers has the same bug.\n- **Conflicts:** yes\n\n<sub>", last)

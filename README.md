@@ -53,7 +53,7 @@ In xbmc/xbmc every pull request out of draft gets the commits check when it open
 | `format.commit` | warning | A commit not clang-formatted on its own that a later commit fixes. Not checked on a backport with the same changes as its master original. |
 | `pr.commit-subject` | warning | A commit subject with no component prefix, `[Component]` or `Component:` as xbmc's CONTRIBUTING.md asks. A revert of one passes, and commits by Weblate or a bot account are not checked. |
 
-An error holds a Ready to merge verdict until the check passes. A warning is only listed.
+An error holds a Ready to merge verdict until the check passes. A warning never holds the verdict; when the check found no errors, the review summary's Next line ends by naming the warnings as worth a look before merging.
 
 A check nobody asked for posts a comment only when it finds a problem. A later push with different findings posts a new comment and hides the old one; one with the same findings or none edits the last comment in place to name the new head and its commits. Each run also updates the newest summary's Commits check line, its wait and the author's part of its Next line, while that summary's commit is still the head or makes the same changes.
 

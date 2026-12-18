@@ -56,6 +56,14 @@ MORE = {
     "pr.commit-subject": "{} more with no component prefix",
     "format.commit": "{} more not clang-formatted on their own",
 }
+WARNING_PHRASES = {
+    "pr.commit-subject": ("a subject with no component prefix",
+                          "{} subjects with no component prefix"),
+    "format.commit": ("a commit not clang-formatted on its own",
+                      "{} commits not clang-formatted on their own"),
+}
+WARNING_NOTE = re.compile(r" The commits check's \S+, .+ (?:is|are) worth a look before merging\.$")
+NEXT_PARAGRAPH = re.compile(r"^(?:- )?\*\*Next:\*\* .*$", re.M)
 COMMIT_FINDINGS = {
     "pr.merge-commit": ("error", "{} is a merge commit; rebase onto the target branch instead",
                         "{} are merge commits; rebase onto the target branch instead"),
@@ -2230,6 +2238,24 @@ def commits_next(facts):
     return f"The author {joined(asks)}. " if asks else ""
 
 
+def commits_warning_note(facts):
+    """Close the Next line with the commits check's warnings, unless it found errors too."""
+    rows = facts.get("rows") or []
+    if commits_errors(facts) or not (warned := [r for r in rows if r["severity"] == "warning"]):
+        return ""
+    phrases = []
+    for rule in dict.fromkeys(r["rule"] for r in warned):
+        count = sum(r["count"] for r in warned if r["rule"] == rule)
+        one, many = WARNING_PHRASES.get(rule, ("one more warning", "{} more warnings"))
+        phrases.append(one if count == 1 else many.format(count))
+    total = sum(r["count"] for r in warned)
+    noun = "warnings" if total > 1 else "warning"
+    if posted := facts.get("posted"):
+        noun = f"[{noun}]({posted})"
+    verb = "are" if total > 1 else "is"
+    return f" The commits check's {noun}, {joined(phrases)}, {verb} worth a look before merging."
+
+
 def lines_within(lines, used):
     """Return the leading lines that fit in what the size limit leaves after the used characters."""
     shown = []
@@ -2357,10 +2383,12 @@ def push_format_due(facts, earlier):
 
 
 def refreshed_commits(body, facts):
-    """Return the summary with its commits check line, wait and Next opening refreshed."""
+    """Return the summary with its commits check line, wait, Next opening and note refreshed."""
     line = commits_line(facts)
     body = with_status_line(body, COMMITS_LINE, AFTER_COMMITS, line)
     body = NEXT_LINE.sub(lambda m: f"{m[1] or ''}**Next:** {commits_next(facts)}", body, count=1)
+    body = NEXT_PARAGRAPH.sub(lambda m: WARNING_NOTE.sub("", m[0]) + commits_warning_note(facts),
+                              body, count=1)
     return with_waits(body, {FORMAT_WAIT: False, COMMITS_WAIT: commits_errors(facts)})
 
 
@@ -2463,7 +2491,9 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     parts = [f"### {verdict_line(counted, status)}\n{result['summary']}"]
     if loose:
         parts.append("Not on a changed line:\n\n" + "\n\n".join(loose))
-    parts.append(f"**Next:** {commits_next(status.get('format') or {})}{result['next_step']}")
+    commits = status.get("format") or {}
+    parts.append(f"**Next:** {commits_next(commits)}{result['next_step']}"
+                 f"{commits_warning_note(commits)}")
     aside = result.get("set_aside") or []
     parts += [f"**{OUTSIDE_TITLE}:** {a['title'].rstrip('.')}. {a['why']} {OUTSIDE_ADVICE}"
               for a in aside if a.get("severity") == "Serious"]
