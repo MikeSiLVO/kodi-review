@@ -131,6 +131,7 @@ When `summary` has to name one of these policy calls, choose `Needs a team decis
 - With `new.diff`, review just these changes and use `full.diff` for context. The verdict in `last-review.md` covered the code `new.diff` starts from only: keep it while the changes, the discussion, `wrong_checks` and your `feedback` answers leave its reasons standing.
 - These candidates also count even outside `new.diff`, each taken through "Deciding each candidate" again: a problem someone raises in `discussion.md`; each `dropped.json` entry; and a problem the `last-review.md` summary calls real but has no finding for, which appears nowhere else. That your last review kept a problem out of its findings or dropped it proves nothing: prove each step again at head.
 - When `new.diff` is empty, the code has not changed since your last review: return no new findings except for the candidates the item above lists, and keep the verdict unless the discussion, `last-review.md`, `wrong_checks` or your `feedback` answers changed what the verdict rests on.
+- A change that fixes one of your findings gets every check new code gets, even when it is the fix you suggested. Judge it against the problem the finding describes, not against your fix text: a head that matches your fix still has the problem if any case of it remains. Look for that case also outside the lines the fix changed, in every other branch or caller that produces the finding's wrong result.
 
 ## Each finding
 
@@ -141,7 +142,7 @@ When `summary` has to name one of these policy calls, choose `Needs a team decis
 - `problem`: what goes wrong and for whom, in one to three plain sentences. A list of the other places, inputs or lost parts with the same root cause may follow.
 - `fix`: the concrete change, checked against the code. A short snippet is fine. Authors paste a snippet as written, so trace the snippet's own failures too (an event the snippet waits for never comes, the time limit runs out, a call fails, Kodi exits meanwhile). Use only the Python standard library, Kodi's Python API, files the add-on has and add-ons that addon.xml requires, unless `fix` says to add the missing file or import, and never suggest a breach of the Add-on rules. All these checks, and the rule on suggested fixes under "Prove each one", cover every code change you tell the author to make, also in `next_step`, `summary` or the `reason` of a `feedback` entry.
 
-One finding per root cause: report it once, name in `problem` each other place and input you traced to that cause, and make `fix` close all of them. When the cause loses a whole object or set (a `ListItem` rebuilt from its path alone loses its art, properties and info tag), name each lost part that later code reads, not only the one you followed.
+One finding per root cause: report it once, name in `problem` each other place and input you traced to that cause, and make `fix` close all of them. When the cause loses a whole object or set (a `ListItem` rebuilt from its path alone loses its art, properties and info tag), name each lost part that later code reads, not only the one you followed. For a finding about text in the add-on's help or guide files that promises what the code does not do, search those files for the promise and name in `problem` each place that makes it.
 
 ## The rest of the result
 
