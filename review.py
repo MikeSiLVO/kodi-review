@@ -4271,14 +4271,14 @@ def cmd_keep():
 
 
 def out_of_usage(messages):
-    """Whether the run stopped by its second turn because the account's usage ran out."""
+    """Whether the run failed with its result or last reply saying the account's usage ran out."""
     ends = [m for m in messages if isinstance(m, dict) and m.get("type") == "result"]
-    if not ends or not ends[-1].get("is_error") or (ends[-1].get("num_turns") or 0) > 2:
+    if not ends or not ends[-1].get("is_error"):
         return False
-    texts = [str(ends[-1].get("result") or "")]
-    texts += [part.get("text") or "" for message, part in content_parts(messages)
-              if message.get("role") == "assistant" and part.get("type") == "text"]
-    return any(OUT_OF_USAGE.search(text) for text in texts)
+    replies = [part.get("text") or "" for message, part in content_parts(messages)
+               if message.get("role") == "assistant" and part.get("type") == "text"]
+    return any(OUT_OF_USAGE.search(text)
+               for text in [str(ends[-1].get("result") or ""), *replies[-1:]])
 
 
 def with_recalled(dropped):

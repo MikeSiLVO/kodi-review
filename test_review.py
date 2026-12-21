@@ -2929,16 +2929,18 @@ class KeepTests(unittest.TestCase):
             return (run / "result.json").read_text()
 
     def test_out_of_usage_queues(self):
-        """A run stopped at once by the account's usage is kept as queued; other stops are not."""
+        """A run the account's usage ended at any turn is kept as queued; other stops are not."""
         reply = {"type": "assistant", "message": {"role": "assistant", "content": [
             {"type": "text", "text": "You've hit your 5-hour limit · resets 6:10pm (UTC)"}]}}
         stop = {"type": "result", "subtype": "success", "is_error": True, "num_turns": 1}
         self.assertEqual(json.loads(self.keep([reply, stop])), {"queued": True})
-        self.assertEqual(self.keep([reply, {**stop, "num_turns": 40}]), "")
-        self.assertEqual(self.keep([reply, {**stop, "is_error": False}]), "")
         plain = {**reply, "message": {"role": "assistant", "content": [
             {"type": "text", "text": "The usage of this limit field is wrong."}]}}
+        late = {**stop, "num_turns": 33}
+        self.assertEqual(json.loads(self.keep([plain, reply, late])), {"queued": True})
+        self.assertEqual(self.keep([reply, {**stop, "is_error": False}]), "")
         self.assertEqual(self.keep([plain, stop]), "")
+        self.assertEqual(self.keep([reply, plain, late]), "")
 
     def test_result_kept(self):
         """The last result message's structured output is kept as JSON."""

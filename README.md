@@ -41,7 +41,7 @@ A 👎 from a team member or the pull request's author on an open finding gets a
 
 An ask that won't run gets a reply saying why: the pull request or issue is closed, it was asked on an issue rather than a pull request, the command doesn't run in that repository, it needs write access, that commit is already checked, or a review of the head posted after the ask already answers it (the reply links that review). Each reason is given once per thread; asking again gets a 😕 reaction instead. A reply under a finding from someone without write access gets no answer.
 
-A review that can't start because the bot's account is out of usage posts "The review is queued and will run again on its own." and tries again every 30 minutes, on that note, until it runs; the finished review hides the note. Its run ends cancelled with a notice, not failed.
+A review that can't start or finish because the bot's account is out of usage posts "The review is queued and will run again on its own." and tries again every 30 minutes, on that note, until it runs; the finished review hides the note. Its run ends cancelled with a notice, not failed.
 
 A comment, opening or push that GitHub fails to deliver to the bot is sent again within about 10 minutes, up to three tries in all, while it is under two hours old.
 
