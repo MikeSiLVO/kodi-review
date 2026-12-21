@@ -547,13 +547,14 @@ jobs:
               exit 0
             fi
             if [[ "$prev" =~ ^[0-9a-f]{40}$ ]] && [ "$prev" != "$HEAD_SHA" ]; then
-              prev_base=$(gh api "repos/$UPSTREAM/compare/$BASE_REF...$prev" \
-                --jq .merge_base_commit.sha || true)
+              read -r prev_base prev_commits < <(gh api \
+                "repos/$UPSTREAM/compare/$BASE_REF...$prev" \
+                --jq '"\(.merge_base_commit.sha) \(.total_commits)"') || true
               # last review's change on current base; its commit may be rebased or force-pushed away
               if [ -n "$prev_base" ] \
                   && git fetch -q --no-tags --depth=1 ${ADDON_FOLDER:+--filter=blob:none} origin \
                     "$prev" "$prev_base" "$BASE_SHA"; then
-                python3 "$BOT/review.py" rebased "$prev_base" "$prev" \
+                python3 "$BOT/review.py" rebased "$prev_base" "$prev" "$prev_commits" \
                   || rm -f .kodi-review-run/new.diff
               fi
               [ -f .kodi-review-run/new.diff ] || echo "::notice::Full review: the change" \

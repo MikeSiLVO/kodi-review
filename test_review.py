@@ -3055,8 +3055,8 @@ class RebaseTests(unittest.TestCase):
         os.chdir(repo)
         review.git("init", "-q")
 
-    def save(self, parent, files):
-        """Commit these files on top of a commit, or as the first one; return its sha."""
+    def save(self, parent, files, day=1):
+        """Commit these files on a commit, else on HEAD, authored on this day; return its sha."""
         if parent:
             review.git("checkout", "-q", parent)
         for name, text in files.items():
@@ -3064,7 +3064,7 @@ class RebaseTests(unittest.TestCase):
             Path(name).write_text(text)
         review.git("add", "-A")
         review.git("-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false",
-                   "commit", "-qm", "c")
+                   "commit", "-qm", "c", f"--date=2026-01-{day:02}T00:00:00Z")
         return review.git("rev-parse", "HEAD").strip()
 
     def edited(self, **lines):
@@ -3082,8 +3082,10 @@ class RebaseTests(unittest.TestCase):
             if text is not None:
                 (self.run_dir / name).write_text(text)
         env = {"BASE_SHA": now[0], "HEAD_SHA": now[1], "ADDON_FOLDER": folder}
+        commits = review.git("rev-list", "--count", f"{was[0]}..{was[1]}").strip()
         with mock.patch.object(review, "RUN_DIR", self.run_dir), \
-                mock.patch.object(sys, "argv", ["review.py", "rebased", *was]), \
+                mock.patch.object(review, "deepen"), \
+                mock.patch.object(sys, "argv", ["review.py", "rebased", *was, commits]), \
                 mock.patch.dict(os.environ, env), mock.patch("builtins.print"):
             review.cmd_rebased()
         new = self.run_dir / "new.diff"
@@ -3135,18 +3137,60 @@ class RebaseTests(unittest.TestCase):
             self.assertIsNone(self.rebased((base, prev), (master, head)))
         self.assertIsNotNone(self.rebased((base, prev), (master, head)))
 
-    def test_conflict_over_carried_commits_takes_own_files_whole(self):
-        """With carried commits a conflict leaves out their edits and takes altered files whole."""
+    def over_carried(self, own, day=2, part="part\n"):
+        """Rebase an own commit over a changed carried one; own.cpp's whole diff and new.diff."""
         base = self.save(None, dict.fromkeys(("part.cpp", "own.cpp", "same.cpp"), self.LINES))
-        part = self.save(base, {"part.cpp": self.edited(n5="part\n"), "own.cpp": "part\n"})
-        prev = self.save(part, {"own.cpp": "part\nown\n", "same.cpp": "own\n"})
+        carried = self.save(base, {"part.cpp": self.edited(n5="part\n"),
+                                   "own.cpp": self.edited(n10="part\n")})
+        prev = self.save(carried, {"own.cpp": self.edited(n10="part\n", n20="own\n"),
+                                   "same.cpp": "own\n"}, day=2)
         master = self.save(base, {"part.cpp": self.edited(n5="master\n")})
-        moved = self.save(master, {"part.cpp": self.edited(n5="both\n"), "own.cpp": "part\n"})
-        head = self.save(moved, {"own.cpp": "part\nfixed\n", "same.cpp": "own\n"})
-        full = review.git("diff", moved, head)
+        moved = self.save(master, {"part.cpp": self.edited(n5="both\n"),
+                                   "own.cpp": self.edited(n10="part\n", n21=part)}, day=9)
+        head = self.save(moved, {"own.cpp": self.edited(n10="part\n", n21=part, n20=own),
+                                 "same.cpp": "own\n"}, day=day)
         facts = {"commits": ["c"], "carried": {"pr": 1, "commits": 1}}
-        self.assertEqual(self.rebased((base, prev), (master, head), full, facts=facts),
-                         review.git("diff", moved, head, "--", "own.cpp"))
+        full = review.git("diff", moved, head)
+        new = self.rebased((base, prev), (master, head), full, facts=facts)
+        return review.git("diff", moved, head, "--", "own.cpp"), new or ""
+
+    def test_changed_carried_commit_leaves_own_ones_reviewed(self):
+        """When only the carried commit changed new.diff is empty, else it holds the own edit."""
+        self.assertEqual(self.over_carried("own\n", part="line 21\n")[1], "")
+        new = self.over_carried("fixed\n", part="line 21\n")[1]
+        self.assertEqual(review.SECTION.findall(new), ["own.cpp"])
+        self.assertEqual(review.changed_lines(new), ["own", "fixed"])
+
+    def test_conflict_with_a_carried_commit_takes_the_own_file_whole(self):
+        """An own file in conflict with the changed carried commit comes whole, and only it."""
+        whole, new = self.over_carried("own\n")
+        self.assertEqual(new, whole)
+
+    def test_unmatched_own_commit_compares_the_whole_change(self):
+        """An own commit with no match compares the whole change, leaving out the carried edits."""
+        whole, new = self.over_carried("fixed\n", day=3)
+        self.assertEqual(new, whole)
+
+    def test_dropped_own_commit_shows_as_removed(self):
+        """Dropping the first own commit over a carried one shows its lines as removed."""
+        base = self.save(None, dict.fromkeys(("part.cpp", "a.cpp", "b.cpp"), self.LINES))
+        carried = self.save(base, {"part.cpp": "part\n"})
+        prev = self.save(self.save(carried, {"a.cpp": "own\n"}, day=2), {"b.cpp": "own\n"}, day=3)
+        moved = self.save(base, {"part.cpp": "part\n"}, day=9)
+        head = self.save(moved, {"b.cpp": "own\n"}, day=3)
+        facts = {"commits": ["c"], "carried": {"pr": 1, "commits": 1}}
+        new = self.rebased((base, prev), (base, head), facts=facts) or ""
+        self.assertEqual(review.SECTION.findall(new), ["a.cpp"])
+
+    def test_merge_among_the_commits_gives_no_stamps(self):
+        """A merge among the counted commits gives no stamps; a commit above it alone gives one."""
+        base = self.save(None, {"a.cpp": "1\n"})
+        side = self.save(base, {"b.cpp": "1\n"})
+        self.save(base, {"c.cpp": "1\n"})
+        review.git("-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", side)
+        head = self.save(None, {"d.cpp": "1\n"}, day=2)
+        self.assertEqual([sha for sha, _ in review.authored(head, 1)], [head])
+        self.assertEqual(review.authored(head, 2), [])
 
 
 class PartTests(unittest.TestCase):

@@ -3980,10 +3980,17 @@ def cmd_rebased():
     """Write new.diff: head against last review's change on this base; no wide one on a conflict."""
     was, now = sys.argv[2:4], (os.environ["BASE_SHA"], os.environ["HEAD_SHA"])
     limit = [os.environ["ADDON_FOLDER"]] if os.environ.get("ADDON_FOLDER") else []
+    facts = json.loads((RUN_DIR / "pr.json").read_text())
+    tips = carried_tips(facts, was[1], int(sys.argv[4])) if facts.get("carried") else None
+    if tips:
+        was, now = (tips[0], was[1]), (tips[1], now[1])
+        print("Comparing the commits after the carried ones")
     tree, conflicts = merged_onto(now[0], *was)
     if not conflicts:
         (RUN_DIR / "new.diff").write_text(tree_diff(limit, tree, now[1]))
         return
+    if facts.get("carried") and not tips:
+        conflicts = None  # merged tree against head would show the carried pull request's edits
     new = conflicted_diff(tree, conflicts, was, now, limit)
     files = len(SECTION.findall(new))
     if diff_parts(new):
@@ -3993,16 +4000,40 @@ def cmd_rebased():
     print(f"The rebase altered the change in {files} files; new.diff holds those")
 
 
+def carried_tips(facts, prev, commits):
+    """Newest carried commit at last review and at head; None if unsure where own commits start."""
+    done, head = facts["carried"]["commits"], os.environ["HEAD_SHA"]
+    count = done + len(facts["commits"])
+    if not done < commits <= CARRIED_COMMITS:
+        return None
+    try:
+        deepen(prev, commits)
+        was, now = authored(prev, commits), authored(head, count)
+    except subprocess.CalledProcessError:
+        return None
+    if len(was) != commits or len(now) != count:
+        return None
+    if was[done][1] not in {stamp for _, stamp in now[done:]}:
+        return None
+    return was[done - 1][0], now[done - 1][0]
+
+
+def authored(head, count):
+    """Last that many commits, oldest first, as sha and author stamp; [] with a merge in them."""
+    rows = [line.split("\t") for line in git("log", "--reverse", f"--max-count={count}",
+                                             "--format=%H%x09%ae %at%x09%P", head).splitlines()]
+    return [] if any(" " in parents for *_, parents in rows) else [row[:2] for row in rows]
+
+
 def conflicted_diff(tree, conflicts, was, now, limit):
-    """Head against a conflicted merge; altered conflicted files whole, with carried commits all."""
+    """Head against a conflicted merge, altered conflicts whole; no names: altered files whole."""
     full = RUN_DIR / "full.diff"
     whole = tree_diff(limit, *now)
     own = full.read_text(errors="replace") if full.exists() else whole
-    names, clear = set(conflicts), ""
-    if json.loads((RUN_DIR / "pr.json").read_text()).get("carried"):
-        # merged tree against head would show the carried pull request's edits
-        names = {name for _, _, name in diff_sections(own)}
+    if conflicts is None:
+        names, clear = {name for _, _, name in diff_sections(own)}, ""
     else:
+        names = set(conflicts)
         clear = tree_diff([*limit, *(f":(exclude,literal){p}" for p in conflicts)], tree, now[1])
     before, after = (change_by_file(diff, names) for diff in (tree_diff(limit, *was), whole))
     return clear + "".join(own[start:end] for start, end, name in diff_sections(own)
