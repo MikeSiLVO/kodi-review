@@ -442,7 +442,9 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   promises included, even when it is the fix you suggested. Judge it against the problem the
   finding describes, not against your fix text: a head that matches your fix still has the
   problem if any case of it remains. Look for that case also outside the lines the fix changed,
-  in every other branch or caller that produces the finding's wrong result.
+  in every other branch or caller that produces the finding's wrong result. When the fix guards
+  only one order of a check that runs either way (A matched against B, or B against A), trace the
+  other order with the finding's input.
 
 ## Facts earlier AI reviewers got wrong about Kodi
 
