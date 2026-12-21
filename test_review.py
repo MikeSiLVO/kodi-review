@@ -2214,8 +2214,11 @@ class UsageTests(unittest.TestCase):
         self.assertNotIn("secret", "\n".join(lines))
 
     def test_thinking_text(self):
-        """Thinking, replies and calls keep their order; results, prompts and empty blocks go."""
+        """Thinking, replies, calls and limits keep their order; results, prompts, empties go."""
+        limits = {"five_hour": {"utilization": 0.97, "status": "allowed"},
+                  "seven_day": {"utilization": 0.1}, "other": {"utilization": None}}
         messages = [
+            {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}},
             {"type": "user", "message": {"role": "user", "content": [
                 {"type": "text", "text": "the prompt"}]}},
             {"type": "assistant", "message": {"role": "assistant", "content": [
@@ -2223,13 +2226,15 @@ class UsageTests(unittest.TestCase):
                 {"type": "thinking", "thinking": "", "signature": "c2ln"},
                 {"type": "tool_use", "id": "u1", "name": "Read",
                  "input": {"file_path": "a.cpp"}}]}},
+            {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": limits}},
             {"type": "user", "message": {"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": "u1", "content": "file body"}]}},
             {"type": "assistant", "message": {"role": "assistant", "content": [
                 {"type": "text", "text": "It is."}]}},
             {"type": "result", "num_turns": 2}]
         self.assertEqual(review.thinking_text(messages),
-                         "Is the lock held?\n\n> Read a.cpp\n\nReply: It is.")
+                         "Is the lock held?\n\n> Read a.cpp\n\n"
+                         "Limits used: five_hour 97%, seven_day 10%\n\nReply: It is.")
 
 
 class TrimTests(unittest.TestCase):

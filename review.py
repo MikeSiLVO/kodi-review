@@ -4431,21 +4431,36 @@ def cmd_usage():
     print("\n".join(usage_lines(json.loads(Path(sys.argv[2]).read_text()))))
 
 
+def limits_used(entry):
+    """Return the share of each plan limit a usage event reports as used, or "" without one."""
+    info = entry.get("rate_limit_info")
+    windows = info.get("unifiedWindows") if isinstance(info, dict) else None
+    used = [f"{name} {window['utilization']:.0%}"
+            for name, window in (windows.items() if isinstance(windows, dict) else ())
+            if isinstance(window, dict) and isinstance(window.get("utilization"), (int, float))]
+    return f"Limits used: {', '.join(used)}" if used else ""
+
+
+def part_text(part):
+    """Return a thinking, reply or tool call part as text, or "" when it is empty."""
+    if part.get("type") == "tool_use":
+        return f"> {call_label(part)}"
+    text = (part.get("thinking") or part.get("text") or "").strip()
+    return f"Reply: {text}" if text and part.get("type") != "thinking" else text
+
+
 def thinking_text(messages):
-    """Return the model's thinking, replies and tool calls in the order it made them."""
+    """Return the model's thinking, replies, tool calls and limits used in the order they came."""
     blocks = []
-    for message, part in content_parts(messages):
-        if message.get("role") != "assistant":
-            continue
-        if part.get("type") == "tool_use":
-            blocks.append(f"> {call_label(part)}")
-        elif text := (part.get("thinking") or part.get("text") or "").strip():
-            blocks.append(text if part["type"] == "thinking" else f"Reply: {text}")
-    return "\n\n".join(blocks)
+    for entry in messages:
+        blocks.append(limits_used(entry))
+        blocks += [part_text(part) for message, part in content_parts([entry])
+                   if message.get("role") == "assistant"]
+    return "\n\n".join(filter(None, blocks))
 
 
 def cmd_thinking():
-    """Print the model's thinking, replies and calls, to encrypt and keep out of public logs."""
+    """Print the thinking, replies, calls and limits used, to encrypt and keep out of the log."""
     print(thinking_text(json.loads(Path(sys.argv[2]).read_text())))
 
 
