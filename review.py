@@ -3953,26 +3953,60 @@ def cmd_parts():
         print(json.dumps([str(number) for number in range(1, len(parts) + 1)]))
 
 
-def change_by_file(diff):
-    """Map each file of a diff to its section's stable patch-id, or the section without one."""
+def change_by_file(diff, names):
+    """Map these files of a diff to their section's stable patch-id, or the section without one."""
     return {name: patch_id(diff[start:end]) or diff[start:end]
-            for start, end, name in diff_sections(diff)}
+            for start, end, name in diff_sections(diff) if name in names}
+
+
+def tree_diff(paths, was, now):
+    """Diff between two trees or commits, limited to these pathspecs when given."""
+    return subprocess.run(["git", "diff", was, now, "--", *paths], stdout=subprocess.PIPE,
+                          check=True).stdout.decode(errors="replace")
+
+
+def merged_onto(base, was_base, was):
+    """Tree of a commit's change since its base merged onto another, and its conflicted files."""
+    merged = subprocess.run(["git", "merge-tree", "--write-tree", "-z", "--name-only",
+                             "--no-messages", f"--merge-base={was_base}", base, was],
+                            stdout=subprocess.PIPE, text=True, check=False)
+    if merged.returncode > 1:
+        merged.check_returncode()
+    tree, *conflicts = merged.stdout.split("\0")[:-1]
+    return tree, conflicts
 
 
 def cmd_rebased():
-    """Write new.diff: full.diff's, else the new diff's, files a rebase altered; none if wide."""
-    was, now = (change_by_file(Path(name).read_text(errors="replace")) for name in sys.argv[2:4])
-    full = RUN_DIR / "full.diff"
-    diff = (full if full.exists() else Path(sys.argv[3])).read_text(errors="replace")
-    moved = {name for name, change in now.items() if was.get(name) != change}
-    sections = [(diff[start:end], name) for start, end, name in diff_sections(diff)]
-    kept = [text for text, name in sections if name in moved]
-    if diff_parts("".join(kept)):
-        print(f"The rebase altered {len(kept)} files, too wide for new.diff: full review")
+    """Write new.diff: head against last review's change on this base; no wide one on a conflict."""
+    was, now = sys.argv[2:4], (os.environ["BASE_SHA"], os.environ["HEAD_SHA"])
+    limit = [os.environ["ADDON_FOLDER"]] if os.environ.get("ADDON_FOLDER") else []
+    tree, conflicts = merged_onto(now[0], *was)
+    if not conflicts:
+        (RUN_DIR / "new.diff").write_text(tree_diff(limit, tree, now[1]))
         return
-    (RUN_DIR / "new.diff").write_text("".join(kept))
-    print(f"The rebase altered the change in {len(kept)} of {len(sections)} files; "
-          "new.diff holds those")
+    new = conflicted_diff(tree, conflicts, was, now, limit)
+    files = len(SECTION.findall(new))
+    if diff_parts(new):
+        print(f"The rebase altered {files} files, too wide for new.diff: full review")
+        return
+    (RUN_DIR / "new.diff").write_text(new)
+    print(f"The rebase altered the change in {files} files; new.diff holds those")
+
+
+def conflicted_diff(tree, conflicts, was, now, limit):
+    """Head against a conflicted merge; altered conflicted files whole, with carried commits all."""
+    full = RUN_DIR / "full.diff"
+    whole = tree_diff(limit, *now)
+    own = full.read_text(errors="replace") if full.exists() else whole
+    names, clear = set(conflicts), ""
+    if json.loads((RUN_DIR / "pr.json").read_text()).get("carried"):
+        # merged tree against head would show the carried pull request's edits
+        names = {name for _, _, name in diff_sections(own)}
+    else:
+        clear = tree_diff([*limit, *(f":(exclude,literal){p}" for p in conflicts)], tree, now[1])
+    before, after = (change_by_file(diff, names) for diff in (tree_diff(limit, *was), whole))
+    return clear + "".join(own[start:end] for start, end, name in diff_sections(own)
+                           if name in after and before.get(name) != after[name])
 
 
 def part_result(number):

@@ -3039,6 +3039,116 @@ class PreloadTests(unittest.TestCase):
         printed.assert_not_called()
 
 
+class RebaseTests(unittest.TestCase):
+    """new.diff for a head rebased or pushed after its last review, in a temporary repository."""
+
+    LINES = "".join(f"line {n}\n" for n in range(1, 41))
+
+    def setUp(self):
+        """Enter an empty repository beside an empty run folder."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.run_dir, repo = Path(tmp.name, "run"), Path(tmp.name, "repo")
+        self.run_dir.mkdir()
+        repo.mkdir()
+        os.chdir(repo)
+        review.git("init", "-q")
+
+    def save(self, parent, files):
+        """Commit these files on top of a commit, or as the first one; return its sha."""
+        if parent:
+            review.git("checkout", "-q", parent)
+        for name, text in files.items():
+            Path(name).parent.mkdir(parents=True, exist_ok=True)
+            Path(name).write_text(text)
+        review.git("add", "-A")
+        review.git("-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false",
+                   "commit", "-qm", "c")
+        return review.git("rev-parse", "HEAD").strip()
+
+    def edited(self, **lines):
+        """The numbered lines with some replaced, each named by its number after an n."""
+        rows = self.LINES.splitlines(keepends=True)
+        for key, text in lines.items():
+            rows[int(key[1:]) - 1] = text
+        return "".join(rows)
+
+    def rebased(self, was, now, full=None, folder="", facts=None):
+        """Run the rebased command on two base and head pairs; new.diff's text, or None."""
+        (self.run_dir / "pr.json").write_text(json.dumps(facts or {"commits": ["c"]}))
+        for name, text in (("full.diff", full), ("new.diff", None)):
+            (self.run_dir / name).unlink(missing_ok=True)
+            if text is not None:
+                (self.run_dir / name).write_text(text)
+        env = {"BASE_SHA": now[0], "HEAD_SHA": now[1], "ADDON_FOLDER": folder}
+        with mock.patch.object(review, "RUN_DIR", self.run_dir), \
+                mock.patch.object(sys, "argv", ["review.py", "rebased", *was]), \
+                mock.patch.dict(os.environ, env), mock.patch("builtins.print"):
+            review.cmd_rebased()
+        new = self.run_dir / "new.diff"
+        return new.read_text() if new.exists() else None
+
+    def test_clean_rebase_shows_the_author_edits_only(self):
+        """A clean rebase leaves out master's edits, and on an add-on repo every other folder."""
+        base = self.save(None, {"x/a.cpp": self.LINES, "y/b.cpp": self.LINES})
+        prev = self.save(base, {"x/a.cpp": self.edited(n5="mine\n"), "y/b.cpp": "mine\n"})
+        master = self.save(base, {"x/a.cpp": self.edited(n30="master\n")})
+        same = self.save(master, {"x/a.cpp": self.edited(n5="mine\n", n30="master\n"),
+                                  "y/b.cpp": "mine\n"})
+        self.assertEqual(self.rebased((base, prev), (master, same)), "")
+        head = self.save(same, {"x/a.cpp": self.edited(n5="fixed\n", n30="master\n"),
+                                "y/b.cpp": "fixed\n"})
+        self.assertEqual(self.rebased((base, prev), (master, head)), review.git("diff", same, head))
+        self.assertEqual(self.rebased((base, prev), (master, head), folder="x"),
+                         review.git("diff", same, head, "--", "x"))
+
+    def test_conflicted_rebase_shows_clear_files_by_their_edits(self):
+        """After a conflict only the conflicted file comes whole, others by the author's edits."""
+        names = ("clash.cpp", "edited.cpp", "gone.cpp", "same.cpp")
+        base = self.save(None, dict.fromkeys(names, self.LINES))
+        mine = self.edited(n5="mine\n", n20="mine\n")
+        prev = self.save(base, dict.fromkeys(names, mine))
+        theirs = self.edited(n5="master\n")
+        master = self.save(base, {"clash.cpp": theirs, "gone.cpp": theirs,
+                                  "same.cpp": self.edited(n30="master\n"),
+                                  "edited.cpp": self.edited(n30="master\n")})
+        both = self.edited(n5="mine\n", n20="mine\n", n30="master\n")
+        head = self.save(master, {"clash.cpp": self.edited(n5="both\n", n20="mine\n"),
+                                  "same.cpp": both, "edited.cpp": both.replace("line 25", "new")})
+        full = review.git("diff", master, head)
+        new = self.rebased((base, prev), (master, head), full)
+        assert new is not None
+        self.assertEqual(review.SECTION.findall(new), ["edited.cpp", "clash.cpp"])
+        self.assertEqual(review.changed_lines(new), ["line 25", "new", "master", "both", "line 20",
+                                                     "mine"])
+        self.assertTrue(full.startswith(new[new.index("diff --git a/clash.cpp"):]))
+        self.assertEqual(self.rebased((base, prev), (master, head)), new)
+
+    def test_wide_conflicted_rebase_keeps_the_full_review(self):
+        """A conflicted rebase whose result is itself wide writes no new.diff."""
+        base = self.save(None, {"a.cpp": self.LINES})
+        prev = self.save(base, {"a.cpp": self.edited(n5="mine\n")})
+        master = self.save(base, {"a.cpp": self.edited(n5="master\n")})
+        head = self.save(master, {"a.cpp": self.edited(n5="both\n")})
+        with mock.patch.object(review, "PART_FROM", 1):
+            self.assertIsNone(self.rebased((base, prev), (master, head)))
+        self.assertIsNotNone(self.rebased((base, prev), (master, head)))
+
+    def test_conflict_over_carried_commits_takes_own_files_whole(self):
+        """With carried commits a conflict leaves out their edits and takes altered files whole."""
+        base = self.save(None, dict.fromkeys(("part.cpp", "own.cpp", "same.cpp"), self.LINES))
+        part = self.save(base, {"part.cpp": self.edited(n5="part\n"), "own.cpp": "part\n"})
+        prev = self.save(part, {"own.cpp": "part\nown\n", "same.cpp": "own\n"})
+        master = self.save(base, {"part.cpp": self.edited(n5="master\n")})
+        moved = self.save(master, {"part.cpp": self.edited(n5="both\n"), "own.cpp": "part\n"})
+        head = self.save(moved, {"own.cpp": "part\nfixed\n", "same.cpp": "own\n"})
+        full = review.git("diff", moved, head)
+        facts = {"commits": ["c"], "carried": {"pr": 1, "commits": 1}}
+        self.assertEqual(self.rebased((base, prev), (master, head), full, facts=facts),
+                         review.git("diff", moved, head, "--", "own.cpp"))
+
+
 class PartTests(unittest.TestCase):
     """A wide full review split into part runs and one run over the whole change."""
 
@@ -3093,42 +3203,6 @@ class PartTests(unittest.TestCase):
             + self.section("xbmc/c.cpp", 1, 1_100) + self.section("xbmc/d.cpp", 1, 300)
         self.assertEqual([len(review.changed_lines(p)) for p in review.diff_parts(diff)],
                          [1_200, 1_200, 1_400])
-
-    @staticmethod
-    def rebased(was, now, full):
-        """Run the rebased command on these diffs; return new.diff's text, or None if not made."""
-        with tempfile.TemporaryDirectory() as tmp:
-            run = Path(tmp)
-            (run / "was.diff").write_text(was)
-            (run / "now.diff").write_text(now)
-            (run / "full.diff").write_text(full)
-            argv = ["review.py", "rebased", str(run / "was.diff"), str(run / "now.diff")]
-            with mock.patch.object(review, "RUN_DIR", run), mock.patch.object(sys, "argv", argv), \
-                    mock.patch("builtins.print"):
-                review.cmd_rebased()
-            new = run / "new.diff"
-            return new.read_text() if new.exists() else None
-
-    def test_rebase_reviews_only_the_files_it_altered(self):
-        """A conflicted rebase's new.diff holds full.diff's files whose own change it altered."""
-        def file(name, at, *rows):
-            return (f"diff --git a/{name} b/{name}\nindex {at}1..{at}2 100644\n--- a/{name}\n"
-                    f"+++ b/{name}\n@@ -{at},2 +{at},3 @@ f()\n" + "".join(f"{r}\n" for r in rows))
-        moved = file("xbmc/moved.cpp", 10, " a", "+b", " c")
-        altered = file("xbmc/altered.cpp", 5, " a", "-b", "+c")
-        added = ("diff --git a/xbmc/added.cpp b/xbmc/added.cpp\nnew file mode 100644\n"
-                 "--- /dev/null\n+++ b/xbmc/added.cpp\n@@ -0,0 +1 @@\n+x\n")
-        carried = file("xbmc/carried.cpp", 3, " a", "+b", " c")
-        was = (file("xbmc/moved.cpp", 1, " a", "+b", " c") + file("xbmc/altered.cpp", 5,
-               " a", "-b", "+B") + file("xbmc/carried.cpp", 3, " a", "+B", " c"))
-        now = moved + altered + added + carried
-        self.assertEqual(self.rebased(was, now, moved + altered + added), altered + added)
-        self.assertEqual(self.rebased(now, now, moved + altered + added), "")
-
-    def test_wide_rebase_keeps_the_full_review(self):
-        """A rebase that altered a wide diff's worth of files keeps the full review: no new.diff."""
-        wide = self.section("xbmc/a.cpp", 1, review.PART_FROM + 1)
-        self.assertIsNone(self.rebased("", wide, wide))
 
     def test_hunk_cut_keeps_both_sides_numbered(self):
         """A cut hunk's pieces carry the old and new line numbers each side has reached."""
