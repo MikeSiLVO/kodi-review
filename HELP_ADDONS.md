@@ -1,6 +1,7 @@
 Start a comment with one of these:
 
-- `@kodi-review` alone: review this pull request's code, or what changed since the last review. Needs write access. [More](https://github.com/MikeSiLVO/kodi-review#add-on-review)
+- `@kodi-review` alone: check this pull request's code, or what changed since the last review, against the Add-on rules and for crashes, hangs, data loss and security holes. Needs write access. [More](https://github.com/MikeSiLVO/kodi-review#add-on-review)
+- `@kodi-review full`: a full review of the whole change that also judges code quality. Needs write access. [More](https://github.com/MikeSiLVO/kodi-review#full-review)
 - `@kodi-review addon`: check the add-on this pull request adds or updates. Anyone can ask. [More](https://github.com/MikeSiLVO/kodi-review#add-on-check)
 - `@kodi-review feedback` and why: when one of my findings or checks looks wrong, log it, and my next review of the code answers it. For the team and the pull request's author. [More](https://github.com/MikeSiLVO/kodi-review#feedback)
 - `@kodi-review help`: this list. Anyone can ask.

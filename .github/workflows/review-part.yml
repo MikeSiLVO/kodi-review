@@ -27,6 +27,11 @@ on:
         required: false
         type: string
         default: ""
+      full_addon:
+        description: "1 for an add-on's full review, which also judges code quality, empty otherwise"
+        required: false
+        type: string
+        default: ""
     secrets:
       CLAUDE_TEAM_OAUTH_TOKEN:
         required: true
@@ -51,6 +56,7 @@ jobs:
       PART: ${{ inputs.part }}
       REVIEW_REPO: ${{ inputs.repo }}
       ADDON_FOLDER: ${{ inputs.folder }}
+      FULL_ADDON: ${{ inputs.full_addon }}
     steps:
       - name: Check out the pull request code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,18 +113,18 @@ jobs:
             find .kodi-review-run/results -name 'ledger-*.enc' -exec mv -t "$RUNNER_TEMP/ledgers" {} +
           fi
           python3 "$BOT/review.py" part "$PART"
-          rules=REVIEW.md prefix=
+          rules=("$BOT/REVIEW.md") prefix=
           cp "$BOT/schema.json" "$RUNNER_TEMP/schema.json"
           if [ -n "$ADDON_FOLDER" ]; then
-            rules=ADDON.md prefix=ADDON_
+            rules=("$BOT/ADDON.md" ${FULL_ADDON:+"$BOT/ADDON_FULL.md"}) prefix=ADDON_
             mv .kodi-review-run/schema.json "$RUNNER_TEMP/schema.json"
           fi
           if [ "$PART" = whole ]; then
-            cat "$BOT/$rules" "$BOT/${prefix}WHOLE.md" > "$RUNNER_TEMP/instructions.md"
+            cat "${rules[@]}" "$BOT/${prefix}WHOLE.md" > "$RUNNER_TEMP/instructions.md"
             echo "schema=$(jq -c . "$RUNNER_TEMP/schema.json")" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
           else
-            cat "$BOT/$rules" "$BOT/${prefix}PART.md" > "$RUNNER_TEMP/instructions.md"
+            cat "${rules[@]}" "$BOT/${prefix}PART.md" > "$RUNNER_TEMP/instructions.md"
             schema=$(jq -c '{type, additionalProperties, required: ["findings", "dropped"],
               properties: (.properties | {findings: (.findings | del(.items.properties.message)),
               set_aside, dropped} | with_entries(select(.value != null)))}' \

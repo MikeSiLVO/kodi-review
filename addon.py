@@ -82,6 +82,7 @@ VERSION_ORDER = ("import sys; from kdk.addoncheck.versions import parse; "
                  "a, b = (parse(v) for v in sys.argv[1:]); "
                  "print('' if a is None or b is None else int(a > b))")
 FACTS_FILE = Path(__file__).resolve().parent / "ADDON_FACTS.md"
+FULL_FACTS_FILE = FACTS_FILE.with_name("ADDON_FACTS_FULL.md")
 FOOTER = re.compile(r"\n\n<sub>[^\n]*</sub>\Z")
 RUN_ID = re.compile(r"/actions/runs/\d+")
 
@@ -831,13 +832,21 @@ def checks_text(result):
     return "\n".join(lines) + "\n"
 
 
+def review_facts():
+    """Return the add-on facts a review reads; a full review gets the code quality ones too."""
+    text = FACTS_FILE.read_text()
+    if os.environ.get("FULL_ADDON"):
+        text += "\n" + FULL_FACTS_FILE.read_text()
+    return text
+
+
 def cmd_prep():
     """Write the review's add-on inputs: addon.md, full.diff, checks.md, new errors, knowledge."""
     folder, branch = os.environ["ADDON_FOLDER"], os.environ["BASE_REF"]
     head, base = os.environ["HEAD_SHA"], os.environ["BASE_SHA"]
     scratch = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "addon"
     RUN_DIR.mkdir(exist_ok=True)
-    (RUN_DIR / "knowledge.md").write_text(FACTS_FILE.read_text())
+    (RUN_DIR / "knowledge.md").write_text(review_facts())
     index = scratch / "index"
     fetch_indexes(index)
     copies = own_copies(folder, branch)

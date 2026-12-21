@@ -194,7 +194,10 @@ AUTHOR_ASK = (r"(?:applies the formatting patch(?: above)?|rebases to drop the m
               r"|squashes the fixup commits?)")
 NEXT_LINE = re.compile(rf"^(- )?\*\*Next:\*\* (?:The author {AUTHOR_ASK}"
                        rf"(?:(?:, | and ){AUTHOR_ASK})*\. )?", re.M)
-READY_HEADING = re.compile(r"^### Ready to merge(?: once (.*))?$", re.M)
+ADDON_READY = "No rule breaches or serious problems found"
+READY_JOINS = {"Ready to merge": " once ", ADDON_READY: "; merge once "}
+READY_HEADING = re.compile(rf"^### (Ready to merge|{ADDON_READY})(?:(?: once|; merge once) (.*))?$",
+                           re.M)
 VERDICT_HEADING = re.compile(r"^### (.+?)(?: · (\d+) problems? \(([^)]*)\))?$", re.M)
 CLEAN_LEAD = r"No (?:blocking problems|problems found in this change)\."
 BUILD_LEAD = "The test builds fail on this pull request's code."
@@ -355,6 +358,12 @@ COMMAND_ASK_LINKED = ("@{}, what doesn't look right in [this {}]({})? Reply with
                       "`@kodi-review feedback` and why, and I'll add it to the issue.")
 FEEDBACK_ASKED = "<!-- kodi-review feedback {} -->"
 SET_ASIDE_TITLE = "Also seen, not blocking"
+ADDON_ASIDE_TITLE = "Also noticed"
+ADDON_ASIDE_NOTE = ("Spotted along the way. This review checks the add-on rules and looks for "
+                    "crashes, hangs, data loss and security problems; it doesn't review the code "
+                    "as a whole, so these don't hold up the submission and the list isn't "
+                    "complete. They may be worth a look, with the rest of the add-on, the next "
+                    "time you work on it.")
 SET_ASIDE_LIMIT = 5
 OUTSIDE_TITLE = "Outside this pull request"
 OUTSIDE_ADVICE = "Worth fixing in a pull request of its own."
@@ -409,6 +418,7 @@ FORMAT_ASK = re.compile(r"[\s,:.!]*commits?[\s,:.!]*$", re.I)
 HELP_ASK = re.compile(r"[\s,:.!]*help[\s,:.!?]*$", re.I)
 SKIN_ASK = re.compile(r"[\s,:.!]*skin\b", re.I)
 ADDON_ASK = re.compile(r"[\s,:.!]*addon\b", re.I)
+FULL_ASK = re.compile(r"[\s,:.!]*full\b", re.I)
 FEEDBACK_ASK = re.compile(r"[\s,:.!]*feedback\b", re.I)
 FEEDBACK_WORDS = re.compile(r"(?<![\w-])@kodi-review[\s,:.!]*feedback\b[\s,:.!]*", re.I)
 LEADING_QUOTES = re.compile(r"(?:[ \t]*(?:>[^\n]*)?\n)*")
@@ -2550,8 +2560,9 @@ def rule_blockers(problems):
 def settled_verdict(result, status):
     """Return verdict fit to findings; ready waits on checks, builds, conflicts, rules, master."""
     verdict, findings = result["verdict"], result["findings"]
-    if verdict == "Ready to merge" and findings:
-        minor = all(f["severity"] == "Minor" for f in findings)
+    minor = all(f["severity"] == "Minor" for f in findings)
+    # a Minor still open from an older full review holds up no add-on
+    if verdict == "Ready to merge" and findings and not (minor and rules_review()):
         verdict = "Merge after small fixes" if minor else "Needs more work"
     elif verdict == "Merge after small fixes" and any(f["severity"] != "Minor" for f in findings):
         verdict = "Needs more work"
@@ -2568,9 +2579,18 @@ def settled_verdict(result, status):
                   (MASTER_WAITS[found > 1], found),
                   (MERGED_WAIT.format(backport.get("original")),
                    backport.get("state") in ("open", "draft"))) if blocked]
-        if waits:
-            verdict += " once " + joined(waits)
+        verdict = ready_text(ADDON_READY if rules_review() else verdict, waits)
     return verdict
+
+
+def rules_review():
+    """Whether this is an add-on review of the Add-on rules and serious problems only."""
+    return REPO in ADDON_REPOS and not os.environ.get("FULL_ADDON")
+
+
+def ready_text(lead, waits):
+    """Format a ready verdict, naming anything it is still waiting on."""
+    return lead + (READY_JOINS[lead] + joined(waits) if waits else "")
 
 
 def verdict_line(result, status):
@@ -2616,7 +2636,9 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
               for a in aside if a.get("severity") == "Serious"]
     if folded := [a for a in aside if a.get("severity") != "Serious"][:SET_ASIDE_LIMIT]:
         items = "\n".join(f"- **{a['title'].rstrip('.')}.** {a['why']}" for a in folded)
-        parts.append(f"<details><summary>{SET_ASIDE_TITLE} ({len(folded)})</summary>\n\n{items}"
+        title, note = ((ADDON_ASIDE_TITLE, ADDON_ASIDE_NOTE + "\n\n") if rules_review()
+                       else (SET_ASIDE_TITLE, ""))
+        parts.append(f"<details><summary>{title} ({len(folded)})</summary>\n\n{note}{items}"
                      "\n\n</details>")
     earlier = earlier_lines(fixed, withdrawn, len(still_open))
     if lines := earlier + status_lines(status, result):
@@ -3410,7 +3432,7 @@ def asked_command(body, mention):
     if not mention or body[:mention.start()].strip():
         return "answer"
     for asked, pattern in (("format", FORMAT_ASK), ("help", HELP_ASK), ("skin", SKIN_ASK),
-                           ("addon", ADDON_ASK), ("feedback", FEEDBACK_ASK),
+                           ("addon", ADDON_ASK), ("full", FULL_ASK), ("feedback", FEEDBACK_ASK),
                            ("review", REVIEW_ASK)):
         if pattern.match(body, mention.end()):
             return asked
@@ -3427,17 +3449,22 @@ def refuse_thread():
 
 
 def refuse_repo(asked):
-    """Refuse a command the repository doesn't run: add-on repos, skin repos, the add-on check."""
+    """Refuse a command the repository doesn't run."""
     if REPO in ADDON_REPOS and asked == "answer":
         refuse("script-question", "I don't reply to questions or comments on this repository. "
-               "Anyone with write access can ask me for a code review with `@kodi-review` on its "
-               "own, and anyone can ask for the add-on check with `@kodi-review addon`.")
-    if REPO in ADDON_REPOS and asked not in ("review", "addon", "help", "feedback"):
-        refuse("script-repo", "Only `@kodi-review` on its own, `@kodi-review addon`, "
-               "`@kodi-review feedback` and `@kodi-review help` run on this repository.")
+               "Anyone with write access can ask me for a review with `@kodi-review` on its "
+               "own, or a full code review with `@kodi-review full`, and anyone can ask for the "
+               "add-on check with `@kodi-review addon`.")
+    if REPO in ADDON_REPOS and asked not in ("review", "full", "addon", "help", "feedback"):
+        refuse("script-repo", "Only `@kodi-review` on its own, `@kodi-review full`, "
+               "`@kodi-review addon`, `@kodi-review feedback` and `@kodi-review help` run on "
+               "this repository.")
     if asked == "addon" and REPO not in ADDON_REPOS:
         refuse("addon-repo",
                "The add-on check runs on repo-scripts and repo-plugins pull requests.")
+    if asked == "full" and REPO not in ADDON_REPOS:
+        refuse("full-repo", "`@kodi-review full` runs on repo-scripts and repo-plugins pull "
+               "requests. Reviews here already judge the whole change.")
     if REPO in SKIN_REPOS and asked not in ("skin", "help", "feedback"):
         refuse("skin-repo", "Only `@kodi-review skin`, `@kodi-review feedback` and "
                "`@kodi-review help` run on this repository.")
@@ -3488,8 +3515,8 @@ def refuse_access(comment, asked, again, reply):
         skip_run(f"{login} has {access} access; a reply needs write access to be answered.")
     if access not in CAN_ASK:
         print(f"{login} has {access} access.")
-        needs = (f"`{asked} again` needs" if again else "Reviews need" if asked == "review"
-                 else "Questions need")
+        needs = (f"`{asked} again` needs" if again
+                 else "Reviews need" if asked in ("review", "full") else "Questions need")
         refuse(f"access {'again' if again else asked}",
                f"{needs} write access. `@kodi-review help` lists what anyone can ask.")
 
@@ -3520,7 +3547,9 @@ def cmd_trigger():
     check_asks_here(comment, kind, mention, reply)
     asked = asked_command(body, mention)
     mode = os.environ.get("MODE", "review")
-    if asked != mode and mode != "refuse":
+    # the relay starts a full ask as a review run with the full input set
+    wanted = "full" if mode == "review" and os.environ.get("FULL_ADDON") else mode
+    if asked != wanted and mode != "refuse":
         skip_run(f"The comment asks for {asked}, not {mode}.")
     if mode == "refuse":
         refuse_thread()
@@ -4362,10 +4391,10 @@ def with_waits(body, needed):
     heading = READY_HEADING.search(body)
     if not heading:
         return body
-    waits = [w for w in re.split(r", | and ", heading[1] or "") if w and w not in needed]
+    waits = [w for w in re.split(r", | and ", heading[2] or "") if w and w not in needed]
     waits += [w for w, need in needed.items() if need]
     waits.sort(key=lambda w: WAIT_ORDER.index(w) if w in WAIT_ORDER else len(WAIT_ORDER))
-    ready = "### Ready to merge" + (" once " + joined(waits) if waits else "")
+    ready = "### " + ready_text(heading[1], waits)
     return body[:heading.start()] + ready + body[heading.end():]
 
 

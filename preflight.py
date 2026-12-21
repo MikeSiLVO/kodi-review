@@ -20,7 +20,9 @@ DEV_EXCLUDES = (".github", ".gitignore", ".gitattributes", ".editorconfig", "doc
 AGENT_CONFIG = (".claude", ".mcp.json", ".claude.json", ".gitmodules", ".ripgreprc", "CLAUDE.md",
                 "CLAUDE.local.md", "AGENTS.md", ".husky")
 NESTED_CONFIG = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
-ADDON_SCHEMA_DROPS = ("kodi22", "kodi22_reason", "breaks", "stands", "set_aside", "withdrawn")
+ADDON_SCHEMA_DROPS = ("kodi22", "kodi22_reason", "breaks", "stands", "withdrawn")
+FINDING_SEVERITIES = ["Serious", "Moderate"]
+ASIDE_SEVERITIES = ["Moderate", "Minor"]
 REVIEW_TIMEOUT = 3600
 MODEL = r"^\s+MODEL: (\S+)$"
 EFFORT = r"inputs\.effort \|\| '(\w+)'"
@@ -56,11 +58,14 @@ def workflow_value(pattern):
 
 
 def addon_schema():
-    """Return the review schema as an add-on review uses it, with the core-only fields left out."""
+    """Return the review schema as an add-on rules review uses it, core-only fields left out."""
     schema = json.loads((BOT / "schema.json").read_text())
     for name in ADDON_SCHEMA_DROPS:
         schema["properties"].pop(name, None)
     schema["required"] = [r for r in schema["required"] if r not in ("kodi22", "kodi22_reason")]
+    fields = schema["properties"]
+    fields["findings"]["items"]["properties"]["severity"]["enum"] = FINDING_SEVERITIES
+    fields["set_aside"]["items"]["properties"]["severity"]["enum"] = ASIDE_SEVERITIES
     return schema
 
 

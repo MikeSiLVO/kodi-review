@@ -410,7 +410,21 @@ test("a script repo pull request asks for an add-on check, and takes reviews, ad
       assert.equal(ask(body), "refuse", body);
     }
     assert.equal(ask("@kodi-review addon", "MEMBER", "xbmc/xbmc"), "refuse");
+    assert.equal(ask("@kodi-review full", "NONE"), "refuse");
+    assert.equal(ask("@kodi-review full", "MEMBER", "xbmc/xbmc"), "refuse");
   });
+
+test("a full ask on an add-on repo starts a review run with the full input set", () => {
+  const repos = ["xbmc/repo-scripts"];
+  const run = (body, association = "MEMBER") => trigger("issue_comment", issueComment({
+    repository: { full_name: repos[0] },
+    comment: { id: 5, body, author_association: association, user: { type: "User" } } }),
+  repos, [], repos);
+  assert.deepEqual(run("@kodi-review full"), { pr: "7", repo: repos[0], comment: "issue/5",
+    mode: "review", source: "mention", full_addon: "true" });
+  assert.equal(run("@kodi-review").full_addon, undefined);
+  assert.equal(run("@kodi-review full", "NONE").full_addon, undefined);
+});
 
 test("a skin repo pull request opening dispatches a skin check", async (t) => {
   const calls = [];

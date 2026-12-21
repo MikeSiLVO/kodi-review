@@ -41,6 +41,11 @@ on:
         required: false
         type: boolean
         default: false
+      full_addon:
+        description: "Set by the relay for `@kodi-review full`, add-on repos: a review of the whole change that also judges code quality, not only the Add-on rules and serious problems"
+        required: false
+        type: boolean
+        default: false
       mode:
         description: "Set by the relay: review (one queue), answer, help or refuse (a queue per comment), format, skin, addon or refresh (own queues, no model)"
         required: false
@@ -70,6 +75,7 @@ env:
   SOURCE: ${{ inputs.source }}
   MODEL: claude-opus-5-5
   EFFORT: ${{ inputs.effort || 'xhigh' }}
+  FULL_ADDON: ${{ inputs.full_addon && '1' || '' }}
   ALLOWED_REPOS: >-
     xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-skins MikeSiLVO/repo-skins
     xbmc/repo-scripts MikeSiLVO/repo-scripts xbmc/repo-plugins MikeSiLVO/repo-plugins
@@ -518,7 +524,7 @@ jobs:
               python3 "$BOT/review.py" carried || echo "Carried commits unavailable"
             fi
             prev=
-            [ -n "$FULL" ] || prev=$(python3 "$BOT/review.py" prev)
+            [ -n "$FULL$FULL_ADDON" ] || prev=$(python3 "$BOT/review.py" prev)
             python3 "$BOT/review.py" prior || echo "Earlier findings unavailable"
             python3 "$BOT/review.py" discussion || echo "Discussion unavailable"
             if [ -n "$ADDON_FOLDER" ]; then
@@ -578,10 +584,15 @@ jobs:
             git fetch -q --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA"
             git diff "$BASE_SHA" "$HEAD_SHA" "${limit[@]}" > .kodi-review-run/raw.diff
             python3 "$BOT/addon.py" prep
-            cp "$BOT/ADDON.md" "$RUNNER_TEMP/instructions.md"
-            schema=$(jq -c 'del(.properties.kodi22, .properties.kodi22_reason, .properties.breaks,
-              .properties.stands, .properties.set_aside, .properties.withdrawn)
-              | .required -= ["kodi22", "kodi22_reason"]' "$BOT/schema.json")
+            cat "$BOT/ADDON.md" ${FULL_ADDON:+"$BOT/ADDON_FULL.md"} > "$RUNNER_TEMP/instructions.md"
+            # without a full review: findings are rule breaches or serious, the rest folded
+            schema=$(jq -c --arg full "$FULL_ADDON" 'del(.properties.kodi22,
+              .properties.kodi22_reason, .properties.breaks, .properties.stands,
+              .properties.withdrawn) | .required -= ["kodi22", "kodi22_reason"]
+              | if $full == "" then
+                  .properties.findings.items.properties.severity.enum = ["Serious", "Moderate"]
+                  | .properties.set_aside.items.properties.severity.enum = ["Moderate", "Minor"]
+                else del(.properties.set_aside) end' "$BOT/schema.json")
             if [ -f .kodi-review-run/feedback.md ]; then
               schema=$(jq -c --slurpfile feedback "$BOT/feedback.json" \
                 --slurpfile whole "$BOT/schema.json" '.properties.feedback = $feedback[0]
@@ -812,6 +823,7 @@ jobs:
     with:
       part: ${{ matrix.part }}
       folder: ${{ needs.review.outputs.folder }}
+      full_addon: ${{ inputs.full_addon && '1' || '' }}
       repo: ${{ inputs.repo || 'xbmc/xbmc' }}
       pr: ${{ inputs.pr }}
       head_sha: ${{ needs.review.outputs.head_sha }}
@@ -831,6 +843,7 @@ jobs:
     with:
       part: whole
       folder: ${{ needs.review.outputs.folder }}
+      full_addon: ${{ inputs.full_addon && '1' || '' }}
       repo: ${{ inputs.repo || 'xbmc/xbmc' }}
       pr: ${{ inputs.pr }}
       head_sha: ${{ needs.review.outputs.head_sha }}

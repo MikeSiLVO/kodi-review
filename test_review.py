@@ -1219,6 +1219,16 @@ class KnowledgeTests(unittest.TestCase):
         self.assertNotIn("<details>", review.summary_text(dict(RESULT, set_aside=[]), {},
                                                           "f" * 40, [], ""))
 
+    def test_addon_set_aside(self):
+        """An add-on's set-asides fold as noticed along the way, with what the review checks."""
+        aside = [{"title": "Wrong sort", "severity": "Minor", "why": "Listing a.py:3."}]
+        with mock.patch.object(review, "REPO", "xbmc/repo-plugins"), \
+                mock.patch.dict(os.environ, {"FULL_ADDON": ""}):
+            text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
+        self.assertIn(f"<details><summary>Also noticed (1)</summary>\n\n{review.ADDON_ASIDE_NOTE}"
+                      "\n\n- **Wrong sort.** Listing a.py:3.\n\n</details>", text)
+        self.assertTrue(text.startswith(f"### {review.ADDON_READY}\n"))
+
     def test_serious_set_aside(self):
         """Serious set-asides show unfolded with advice, uncapped; the fold counts the rest."""
         aside = [{"title": f"Crash {n}.", "severity": "Serious", "why": f"Base a.cpp:{n}."}
@@ -1355,6 +1365,32 @@ class SettledVerdictTests(unittest.TestCase):
         self.assertEqual(self.settle("Needs more work", ["Serious"]), "Needs more work")
         self.assertEqual(self.settle("Needs a team decision"), "Needs a team decision")
         self.assertEqual(self.settle("Needs a maintainer decision"), "Needs a maintainer decision")
+
+    def test_addon_ready_names_what_was_checked(self):
+        """An add-on's ready verdict names what the review looked for; waits follow a semicolon."""
+        with mock.patch.object(review, "REPO", "xbmc/repo-scripts"), \
+                mock.patch.dict(os.environ, {"FULL_ADDON": ""}):
+            self.assertEqual(self.settle("Ready to merge"), review.ADDON_READY)
+            self.assertEqual(self.settle("Ready to merge", status={"addon": {"errors": 1}}),
+                             "No rule breaches or serious problems found; merge once the "
+                             "add-on check passes")
+            self.assertEqual(self.settle("Ready to merge", ["Minor"]), review.ADDON_READY)
+            self.assertEqual(self.settle("Ready to merge", ["Minor", "Moderate"]),
+                             "Needs more work")
+            with mock.patch.dict(os.environ, {"FULL_ADDON": "1"}):
+                self.assertEqual(self.settle("Ready to merge", status={"addon": {"errors": 1}}),
+                                 "Ready to merge once the add-on check passes")
+                self.assertEqual(self.settle("Ready to merge", ["Minor"]),
+                                 "Merge after small fixes")
+
+    def test_waits_keep_the_addon_lead(self):
+        """Adding or dropping a wait keeps the add-on lead and its own join."""
+        lead = f"### {review.ADDON_READY}"
+        waiting = f"{lead}; merge once the commits check passes\nBody."
+        self.assertEqual(review.with_waits(waiting, {review.COMMITS_WAIT: False}),
+                         f"{lead}\nBody.")
+        self.assertEqual(review.with_waits(f"{lead}\nBody.", {review.COMMITS_WAIT: True}),
+                         waiting)
 
 
 class QueuedReviewTests(unittest.TestCase):
@@ -2180,7 +2216,8 @@ class TriggerTests(unittest.TestCase):
 
     def run_trigger(self, comment, access: str | None = "write", asker="issue/5", mode="review",
                     posted=(), skins=(), source="mention", build="kdk=1 style=a", thread=None,
-                    told=(), addons=(), base="omega", force=False, files=(), summaries=()):
+                    told=(), addons=(), base="omega", force=False, files=(), summaries=(),
+                    full=False):
         """Run trigger on fake replies, saving output; return requests and exit code or skip."""
         calls, refusals = [], []
 
@@ -2226,7 +2263,8 @@ class TriggerTests(unittest.TestCase):
                 mock.patch.object(review, "skin_build", return_value=build), \
                 mock.patch.object(review, "addon_build", return_value=build), \
                 mock.patch.dict(os.environ, {"COMMENT": asker, "FORK_PR": "7", "MODE": mode,
-                                             "SOURCE": source, "FORCE": "1" if force else ""}), \
+                                             "SOURCE": source, "FORCE": "1" if force else "",
+                                             "FULL_ADDON": "1" if full else ""}), \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as printed:
             try:
                 review.cmd_trigger()
@@ -2482,6 +2520,20 @@ class TriggerTests(unittest.TestCase):
         self.assertEqual(tell.call_args.args,
                          ("addon-repo",
                           "The add-on check runs on repo-scripts and repo-plugins pull requests."))
+
+    def test_full_ask_runs_as_a_full_review_for_writers_on_addon_repos(self):
+        """Full ask runs as a full review, needs write access, is refused off add-on repos."""
+        ask = self.comment(body="@kodi-review full")
+        with mock.patch.object(review, "REPO", "xbmc/repo-plugins"):
+            self.assertIsNone(self.run_trigger(ask, full=True)[1])
+            self.assertIn("not review", str(self.run_trigger(ask)[1]))
+            self.assertIn("not review", str(self.run_trigger(self.comment(body="@kodi-review"),
+                                                             full=True)[1]))
+            code = self.run_trigger(ask, access="read", full=True)[1]
+            self.assertIn("Reviews need write access", str(code))
+        with mock.patch.object(review, "tell") as tell:
+            self.assertEqual(self.run_trigger(ask, mode="refuse")[1], 0)
+        self.assertEqual(tell.call_args.args[0], "full-repo")
 
     def test_addon_repos_get_their_own_command_list(self):
         """On the add-on repos help lists only what runs there, the addon ask linked."""

@@ -4,6 +4,7 @@ const FORMAT_ASK = /^[\s,:.!]*commits?[\s,:.!]*$/i;
 const HELP_ASK = /^[\s,:.!]*help[\s,:.!?]*$/i;
 const SKIN_ASK = /^[\s,:.!]*skin\b/i;
 const ADDON_ASK = /^[\s,:.!]*addon\b/i;
+const FULL_ASK = /^[\s,:.!]*full\b/i;
 const FEEDBACK_ASK = /^[\s,:.!]*feedback\b/i;
 const AGAIN = /\bagain\b/i;
 const QUOTED = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|<!--[\s\S]*?-->|^[ \t]*>[^\n]*/gm;
@@ -15,7 +16,7 @@ export function spoken(body) {
 const STRANGERS = new Set(["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]);
 const OPEN_MODES = new Set(["format", "skin", "addon", "help", "feedback"]);
 const SKIN_REPO_MODES = new Set(["skin", "help", "feedback"]);
-const ADDON_REPO_MODES = new Set(["review", "addon", "help", "feedback"]);
+const ADDON_REPO_MODES = new Set(["review", "full", "addon", "help", "feedback"]);
 const CHECK_ACTIONS = new Set(["opened", "reopened", "synchronize"]);
 const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
 const WEBLATE = "weblate";
@@ -123,7 +124,7 @@ export async function recordChecked(request, env, keys = actionsKeys) {
 }
 
 const ASKS = [["format", FORMAT_ASK], ["help", HELP_ASK], ["skin", SKIN_ASK],
-  ["addon", ADDON_ASK], ["feedback", FEEDBACK_ASK], ["review", REVIEW_ASK]];
+  ["addon", ADDON_ASK], ["full", FULL_ASK], ["feedback", FEEDBACK_ASK], ["review", REVIEW_ASK]];
 
 /** Return the thread a comment event is on, the comment's kind and whether it is an issue. */
 function commentThread(event, payload) {
@@ -144,7 +145,8 @@ function askedCommand(after) {
 
 /** Whether the repository, or an issue thread in it, rules the command out. */
 function repoRefuses(mode, onIssue, skinRepo, addonRepo) {
-  const repoRule = addonRepo ? onIssue || !ADDON_REPO_MODES.has(mode) : mode === "addon";
+  const repoRule = addonRepo ? onIssue || !ADDON_REPO_MODES.has(mode)
+    : mode === "addon" || mode === "full";
   return repoRule || ((onIssue || skinRepo) && (!SKIN_REPO_MODES.has(mode) || !skinRepo));
 }
 
@@ -166,8 +168,10 @@ export function trigger(event, payload, allowed, skinRepos = [], addonRepos = []
   const refused = pr.state !== "open" && mode !== "feedback"
     || repoRefuses(mode, onIssue, skinRepos.includes(repo), addonRepos.includes(repo))
     || ((!OPEN_MODES.has(mode) || again) && STRANGERS.has(comment.author_association));
-  return { pr: String(pr.number), repo, comment: `${kind}/${comment.id}`,
+  const run = { pr: String(pr.number), repo, comment: `${kind}/${comment.id}`,
     mode: refused ? "refuse" : mode, source: onIssue ? "issue" : "mention" };
+  // a full review runs in the review queue
+  return run.mode === "full" ? { ...run, mode: "review", full_addon: "true" } : run;
 }
 
 /** Return the bot's newest review summary and newest skin check on a pull request, null if none. */

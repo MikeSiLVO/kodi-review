@@ -617,6 +617,17 @@ class PrepTests(unittest.TestCase):
         self.assertIn("- xbmc.python 3.0.1", text)
         self.assertIn("Left out of full.diff (1):\n- script.test/icon.png", text)
 
+    def test_full_review_facts(self):
+        """The code quality facts join the rest only for a full review, and none go missing."""
+        with mock.patch.dict(addon.os.environ, {"FULL_ADDON": ""}):
+            short = addon.review_facts()
+        with mock.patch.dict(addon.os.environ, {"FULL_ADDON": "1"}):
+            full = addon.review_facts()
+        extra = addon.FULL_FACTS_FILE.read_text()
+        self.assertEqual(short, addon.FACTS_FILE.read_text())
+        self.assertEqual(full, short + "\n" + extra)
+        self.assertNotIn("## Weather add-ons", short)
+
     def test_copy_line(self):
         """The facts name the copy compared with: the branch's own, an older branch's, or none."""
         base = {"base_facts": {"version": "1.1.0"}}
