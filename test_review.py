@@ -3177,7 +3177,7 @@ class RebaseTests(unittest.TestCase):
                          review.git("diff", same, head, "--", "x"))
 
     def test_conflicted_rebase_shows_clear_files_by_their_edits(self):
-        """After a conflict only the conflicted file comes whole, others by the author's edits."""
+        """After a conflict a file shows the author's edits, and both sides of its own conflict."""
         names = ("clash.cpp", "edited.cpp", "gone.cpp", "same.cpp")
         base = self.save(None, dict.fromkeys(names, self.LINES))
         mine = self.edited(n5="mine\n", n20="mine\n")
@@ -3192,11 +3192,23 @@ class RebaseTests(unittest.TestCase):
         full = review.git("diff", master, head)
         new = self.rebased((base, prev), (master, head), full)
         assert new is not None
-        self.assertEqual(review.SECTION.findall(new), ["edited.cpp", "clash.cpp"])
-        self.assertEqual(review.changed_lines(new), ["line 25", "new", "master", "both", "line 20",
-                                                     "mine"])
-        self.assertTrue(full.startswith(new[new.index("diff --git a/clash.cpp"):]))
+        self.assertEqual(review.SECTION.findall(new), ["edited.cpp", "clash.cpp", "gone.cpp"])
+        sides = [f"<<<<<<< {master}", "master", "=======", "mine", f">>>>>>> {prev}"]
+        self.assertEqual(review.changed_lines(new), [
+            "line 25", "new", *sides, "both",
+            sides[0], *sides[2:], "mine", "line 20"])
         self.assertEqual(self.rebased((base, prev), (master, head)), new)
+
+    def test_conflict_with_a_deleted_file_takes_the_file_whole(self):
+        """A file master deleted and the author kept has no conflict markers and comes whole."""
+        base = self.save(None, {"a.cpp": self.LINES, "b.cpp": self.LINES})
+        prev = self.save(base, {"a.cpp": self.edited(n5="mine\n")})
+        review.git("checkout", "-q", base)
+        Path("a.cpp").unlink()
+        master = self.save(None, {})
+        head = self.save(master, {"a.cpp": self.edited(n5="mine\n")})
+        self.assertEqual(self.rebased((base, prev), (master, head)),
+                         review.git("diff", master, head))
 
     def test_wide_conflicted_rebase_keeps_the_full_review(self):
         """A conflicted rebase whose result is itself wide writes no new.diff."""
@@ -3232,10 +3244,15 @@ class RebaseTests(unittest.TestCase):
         self.assertEqual(review.SECTION.findall(new), ["own.cpp"])
         self.assertEqual(review.changed_lines(new), ["own", "fixed"])
 
-    def test_conflict_with_a_carried_commit_takes_the_own_file_whole(self):
-        """An own file in conflict with the changed carried commit comes whole, and only it."""
-        whole, new = self.over_carried("own\n")
-        self.assertEqual(new, whole)
+    def test_conflict_with_a_carried_commit_shows_both_sides(self):
+        """An own file in conflict with the changed carried commit shows both sides, and only it."""
+        new = self.over_carried("own\n")[1]
+        self.assertEqual(review.SECTION.findall(new), ["own.cpp"])
+        lines = review.changed_lines(new)
+        self.assertEqual([line[:7] for line in lines if line[:7] in ("<<<<<<<", "=======",
+                                                                     ">>>>>>>")],
+                         ["<<<<<<<", "=======", ">>>>>>>"])
+        self.assertIn("line 21", lines)
 
     def test_unmatched_own_commit_compares_the_whole_change(self):
         """An own commit with no match compares the whole change, leaving out the carried edits."""

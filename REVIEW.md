@@ -17,8 +17,11 @@ These files in `.kodi-review-run/` were prepared for you:
 - `pr.json`: the number, title, description, commit messages, the newest commit's date (`last_commit`), author, target branch and `draft`. A `carried` field, `{"pr": <number>, "commits": <count>}`, means the oldest `carried.commits` commits of this pull request make exactly pull request `carried.pr`'s whole change, at its head or at the commit you last reviewed there, and that pull request is reviewed on its own; their messages are left out of `pr.json`, and a promise in the title or description that they keep counts as kept. Leave `carried.pr` out of the checks under "Other open pull requests".
 - `full.diff`: the whole change, or with `carried` only what the commits after the carried ones change; then "the merge base" below means the newest carried commit, which the `-` and context lines show. The carried code is in the checkout to read as context and counts as untouched code under "On this change's code". `touches.txt`, `tests.txt` and the `piers.txt` merge lines come from `full.diff`.
 - `new.diff`: only on a re-review, what changed since your last review, along with commits that
-  review left out as another pull request's and that are no longer `carried`. "Re-reviews" says how
-  to use it.
+  review left out as another pull request's and that are no longer `carried`. From a
+  `-<<<<<<<` line to its `->>>>>>>` line it shows a rebase conflict: the `-` and context lines above
+  `-=======` are the merge base's code, those below it the code you last reviewed, and the `+` and
+  context lines are the author's resolution at head. The conflict markers were never in the pull
+  request. "Re-reviews" says how to use `new.diff`.
 - `last-review.md`: on a re-review, with or without `new.diff`, your last review's summary as
   posted, for the code that review read. The summary's "Where it stands" list may be out of date;
   `status.json` is current.

@@ -4083,18 +4083,22 @@ def cmd_nothing_new():
 
 
 def conflicted_diff(tree, conflicts, was, now, limit):
-    """Head against a conflicted merge, altered conflicts whole; no names: altered files whole."""
+    """Head against a merge, altered conflicts with both sides; no names: altered files whole."""
     full = RUN_DIR / "full.diff"
     whole = tree_diff(limit, *now)
     own = full.read_text(errors="replace") if full.exists() else whole
-    if conflicts is None:
-        names, clear = {name for _, _, name in diff_sections(own)}, ""
-    else:
+    shown = {name: own[start:end] for start, end, name in diff_sections(own)}
+    names, clear = set(shown), ""
+    if conflicts is not None:
         names = set(conflicts)
         clear = tree_diff([*limit, *(f":(exclude,literal){p}" for p in conflicts)], tree, now[1])
+        sides = tree_diff([f":(literal){p}" for p in conflicts], tree, now[1])
+        # a file one side deleted or renamed has no markers and stays whole
+        shown |= {name: sides[start:end] for start, end, name in diff_sections(sides)
+                  if "\n-<<<<<<< " in sides[start:end]}
     before, after = (change_by_file(diff, names) for diff in (tree_diff(limit, *was), whole))
-    return clear + "".join(own[start:end] for start, end, name in diff_sections(own)
-                           if name in after and before.get(name) != after[name])
+    return clear + "".join(text for name, text in shown.items()
+                           if name in names and before.get(name) != after.get(name))
 
 
 def part_result(number):
