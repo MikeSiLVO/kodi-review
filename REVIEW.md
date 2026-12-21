@@ -16,8 +16,9 @@ These files in `.kodi-review-run/` were prepared for you:
 
 - `pr.json`: the number, title, description, commit messages, the newest commit's date (`last_commit`), author, target branch and `draft`. A `carried` field, `{"pr": <number>, "commits": <count>}`, means the oldest `carried.commits` commits of this pull request make exactly pull request `carried.pr`'s whole change, at its head or at the commit you last reviewed there, and that pull request is reviewed on its own; their messages are left out of `pr.json`, and a promise in the title or description that they keep counts as kept. Leave `carried.pr` out of the checks under "Other open pull requests".
 - `full.diff`: the whole change, or with `carried` only what the commits after the carried ones change; then "the merge base" below means the newest carried commit, which the `-` and context lines show. The carried code is in the checkout to read as context and counts as untouched code under "On this change's code". `touches.txt`, `tests.txt` and the `piers.txt` merge lines come from `full.diff`.
-- `new.diff`: only on a re-review, what changed since your last review. "Re-reviews" says how to
-  use it.
+- `new.diff`: only on a re-review, what changed since your last review, along with commits that
+  review left out as another pull request's and that are no longer `carried`. "Re-reviews" says how
+  to use it.
 - `last-review.md`: on a re-review, with or without `new.diff`, your last review's summary as
   posted, for the code that review read. The summary's "Where it stands" list may be out of date;
   `status.json` is current.
@@ -423,8 +424,8 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
 
 - With `new.diff`, review just these changes and use `full.diff` for context. The verdict in
   `last-review.md` covered the code `new.diff` starts from only: keep it while the changes, the
-  description, the discussion, `related.md`, `prior.json` and `status.json` leave its reasons
-  standing.
+  description, the discussion, `related.md`, `prior.json`, `status.json` and the carried code leave
+  its reasons standing.
 - These candidates also count even outside `new.diff`, each taken through "Deciding each
   candidate" again: a problem someone raises in `discussion.md`; a break where this change meets
   a pull request in `related.md`; each `dropped.json` entry; and the problems `last-review.md`
@@ -432,10 +433,13 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   set aside, and any problem its summary calls real without a finding, other than a break
   "Summary only" sent there. That your last review kept a problem out of its findings, set it
   aside or dropped it proves nothing: prove each step again at head.
-- When `new.diff` is empty, the code has not changed since your last review: return no new
-  findings except for the candidates the item above lists, and keep the verdict unless the
-  description, the discussion, `related.md`, `prior.json` or `status.json` changed what the verdict
-  rests on.
+- When `new.diff` is empty, the code you review has not changed since your last review: return no
+  new findings except for the candidates the item above lists, and keep the verdict unless the
+  description, the discussion, `related.md`, `prior.json`, `status.json` or the carried code
+  changed what the verdict rests on.
+- With `carried`, the carried commits may have changed without showing in `new.diff`, empty or not:
+  where a `prior.json` finding or a verdict reason rests on carried code, read that code at head
+  and judge that finding or reason afresh.
 - When there is no `new.diff` file (an empty one still counts as there), review the whole change
   and judge the verdict afresh.
 - A change that fixes one of your findings gets every check new code gets, the description's

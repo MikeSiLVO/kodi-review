@@ -610,6 +610,74 @@ class RenderTests(unittest.TestCase):
         self.assertIn("- **Open on master:** 1 Minor finding on [PR 31207](x)\n", text)
         self.assertEqual(review.masters_mark({"original": None}), "")
 
+    def test_own_mark_counts_the_commits_a_review_read(self):
+        """The own commits mark sits ahead of the masters mark, and only when others were left."""
+        carried = {"commits": ["a", "b"], "carried": {"pr": 31402, "commits": 3}}
+        mark = review.own_mark(carried)
+        self.assertEqual(mark, "<!-- kodi-review carried=31402 own=2 -->")
+        self.assertEqual(review.own_mark({"commits": ["a"]}) + review.own_mark({}), "")
+        backport = {"original": 1, "state": "open", "differs": [],
+                    "masters": [{"number": 1, "state": "open", "open": []}]}
+        text = review.summary_text(RESULT, {"own": mark, "backport": backport}, "f" * 40, [], "")
+        masters = "\n\n<!-- kodi-review masters=1 -->"
+        self.assertTrue(text.endswith(f"</sub>\n\n{mark}{masters}"))
+        self.assertEqual(review.with_own_mark(text, ""), text.replace(f"\n\n{mark}", ""))
+        self.assertEqual(review.with_own_mark(review.with_own_mark(text, ""), mark), text)
+
+    def test_moved_own_mark_follows_the_commit_count(self):
+        """A moved summary's own count drops with the pull request's commits and never grows."""
+        body = (f"<!-- kodi-review sha={'a' * 40} -->\n### Ready\n\n"
+                "<!-- kodi-review carried=7 own=3 -->")
+        for was, now, own in ((5, 5, 3), (5, 6, 3), (5, 3, 1), (5, 1, 0)):
+            totals = {"a" * 40: {"total_commits": was}, "b" * 40: {"total_commits": now}}
+            with mock.patch.object(review, "compared", side_effect=totals.get):
+                moved = review.moved_summary(body, "b" * 40)
+            self.assertEqual(moved, body.replace("a" * 40, "b" * 40).replace("own=3", f"own={own}"))
+        with mock.patch.object(review, "compared") as compared:
+            self.assertEqual(review.moved_summary(body, "a" * 40), body)
+            self.assertNotIn("own=", review.moved_summary(body, "b" * 40, ""))
+        compared.assert_not_called()
+
+    def test_left_commits_go_unread_once_their_pull_request_stops(self):
+        """Commits left to another PR go unread when it closes unmerged, drafts or can't be read."""
+        note = {"body": f"<!-- kodi-review sha={'a' * 40} -->\nThe review did not finish."}
+        marked = {"body": f"<!-- kodi-review sha={'a' * 40} -->\n### Ready\n\n"
+                          "<!-- kodi-review carried=7 own=3 -->"}
+        for pr, unread in (({"state": "open", "merged": False, "draft": False}, False),
+                           ({"state": "open", "merged": False, "draft": True}, True),
+                           ({"state": "closed", "merged": False, "draft": False}, True),
+                           ({"state": "closed", "merged": True, "draft": False}, False),
+                           (OSError(), True)):
+            with mock.patch.object(review, "request", side_effect=[pr]) as request:
+                self.assertIs(review.left_unread([marked, note]), unread)
+            self.assertEqual(request.call_args.args[1], f"/repos/{review.REPO}/pulls/7")
+        with mock.patch.object(review, "request") as request:
+            self.assertFalse(review.left_unread([note]))
+        request.assert_not_called()
+        for comments, printed in (([marked, note], ("a" * 40, "3")), ([note], ("a" * 40, "")),
+                                  ([], ("", ""))):
+            with mock.patch.object(review, "summary_comments", return_value=comments), \
+                    mock.patch("builtins.print") as out:
+                review.cmd_prev()
+            self.assertEqual(out.call_args.args, printed)
+
+    def test_nothing_new_needs_an_empty_diff_and_settled_messages(self):
+        """An empty new.diff is nothing new, unless messages changed with a message finding open."""
+        flagged = [{"id": "T1", "status": "open", "message": True}]
+        for new, prior, changed, kept in (("", [], True, True), ("", flagged, False, True),
+                                          ("", flagged, True, False), ("diff", [], False, False),
+                                          (None, [], False, False)):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
+                    mock.patch.object(review, "messages_changed", return_value=changed), \
+                    mock.patch("builtins.print") as out:
+                if new is not None:
+                    Path(tmp, "new.diff").write_text(new)
+                Path(tmp, "prior.json").write_text(json.dumps(prior))
+                review.cmd_nothing_new()
+            self.assertEqual(out.called, kept)
+
     def test_missing_status(self):
         """Without status facts only the model's Kodi 22 line and the unavailable note remain."""
         self.assertEqual(block({"unavailable": ["pull request"]}), [
@@ -1475,7 +1543,8 @@ class FailedRunTests(unittest.TestCase):
 
     def post_failure(self, comment):
         """Post a failure through cmd_post with or without a summary comment, return the body."""
-        with mock.patch.object(review, "summary_comment", return_value=comment), \
+        with mock.patch.object(review, "summary_comments",
+                               return_value=[comment] if comment else []), \
                 mock.patch.object(review, "request") as request, \
                 mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7", "RESULT": ""}):
             review.cmd_post()
@@ -1492,8 +1561,7 @@ class FailedRunTests(unittest.TestCase):
         body = self.post_failure(None)
         self.assertTrue(body.startswith("<!-- kodi-review sha= -->"))
         self.assertIsNotNone(review.MARKER.match(body))
-        with mock.patch.object(review, "summary_comment", return_value={"id": 1, "body": body}):
-            self.assertEqual(review.reviewed_sha(), "")
+        self.assertEqual(review.reviewed_sha([{"id": 1, "body": body}]), "")
 
 
 class SummaryTests(unittest.TestCase):
@@ -1975,6 +2043,7 @@ class PriorTests(unittest.TestCase):
                     mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                     mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
                     mock.patch.object(review, "code_unchanged", return_value=kept) as unchanged, \
+                    mock.patch.object(review, "left_unread", return_value=False), \
                     mock.patch.object(review, "commit_messages",
                                       side_effect=[before, ["Fix Load"]]), \
                     mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40}), \
@@ -1994,12 +2063,14 @@ class PriorTests(unittest.TestCase):
                     unchanged.assert_not_called()
 
     def test_a_kept_code_push_rewording_a_flagged_message_runs(self):
-        """Kept code skips the run unless it rewords commits under an open message finding."""
+        """Kept code skips unless commits went unread, or reworded with a message finding open."""
         flagged = [{"id": "T1", "status": "open", "message": True}]
-        for changed, prior, runs in [(True, flagged, True), (True, [], False),
-                                     (False, flagged, False)]:
+        for changed, prior, unread, runs in [
+                (True, flagged, False, True), (True, [], False, False),
+                (False, flagged, False, False), (False, [], True, True)]:
             with mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
                     mock.patch.object(review, "code_unchanged", return_value=True), \
+                    mock.patch.object(review, "left_unread", return_value=unread), \
                     mock.patch.object(review, "messages_changed", return_value=changed), \
                     mock.patch.object(review, "review_threads", return_value=[]) as threads, \
                     mock.patch.object(review, "earlier_findings", return_value=prior), \
@@ -2010,7 +2081,7 @@ class PriorTests(unittest.TestCase):
                     with self.assertRaises(SystemExit):
                         review.skip_kept_code()
                 self.assertEqual(moved.called, not runs)
-                self.assertEqual(threads.called, changed)
+                self.assertEqual(threads.called, changed and not unread)
 
     def test_a_message_check_names_its_scope_and_effort(self):
         """A summary from a message check says it covered the messages, at the check's effort."""
@@ -3074,7 +3145,7 @@ class RebaseTests(unittest.TestCase):
             rows[int(key[1:]) - 1] = text
         return "".join(rows)
 
-    def rebased(self, was, now, full=None, folder="", facts=None):
+    def rebased(self, was, now, full=None, folder="", facts=None, own=""):
         """Run the rebased command on two base and head pairs; new.diff's text, or None."""
         (self.run_dir / "pr.json").write_text(json.dumps(facts or {"commits": ["c"]}))
         for name, text in (("full.diff", full), ("new.diff", None)):
@@ -3085,7 +3156,7 @@ class RebaseTests(unittest.TestCase):
         commits = review.git("rev-list", "--count", f"{was[0]}..{was[1]}").strip()
         with mock.patch.object(review, "RUN_DIR", self.run_dir), \
                 mock.patch.object(review, "deepen"), \
-                mock.patch.object(sys, "argv", ["review.py", "rebased", *was, commits]), \
+                mock.patch.object(sys, "argv", ["review.py", "rebased", *was, commits, own]), \
                 mock.patch.dict(os.environ, env), mock.patch("builtins.print"):
             review.cmd_rebased()
         new = self.run_dir / "new.diff"
@@ -3181,6 +3252,28 @@ class RebaseTests(unittest.TestCase):
         facts = {"commits": ["c"], "carried": {"pr": 1, "commits": 1}}
         new = self.rebased((base, prev), (base, head), facts=facts) or ""
         self.assertEqual(review.SECTION.findall(new), ["a.cpp"])
+
+    def test_commits_left_out_last_time_show_once_they_are_own(self):
+        """Commits the last review left to another PR show when own now, not once in the base."""
+        base = self.save(None, dict.fromkeys(("one.cpp", "two.cpp", "own.cpp"), self.LINES))
+        one = self.save(base, {"one.cpp": "part\n"})
+        two = self.save(one, {"two.cpp": "part\n"}, day=2)
+        prev = self.save(two, {"own.cpp": "own\n"}, day=3)
+        master = self.save(base, {"other.cpp": "master\n"})
+        heads = [self.save(master, {"one.cpp": "part\n"})]
+        heads.append(self.save(heads[0], {"two.cpp": "part\n"}, day=2))
+        head = self.save(heads[1], {"own.cpp": "own\n"}, day=3)
+        still = {"commits": ["c", "c"], "carried": {"pr": 1, "commits": 1}}
+        for facts, own, shown in ((None, "", []), (None, "1", ["one.cpp", "two.cpp"]),
+                                  (None, "0", ["one.cpp", "own.cpp", "two.cpp"]),
+                                  (still, "1", ["two.cpp"]), (still, "2", [])):
+            new = self.rebased((base, prev), (master, head), facts=facts, own=own) or ""
+            self.assertEqual(review.SECTION.findall(new), shown)
+        merged = self.save(two, {"other.cpp": "master\n"})
+        onto = self.save(merged, {"own.cpp": "own\n"}, day=3)
+        self.assertEqual(self.rebased((two, prev), (merged, onto), own="1"), "")
+        with mock.patch.object(review, "CARRIED_COMMITS", 2), self.assertRaises(SystemExit):
+            self.rebased((base, prev), (master, head), own="1")
 
     def test_merge_among_the_commits_gives_no_stamps(self):
         """A merge among the counted commits gives no stamps; a commit above it alone gives one."""
@@ -3703,8 +3796,7 @@ class WithheldTests(unittest.TestCase):
         """Only the withheld note is posted, under the old commit, and the command exits with 1."""
         result = dict(RESULT, summary="Found ghp_" + "a" * 36 + " in the log.")
         comment = {"id": 1, "body": f"<!-- kodi-review sha={'a' * 40} -->\nold"}
-        with mock.patch.object(review, "summary_comment", return_value=comment), \
-                mock.patch.object(review, "summary_comments", return_value=[comment]), \
+        with mock.patch.object(review, "summary_comments", return_value=[comment]), \
                 mock.patch.object(review, "changed_files", return_value=[]), \
                 mock.patch.object(review, "request") as request, \
                 mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
@@ -3847,7 +3939,7 @@ class FollowUpTests(unittest.TestCase):
 
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
         """An auto review repo rechecks new code after a review; kept code refreshes the summary."""
-        once = [{"created_at": datetime.now(timezone.utc).isoformat()}]
+        once = [{"created_at": datetime.now(timezone.utc).isoformat(), "body": ""}]
         for unchanged in (False, True):
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
                     mock.patch.object(review, "review_threads", return_value=[]), \
@@ -3912,10 +4004,11 @@ class FollowUpTests(unittest.TestCase):
                              ["a" * 40, "refs/pull/7/head"])
 
     def test_last_review_is_the_newest_finished_summary(self):
-        """The newest finished summary goes to last-review.md without its marker, else no file."""
+        """The newest finished summary goes to last-review.md without its marks, else no file."""
         def summary(text):
             return {"user": {"type": "Bot"}, "body": f"<!-- kodi-review sha={'a' * 40} -->\n{text}"}
-        done = summary("### Ready to merge\nNo problems found.")
+        done = summary("### Ready to merge\nNo problems found.\n\n"
+                       "<!-- kodi-review carried=7 own=3 -->\n\n<!-- kodi-review masters=1 -->")
         unfinished = summary("The review did not finish, so nothing was posted. Re-run it.")
         for summaries, expected in (([summary("### Needs more work · 1 problem"), done, unfinished],
                                      "### Ready to merge\nNo problems found.\n"),
@@ -4594,6 +4687,17 @@ class RefreshTests(unittest.TestCase):
         self.assertIn("- **Test builds:** passing\n- **Conflicts:** yes, needs a rebase onto "
                       "master\n- **Size:**", again)
         self.assertIsNone(self.kept(body, settled, {"count": 1}, reviewed="c" * 40))
+        with mock.patch.dict(os.environ, {"HEAD_SHA": "d" * 40}):
+            self.assertIsNone(self.kept(body, settled, {"count": 1}))
+
+    def test_push_with_nothing_new_counts_the_own_commits_again(self):
+        """The kept command moves the summary with the mark of the commits pr.json lists now."""
+        facts = {"commits": ["c", "c"], "carried": {"pr": 7, "commits": 1}}
+        with mock.patch.object(review, "load_facts", return_value=facts), \
+                mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
+                mock.patch.object(review, "refresh_kept_code") as moved:
+            review.cmd_kept()
+        moved.assert_called_once_with("a" * 40, "<!-- kodi-review carried=7 own=2 -->")
 
     def test_kept_code_shows_the_commits_check_of_the_head(self):
         """A summary moved to new commits takes the head's check, or drops the old commits line."""

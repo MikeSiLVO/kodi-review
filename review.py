@@ -1,6 +1,7 @@
 """Workflow helpers for the Kodi PR review: last reviewed commit, Kodi 22 files, status, posting."""
 
 import bisect
+import contextlib
 import functools
 import hashlib
 import io
@@ -182,6 +183,7 @@ DESCRIPTION_TEXT = ("**Description:** edited while this review ran, so points ab
 MASTER_LINE = re.compile(r"^- \*\*Open on master:\*\* .*\n", re.M)
 AFTER_MASTER = re.compile(r"^- \*\*(?:Next|Description|Unavailable)\b", re.M)
 MASTERS_MARK = re.compile(r"\n\n<!-- kodi-review masters=[\d,]+ -->$")
+OWN_MARK = re.compile(r"\n\n<!-- kodi-review carried=(\d+) own=(\d+) -->")
 ORIGINAL_STATE = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .* Original (?:\[PR \d+\]\([^)\s]*\)"
                             r"|PR \d+)) (?:merged|closed unmerged|not merged yet)(?=, )", re.M)
 STATUS_END = re.compile(r"(?<=\n)(?=\n<sub>Reviewed up to )")
@@ -508,16 +510,35 @@ def changed_files():
     return list(paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/files"))
 
 
-def reviewed_sha():
+def reviewed_sha(comments=None):
     """Return the head commit the last finished review covered, or an empty string."""
-    comment = summary_comment()
-    match = MARKER.match(comment["body"]) if comment else None
+    comments = summary_comments() if comments is None else comments
+    match = MARKER.match(comments[-1]["body"]) if comments else None
     return match.group(1) if match else ""
 
 
 def cmd_prev():
-    """Print the last reviewed commit for the prep step, or nothing for a full review."""
-    print(reviewed_sha())
+    """Print the last reviewed commit and, if it left some to another PR, its count of own ones."""
+    comments = summary_comments()
+    mark = last_own_mark(comments)
+    print(reviewed_sha(comments), mark[2] if mark else "")
+
+
+def last_own_mark(comments=None):
+    """Match the last finished summary's own commits mark; None when it left no commits out."""
+    summary = finished_summary(comments)
+    return OWN_MARK.search(summary["body"]) if summary else None
+
+
+def left_unread(comments=None):
+    """True when the PR last review left commits to is closed unmerged, a draft or unreadable."""
+    if not (mark := last_own_mark(comments)):
+        return False
+    try:
+        pr = request("GET", f"/repos/{REPO}/pulls/{mark[1]}")
+    except OSError:
+        return True
+    return not pr.get("merged") and (pr["state"] != "open" or bool(pr.get("draft")))
 
 
 def piers_ref():
@@ -2037,7 +2058,8 @@ def cmd_prior():
 
 def cmd_last_review():
     """Write the newest finished review's summary to last-review.md, for a re-review."""
-    texts = [MASTERS_MARK.sub("", MARKER.sub("", c["body"])).strip() for c in summary_comments()]
+    texts = [OWN_MARK.sub("", MASTERS_MARK.sub("", MARKER.sub("", c["body"]))).strip()
+             for c in summary_comments()]
     finished = [text for text in texts if text.startswith("### ")]
     if finished:
         (RUN_DIR / "last-review.md").write_text(finished[-1] + "\n")
@@ -2066,6 +2088,14 @@ def load_status():
     """Load the status facts, or an empty dict when the status step wrote nothing usable."""
     try:
         return json.loads((RUN_DIR / "status.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def load_facts():
+    """Load the pull request's facts, or an empty dict when the prep step wrote none usable."""
+    try:
+        return json.loads((RUN_DIR / "pr.json").read_text())
     except (OSError, json.JSONDecodeError):
         return {}
 
@@ -2161,6 +2191,21 @@ def masters_mark(backport):
     """Return the hidden list of master PRs whose changes refresh a backport's summary, or empty."""
     numbers = ",".join(str(m["number"]) for m in (backport or {}).get("masters") or [])
     return f"<!-- kodi-review masters={numbers} -->" if numbers else ""
+
+
+def own_mark(facts):
+    """Return the hidden mark of a review that left commits to another PR, or empty."""
+    carried = facts.get("carried")
+    return (f"<!-- kodi-review carried={carried['pr']} own={len(facts['commits'])} -->"
+            if carried else "")
+
+
+def with_own_mark(body, mark):
+    """Return the summary with its own commits mark set or cut, ahead of the masters mark."""
+    body = OWN_MARK.sub("", body)
+    masters = MASTERS_MARK.search(body)
+    end = masters.start() if masters else len(body)
+    return f"{body[:end]}\n\n{mark}{body[end:]}" if mark else body
 
 
 def kodi22_line(result, backport):
@@ -2651,8 +2696,7 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     if counted["findings"]:
         footer.append(FEEDBACK_FOOTER)
     parts.append(f"<sub>{'<br>'.join(footer)}</sub>")
-    if mark := masters_mark(status.get("backport")):
-        parts.append(mark)
+    parts += filter(None, (status.get("own"), masters_mark(status.get("backport"))))
     return "\n\n".join(parts)
 
 
@@ -2928,7 +2972,8 @@ def cmd_post():
     status = dict(status, reviews=writer_reviews(status.get("reviews")),
                   format=posted_format(load_format(), head), claims=claim_lines(answers),
                   addon=standing_errors(load_addon_check(), answers, result),
-                  standing=standing_lines(standing), held=held_since(earlier))
+                  standing=standing_lines(standing), held=held_since(earlier),
+                  own=own_mark(load_facts()))
     summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open,
                                     len(withdrawn)))
     for comment in inline:
@@ -3043,9 +3088,9 @@ def messages_changed(reviewed):
 
 
 def cmd_messages():
-    """Write messages.md and print the check's effort when a push only rewords a flagged message."""
+    """Write messages.md and print the effort if a push only rewords with a message finding open."""
     reviewed = reviewed_sha()
-    if not (flagged_message(load_prior()) and code_unchanged(reviewed)):
+    if not flagged_message(load_prior()) or not code_unchanged(reviewed) or left_unread():
         return
     before, now = commit_messages(reviewed), commit_messages()
     if before == now:
@@ -3129,7 +3174,7 @@ def check_recheck():
             and not any(f["status"] == "open" for f in earlier_findings(review_threads()))):
         skip_run("No open findings on this pull request, so a push needs no recheck.")
     if summaries and not any(claim["unanswered"] for claim in claims):
-        skip_kept_code()
+        skip_kept_code(summaries)
     if hold := daily_hold(summaries, pr, checks):
         say_once(hold[0], hold[1])
         skip_run(hold[2])
@@ -3976,15 +4021,16 @@ def cmd_rebased():
     was, now = sys.argv[2:4], (os.environ["BASE_SHA"], os.environ["HEAD_SHA"])
     limit = [os.environ["ADDON_FOLDER"]] if os.environ.get("ADDON_FOLDER") else []
     facts = json.loads((RUN_DIR / "pr.json").read_text())
-    tips = carried_tips(facts, was[1], int(sys.argv[4])) if facts.get("carried") else None
-    if tips:
-        was, now = (tips[0], was[1]), (tips[1], now[1])
+    commits = int(sys.argv[4])
+    starts = own_starts(facts, was[1], commits, int(sys.argv[5] or commits))
+    if starts:
+        was, now = (starts[0], was[1]), (starts[1], now[1])
         print("Comparing the commits after the carried ones")
     tree, conflicts = merged_onto(now[0], *was)
     if not conflicts:
         (RUN_DIR / "new.diff").write_text(tree_diff(limit, tree, now[1]))
         return
-    if facts.get("carried") and not tips:
+    if facts.get("carried") and not starts:
         conflicts = None  # merged tree against head would show the carried pull request's edits
     new = conflicted_diff(tree, conflicts, was, now, limit)
     files = len(SECTION.findall(new))
@@ -3995,29 +4041,45 @@ def cmd_rebased():
     print(f"The rebase altered the change in {files} files; new.diff holds those")
 
 
-def carried_tips(facts, prev, commits):
-    """Newest carried commit at last review and at head; None if unsure where own commits start."""
-    done, head = facts["carried"]["commits"], os.environ["HEAD_SHA"]
-    count = done + len(facts["commits"])
-    if not done < commits <= CARRIED_COMMITS:
+def own_starts(facts, prev, commits, own):
+    """Base of own commits at last review and at head, or None; exits when left ones are unclear."""
+    done = facts["carried"]["commits"] if facts.get("carried") else 0
+    left = max(commits - own, 0)
+    if not done and not left:
         return None
-    try:
-        deepen(prev, commits)
-        was, now = authored(prev, commits), authored(head, count)
-    except subprocess.CalledProcessError:
+    was = now = []
+    if commits <= CARRIED_COMMITS:
+        with contextlib.suppress(subprocess.CalledProcessError):
+            deepen(prev, commits)
+            was = authored(prev, commits)
+            now = authored(os.environ["HEAD_SHA"], done + len(facts["commits"])) if done else now
+    if not was or done and not now:
+        if left:
+            sys.exit("Can't tell which commits the last review left out")
         return None
-    if len(was) != commits or len(now) != count:
+    same = left < done < commits and was[done][1] in {stamp for _, stamp in now[done:]}
+    start = done if same else left
+    if not start:
         return None
-    if was[done][1] not in {stamp for _, stamp in now[done:]}:
-        return None
-    return was[done - 1][0], now[done - 1][0]
+    return was[start - 1][0], now[done - 1][0] if done else os.environ["BASE_SHA"]
 
 
 def authored(head, count):
-    """Last that many commits, oldest first, as sha and author stamp; [] with a merge in them."""
+    """Last that many commits, oldest first, as sha and author stamp; [] if too few or a merge."""
     rows = [line.split("\t") for line in git("log", "--reverse", f"--max-count={count}",
                                              "--format=%H%x09%ae %at%x09%P", head).splitlines()]
-    return [] if any(" " in parents for *_, parents in rows) else [row[:2] for row in rows]
+    if len(rows) != count or any(" " in parents for *_, parents in rows):
+        return []
+    return [row[:2] for row in rows]
+
+
+def cmd_nothing_new():
+    """Print 1 when new.diff is empty, unless commits are reworded with a message finding open."""
+    new = RUN_DIR / "new.diff"
+    if not new.exists() or new.read_text(errors="replace"):
+        return
+    if not flagged_message(load_prior()) or not messages_changed(reviewed_sha()):
+        print(1)
 
 
 def conflicted_diff(tree, conflicts, was, now, limit):
@@ -4427,9 +4489,21 @@ def refreshed_masters(body, backport):
     return f"{body}\n\n{mark}" if mark else body
 
 
-def moved_summary(body, head):
-    """Return the summary marked as covering the head commit."""
+def moved_summary(body, head, mark=None):
+    """Return the summary marked as covering the head commit, its own commits mark updated."""
+    body = with_own_mark(body, moved_own_mark(body, head) if mark is None else mark)
     return MARKER.sub(f"<!-- kodi-review sha={head} -->", body, count=1)
+
+
+def moved_own_mark(body, head):
+    """Return a summary's own commits mark for the head, lower by as many commits as it lost."""
+    was, mark = MARKER.match(body), OWN_MARK.search(body)
+    if not was or not mark:
+        return ""
+    lost = (compared(was[1])["total_commits"] - compared(head)["total_commits"]
+            if was[1] != head else 0)
+    own = max(int(mark[2]) - max(lost, 0), 0)
+    return f"<!-- kodi-review carried={mark[1]} own={own} -->"
 
 
 def with_status_line(body, pattern, after, line):
@@ -4458,9 +4532,9 @@ def with_waits(body, needed):
     return body[:heading.start()] + ready + body[heading.end():]
 
 
-def finished_summary():
+def finished_summary(comments=None):
     """Return the newest summary comment that carries a verdict, or None."""
-    finished = [c for c in summary_comments()
+    finished = [c for c in (summary_comments() if comments is None else comments)
                 if MARKER.sub("", c["body"]).strip().startswith("### ")]
     return finished[-1] if finished else None
 
@@ -4613,13 +4687,18 @@ def with_build_findings(body, findings):
     return body
 
 
-def skip_kept_code():
-    """Skip a push that keeps the code, moving its summary, unless it rewords a flagged message."""
-    if code_unchanged(reviewed := reviewed_sha()):
+def skip_kept_code(comments=None):
+    """Skip kept, read code and move its summary, unless reworded with a message finding open."""
+    if code_unchanged(reviewed := reviewed_sha(comments)) and not left_unread(comments):
         if messages_changed(reviewed) and flagged_message(earlier_findings(review_threads())):
             return
         refresh_kept_code(reviewed)
         skip_run("The push changes no code since the last review.")
+
+
+def cmd_kept():
+    """Move the summary to a head with nothing new to review, its own commits counted again."""
+    refresh_kept_code(reviewed_sha(), own_mark(load_facts()))
 
 
 def known_conflicts(pr):
@@ -4633,7 +4712,7 @@ def known_conflicts(pr):
     return None
 
 
-def refresh_kept_code(reviewed):
+def refresh_kept_code(reviewed, mark=None):
     """Move newest finished summary to a head with its code; refresh status, labels off add-ons."""
     summary = finished_summary()
     marker = MARKER.match(summary["body"]) if summary else None
@@ -4641,10 +4720,10 @@ def refresh_kept_code(reviewed):
         return
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     head = pr["head"]["sha"]
-    if marker[1] not in (reviewed, head):
+    if marker[1] not in (reviewed, head) or head != os.environ.get("HEAD_SHA", head):
         return
     old = summary["body"]
-    body = moved_summary(old, head)
+    body = moved_summary(old, head, mark)
     if REPO not in ADDON_REPOS:
         body = refreshed_summary(body, rule_problems(pr), [label["name"] for label in pr["labels"]])
         if (facts := moved_commits(pr, marker[1] != head)) is not None:
@@ -5064,7 +5143,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "ruling": cmd_ruling, "start": cmd_start,
             "refresh": cmd_refresh, "explain": cmd_explain,
             "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
-            "rebased": cmd_rebased,
+            "rebased": cmd_rebased, "nothing-new": cmd_nothing_new, "kept": cmd_kept,
             "recall": cmd_recall, "libs": cmd_libs}
 
 if __name__ == "__main__":

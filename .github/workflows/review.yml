@@ -382,6 +382,7 @@ jobs:
       issues: read
     outputs:
       prepared: ${{ steps.prep.outputs.prepared }}
+      kept: ${{ steps.prep.outputs.kept }}
       queued: ${{ steps.finished.outputs.queued }}
       head_sha: ${{ steps.refs.outputs.head_sha }}
       folder: ${{ steps.refs.outputs.folder }}
@@ -525,8 +526,9 @@ jobs:
               fi
               python3 "$BOT/review.py" carried || echo "Carried commits unavailable"
             fi
-            prev=
-            [ -n "$FULL$FULL_ADDON" ] || prev=$(python3 "$BOT/review.py" prev)
+            last=
+            [ -n "$FULL$FULL_ADDON" ] || last=$(python3 "$BOT/review.py" prev)
+            read -r prev prev_own <<< "$last"
             python3 "$BOT/review.py" prior || echo "Earlier findings unavailable"
             python3 "$BOT/review.py" discussion || echo "Discussion unavailable"
             if [ -n "$ADDON_FOLDER" ]; then
@@ -556,8 +558,15 @@ jobs:
               if [ -n "$prev_base" ] \
                   && git fetch -q --no-tags --depth=1 ${ADDON_FOLDER:+--filter=blob:none} origin \
                     "$prev" "$prev_base" "$BASE_SHA"; then
-                python3 "$BOT/review.py" rebased "$prev_base" "$prev" "$prev_commits" \
+                python3 "$BOT/review.py" rebased "$prev_base" "$prev" "$prev_commits" "$prev_own" \
                   || rm -f .kodi-review-run/new.diff
+              fi
+              if [ "$MODE" = review ] && [ "$SOURCE" = push ] && [ -z "$ADDON_FOLDER" ] \
+                  && kept=$(python3 "$BOT/review.py" nothing-new) && [ -n "$kept" ]; then
+                echo "::notice::No review: the push has no code the last review didn't read"
+                echo "kept=true" >> "$GITHUB_OUTPUT"
+                echo "prepared=true" >> "$GITHUB_OUTPUT"
+                exit 0
               fi
               [ -f .kodi-review-run/new.diff ] || echo "::notice::Full review: the change" \
                 "reviewed at ${prev:0:12} could not be replayed on base ${BASE_SHA:0:12}"
@@ -652,7 +661,9 @@ jobs:
             !.kodi-review-run/dropped.json
 
       - name: Install bubblewrap for the subprocess env scrub
-        if: env.MODE != 'format' && steps.prep.outputs.parts == ''
+        if: >-
+          env.MODE != 'format' && steps.prep.outputs.parts == ''
+          && steps.prep.outputs.kept == ''
         run: |
           (cd "$BOT/vendor" && sha256sum -c --quiet SHA256SUMS)
           for deb in "$BOT"/vendor/*.deb; do sudo dpkg-deb -x "$deb" /; done
@@ -682,7 +693,9 @@ jobs:
 
       - name: Review
         id: claude
-        if: env.MODE != 'format' && steps.prep.outputs.parts == ''
+        if: >-
+          env.MODE != 'format' && steps.prep.outputs.parts == ''
+          && steps.prep.outputs.kept == ''
         continue-on-error: true
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
@@ -750,7 +763,7 @@ jobs:
       - name: Run the commits check
         if: >-
           always() && steps.prep.outcome == 'success' && env.MODE != 'answer'
-          && steps.refs.outputs.folder == ''
+          && steps.refs.outputs.folder == '' && steps.prep.outputs.kept == ''
         env:
           HEAD_SHA: ${{ steps.refs.outputs.head_sha }}
           BASE_SHA: ${{ steps.refs.outputs.base_sha }}
@@ -768,7 +781,7 @@ jobs:
       - name: Keep the result for the post job
         if: >-
           always() && steps.prep.outcome == 'success' && env.MODE != 'format'
-          && steps.prep.outputs.parts == ''
+          && steps.prep.outputs.parts == '' && steps.prep.outputs.kept == ''
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
@@ -924,7 +937,9 @@ jobs:
           ISSUE_TOKEN: ${{ github.token }}
           CAN_RESOLVE: ${{ steps.resolver.outcome == 'success' }}
           FORCE: ${{ inputs.force && '1' || '' }}
+          KEPT: ${{ needs.review.outputs.kept }}
         run: |
+          if [ -n "$KEPT" ]; then python3 bot/review.py kept; exit 0; fi
           case "$MODE" in
             format) python3 bot/commits.py post ;;
             answer) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py reply ;;

@@ -220,12 +220,13 @@ class RecordTests(unittest.TestCase):
 class RefreshTests(unittest.TestCase):
     """Refreshing the newest finished summary while its commit is the head."""
 
-    def refresh(self, checked, sha, unchanged=False):
+    def refresh(self, checked, sha, unchanged=False, unread=False):
         """Return the requests a refresh makes on a summary of the commit."""
         summary = {"id": 5, "body": f"<!-- kodi-review sha={sha} -->\n### Ready to merge\n\n"
                                     "**Where it stands**\n- **Next:** A maintainer merges.\n"}
         with mock.patch.object(commits, "finished_summary", return_value=summary), \
                 mock.patch.object(commits, "code_unchanged", return_value=unchanged), \
+                mock.patch.object(commits, "left_unread", return_value=unread), \
                 mock.patch.object(commits, "request") as request:
             commits.refresh_summary(dict(checked, posted="#issuecomment-8"), HEAD)
         return [(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list]
@@ -242,10 +243,11 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(self.refresh({"error": "x"}, HEAD), [])
 
     def test_older_summary_with_the_head_code(self):
-        """A summary of an older commit with the head's code moves to the head and gets the line."""
+        """A summary moves to a head with its code and gets the line, unless commits are unread."""
         [(_, _, body)] = self.refresh(facts("pr.merge-commit"), "b" * 40, unchanged=True)
         self.assertTrue(body.startswith(f"<!-- kodi-review sha={HEAD} -->\n"
                                         "### Ready to merge once the commits check passes\n"))
+        self.assertEqual(self.refresh(facts("pr.merge-commit"), "b" * 40, True, unread=True), [])
 
 
 if __name__ == "__main__":
