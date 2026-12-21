@@ -385,11 +385,9 @@ RULING_LIMIT = 1500
 CAUSE_LEAD = "**Cause:**"
 KNOWN_LEAD = "**Known cause:**"
 BOT_LOGIN = "kodi-review[bot]"
-RECHECK_LIMIT = 5
-LARGE_FROM = 5_000
-LARGE_RECHECK_LIMIT = 3
-LIMIT_NOTE = ("Active development has reached the limit of {limit} reviews a day on this {place}. "
-              "I'll review the latest changes after {time} UTC on {day}.")
+RECHECK_LIMIT = 3
+LIMIT_NOTE = (f"Active development has reached the limit of {RECHECK_LIMIT} reviews a day on this "
+              "{place}. I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
 QUEUED_MARKER = "<!-- kodi-review refused queued "
 QUEUED_NOTE = "The review is queued and will run again on its own."
@@ -3060,14 +3058,14 @@ def cmd_messages():
     print(MESSAGES_EFFORT)
 
 
-def room_at(summaries, limit):
+def room_at(summaries):
     """Return the first resume step once a daily review slot frees up, or None if one is free."""
     since = datetime.now(timezone.utc) - timedelta(days=1)
     recent = sorted(t for t in (datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
                                 for c in summaries) if t > since)
-    if len(recent) < limit:
+    if len(recent) < RECHECK_LIMIT:
         return None
-    free = recent[-limit] + timedelta(days=1)
+    free = recent[-RECHECK_LIMIT] + timedelta(days=1)
     return free + (datetime(2000, 1, 1, tzinfo=timezone.utc) - free) % RESUME_STEP
 
 
@@ -3132,37 +3130,34 @@ def check_recheck():
         skip_run("No open findings on this pull request, so a push needs no recheck.")
     if summaries and not any(claim["unanswered"] for claim in claims):
         skip_kept_code()
-    lines = counted_lines()
-    if hold := daily_hold(summaries, lines, pr, checks):
+    if hold := daily_hold(summaries, pr, checks):
         say_once(hold[0], hold[1])
         skip_run(hold[2])
-    if refusal := size_refusal(lines):
+    if refusal := size_refusal(counted_lines()):
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
 
 
-def daily_hold(summaries, lines, pr=None, checks=()):
+def daily_hold(summaries, pr=None, checks=()):
     """Return the limit note's key and text and the skip reason while the daily limit holds."""
-    limit = LARGE_RECHECK_LIMIT if lines > LARGE_FROM else RECHECK_LIMIT
     others = other_reviews(pr, checks) if pr and checks else {}
-    if not (room := room_at(sum(others.values(), summaries), limit)):
+    if not (room := room_at(sum(others.values(), summaries))):
         return None
     return (f"limit until={room:%Y-%m-%dT%H:%M:%SZ}",
-            LIMIT_NOTE.format(limit=limit, place=limit_place(others), time=f"{room:%H:%M}",
+            LIMIT_NOTE.format(place=limit_place(others), time=f"{room:%H:%M}",
                               day=f"{room:%B} {room.day}"),
-            f"{limit} reviews in the last day; the next waits until {room:%H:%M} UTC.")
+            f"{RECHECK_LIMIT} reviews in the last day; the next waits until {room:%H:%M} UTC.")
 
 
 def check_limits(asked):
     """Check an ask fits: refuse past the size limit, hold an unforced review ask past the daily."""
-    lines = counted_lines()
-    if refusal := size_refusal(lines):
+    if refusal := size_refusal(counted_lines()):
         refuse("size", refusal)
     if asked == "review" and os.environ.get("FORCE") != "1":
-        hold_asked_review(lines)
+        hold_asked_review()
 
 
-def hold_asked_review(lines):
+def hold_asked_review():
     """Hold a review ask by the daily limit in an auto review repo: note it, refuse the ask."""
     if REPO not in AUTO_REVIEW_REPOS:  # a resumed push review there needs an open finding
         return
@@ -3170,7 +3165,7 @@ def hold_asked_review(lines):
     if check_starts_review():
         pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
         checks = addon_comments()
-    if hold := daily_hold(summary_comments(), lines, pr, checks):
+    if hold := daily_hold(summary_comments(), pr, checks):
         say_once(hold[0], hold[1])
         refuse(hold[0], hold[2])
 
