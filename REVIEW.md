@@ -834,7 +834,8 @@ settled (the other `status.json` facts still count); a build break you prove fro
 Plain words, short sentences, no filler, no praise, no em dashes. Do not repeat the code back.
 Never write @names, links to GitHub, or #numbers. Write other pull requests as PR 12345, and use
 that form for any whose number you read in the prepared files, the knowledge files or the tree,
-not "the separate fix".
+not "the separate fix". Outside code formatting, write a string id as string 24161, never
+with `#`: GitHub turns `#24161` into a link to a pull request.
 Name another review bot by its login in `discussion.md` without the `[bot]` ending, such as
 coderabbitai, never as "the bot" or "the other review bot": readers take "the bot" for you.
 Do not say what you read or checked, bar the sentence `problem` prescribes for a missed finding. Name a part you skipped only when the verdict depends on it.
