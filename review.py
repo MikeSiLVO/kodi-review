@@ -408,6 +408,8 @@ QUESTION_ANSWER = re.compile(r"@kodi-review[\s,:.!]*feedback\b|\bquestion\s*#?\d
 QUESTIONS_THEN = "Questions in the review summary at that time:"
 OUTSIDE_TITLE = "Outside this pull request"
 OUTSIDE_ADVICE = "Worth fixing in a pull request of its own."
+OUTSIDE_OPEN = "Open #{} looks like it fixes this."
+OPEN_PRS_LIST = "open-prs.txt"
 FEEDBACK_FOOTER = ("Disagree with a finding? Give it a 👎, or reply with `@kodi-review feedback` "
                    "and why.")
 CHECK_FEEDBACK_FOOTER = ("Disagree with one of these? Give this comment a 👎, or reply with "
@@ -686,12 +688,14 @@ def merge_conflict(name, section):
 
 
 def cmd_related():
-    """Write related.md and related/ diffs of open PRs sharing files or author; none on replays."""
+    """Write the open PR list, related.md and the related/ diffs; none on replays."""
     if os.environ.get("REPLAY_SHA"):
         return
     facts = json.loads((RUN_DIR / "pr.json").read_text())
     diff = (RUN_DIR / "full.diff").read_text(errors="replace")
     ours = {path for _, _, path in diff_sections(diff)}
+    (RUN_DIR / OPEN_PRS_LIST).write_text(
+        open_pr_lines(recent_open_prs(), facts["number"], facts["target"]))
     rows = related_prs(facts["number"], facts["author"], ours)
     if not rows:
         return
@@ -867,6 +871,14 @@ def related_prs(number, author, ours):
                       "shared": shared})
     found.sort(key=lambda r: (not (r["shared"] and r["same"]), -len(r["shared"]), -r["number"]))
     return found[:RELATED_LIMIT]
+
+
+def open_pr_lines(prs, number, target):
+    """List each file of the other open PRs for this branch or master, one searchable line each."""
+    return "".join(f"#{pr['number']} {f['path']} | {pr['title']}\n" for pr in prs
+                   if pr and pr["number"] != number
+                   and (pr.get("baseRefName") or "master") in (target, "master")
+                   for f in pr["files"]["nodes"])
 
 
 def recent_open_prs():
@@ -2897,13 +2909,18 @@ def aside_item(aside, mark=""):
     return f"- **{mark}{aside['title'].rstrip('.')}.** {aside['why']}"
 
 
+def open_fix(aside):
+    """Name the open PR that looks like a set-aside problem's fix; empty with none."""
+    return OUTSIDE_OPEN.format(aside["open_pr"]) if aside.get("open_pr") else ""
+
+
 def aside_parts(aside):
-    """Format a core review's set-asides: serious ones unfolded with advice, the rest in a fold."""
-    parts = [f"**{OUTSIDE_TITLE}:** {a['title'].rstrip('.')}. {a['why']} {OUTSIDE_ADVICE}"
-             for a in aside if a.get("severity") == "Serious"]
+    """Format a core review's set-asides: serious unfolded with open fix or advice, rest folded."""
+    parts = [f"**{OUTSIDE_TITLE}:** {a['title'].rstrip('.')}. {a['why']} "
+             f"{open_fix(a) or OUTSIDE_ADVICE}" for a in aside if a.get("severity") == "Serious"]
     if rest := [a for a in aside if a.get("severity") != "Serious"][:SET_ASIDE_LIMIT]:
-        parts.append(closed_fold(f"{SET_ASIDE_TITLE} ({len(rest)})",
-                                 "\n".join(map(aside_item, rest))))
+        parts.append(closed_fold(f"{SET_ASIDE_TITLE} ({len(rest)})", "\n".join(
+            f"{aside_item(a)} {open_fix(a)}".rstrip() for a in rest)))
     return parts
 
 
@@ -4691,6 +4708,8 @@ def cmd_keep():
     if result is None and out_of_usage(messages):
         result = {"queued": True}
     dropped = result.pop("dropped", None) if isinstance(result, dict) else None
+    if isinstance(result, dict):
+        drop_unlisted_fixes(result.get("set_aside") or [])
     text = json.dumps(result, ensure_ascii=False) if result is not None else ""
     if CREDENTIAL.search(text):
         text = json.dumps({"withheld": True})
@@ -4698,6 +4717,16 @@ def cmd_keep():
     (RUN_DIR / "result.json").write_text(text)
     if isinstance(dropped, list) and not CREDENTIAL.search(json.dumps(dropped)):
         seal(with_recalled(dropped))
+
+
+def drop_unlisted_fixes(aside):
+    """Drop from set-aside problems any PR number the open PR list doesn't hold."""
+    listed = RUN_DIR / OPEN_PRS_LIST
+    lines = listed.read_text().splitlines() if listed.exists() else []
+    known = {line.split(" ", 1)[0] for line in lines}
+    for item in aside:
+        if f"#{item.get('open_pr')}" not in known:
+            item.pop("open_pr", None)
 
 
 def out_of_usage(messages):

@@ -22,6 +22,7 @@ AGENT_CONFIG = (".claude", ".mcp.json", ".claude.json", ".gitmodules", ".ripgrep
 NESTED_CONFIG = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 ADDON_SCHEMA_DROPS = ("kodi22", "kodi22_reason", "breaks", "stands", "withdrawn",
                       "open_questions")
+ADDON_ASIDE_DROPS = ("open_pr",)
 FINDING_SEVERITIES = ["Serious", "Moderate"]
 ASIDE_SEVERITIES = ["Serious", "Moderate", "Minor"]
 REVIEW_TIMEOUT = 3600
@@ -66,7 +67,10 @@ def addon_schema():
     schema["required"] = [r for r in schema["required"] if r not in ("kodi22", "kodi22_reason")]
     fields = schema["properties"]
     fields["findings"]["items"]["properties"]["severity"]["enum"] = FINDING_SEVERITIES
-    fields["set_aside"]["items"]["properties"]["severity"]["enum"] = ASIDE_SEVERITIES
+    aside = fields["set_aside"]["items"]["properties"]
+    aside["severity"]["enum"] = ASIDE_SEVERITIES
+    for name in ADDON_ASIDE_DROPS:
+        aside.pop(name, None)
     return schema
 
 

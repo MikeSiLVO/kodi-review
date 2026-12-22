@@ -15,9 +15,13 @@ class WorkflowTests(unittest.TestCase):
         text = (preflight.BOT / ".github" / "workflows" / "review.yml").read_text()
         deleted = re.search(r"del\((\.properties\.kodi22[^)]*)\)", text)
         assert deleted
-        self.assertEqual(set(re.findall(r"\.properties\.(\w+)", deleted[1])),
-                         set(preflight.ADDON_SCHEMA_DROPS))
+        aside = ".properties.set_aside.items.properties."
+        self.assertEqual({path.strip() for path in deleted[1].split(",")},
+                         {f".properties.{name}" for name in preflight.ADDON_SCHEMA_DROPS}
+                         | {aside + name for name in preflight.ADDON_ASIDE_DROPS})
         schema = preflight.addon_schema()
+        self.assertFalse(set(preflight.ADDON_ASIDE_DROPS)
+                         & set(schema["properties"]["set_aside"]["items"]["properties"]))
         self.assertFalse(set(preflight.ADDON_SCHEMA_DROPS) & set(schema["properties"]))
         self.assertFalse({"kodi22", "kodi22_reason"} & set(schema["required"]))
         self.assertNotIn("reason.enum +=", text)

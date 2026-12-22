@@ -256,10 +256,12 @@ class ReferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "graphql", side_effect=pages), \
+                mock.patch.dict(os.environ, {"OPEN_PRS_FILE": str(Path(tmp) / "open.json")}), \
                 mock.patch.object(review, "team_people", return_value={"merger"}), \
                 mock.patch.object(review, "request",
                                   side_effect=lambda _m, path: files[int(path.split("/")[-2])]):
-            (Path(tmp) / "pr.json").write_text(json.dumps({"number": 7, "author": "me"}))
+            (Path(tmp) / "pr.json").write_text(json.dumps(
+                {"number": 7, "author": "me", "target": "master"}))
             (Path(tmp) / "full.diff").write_text(diff)
             review.cmd_related()
             listed = (Path(tmp) / "related.md").read_text().splitlines()[2:]
@@ -271,6 +273,17 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(diffs, {
             "9.diff": "diff --git a/a.cpp b/a.cpp\n--- a/a.cpp\n+++ b/a.cpp\n@@ -1 +1 @@\n-x\n+y",
             "10.diff": "diff --git a/z.cpp b/z.cpp\n--- a/z.cpp\n+++ b/z.cpp\n@@ -1 +1 @@\n-m\n+n"})
+
+    def test_the_open_pr_list_holds_the_other_prs_for_the_branch_or_master(self):
+        """Each file of the other open PRs for the branch or master gets a line with its PR."""
+        def pr(number, base, *paths):
+            return {"number": number, "title": f"T{number}", "baseRefName": base,
+                    "files": {"nodes": [{"path": p} for p in paths]}}
+        prs = [pr(7, "master", "a.cpp"), pr(8, "master", "a.cpp", "b.h"), None,
+               pr(9, "Piers", "a.cpp")]
+        self.assertEqual(review.open_pr_lines(prs, 7, "master"), "#8 a.cpp | T8\n#8 b.h | T8\n")
+        self.assertEqual(review.open_pr_lines(prs, 7, "Piers"),
+                         "#8 a.cpp | T8\n#8 b.h | T8\n#9 a.cpp | T9\n")
 
     def test_a_related_diff_names_the_files_it_cuts(self):
         """Shared files come first, then small ones; one cut or without a patch stays named."""
@@ -305,8 +318,10 @@ class ReferenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "related_prs", return_value=[row]), \
+                mock.patch.object(review, "recent_open_prs", return_value=[]), \
                 mock.patch.object(review, "request", side_effect=OSError):
-            (Path(tmp) / "pr.json").write_text(json.dumps({"number": 7, "author": "me"}))
+            (Path(tmp) / "pr.json").write_text(json.dumps(
+                {"number": 7, "author": "me", "target": "master"}))
             (Path(tmp) / "full.diff").write_text("")
             review.cmd_related()
             listed = (Path(tmp) / "related.md").read_text().splitlines()[-1]
@@ -1514,6 +1529,19 @@ class KnowledgeTests(unittest.TestCase):
                       "pull request of its own.\n\n<details><summary>Also seen, not blocking (1)"
                       "</summary>\n\n- **Glitch.** Base b.cpp:9.\n\n</details>", text)
         self.assertTrue(text.startswith("### Ready to merge\n"))
+
+    def test_a_set_aside_with_an_open_fix_names_it(self):
+        """A set-aside problem an open PR looks to fix names it, a serious one with no advice."""
+        aside = [{"title": "Crash", "severity": "Serious", "why": "Base a.cpp:1.",
+                  "open_pr": 31308},
+                 {"title": "Glitch", "severity": "Moderate", "why": "Base b.cpp:9.",
+                  "open_pr": 29920}]
+        text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
+        self.assertIn("Crash. Base a.cpp:1. Open #31308 looks like it fixes this.\n\n", text)
+        self.assertIn("- **Glitch.** Base b.cpp:9. Open #29920 looks like it fixes this.\n", text)
+        self.assertNotIn(review.OUTSIDE_ADVICE, text)
+        self.assertIn("Open [PR 31308](https://redirect.github.com/xbmc/xbmc/pull/31308) looks",
+                      review.unlinked(text))
 
     def test_nothing_standing(self):
         """No Where it stands line drops its divider and heading; the feedback ask gets a line."""
@@ -3395,6 +3423,22 @@ class KeepTests(unittest.TestCase):
         self.assertEqual(self.keep([reply, {**stop, "is_error": False}]), "")
         self.assertEqual(self.keep([plain, stop]), "")
         self.assertEqual(self.keep([reply, plain, late]), "")
+
+    def test_only_a_listed_open_pr_is_kept(self):
+        """A set-aside keeps the open PR it names only when the open PR list holds it."""
+        def aside(**extra):
+            return {"title": "T", "severity": "Serious", "why": "W", **extra}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)):
+            for listed, kept in (("#31308 a.cpp | Fix #9 and #313\n", [31308, None, None]),
+                                 (None, [None, None, None])):
+                if listed:
+                    (Path(tmp) / review.OPEN_PRS_LIST).write_text(listed)
+                else:
+                    (Path(tmp) / review.OPEN_PRS_LIST).unlink()
+                items = [aside(open_pr=31308), aside(open_pr=313), aside()]
+                review.drop_unlisted_fixes(items)
+                self.assertEqual([i.get("open_pr") for i in items], kept)
 
     def test_result_kept(self):
         """The last result message's structured output is kept as JSON."""

@@ -45,6 +45,10 @@ These files in `.kodi-review-run/` were prepared for you:
 - `related.md`: other open pull requests that change the same files, or by the same author, each
   with its author's login, marked `(team)` for a team member, and with their changes in
   `related/<number>.diff`. "Other open pull requests" under "Where to look" says when to open one.
+- `open-prs.txt`: the files that the other open pull requests for this branch or master change,
+  one line per file: `#<number> <path> | <title>`. It covers pull requests updated in the last 30
+  days and the first 100 files of each. It is long: search it, never read it whole. It serves only
+  the `open_pr` field of `set_aside`.
 - `touches.txt`: what the change reaches outside its own lines. First the state the changed lines
   read or write (members, assigned fields, GUI_MSG and TMSG message ids, CSettings::SETTING_
   constants and property keys), each with every C and C++ line in the tree that writes, reads,
@@ -706,6 +710,12 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   Never style, wording or what you checked and found fine. On a re-review with `new.diff`, list
   only problems its changes bring into view and the candidates "Re-reviews" counts outside it.
   Empty is the usual case.
+  An entry gets a fourth field, `open_pr`, only when an open pull request looks like it already
+  fixes the problem. For each problem you list, search `open-prs.txt` for the path of the file
+  with the faulty code, and for the class or function at fault, because the fix can be in another
+  file. When the title of a pull request there describes a fix for this same problem, give its
+  number in `open_pr`. A shared file alone is not enough: when the title leaves it in doubt, leave
+  the field out. The posted text adds a sentence naming that pull request, so keep it out of `why`.
 - `open_questions`: doubts only a person can settle, posted under "Couldn't confirm" for anyone
   who knows the answer. At most three, the ones with the largest effect on users. Each is a
   candidate that leaves at the `unproven` exit in this review, a `dropped.json` entry included,

@@ -53,7 +53,8 @@
         "properties": {
           "title": {"type": "string", "maxLength": 100},
           "severity": {"type": "string", "enum": ["Serious", "Moderate"]},
-          "why": {"type": "string"}
+          "why": {"type": "string"},
+          "open_pr": {"type": "integer"}
         }
       }
     },
