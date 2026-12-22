@@ -204,8 +204,10 @@ AUTHOR_ASK = (r"(?:applies the formatting patch(?: above)?|rebases to drop the m
 NEXT_LINE = re.compile(rf"^(- )?\*\*Next:\*\* (?:The author {AUTHOR_ASK}"
                        rf"(?:(?:, | and ){AUTHOR_ASK})*\. )?", re.M)
 ADDON_READY = "No rule breaches or serious problems found"
-READY_JOINS = {"Ready to merge": " once ", ADDON_READY: "; merge once "}
-READY_HEADING = re.compile(rf"^### (Ready to merge|{ADDON_READY})(?:(?: once|; merge once) (.*))?$",
+ADDON_READY_NEW = "No new rule breaches or serious problems found"
+READY_JOINS = {"Ready to merge": " once ", ADDON_READY: "; merge once ",
+               ADDON_READY_NEW: "; merge once "}
+READY_HEADING = re.compile(rf"^### ({'|'.join(READY_JOINS)})(?:(?: once|; merge once) (.*))?$",
                            re.M)
 VERDICT_HEADING = re.compile(r"^### (.+?)(?: · (\d+) problems? \(([^)]*)\))?$", re.M)
 CLEAN_LEAD = r"No (?:blocking problems|problems found in this change)\."
@@ -2733,13 +2735,19 @@ def settled_verdict(result, status):
                   (MASTER_WAITS[found > 1], found),
                   (MERGED_WAIT.format(backport.get("original")),
                    backport.get("state") in ("open", "draft"))) if blocked]
-        verdict = ready_text(ADDON_READY if rules_review() else verdict, waits)
+        verdict = ready_text(addon_lead(result) if rules_review() else verdict, waits)
     return verdict
 
 
 def rules_review():
     """Whether this is an add-on review of the Add-on rules and serious problems only."""
     return REPO in ADDON_REPOS and not os.environ.get("FULL_ADDON")
+
+
+def addon_lead(result):
+    """Return the lead of an add-on's ready verdict, "new" in it beside an old serious problem."""
+    old = any(a.get("severity") == "Serious" for a in result.get("set_aside") or [])
+    return ADDON_READY_NEW if old else ADDON_READY
 
 
 def ready_text(lead, waits):

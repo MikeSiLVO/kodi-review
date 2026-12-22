@@ -1387,7 +1387,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertTrue(text.startswith(f"### {review.ADDON_READY}\n"))
 
     def test_serious_addon_set_aside(self):
-        """An add-on's serious set-asides fold too, first and marked; the verdict stays."""
+        """An add-on's serious set-asides fold too, first and marked; the heading says new."""
         aside = [{"title": f"Glitch {n}", "severity": "Minor", "why": f"a.py:{n}."}
                  for n in range(1, 6)] + [{"title": "Key in the log", "severity": "Serious",
                                            "why": "client.py:9."}]
@@ -1399,7 +1399,7 @@ class KnowledgeTests(unittest.TestCase):
                       "a.py:1.\n", text)
         self.assertNotIn("Glitch 5", text)
         self.assertNotIn(review.OUTSIDE_TITLE, text)
-        self.assertTrue(text.startswith(f"### {review.ADDON_READY}\n"))
+        self.assertTrue(text.startswith("### No new rule breaches or serious problems found\n"))
 
     def test_serious_set_aside(self):
         """Serious set-asides show unfolded with advice, uncapped; the fold counts the rest."""
@@ -1557,12 +1557,13 @@ class SettledVerdictTests(unittest.TestCase):
 
     def test_waits_keep_the_addon_lead(self):
         """Adding or dropping a wait keeps the add-on lead and its own join."""
-        lead = f"### {review.ADDON_READY}"
-        waiting = f"{lead}; merge once the commits check passes\nBody."
-        self.assertEqual(review.with_waits(waiting, {review.COMMITS_WAIT: False}),
-                         f"{lead}\nBody.")
-        self.assertEqual(review.with_waits(f"{lead}\nBody.", {review.COMMITS_WAIT: True}),
-                         waiting)
+        for ready in (review.ADDON_READY, review.ADDON_READY_NEW):
+            lead = f"### {ready}"
+            waiting = f"{lead}; merge once the commits check passes\nBody."
+            self.assertEqual(review.with_waits(waiting, {review.COMMITS_WAIT: False}),
+                             f"{lead}\nBody.")
+            self.assertEqual(review.with_waits(f"{lead}\nBody.", {review.COMMITS_WAIT: True}),
+                             waiting)
 
 
 class QueuedReviewTests(unittest.TestCase):
