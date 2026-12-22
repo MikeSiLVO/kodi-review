@@ -581,17 +581,17 @@ class PrepTests(unittest.TestCase):
     def test_diff_leaves_out_translations_binaries_and_bundled_code(self):
         """PO files, images, binary patches and bundled folders drop out and are listed."""
         diff = "".join([section("script.test/default.py"),
+                        section("script.test/my icon.png", "Binary files a/x and b/x differ\n"),
                         section("script.test/resources/language/resource.language.de_de/strings.po"),
                         section("script.test/icon.png"),
                         section("script.test/data.bin", "Binary files a/x and b/x differ\n"),
                         section("script.test/resources/lib/requests/api.py"),
                         section("script.test/resources/lib/main.py")])
         kept, dropped = addon.review_diff(diff, "script.test", ["resources/lib/requests/"])
-        self.assertEqual(addon.DIFF_SECTION.findall(kept),
-                         [("script.test/default.py", "script.test/default.py"),
-                          ("script.test/resources/lib/main.py",
-                           "script.test/resources/lib/main.py")])
+        self.assertEqual([path for *_, path in addon.diff_sections(kept)],
+                         ["script.test/default.py", "script.test/resources/lib/main.py"])
         self.assertEqual(dropped, ["script.test/data.bin", "script.test/icon.png",
+                                   "script.test/my icon.png",
                                    "script.test/resources/language/resource.language.de_de/"
                                    "strings.po", "script.test/resources/lib/requests/api.py"])
 

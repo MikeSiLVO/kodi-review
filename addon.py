@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments, bot_row,
-                    hide_summaries, joined, paged, pull_mark, request, unlinked)
+                    diff_sections, hide_summaries, joined, paged, pull_mark, request, unlinked)
 from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, REPORT_LIMIT, SEVERITY_WORDS, USER_AGENT,
                   OutOfScope, SkinError, check_public, check_sandbox, code, commits_checked,
                   compared, download, existing, feedback_line, findings, git_tree, kdk_link,
@@ -76,7 +76,6 @@ PYTHONS = {"matrix": "3.8", "nexus": "3.8", "omega": "3.8",
 LEFT_OUT = re.compile(r"\.(po|pot|png|jpe?g|gif|webp|bmp|ico|tiff?|svg|ttf|otf|woff2?|zip|gz|7z|"
                       r"rar|mp3|mp4|mkv|ogg|wav|flac|db|sqlite|so|dll|dylib|exe|pyc|pyo|xbt)$",
                       re.I)
-DIFF_SECTION = re.compile(r"^diff --git a/(\S+) b/(\S+)$", re.M)
 PATHS_LISTED = 40
 VERSION_ORDER = ("import sys; from kdk.addoncheck.versions import parse; "
                  "a, b = (parse(v) for v in sys.argv[1:]); "
@@ -748,12 +747,9 @@ def left_out(path, bundled):
 def review_diff(diff, folder, bundled):
     """Split a diff into the sections the model reads and the paths left out of it."""
     roots = [f"{folder}/{root}" for root in bundled]
-    starts = [m.start() for m in DIFF_SECTION.finditer(diff)] + [len(diff)]
     kept, dropped = [], []
-    for start, end in zip(starts, starts[1:], strict=False):
+    for start, end, path in diff_sections(diff):
         section = diff[start:end]
-        header = DIFF_SECTION.match(section)
-        path = header[2] if header else ""
         binary = "\nBinary files " in section or "\nGIT binary patch" in section
         (dropped if binary or left_out(path, roots) else kept).append((path, section))
     return "".join(s for _, s in kept), sorted(p for p, _ in dropped)

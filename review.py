@@ -101,7 +101,7 @@ RELATED_NAMES = 5
 RELATED_DIFF_LIMIT = 20_000
 CARRIED_COMMITS = 50
 SOURCES = ("*.c", "*.cc", "*.cpp", "*.h", "*.hpp", "*.inl", "*.m", "*.mm")
-SECTION = re.compile(r"^diff --git a/\S+ b/(\S+)$", re.M)
+SECTION = re.compile(r'^diff --git "?a/.+ "?b/(.+?)"?$', re.M)
 HUNK_FUNCTION = re.compile(r"^@@ [^@\n]* @@ [^(\n]*?(\w+)\s*\(", re.M)
 HUNK_HEAD = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)\n")
 CUT_AFTER = re.compile(r"[+ -]?(\}|\};)?\s*")
@@ -842,7 +842,11 @@ def diff_sections(diff):
     """Yield each file section of a diff as its start, end and new path."""
     heads = list(SECTION.finditer(diff))
     for head, after in zip(heads, [*heads[1:], None], strict=False):
-        yield head.start(), after.start() if after else len(diff), head.group(1)
+        path = head[1]
+        # git quotes a path holding a quote, a backslash or non-ASCII, its bytes as octal escapes
+        if head[0].endswith('"'):
+            path = path.encode().decode("unicode_escape").encode("latin-1").decode(errors="replace")
+        yield head.start(), after.start() if after else len(diff), path
 
 
 def uses(name):

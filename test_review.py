@@ -3256,6 +3256,17 @@ class RebaseTests(unittest.TestCase):
             sides[0], *sides[2:], "mine", "line 20"])
         self.assertEqual(self.rebased((base, prev), (master, head)), new)
 
+    def test_conflict_in_a_file_with_an_odd_name_shows(self):
+        """A conflicted file whose name has a space or an accent shows both sides like any other."""
+        names = ("a b.cpp", "c.cpp", "\u00e9.cpp")
+        base = self.save(None, dict.fromkeys(names, self.LINES))
+        prev = self.save(base, dict.fromkeys(names, self.edited(n5="mine\n")))
+        master = self.save(base, dict.fromkeys(names, self.edited(n5="master\n")))
+        head = self.save(master, dict.fromkeys(names, self.edited(n5="both\n")))
+        new = self.rebased((base, prev), (master, head), review.git("diff", master, head)) or ""
+        self.assertEqual({path for *_, path in review.diff_sections(new)}, set(names))
+        self.assertEqual(new.count("\n+both"), len(names))
+
     def test_conflict_with_a_deleted_file_takes_the_file_whole(self):
         """A file master deleted and the author kept has no conflict markers and comes whole."""
         base = self.save(None, {"a.cpp": self.LINES, "b.cpp": self.LINES})
