@@ -370,10 +370,13 @@ only when the code proves it.
   input. Either a file in the tree (a default keymap, a code comment, a doc), a fact in
   `knowledge.md`, the description, a commit message or a person in `discussion.md` names that
   input as one Kodi gets, or a sentence in the description, a commit message or a comment the
-  change adds says what happens to such input and the code does something else. Not knowing a
-  program that sends the input is then no reason to drop the candidate. Its severity is `Minor`
-  even where the severity rules under "Each finding" would give a higher one, and its `problem`
-  says what is unconfirmed and which source covers the input. When someone marked `(team)` in
+  change adds says what happens to such input and the code does something else. When a source of
+  the first kind names a kind of input, but the wrong result needs that input in a particular
+  size, amount or order, the source covers it only if it names that size, amount or order as one
+  Kodi gets. Not knowing a program that sends an input a source covers is no reason to drop the
+  candidate. Its severity is `Minor` even where the severity rules under "Each finding" would give
+  a higher one, and its `problem` says what is unconfirmed and which source covers the input. When
+  someone marked `(team)` in
   `discussion.md` says that the input never arrives, the code need not confirm that answer: a new
   candidate of this kind leaves at the `unproven` exit, and a `recheck` one stays out of `stands`.
   From anyone else that statement is an unproven claim: keep the candidate and say in its
@@ -400,7 +403,7 @@ Exits:
   an answer is the question's number in the list `discussion.md` prints under that answer;
   `last-review.md` can number them differently. Without such an answer, these doubts are never
   findings: whether an SDK or a library outside `lib/` has a symbol, whether a patch applies, what
-  a library outside `lib/` returns from a call, how often or how fast a device sends. A race is
+  a library outside `lib/` returns from a call, how often or how fast a device or server sends. A race is
   never such a step once the tree or `lib/` shows which thread runs each access: when one thread
   writes shared state that another reads without the ordering "Where to look" asks for, the code shows the race, and what the race does
   under a given compiler or standard library only sets the severity "Each finding" gives. Nor is
@@ -522,6 +525,13 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   in every other branch or caller that produces the finding's wrong result. When the fix guards
   only one order of a check that runs either way (A matched against B, or B against A), trace the
   other order with the finding's input.
+- When you notice that a `prior.json` finding, whatever its `status`, says something about the code
+  that is wrong, such as naming an input that never had the problem, correct it in `summary` in one
+  sentence that gives the wrong statement and what the code does: the author or another reviewer
+  may build on it. Leave the sentence out when `last-review.md` already has it, and do not search
+  the earlier findings for such errors. The sentence changes nothing else: the `fixed`,
+  `withdrawn` and `stands` rules still decide that finding, and code written on the wrong
+  statement gets the checks any new code gets.
 
 ## Facts earlier AI reviewers got wrong about Kodi
 
@@ -671,7 +681,8 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   problems: the reader is left to guess which problems do not block. Add a sentence only when it
   settles something still open: a point in the discussion that the code disproves or now settles,
   or that is a preference and no defect, with the reason, a part you skipped that the verdict
-  depends on, a break that "Summary only" sends here, or with `carried` one sentence naming
+  depends on, a break that "Summary only" sends here, a wrong statement in an earlier finding that
+  "Re-reviews" has you correct, or with `carried` one sentence naming
   `carried.pr` as reviewed on its own. A problem you proved, whoever raised the
   problem, goes where "Deciding each candidate" sends it, never in `summary` alone, such as with
   the note that the problem is real but does not block. Never recap what the pull
