@@ -3359,6 +3359,11 @@ def messages_changed(reviewed):
         return False
 
 
+def messages_due(reviewed):
+    """Whether commits were reworded since the reviewed one with a message finding open."""
+    return messages_changed(reviewed) and flagged_message(earlier_findings(review_threads()))
+
+
 def cmd_messages():
     """Write messages.md and print the effort if a push only rewords with a message finding open."""
     reviewed = reviewed_sha()
@@ -5351,7 +5356,7 @@ def with_build_findings(body, findings):
 def skip_kept_code(comments=None):
     """Skip kept, read code and move its summary, unless reworded with a message finding open."""
     if code_unchanged(reviewed := reviewed_sha(comments)) and not left_unread(comments):
-        if messages_changed(reviewed) and flagged_message(earlier_findings(review_threads())):
+        if messages_due(reviewed):
             return
         refresh_kept_code(reviewed)
         skip_run("The push changes no code since the last review.")
