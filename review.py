@@ -249,6 +249,9 @@ RELEASE_BRANCHES = {"kodi21": "Omega", "kodi22": "Piers"}
 NOT_BUILDS = re.compile(r"CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\)")
 JENKINS = "Jenkins"
 BUILD_NAMES = {"default": JENKINS}
+# EXCLUDED_PATHS in xbmc/pipeline-library's vars/buildMultiPR.groovy
+UNBUILT = re.compile(r"(?:.*/)?(?:\.clang-format|\.gitignore|README\.md)"
+                     r"|(?:\.github|addons|docs|system/shaders)/.*|system/.*\.xml")
 FAILED = {"failure", "error", "timed_out", "action_required", "startup_failure"}
 SEVERITIES = ("Serious", "Moderate", "Minor")
 KEPT = re.compile(r"(```.*?```|`[^`\n]*`|\[[^\]\n]*\]\(https://redirect\.github\.com/[^)\s]*\))",
@@ -1622,11 +1625,17 @@ def build_status(pr):
     status = {"count": len(builds),
               "failing": sorted(n for n, (s, _) in builds.items() if s in FAILED),
               "pending": sorted(n for n, (s, _) in builds.items() if s == "pending"),
-              "unstarted": [] if JENKINS in builds else [JENKINS],
+              "unstarted": [] if JENKINS in builds or jenkins_skips() else [JENKINS],
               "links": {n: url for n, (_, url) in builds.items() if url}}
     if "Jenkins" in status["failing"] and "Jenkins" in status["links"]:
-        status["causes"] = jenkins_causes(pr, status["links"]["Jenkins"])
+        status["causes"] = jenkins_causes(status["links"]["Jenkins"])
     return status
+
+
+def jenkins_skips():
+    """Whether Jenkins never builds this change, every file being one it leaves out."""
+    files = changed_files()
+    return bool(files) and all(UNBUILT.fullmatch(f["filename"]) for f in files)
 
 
 def review_builds(pr):
@@ -1637,11 +1646,10 @@ def review_builds(pr):
     return builds
 
 
-def jenkins_causes(pr, url):
+def jenkins_causes(url):
     """Return why each failed Jenkins platform failed; none if Jenkins or PR files can't be read."""
     try:
-        files = {f["filename"] for f in paged(f"/repos/{UPSTREAM}/pulls/{pr['number']}/files")}
-        return failure_causes(url, files)
+        return failure_causes(url, {f["filename"] for f in changed_files()})
     except (OSError, ValueError, KeyError, TypeError) as err:
         print(f"No Jenkins causes: {err!r}")
         return []

@@ -372,19 +372,33 @@ class LabelTests(unittest.TestCase):
         """Jenkins missing from the statuses is not started, with or without other checks."""
         runs = {"check_runs": [{"name": "Lint", "conclusion": "success", "details_url": None}]}
         for found in ({"check_runs": []}, runs):
-            with mock.patch.object(review, "request", side_effect=[found, {"statuses": []}]):
+            with mock.patch.object(review, "request", side_effect=[found, {"statuses": []}]), \
+                    mock.patch.object(review, "changed_files", return_value=[]):
                 self.assertEqual(review.build_status({"head": {"sha": "a"}})["unstarted"],
                                  ["Jenkins"])
+
+    def test_changes_jenkins_never_builds(self):
+        """Jenkins counts as not started unless it leaves out every file of the change."""
+        skipped = ("addons/skin.estuary/xml/Home.xml", "docs/CODE_GUIDELINES.md", "README.md",
+                   "system/shaders/a.glsl", "system/keymaps/keyboard.xml", "xbmc/.clang-format")
+        for names, unstarted in ((skipped, []), ((*skipped, "xbmc/a.cpp"), ["Jenkins"]),
+                                 (("system/python/a.py",), ["Jenkins"]), ((), ["Jenkins"])):
+            files = [{"filename": name} for name in names]
+            with mock.patch.object(review, "changed_files", return_value=files), \
+                    mock.patch.object(review, "request",
+                                      side_effect=[{"check_runs": []}, {"statuses": []}]):
+                self.assertEqual(review.build_status({"head": {"sha": "a"}})["unstarted"],
+                                 unstarted, names)
 
     def test_failing_jenkins_gets_causes(self):
         """A failing Jenkins status is read for causes against the pull request's files."""
         runs = {"check_runs": []}
         statuses = {"statuses": [{"context": "default", "state": "failure", "target_url": "u"}]}
         with mock.patch.object(review, "request", side_effect=[runs, statuses]), \
-                mock.patch.object(review, "paged", return_value=[{"filename": "a.cpp"}]), \
+                mock.patch.object(review, "changed_files",
+                                  return_value=[{"filename": "a.cpp"}]), \
                 mock.patch.object(review, "failure_causes", return_value=["cause"]) as causes:
-            self.assertEqual(review.build_status({"head": {"sha": "a"}, "number": 7})["causes"],
-                             ["cause"])
+            self.assertEqual(review.build_status({"head": {"sha": "a"}})["causes"], ["cause"])
         causes.assert_called_once_with("u", {"a.cpp"})
 
     def test_review_builds_drop_excerpts(self):
