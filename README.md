@@ -148,7 +148,7 @@ Each add-on check rule whose errors a review shows wrong gets one issue in this 
 
 The reviewer reads code and text written by strangers, so it gets as little as possible to misuse.
 
-- Read, Grep and Glob only, limited to the workspace. No shell, web or edit tools.
+- Read, Grep and Glob, limited to the workspace. No shell or web tools. A run that reviews a whole Kodi change can also edit one file, its own list of candidates.
 - `/proc`, `/sys`, `~/.claude` and `.git` are denied, which keeps the Claude token and the GitHub token out of reach.
 - `CLAUDE.md`, `AGENTS.md`, `.claude` and `.mcp.json` are removed from the checkout, so a pull request cannot give the reviewer its own instructions, hooks or tools.
 - Output that looks like a credential is withheld. Mentions are unlinked before posting, and pull request and issue references are linked through `redirect.github.com`, which opens them without adding a reference to their page.
