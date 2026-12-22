@@ -630,11 +630,17 @@ jobs:
           echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
         id: kdk
 
-      - name: Cache today's add-on indexes
+      - name: Cache the closed releases' add-on indexes
         if: steps.kdk.outcome == 'success'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/addon/index
+          path: |
+            ${{ runner.temp }}/addon/index/gotham.xml.gz
+            ${{ runner.temp }}/addon/index/helix.xml.gz
+            ${{ runner.temp }}/addon/index/isengard.xml.gz
+            ${{ runner.temp }}/addon/index/jarvis.xml.gz
+            ${{ runner.temp }}/addon/index/krypton.xml.gz
+            ${{ runner.temp }}/addon/index/leia.xml.gz
           key: addon-index-${{ steps.kdk.outputs.day }}
 
       - name: Get the team lookup
@@ -1310,11 +1316,17 @@ jobs:
         if: inputs.mode == 'addon'
         run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache today's add-on indexes
+      - name: Cache the closed releases' add-on indexes
         if: inputs.mode == 'addon'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/addon/index
+          path: |
+            ${{ runner.temp }}/addon/index/gotham.xml.gz
+            ${{ runner.temp }}/addon/index/helix.xml.gz
+            ${{ runner.temp }}/addon/index/isengard.xml.gz
+            ${{ runner.temp }}/addon/index/jarvis.xml.gz
+            ${{ runner.temp }}/addon/index/krypton.xml.gz
+            ${{ runner.temp }}/addon/index/leia.xml.gz
           key: addon-index-${{ steps.day.outputs.day }}
 
       - name: Check the skin or add-on

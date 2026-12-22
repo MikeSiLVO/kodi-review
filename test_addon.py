@@ -1,6 +1,7 @@
 """Offline tests for the add-on check's own rules: pull request shape, titles, links, provider."""
 
 import io
+import re
 import tempfile
 import unittest
 import urllib.error
@@ -387,6 +388,12 @@ class IndexTests(unittest.TestCase):
                              (folder / "piers.xml.gz").read_bytes())
         self.assertEqual(sum("/q/" in link for link in tried), 1)
         sleep.assert_not_called()
+
+    def test_cache_holds_closed_releases_only(self):
+        """Both jobs cache the closed releases' indexes and none that still takes add-ons."""
+        workflow = Path(addon.__file__).parent / ".github" / "workflows" / "review.yml"
+        cached = re.findall(r"/addon/index(?:/(\w+)\.xml\.gz)?$", workflow.read_text(), re.M)
+        self.assertEqual(cached, [*addon.OLD_RELEASES] * 2)
 
 
 class ProviderTests(unittest.TestCase):
