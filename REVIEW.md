@@ -158,6 +158,18 @@ under the lock that the stop or its cleanup takes, or after raising the count or
 lock that the stop waits on; a caller that read it before the stop with neither goes ahead. A
 wait that cannot end that way is a finding; name the interleaving as under Prove each one.
 
+When the change adds, moves or reorders work that a stop or cancel request ends (`CThread::m_bStop`,
+`CJob::ShouldCancel`, a cancel in a dialog), trace the request arriving in each loop and each wait
+of that work, and count the slow calls (network, name lookup, disc, file, database) that still
+start or run on before the request takes effect. When there are more such calls than in the base,
+or than the description, a commit message or a comment allows, the late stop is a finding if the
+number of extra calls grows with the input (one per remaining folder, file or queue entry) or an
+extra call can wait out a network timeout; name the loop or wait and the calls that still run.
+In work the base does not have, the one call already running when the request arrives counts as
+extra only when a thread waits for that work to end, such as a join in `Stop()`. A fixed number of
+extra local calls that have to finish is a `preference`, unless the description, a commit message
+or a comment promises that they do not run.
+
 When the change adds a write to state that another thread reads (nulling a pointer, clearing or
 freeing a container, resetting an object), check each reader on another thread in `touches.txt`,
 and readers through pointers or other names it lacks. The write and each such reader must hold
@@ -284,10 +296,13 @@ The same problem, whatever line it now sits on, is already one of these; it goes
 
 For every candidate, read the code the claim depends on (the function, the callers and callees
 involved, the tests that cover it) and try to show the claim is wrong. Keep it only if it
-survives. Test a reason to drop a candidate the same way before you rely on it. A reason that
-rests on how often an input occurs ("usually", "almost never", "every caller") is proven only when
-you have read every place in the tree that sets or passes that input and none of them can produce
-the breaking value. When the tree has every step from the input or user action to the wrong
+survives. Test a reason to drop a candidate the same way before you rely on it, the old `proof` of
+a `dropped.json` entry included: name what the reason takes for granted (what one queue entry holds,
+that a call returns at once, that a check ran first), and when the tree or `lib/` can show whether
+that holds, read the code that shows it before you decide. A reason that rests on how often an
+input occurs ("usually", "almost never", "every caller") is proven only when you have read every
+place in the tree that sets or passes that input and none of them can produce the breaking value.
+When the tree has every step from the input or user action to the wrong
 result, "rare", "contrived", "speculative" or "uncertain" is no reason to drop the candidate: read
 the step you are unsure of, then keep the candidate when the code proves the wrong result and drop
 it when the code does not. A point someone in `discussion.md` already answered, a resolved thread
@@ -360,7 +375,7 @@ Exits:
   wanted behavior. Intent excuses a design choice, never a crash, data loss, security hole, build
   break or failure to start, and never a problem that would be `Serious`.
 - To `dropped` as `preference`:
-  - a choice with no wrong result
+  - a choice with no wrong result; a late stop that "Where to look" makes a finding is a wrong result
   - style other than the comment check under Kodi checks, formatting, line length, a missing
     component prefix on a commit subject, the branch containing merge or fixup commits,
     refactors, shared helpers for near-duplicates, "consider" ideas, extra tests, follow-up work
