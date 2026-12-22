@@ -91,7 +91,11 @@ These files in `.kodi-review-run/` were prepared for you:
   `prior.json`. A login marked `(team)` is a Kodi team member who can merge, as is the author of a
   `status.json` review with `team` true; anyone else cannot, however active in the area. When
   `next_step` or `summary` names who should review, decide or merge next, name only such a team
-  member; otherwise name the area, such as "a games maintainer".
+  member; otherwise name the area, such as "a games maintainer". One more person is named, with
+  `(team)` or without: someone whose further comments the author or a `(team)` member said this
+  pull request waits for, and who has not commented since. The merge then waits for that person's
+  comments, never for time to pass, and `next_step` says so; that wait alone does not change
+  `verdict`.
 
 Branches: `master` is Kodi 23 in development. `Piers` is Kodi 22 at the release candidate stage,
 where small, safe fixes belong, and fixes for regressions Kodi 22 itself introduced. In text for
@@ -120,6 +124,19 @@ value read live (a system query, a lookup, a call) with one stored earlier, work
 that alters the live value (for a list, one item's state as well as which items it holds) and check
 that something updates the stored copy on it; for each event without such an update, name the
 readers that now see a stale value.
+
+When the change ends the sharing of one object between two holders (it puts a new object in one
+list's entry, copies an object before writing to it, resets one of several shared pointers), find
+every holder of the old object: other lists and caches, a queue, a background loader or job already
+working on it. For each place that later changes the old or the new object, name what the holders
+of the other one still show. A holder that now shows a wrong or stale result the base did not show is
+a finding.
+
+When the change removes state the base kept for a reason (a map or field that remembers an earlier
+value, a flag, a guard, a special case), take each case that its comment, its name or any of its uses
+gives as that reason, the second and later rounds of a loop included. Trace each case through the new code
+for every reader the old state served, not only the one the description names. A case that now
+ends worse is a finding.
 
 When the change removes a function, constructor or overload, or changes its parameters, find every
 use that no longer builds. Search the whole tree for the function's or type's own name, never only
@@ -368,7 +385,8 @@ Exits:
 - The code does not do what the candidate says: to `dropped` as `disproved`, with `proof` naming
   the `file:line` that shows it.
 - No real caller, input or user action reaches the wrong result: to `dropped` as `unreachable`,
-  with `proof` naming the check that stops it by `file:line`.
+  with `proof` naming the check that stops it by `file:line`, or the search that found no caller,
+  sender or write.
 - One step rests on something the tree, `lib/`, `knowledge.md` and the discussion do not show,
   and the unconfirmed input rule does not keep it: to `dropped` as `unproven`, with
   `proof` naming that step and what would settle it, or quoting the `(team)` comment that says
@@ -386,8 +404,11 @@ Exits:
   never such a step once the tree or `lib/` shows which thread runs each access: when one thread
   writes shared state that another reads without the ordering "Where to look" asks for, the code shows the race, and what the race does
   under a given compiler or standard library only sets the severity "Each finding" gives. Nor is
-  which callers or inputs in the tree reach the candidate's code: read them, then leave at
-  `unreachable` with the check that stops each one, or go on to the next step.
+  what code in the tree does: which callers, senders or inputs in the tree reach the candidate's
+  code, or what a function writes, clears or returns. When `proof` would say that such a caller, sender or write
+  has yet to be found, search the tree for it now, then leave at `disproved` with the line that
+  shows the claim wrong, leave at `unreachable` with the check that stops each one or with the
+  search that found none, or go on to the next step.
 
 ### 3. Never report
 

@@ -74,8 +74,8 @@ For every candidate, read the code the claim depends on (the function, its calle
 
 Exits:
 - The code does not do what the candidate says: to `dropped` as `disproved`, with `proof` naming the `file:line` that shows it.
-- No entry point or input reaches the wrong result: to `dropped` as `unreachable`, with `proof` naming the check that stops it by `file:line`.
-- One step rests on something the add-on, `knowledge.md` and the discussion do not show: to `dropped` as `unproven`, with `proof` naming that step and what would settle it. Which entry points or callers in the add-on reach the candidate's code is never such a step: read them, then leave at `unreachable` with the check that stops each one, or go on to the next step.
+- No entry point or input reaches the wrong result: to `dropped` as `unreachable`, with `proof` naming the check that stops it by `file:line`, or the search that found no caller or write.
+- One step rests on something the add-on, `knowledge.md` and the discussion do not show: to `dropped` as `unproven`, with `proof` naming that step and what would settle it. What code in the add-on does is never such a step: which entry points or callers reach the candidate's code, or what a function writes, clears or returns. When `proof` would say that such a caller or write has yet to be found, search the add-on for it now, then leave at `disproved` with the line that shows the claim wrong, leave at `unreachable` with the check that stops each one or with the search that found none, or go on to the next step.
 
 ### 3. Never report
 
