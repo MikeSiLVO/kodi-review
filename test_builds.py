@@ -107,6 +107,108 @@ class LogTests(unittest.TestCase):
             "conflicts`", True))
         self.assertIn("[kodi-build.x64\\build-libdvdread.vcxproj]", cause.excerpt)
 
+    def test_shader_error(self):
+        """A Windows shader error with a column range is named at its repo path and line."""
+        log = (r"C:\jenkws\workspace\WIN-64\system\shaders\output_d3d.fx(12,5-20): error X3004: "
+               r"undeclared identifier 'foo'" "\n")
+        self.assertEqual(builds.log_cause(log, FILES)[:2], (
+            "build error at `system/shaders/output_d3d.fx:12`: "
+            "`X3004: undeclared identifier 'foo'`", True))
+
+    def test_msbuild_error(self):
+        """An MSBuild error that says why is named; one that only passes a failure on is not."""
+        follow = (r"C:\VS\Microsoft.CppCommon.targets(254,5): error MSB8066: Custom build for "
+                  r"'x.rule' exited with code 1. [C:\jenkws\workspace\WIN-64\libkodi.vcxproj]" "\n")
+        self.assertEqual(builds.log_cause(follow, FILES), builds.Cause("", False))
+        missing_project = "MSBUILD : error MSB1009: Project file does not exist.\n"
+        self.assertEqual(builds.log_cause(follow + missing_project, FILES)[:2], (
+            "build error: `MSB1009: Project file does not exist.`", True))
+
+    def test_cmake_message(self):
+        """A CMake error gives its message; one saying only that a command failed gives none."""
+        log = ("CMake Error at CMakeLists.txt:3 (message):\n  FFmpeg not found, please consider "
+               "using\n  -DENABLE_INTERNAL_FFMPEG=ON\n\n\n-- Configuring incomplete, errors "
+               "occurred!\n")
+        self.assertEqual(builds.log_cause(log, FILES)[:2], (
+            "build error: `FFmpeg not found, please consider using -DENABLE_INTERNAL_FFMPEG=ON`",
+            True))
+        self.assertEqual(builds.log_cause("CMake Error: The source directory does not exist.\n",
+                                          FILES)[:2],
+                         ("build error: `The source directory does not exist.`", True))
+        failed = "CMake Error at a-build.cmake:49 (message):\n  Command failed: 2\n\n   'make'\n"
+        self.assertEqual(builds.log_cause(failed, FILES), builds.Cause("", False))
+
+    def test_patch_that_does_not_apply(self):
+        """A failed patch names its file and the dependency, from patch or from git apply."""
+        log = ("[  8%] Performing patch step for 'build-udfread'\npatching file src/udfread.c\n"
+               "Hunk #1 FAILED at 1.\n"
+               "1 out of 1 hunk FAILED -- saving rejects to file src/udfread.c.rej\n"
+               "ninja: build stopped: subcommand failed.\n")
+        self.assertEqual(builds.log_cause(log, FILES)[:2],
+                         ("a patch doesn't apply to `src/udfread.c` in `udfread`", True))
+        self.assertEqual(builds.log_cause("error: patch failed: src/f.c:1\n"
+                                          "error: src/f.c: patch does not apply\n", FILES)[:2],
+                         ("a patch doesn't apply to `src/f.c`", True))
+        gone = ("can't find file to patch at input line 3\n|--- a/gone/f.c\n|+++ b/gone/f.c\n"
+                "File to patch:\nSkip this patch? [y]\n1 out of 1 hunk ignored\n")
+        self.assertEqual(builds.log_cause(gone, FILES)[:2],
+                         ("a patch doesn't apply to `gone/f.c`", True))
+
+    def test_android_packaging(self):
+        """A packaging error gives the line that says why; a failed download asks for a rerun."""
+        log = ("* What went wrong:\nExecution failed for task ':xbmc:processReleaseResources'.\n"
+               "> Android resource linking failed\n"
+               "     ERROR: /home/jenkins/workspace/android-arm@2/tools/android/packaging/xbmc/"
+               "AndroidManifest.xml:45: AAPT: error: attribute foo not found.\n\n* Try:\n> x\n")
+        self.assertEqual(builds.log_cause(log, FILES)[:2], (
+            "Android packaging failed: `ERROR: tools/android/packaging/xbmc/AndroidManifest.xml:45:"
+            " AAPT: error: attribute foo not found.`", True))
+        down = ("* What went wrong:\n> Could not resolve com.android.tools.build:gradle:9.0.\n"
+                "   > Could not GET 'https://dl.google.com/x.pom'. Received status code 503\n")
+        self.assertEqual(builds.log_cause(down, FILES), builds.Cause(
+            "Android packaging couldn't download a library, a rerun may pass", False))
+        java = ("/home/jenkins/workspace/android-arm/xbmc/Main.java:9: error: cannot find symbol\n"
+                "* What went wrong:\nExecution failed for task ':xbmc:compileReleaseJava'.\n"
+                "> Compilation failed; see the compiler output below.\n* Try:\n")
+        self.assertEqual(builds.log_cause(java, FILES)[:2], (
+            "build error at `xbmc/Main.java:9`: `cannot find symbol`", True))
+
+    def test_xcode_error_is_no_link_error(self):
+        """An xcodebuild error is a build error; the linkers' own errors are link errors."""
+        log = 'xcodebuild: error: SDK "macosx99" cannot be located.\n'
+        self.assertEqual(builds.log_cause(log, FILES)[:2], (
+            "build error: `SDK \"macosx99\" cannot be located.`", True))
+        for linker in ("ld", "ld.lld", "lld-link"):
+            self.assertEqual(builds.log_cause(f"{linker}: error: no symbol x\n", FILES)[:2],
+                             (f"link error: `{linker}: error: no symbol x`", True))
+
+    def test_crashed_tests_name_the_running_one(self):
+        """A crash names the test running or just ended, the PR's own as code; else no cause."""
+        log = ("[ RUN      ] TestUri.Parse\n[       OK ] TestUri.Parse (0 ms)\n"
+               "[ RUN      ] Modes/TestTimer.Restart/1\n"
+               "run-tests: line 10: 35918 Segmentation fault (core dumped) build/kodi-test\n")
+        self.assertEqual(builds.log_cause(log, {"xbmc/Other.cpp"}), builds.Cause(
+            "the tests crashed in `Modes/TestTimer.Restart/1`, outside this PR's changes, a rerun "
+            "may pass", False))
+        cause = builds.log_cause(log, FILES)
+        self.assertEqual(cause[:2], ("the tests crashed in `Modes/TestTimer.Restart/1`", True))
+        self.assertIn("Segmentation fault", cause.excerpt)
+        run, crash = log.splitlines()[2:]
+        for end in ("[       OK ] Modes/TestTimer.Restart/1 (1 ms)",
+                    "[  FAILED  ] Modes/TestTimer.Restart/1, where GetParam() = 1 (1 ms)"):
+            self.assertEqual(builds.log_cause(f"{run}\n{end}\n", FILES), builds.Cause("", False))
+            self.assertEqual(builds.log_cause(f"{run}\n{end}\n{crash}\n", FILES).text,
+                             "the tests crashed right after `Modes/TestTimer.Restart/1`")
+
+    def test_a_failed_step_the_build_goes_on_past(self):
+        """A failed step with no error before it doesn't hide the error of a later one."""
+        log = ("ERROR: please set PREFIX\ngmake: *** [../../xbmc-addons.include:79: x] Error 1\n"
+               + "[ 50%] Building CXX object\n" * builds.ERROR_WINDOW
+               + f"{CLANG}xbmc/utils/Foo.cpp:12:5: error: unknown type\n"
+               "gmake[3]: *** [Foo.cpp.o] Error 1\n")
+        self.assertEqual(builds.log_cause(log, FILES)[:2], (
+            "build error at `xbmc/utils/Foo.cpp:12`: `unknown type`", True))
+
     def test_unknown_log(self):
         """A log matching no known pattern gives no cause."""
         log = "ERROR: script returned exit code 1\nFinished: FAILURE\n"
@@ -141,6 +243,20 @@ class ReportTests(unittest.TestCase):
                 "`TestTimer.Restart` failed with 1 more, outside this PR's changes, a rerun "
                 "may pass", False))
         with mock.patch.object(builds, "api", side_effect=missing):
+            self.assertIsNone(builds.tests_cause(OSX, FILES))
+
+    def test_failed_test_in_a_changed_file(self):
+        """A failure in a file the PR changes is its code, whatever the suite is called."""
+        case = {"className": "All/TestDisc", "name": "IsFound/1", "status": "FAILED",
+                "errorDetails": r"C:\jenkws\workspace\WIN-64\xbmc\utils\Timer.cpp:9" "\nExpected"}
+        with self.report({"testReport/": {"suites": [{"cases": [case]}]}}):
+            cause = builds.tests_cause(OSX, FILES)
+        self.assertEqual(cause and cause[:2], ("`All/TestDisc.IsFound/1` failed", True))
+
+    def test_report_the_tests_never_finished(self):
+        """The stand-in test Jenkins gives for an empty report is no failed test."""
+        case = {"className": "gtestresults.xml", "name": "[empty]", "status": "FAILED"}
+        with self.report({"testReport/": {"suites": [{"cases": [case]}]}}):
             self.assertIsNone(builds.tests_cause(OSX, FILES))
 
     def test_warning_limit(self):

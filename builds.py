@@ -17,11 +17,14 @@ ERROR_WINDOW = 2000
 ERROR_CONTEXT = 12
 EXCERPT_LIMIT = 6000
 ERRORS_LIMIT = 12_000
+PATCH_WINDOW = 200
 CODE_LINES = 2
 SHOWN_ABOVE = "Also the errors shown above for {}."
 SHOWN_FILES = 3
 MESSAGE_LIMIT = 120
 TEST_FIELDS = "className,name,status,errorDetails,errorStackTrace"
+# Jenkins' stand-in test for a report file the test program never finished
+NO_REPORT = "[empty]"
 RERUN = ", a rerun may pass"
 SHARED = ", also failing on other pull requests"
 RECENT_BUILDS = 30
@@ -38,11 +41,28 @@ STOP = re.compile(r"^(?:g?make(?:\[\d+\])?: \*\*\* \[|ninja: build stopped|\*\* 
 DOWNLOAD_STOP = re.compile(r"\*\*\* \[download\] Error")
 DOWNLOAD = re.compile(r"\bdownload (\S+?) attempt \d+")
 COMPILER_ERROR = re.compile(r"^\s*(\S.*?):(\d+)(?::\d+)?: (?:fatal )?error: (.+)$")
-MSVC_ERROR = re.compile(r"^\s*(.+?)\((\d+)(?:,\d+)?\): (?:fatal )?error (C\d{4}): (.+?)"
-                        r"(?: \[([^\]]+)\])?\s*$")
+# C is the compiler, X a shader, RC a resource file
+MSVC_ERROR = re.compile(r"^\s*(.+?)\((\d+)(?:,\d+(?:-\d+)?)?\): (?:fatal )?error "
+                        r"((?:C|X|RC)\d{4}): (.+?)(?: \[([^\]]+)\])?\s*$")
+MSBUILD_ERROR = re.compile(r"^\s*\S.*?\s?: error (MSB\d{4}): (.+?)(?: \[([^\]]+)\])?\s*$")
 LINK_ERROR = re.compile(r"undefined reference to|Undefined symbols for architecture"
-                        r"|error LNK\d{4}|ld: error")
-CMAKE_ERROR = re.compile(r"^CMake Error at (\S+?):(\d+)")
+                        r"|error LNK\d{4}|\bl?ld(?:\.\w+|-link)?: error")
+CMAKE_ERROR = re.compile(r"^CMake Error(?: at (\S+?):(\d+)[^:]*)?:\s*(.*)$")
+XCODE_ERROR = re.compile(r"^xcodebuild: error: (.+)$")
+PATCH_ERROR = re.compile(r"^(?:\d+ out of \d+ hunks? FAILED -- saving rejects to file (.+)\.rej"
+                         r"|error: (.+): patch does not apply"
+                         r"|can't find file to patch at input line \d+)$")
+PATCH_TARGET = re.compile(r"^\|\+\+\+ (?:b/)?(\S+)")
+PATCH_STEP = re.compile(r"Performing patch step for '(?:build-)?([\w.+-]+)'")
+GRADLE_ERROR = "* What went wrong:"
+GRADLE_FETCH = re.compile(r"Could not (?:GET|HEAD) |Connection (?:refused|reset|timed out)")
+# says a step failed, never why
+FOLLOW_ON = re.compile(r"Command failed|exited (?:with code|prematurely)"
+                       r"|Compilation (?:failed|error)")
+CRASH = re.compile(r": line \d+: +\d+ (?:Segmentation fault|Bus error|Abort|Illegal instruction|"
+                   r"Trace/BPT trap|Floating point exception).*kodi-test")
+RUNNING_TEST = re.compile(r"\[ RUN      \] (\S+)")
+ENDED_TEST = re.compile(r"\[\s+(?:OK|FAILED|SKIPPED)\s+\] ([^\s,]+)")
 INCLUDED = re.compile(r"^(?:In file included from |\s+from \S|\S.*: In (?:\w+ )*?(?:function|"
                       r"constructor|destructor|instantiation of)\b)")
 NOTE = re.compile(r"^\s*\S.*?:\d+(?::\d+)?:\s+(?:note:|required (?:from|by)\b)")
@@ -193,21 +213,44 @@ def tests_cause(build, files):
     except OSError:
         return None
     failed = [case for suite in report.get("suites") or [] for case in suite.get("cases") or []
-              if case["status"] in ("FAILED", "REGRESSION")]
+              if case["status"] in ("FAILED", "REGRESSION") and case["name"] != NO_REPORT]
     if not failed:
         return None
     names = [(case["className"].rpartition(".")[2], case["name"]) for case in failed]
-    stems = {PurePosixPath(path).stem for path in files}
-    touched = any(name in stems or name.removeprefix("Test") in stems for name, _ in names)
     text = f"`{names[0][0]}.{names[0][1]}` failed"
     if len(failed) > 1:
         text += f" with {len(failed) - 1} more"
-    if not touched:
-        return Cause(f"{text}, outside this PR's changes{RERUN}", False)
     shown = "\n\n".join(f"{suite}.{name}\n{case.get('errorDetails') or ''}\n"
                         f"{case.get('errorStackTrace') or ''}"
                         for (suite, name), case in zip(names, failed, strict=True))
+    if not tests_touched([suite for suite, _ in names], shown, files):
+        return Cause(f"{text}, outside this PR's changes{RERUN}", False)
     return Cause(text, True, excerpt(shown))
+
+
+def tests_touched(suites, told, files):
+    """Whether a changed file is named for a test suite, or by path in the test output."""
+    stems = {PurePosixPath(path).stem for path in files}
+    told = told.replace("\\", "/")
+    return (any(name in stems or name.removeprefix("Test") in stems
+                for suite in suites for name in suite.split("/"))
+            or any(path in told for path in files))
+
+
+def crash_cause(lines, files):
+    """Name the test the test program died in or right after, or None when it didn't."""
+    runs = [(n, found[1]) for n, line in enumerate(lines) if (found := RUNNING_TEST.search(line))]
+    if not runs:
+        return None
+    start, name = runs[-1]
+    after = "\n".join(lines[start:])
+    ended = name in ENDED_TEST.findall(after)
+    if ended and not CRASH.search(after):
+        return None
+    text = f"the tests crashed {'right after' if ended else 'in'} `{name}`"
+    if not tests_touched([name.rpartition(".")[0]], after, files):
+        return Cause(f"{text}, outside this PR's changes{RERUN}", False)
+    return Cause(text, True, excerpt(after))
 
 
 def warnings_cause(build, files):
@@ -251,30 +294,105 @@ def log_cause(text, files):
         if pattern.search(text):
             return Cause(cause + RERUN, False)
     lines = text.splitlines()
-    stop = next((n for n, line in enumerate(lines) if STOP.match(line)), len(lines))
-    if stop < len(lines) and DOWNLOAD_STOP.search(lines[stop]):
-        return download_cause(lines[:stop], files)
-    return error_cause(lines, stop)
+    if cause := crash_cause(lines, files) or msvc_cause(lines):
+        return cause
+    # a build goes on past some failed steps, a cleanup one for instance
+    for stop in [n for n, line in enumerate(lines) if STOP.match(line)] + [len(lines)]:
+        if DOWNLOAD_STOP.search("".join(lines[stop:stop + 1])):
+            return download_cause(lines[:stop], files)
+        if cause := error_cause(lines, stop):
+            return cause
+    return msbuild_cause(lines)
 
 
-def error_cause(lines, stop):
-    """Name the first MSVC error, else the build error nearest the first failed target."""
+def msvc_cause(lines):
+    """Name the first MSVC error, or None without one."""
     for n, line in enumerate(lines):
         if found := MSVC_ERROR.match(line):
             blocks = error_blocks(lines, 0, n)
             return Cause(error_text(found[1], found[2], f"{found[3]}: {found[4]}", found[5]),
                          True, blocks_text(blocks), blocks)
+    return None
+
+
+def error_cause(lines, stop):
+    """Name the build error nearest before a failed step, or None without one."""
     start = max(0, stop - ERROR_WINDOW)
     for n in range(stop - 1, start - 1, -1):
         if found := COMPILER_ERROR.match(lines[n]):
             blocks = error_blocks(lines, start, n)
             return Cause(error_text(found[1], found[2], found[3]), True, blocks_text(blocks),
                          blocks)
-        if found := CMAKE_ERROR.match(lines[n]):
-            return Cause(error_text(found[1], found[2], "CMake error"), True, around(lines, n))
-        if LINK_ERROR.search(lines[n]):
-            return Cause(f"link error: {code_span(lines[n])}", True, around(lines, n))
+        if cause := step_cause(lines, n):
+            return cause
+    return None
+
+
+def step_cause(lines, n):
+    """Name the CMake, patch, Android packaging, Xcode or link error a log line holds, or None."""
+    if (found := CMAKE_ERROR.match(lines[n])) and (said := cmake_message(lines, n, found[3])):
+        return Cause(error_text(found[1] or "", found[2], said), True, around(lines, n))
+    if found := PATCH_ERROR.match(lines[n]):
+        return Cause(patch_text(lines, n, found[1] or found[2]), True, around(lines, n))
+    if lines[n] == GRADLE_ERROR:
+        return gradle_cause(lines, n)
+    if found := XCODE_ERROR.match(lines[n]):
+        return Cause(f"build error: {code_span(found[1])}", True, around(lines, n))
+    if LINK_ERROR.search(lines[n]):
+        return Cause(f"link error: {code_span(lines[n])}", True, around(lines, n))
+    return None
+
+
+def msbuild_cause(lines):
+    """Name the first MSBuild error that says why, or empty when none does."""
+    for n, line in enumerate(lines):
+        if (found := MSBUILD_ERROR.match(line)) and not FOLLOW_ON.search(found[2]):
+            return Cause(error_text("", 0, f"{found[1]}: {found[2]}", found[3]), True,
+                         around(lines, n))
     return Cause("", False)
+
+
+def cmake_message(lines, n, said):
+    """Return a CMake error's message, empty when it only says a command failed."""
+    if not said:
+        block = []
+        for line in lines[n + 1:n + 1 + ERROR_CONTEXT]:
+            if line.strip() and line.startswith("  "):
+                block.append(line)
+            elif block or line.strip():
+                break
+        said = " ".join(line.strip() for line in block)
+    return "" if FOLLOW_ON.match(said) else said
+
+
+def patch_text(lines, n, file):
+    """Say which file a dependency's patch doesn't fit, and the dependency when its step shows."""
+    if not file:
+        file = next((found[1] for line in lines[n:n + ERROR_CONTEXT]
+                     if (found := PATCH_TARGET.match(line))), "")
+    file = file.strip("'")
+    step = next((found[1] for line in reversed(lines[max(0, n - PATCH_WINDOW):n])
+                 if (found := PATCH_STEP.search(line))), "")
+    return ("a patch doesn't apply" + (f" to `{file}`" if file else "")
+            + (f" in `{step}`" if step else ""))
+
+
+def gradle_cause(lines, n):
+    """Name an Android packaging error, or None when it only says a step failed."""
+    block = []
+    for line in lines[n + 1:n + 1 + ERROR_WINDOW]:
+        if line.startswith("* "):
+            break
+        if line.strip():
+            block.append(line.strip().removeprefix("> "))
+    text = " ".join(block)
+    if GRADLE_FETCH.search(text):
+        return Cause(f"Android packaging couldn't download a library{RERUN}", False)
+    if not block or FOLLOW_ON.search(text):
+        return None
+    said = next((line for line in block if "error:" in line.lower()), block[-1])
+    said = WORKSPACE_ANY.sub("", said)
+    return Cause(f"Android packaging failed: {code_span(said)}", True, around(lines, n))
 
 
 def around(lines, n):
