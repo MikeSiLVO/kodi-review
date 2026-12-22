@@ -382,7 +382,7 @@ jobs:
       issues: read
     outputs:
       prepared: ${{ steps.prep.outputs.prepared }}
-      kept: ${{ steps.prep.outputs.kept }}
+      skip: ${{ steps.prep.outputs.skip }}
       queued: ${{ steps.finished.outputs.queued }}
       head_sha: ${{ steps.refs.outputs.head_sha }}
       folder: ${{ steps.refs.outputs.folder }}
@@ -525,6 +525,14 @@ jobs:
                 git diff "$BASE_SHA" "$HEAD_SHA" > .kodi-review-run/full.diff
               fi
               python3 "$BOT/review.py" carried || echo "Carried commits unavailable"
+              # the trigger lets a change over the limit through when it may carry another's commits
+              if [ "$MODE" = review ] && [ -n "$SOURCE$COMMENT" ] \
+                  && lines=$(python3 "$BOT/review.py" oversize) && [ -n "$lines" ]; then
+                echo "::notice::No review: the change is over the size limit"
+                echo "skip=$lines" >> "$GITHUB_OUTPUT"
+                echo "prepared=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
             fi
             last=
             [ -n "$FULL$FULL_ADDON" ] || last=$(python3 "$BOT/review.py" prev)
@@ -564,7 +572,7 @@ jobs:
               if [ "$MODE" = review ] && [ "$SOURCE" = push ] && [ -z "$ADDON_FOLDER" ] \
                   && kept=$(python3 "$BOT/review.py" nothing-new) && [ -n "$kept" ]; then
                 echo "::notice::No review: the push has no code the last review didn't read"
-                echo "kept=true" >> "$GITHUB_OUTPUT"
+                echo "skip=kept" >> "$GITHUB_OUTPUT"
                 echo "prepared=true" >> "$GITHUB_OUTPUT"
                 exit 0
               fi
@@ -663,7 +671,7 @@ jobs:
       - name: Install bubblewrap for the subprocess env scrub
         if: >-
           env.MODE != 'format' && steps.prep.outputs.parts == ''
-          && steps.prep.outputs.kept == ''
+          && steps.prep.outputs.skip == ''
         run: |
           (cd "$BOT/vendor" && sha256sum -c --quiet SHA256SUMS)
           for deb in "$BOT"/vendor/*.deb; do sudo dpkg-deb -x "$deb" /; done
@@ -695,7 +703,7 @@ jobs:
         id: claude
         if: >-
           env.MODE != 'format' && steps.prep.outputs.parts == ''
-          && steps.prep.outputs.kept == ''
+          && steps.prep.outputs.skip == ''
         continue-on-error: true
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
@@ -763,7 +771,7 @@ jobs:
       - name: Run the commits check
         if: >-
           always() && steps.prep.outcome == 'success' && env.MODE != 'answer'
-          && steps.refs.outputs.folder == '' && steps.prep.outputs.kept == ''
+          && steps.refs.outputs.folder == '' && steps.prep.outputs.skip == ''
         env:
           HEAD_SHA: ${{ steps.refs.outputs.head_sha }}
           BASE_SHA: ${{ steps.refs.outputs.base_sha }}
@@ -781,7 +789,7 @@ jobs:
       - name: Keep the result for the post job
         if: >-
           always() && steps.prep.outcome == 'success' && env.MODE != 'format'
-          && steps.prep.outputs.parts == '' && steps.prep.outputs.kept == ''
+          && steps.prep.outputs.parts == '' && steps.prep.outputs.skip == ''
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
@@ -937,9 +945,12 @@ jobs:
           ISSUE_TOKEN: ${{ github.token }}
           CAN_RESOLVE: ${{ steps.resolver.outcome == 'success' }}
           FORCE: ${{ inputs.force && '1' || '' }}
-          KEPT: ${{ needs.review.outputs.kept }}
+          SKIP: ${{ needs.review.outputs.skip }}
         run: |
-          if [ -n "$KEPT" ]; then python3 bot/review.py kept; exit 0; fi
+          case "$SKIP" in
+            kept) python3 bot/review.py kept; exit 0 ;;
+            ?*) python3 bot/review.py too-large "$SKIP"; exit 0 ;;
+          esac
           case "$MODE" in
             format) python3 bot/commits.py post ;;
             answer) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py reply ;;

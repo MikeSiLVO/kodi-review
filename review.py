@@ -666,7 +666,7 @@ def cmd_carried():
         return
     path = RUN_DIR / "full.diff"
     ours = {name for _, _, name in diff_sections(path.read_text(errors="replace"))}
-    if not (prs := carried_candidates(recent_open_prs(), facts["number"], ours)):
+    if not (prs := carried_candidates(recent_open_prs(), facts["number"], facts["author"], ours)):
         return
     deepen(head, count)
     if not (ids := change_ids(head, count)):
@@ -730,14 +730,17 @@ def whole_id(sha, commits):
     return ids[-1] if ids else ""
 
 
-def carried_candidates(prs, number, ours):
-    """Other open PRs out of draft whose files all sit in this one's diff, within the commit cap."""
+def carried_candidates(prs, number, author, ours):
+    """Other open non-draft PRs with all files in this diff, or half if by the same author."""
     found = []
     for pr in prs:
         if not pr or pr["number"] == number or not pr.get("headRefOid") or pr.get("isDraft"):
             continue
         paths = {f["path"] for f in pr["files"]["nodes"]}
-        if paths and paths <= ours and 0 < pr["commits"]["totalCount"] <= CARRIED_COMMITS:
+        # own later commits can drop a file the carried ones add
+        same = (pr["author"] or {}).get("login") == author and 2 * len(paths & ours) >= len(paths)
+        if (paths and (paths <= ours or same)
+                and 0 < pr["commits"]["totalCount"] <= CARRIED_COMMITS):
             found.append(pr)
     return found
 
@@ -3203,7 +3206,7 @@ def check_recheck():
     if hold := daily_hold(summaries, pr, checks):
         say_once(hold[0], hold[1])
         skip_run(hold[2])
-    if refusal := size_refusal(counted_lines()):
+    if refusal := change_refusal():
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
 
@@ -3221,7 +3224,7 @@ def daily_hold(summaries, pr=None, checks=()):
 
 def check_limits(asked):
     """Check an ask fits: refuse past the size limit, hold an unforced review ask past the daily."""
-    if refusal := size_refusal(counted_lines()):
+    if refusal := change_refusal():
         refuse("size", refusal)
     if asked == "review" and os.environ.get("FORCE") != "1":
         hold_asked_review()
@@ -3255,9 +3258,36 @@ def counted(files):
                if not NOT_COUNTED.search(f.get("filename") or f.get("path") or ""))
 
 
-def counted_lines():
-    """Count the lines the pull request changes, leaving out docs, Markdown and translations."""
-    return counted(paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/files"))
+def change_refusal():
+    """Return why the change is too large, or empty when small enough or left to the review job."""
+    files = changed_files()
+    refusal = size_refusal(counted(files))
+    return "" if refusal and may_carry({f["filename"] for f in files}) else refusal
+
+
+def may_carry(ours):
+    """Whether a Kodi review's change may hold another open PR's commits, going by shared files."""
+    if os.environ.get("MODE", "review") != "review" or REPO in ADDON_REPOS:
+        return False
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    return 1 < pr["commits"] <= CARRIED_COMMITS and bool(carried_candidates(
+        recent_open_prs(), pr["number"], pr["user"]["login"], ours))
+
+
+def cmd_oversize():
+    """Print the lines full.diff changes when they are over the size limit."""
+    lines = diff_lines((RUN_DIR / "full.diff").read_text(errors="replace"))
+    if size_refusal(lines):
+        print(lines)
+
+
+def cmd_too_large():
+    """Tell the asker, or note once on a push, that the change's own commits are too large."""
+    refusal = size_refusal(int(sys.argv[2]), own=bool(load_facts().get("carried")))
+    if os.environ.get("SOURCE") == "push":
+        say_once("size", f"No automatic review. {refusal}")
+    else:
+        tell("size", refusal)
 
 
 def size_status(pr):
@@ -3298,11 +3328,12 @@ def compat_status(pr):
     return marks
 
 
-def size_refusal(lines):
-    """Return why the pull request is too large for one model run, or an empty string."""
+def size_refusal(lines, own=False):
+    """Return why a pull request, or its own commits, is too large for one model run, or empty."""
     if lines <= SIZE_LIMIT:
         return ""
-    return (f"This pull request changes {lines:,} lines, over my limit of {SIZE_LIMIT:,} for one "
+    changes = "This pull request's own commits change" if own else "This pull request changes"
+    return (f"{changes} {lines:,} lines, over my limit of {SIZE_LIMIT:,} for one "
             "run. Docs, Markdown and translations don't count.")
 
 
@@ -3982,10 +4013,15 @@ def diff_pieces(diff, size):
     return pieces
 
 
+def diff_lines(diff):
+    """Count the lines a diff changes, leaving out docs, Markdown and translations."""
+    return sum(len(changed_lines(diff[start:end])) for start, end, path in diff_sections(diff)
+               if not NOT_COUNTED.search(path))
+
+
 def diff_parts(diff):
     """Split wide diff's counted files into parts even in changed lines; none if narrow."""
-    total = sum(len(changed_lines(diff[start:end])) for start, end, path in diff_sections(diff)
-                if not NOT_COUNTED.search(path))
+    total = diff_lines(diff)
     if total <= (ADDON_PART_FROM if REPO in ADDON_REPOS else PART_FROM):
         return []
     target = math.ceil(total / min(PART_MAX, math.ceil(total / PART_SIZE)))
@@ -5189,7 +5225,8 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "refresh": cmd_refresh, "explain": cmd_explain,
             "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
             "rebased": cmd_rebased, "nothing-new": cmd_nothing_new, "kept": cmd_kept,
-            "recall": cmd_recall, "libs": cmd_libs}
+            "recall": cmd_recall, "libs": cmd_libs, "oversize": cmd_oversize,
+            "too-large": cmd_too_large}
 
 if __name__ == "__main__":
     COMMANDS[sys.argv[1]]()

@@ -6,7 +6,7 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
 
 ## How a review runs
 
-1. Someone with write access to the repo comments `@kodi-review` alone on an open pull request (`@kodi-review review` works too). The comment gets a 👀 reaction and the review starts. A mention inside code, a quote or an HTML comment does not count, and a command counts only when the mention opens the comment. A pull request that changes more than 20,000 lines, not counting docs, Markdown and translations, gets a reply saying so instead of a review, and a question on it gets the same reply.
+1. Someone with write access to the repo comments `@kodi-review` alone on an open pull request (`@kodi-review review` works too). The comment gets a 👀 reaction and the review starts. A mention inside code, a quote or an HTML comment does not count, and a command counts only when the mention opens the comment. A pull request that changes more than 20,000 lines, not counting docs, Markdown and translations, gets a reply saying so instead of a review, and a question on it gets the same reply. For a review, leading commits that belong to another open pull request don't count either.
 
    In the repos the relay's `AUTO_REVIEW_REPOS` lists, a pull request also gets a review without a mention when it opens, reopens, leaves draft or takes a push, unless a bot or Weblate opened it. One already reviewed goes by the push rule in step 3, and one over the size limit gets a single note saying so instead of a review. For repo-scripts and repo-plugins, see [Add-on review](#add-on-review).
 

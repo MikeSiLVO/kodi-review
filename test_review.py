@@ -165,9 +165,10 @@ class ReferenceTests(unittest.TestCase):
             review.git(*commit, message)
             return review.git("rev-parse", "HEAD").strip()
 
-        def pr(number, head, commits, paths, draft=False):
+        def pr(number, head, commits, paths, draft=False, author="other"):
             return {"number": number, "headRefOid": head, "commits": {"totalCount": commits},
-                    "isDraft": draft, "files": {"nodes": [{"path": p} for p in paths]}}
+                    "isDraft": draft, "author": {"login": author},
+                    "files": {"nodes": [{"path": p} for p in paths]}}
 
         with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
@@ -193,12 +194,16 @@ class ReferenceTests(unittest.TestCase):
                         ([pr(30, other, 2, both)], "", False, "answer"),
                         ([pr(30, moved, 3, both)], other, True, "review"),
                         ([pr(30, moved, 3, both)], moved, False, "review"),
+                        ([pr(30, other, 2, [*both, "gone.cpp"], author="me")], "", True, "review"),
+                        ([pr(30, other, 2, [*both, "gone.cpp"])], "", False, "review"),
+                        ([pr(30, other, 2, ["a.cpp", "x", "y"], author="me")], "", False, "review"),
                         ([pr(30, other, 2, both, draft=True)], "", False, "review"),
                         ([pr(30, other, 1, ["b.cpp"])], "", False, "review")):
                     full = review.git("diff", base, head)
                     (run / "full.diff").write_text(full)
                     (run / "pr.json").write_text(json.dumps(
-                        {"number": 31, "commits": ["IGNORE: parts squashed", "own part"]}))
+                        {"number": 31, "author": "me",
+                         "commits": ["IGNORE: parts squashed", "own part"]}))
                     with mock.patch.object(review, "RUN_DIR", run), \
                             mock.patch.object(review, "deepen"), \
                             mock.patch.object(review, "recent_open_prs", return_value=prs), \
@@ -2309,7 +2314,8 @@ class TriggerTests(unittest.TestCase):
             if "/pulls/7/files" in path:
                 return list(files)
             if path.endswith("/pulls/7"):
-                return {"head": {"sha": "a" * 40}, "base": {"ref": base}}
+                return {"head": {"sha": "a" * 40}, "base": {"ref": base}, "commits": 3,
+                        "number": 7, "user": {"login": "me"}}
             if path.endswith("/issues/7"):
                 return thread or {"state": "open", "pull_request": {}}
             if "/pulls/7/comments" in path:
@@ -2338,6 +2344,7 @@ class TriggerTests(unittest.TestCase):
             if method == "GET":
                 return comment
             return None
+        review.changed_files.cache_clear()
         with mock.patch.object(review, "request", side_effect=reply), \
                 mock.patch.object(review, "skin_build", return_value=build), \
                 mock.patch.object(review, "addon_build", return_value=build), \
@@ -2406,15 +2413,55 @@ class TriggerTests(unittest.TestCase):
     def test_large_pull_request_is_refused(self):
         """Review or question over the size limit is refused; docs, Markdown and PO don't count."""
         large = [{"filename": "xbmc/a.cpp", "additions": review.SIZE_LIMIT, "deletions": 1}]
-        for mode, body in (("review", "@kodi-review review"), ("answer", "@kodi-review why?")):
-            calls, code = self.run_trigger(self.comment(body), mode=mode, files=large)
-            self.assertEqual(code, "skipped: This pull request changes 20,001 lines, over my limit "
-                                   "of 20,000 for one run. Docs, Markdown and translations don't "
-                                   "count.")
-            self.assertIn(("POST", f"/repos/{review.REPO}/issues/7/comments"), calls)
+        with mock.patch.object(review, "recent_open_prs", return_value=[]):
+            for mode, body in (("review", "@kodi-review review"), ("answer", "@kodi-review why?")):
+                calls, code = self.run_trigger(self.comment(body), mode=mode, files=large)
+                self.assertEqual(code, "skipped: This pull request changes 20,001 lines, over my "
+                                       "limit of 20,000 for one run. Docs, Markdown and "
+                                       "translations don't count.")
+                self.assertIn(("POST", f"/repos/{review.REPO}/issues/7/comments"), calls)
         left_out = [{"filename": name, "additions": review.SIZE_LIMIT, "deletions": 0}
                     for name in ("docs/api.json", "README.md", "po/de.po")]
         self.assertEqual(self.run_trigger(self.comment(), files=left_out)[1], None)
+
+    def test_large_change_that_may_carry_another_waits_for_its_own_lines(self):
+        """A review over the limit goes on when another PR's files all sit in it; not a question."""
+        large = [{"filename": "xbmc/a.cpp", "additions": review.SIZE_LIMIT, "deletions": 1}]
+        for path, mode, body, stops in (("xbmc/a.cpp", "review", "@kodi-review", False),
+                                        ("xbmc/b.cpp", "review", "@kodi-review", True),
+                                        ("xbmc/a.cpp", "answer", "@kodi-review why?", True)):
+            other = {"number": 6, "headRefOid": "c" * 40, "commits": {"totalCount": 1},
+                     "author": None, "files": {"nodes": [{"path": path}]}}
+            with mock.patch.object(review, "recent_open_prs", return_value=[other]):
+                code = self.run_trigger(self.comment(body), mode=mode, files=large)[1]
+            self.assertEqual("over my limit" in str(code), stops, (path, mode))
+
+    def test_own_commits_over_the_limit_get_the_size_note(self):
+        """Lines left after the carried commits count; over the limit a push or an ask is told."""
+        diff = "diff --git a/{0} b/{0}\n--- a/{0}\n+++ b/{0}\n@@ -1 +1,{1} @@\n" + "+x\n" * 3
+        text = diff.format("a.cpp", 3) + diff.format("docs/a.md", 3)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as printed:
+            (Path(tmp) / "full.diff").write_text(text)
+            review.cmd_oversize()
+            self.assertEqual(printed.getvalue(), "")
+            with mock.patch.object(review, "SIZE_LIMIT", 2):
+                review.cmd_oversize()
+            self.assertEqual(printed.getvalue(), "3\n")
+        for source, carried, start in (("push", {"pr": 6, "commits": 1}, "No automatic review. "
+                                        "This pull request's own commits change 20,001 lines"),
+                                       ("", None, "This pull request changes 20,001 lines")):
+            with mock.patch.object(review, "load_facts", return_value={"carried": carried}), \
+                    mock.patch.object(review, "say_once") as said, \
+                    mock.patch.object(review, "tell") as told, \
+                    mock.patch.object(sys, "argv", ["review.py", "too-large", "20001"]), \
+                    mock.patch.dict(os.environ, {"SOURCE": source}):
+                review.cmd_too_large()
+            key, text = (said if source else told).call_args.args
+            self.assertEqual(key, "size")
+            self.assertTrue(text.startswith(start), text)
+            self.assertFalse((told if source else said).called)
 
     def test_anything_but_review_is_a_question(self):
         """Only a comment opening with the mention and review or nothing asks for a review."""
@@ -3943,7 +3990,8 @@ class FollowUpTests(unittest.TestCase):
         for threads, summaries, lines, stops in cases:
             with mock.patch.object(review, "review_threads", return_value=threads), \
                     mock.patch.object(review, "summary_comments", return_value=summaries), \
-                    mock.patch.object(review, "counted_lines", return_value=lines), \
+                    mock.patch.object(review, "change_refusal",
+                                      return_value=review.size_refusal(lines)), \
                     mock.patch.object(review, "code_unchanged", return_value=False), \
                     mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
                     mock.patch.object(review, "say_once") as said, \
@@ -3967,7 +4015,7 @@ class FollowUpTests(unittest.TestCase):
         found = [self.thread("kodi-review")]
         with mock.patch.object(review, "review_threads", return_value=found), \
                 mock.patch.object(review, "summary_comments", return_value=summaries), \
-                mock.patch.object(review, "counted_lines", return_value=0), \
+                mock.patch.object(review, "change_refusal", return_value=""), \
                 mock.patch.object(review, "code_unchanged", return_value=False), \
                 mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
                 mock.patch.object(review, "say_once") as said, \
@@ -3987,7 +4035,7 @@ class FollowUpTests(unittest.TestCase):
                     mock.patch.object(review, "summary_comments", return_value=once), \
                     mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
                     mock.patch.object(review, "code_unchanged", return_value=unchanged), \
-                    mock.patch.object(review, "counted_lines", return_value=10), \
+                    mock.patch.object(review, "change_refusal", return_value=""), \
                     mock.patch.object(review, "refresh_kept_code") as refresh, \
                     mock.patch.dict(os.environ, {"SOURCE": "push"}):
                 if unchanged:
@@ -5028,7 +5076,7 @@ class AddonReviewTests(unittest.TestCase):
                     mock.patch.object(review, "addon_comments", return_value=[self.check()]), \
                     mock.patch.object(review, "open_claims", return_value=[]), \
                     mock.patch.object(review, "other_reviews", return_value=others), \
-                    mock.patch.object(review, "counted_lines", return_value=0), \
+                    mock.patch.object(review, "change_refusal", return_value=""), \
                     mock.patch.object(review, "skip_run", side_effect=SystemExit), \
                     mock.patch.object(review, "say_once") as said, \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
