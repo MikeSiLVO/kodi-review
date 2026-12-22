@@ -7,14 +7,14 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
 API = "https://api.github.com"
 WINDOW = timedelta(hours=2)
-ATTEMPT_LIMIT = 3
+# each below its 10, 10, 20 or 40 minute gap, runs don't start exactly 10 minutes apart
+WAITS = tuple(timedelta(minutes=wait) for wait in (0, 5, 15, 35))
 NEXT_PAGE = re.compile(r'<([^>]+)>;\s*rel="next"')
 
 
@@ -63,27 +63,29 @@ def recent(token, since):
     return [item for item in found if delivered(item) >= since]
 
 
-def undelivered(attempts):
-    """Return the newest attempt of each event first sent in the list, none 2xx, under the limit."""
+def undelivered(attempts, now):
+    """Return the newest attempt of each event first sent in the list, none 2xx, due a replay."""
     events = {}
     for item in attempts:
         events.setdefault(item["guid"], []).append(item)
     owed = []
     for tries in events.values():
         if (any(200 <= (t.get("status_code") or 0) < 300 for t in tries)
-                or all(t.get("redelivery") for t in tries) or len(tries) >= ATTEMPT_LIMIT):
+                or all(t.get("redelivery") for t in tries) or len(tries) > len(WAITS)):
             continue
-        owed.append(max(tries, key=delivered))
+        newest = max(tries, key=delivered)
+        if now - delivered(newest) >= WAITS[len(tries) - 1]:
+            owed.append(newest)
     return owed
 
 
 def main():
     """Replay recent events owed a retry, or list them on a dry run; exit 1 if a replay fails."""
-    now = time.time()
-    token = app_jwt(os.environ["APP_CLIENT_ID"], os.environ["APP_KEY"], int(now))
-    since = datetime.fromtimestamp(now, timezone.utc) - WINDOW
+    now = datetime.now(timezone.utc)
+    token = app_jwt(os.environ["APP_CLIENT_ID"], os.environ["APP_KEY"], int(now.timestamp()))
+    since = now - WINDOW
     attempts = recent(token, since)
-    owed = undelivered(attempts)
+    owed = undelivered(attempts, now)
     print(f"{len(attempts)} delivery attempts since {since:%H:%M} UTC, {len(owed)} to replay")
     errors = 0
     for item in owed:

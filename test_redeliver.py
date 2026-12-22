@@ -27,7 +27,7 @@ class UndeliveredTests(unittest.TestCase):
 
     def ids(self, *attempts):
         """Return the attempt ids undelivered picks, sorted."""
-        return sorted(a["id"] for a in redeliver.undelivered(list(attempts)))
+        return sorted(a["id"] for a in redeliver.undelivered(list(attempts), NOW))
 
     def test_a_failed_event_is_replayed_from_its_newest_attempt(self):
         """An event whose attempts all failed is replayed once, from its newest attempt."""
@@ -41,10 +41,15 @@ class UndeliveredTests(unittest.TestCase):
         self.assertEqual(self.ids(attempt("a", 20, 202, redelivery=True), attempt("a", 30, 0)),
                          [])
 
-    def test_replays_stop_at_the_attempt_limit(self):
-        """Three failed attempts end the replays."""
-        tries = [attempt("a", m, 0, redelivery=m < 30) for m in (10, 20, 30)]
-        self.assertEqual(self.ids(*tries), [])
+    def test_replays_spread_out_and_stop(self):
+        """Replays spread out to 10, 20, 40 and 80 minutes after the first try, then stop."""
+        sent, replayed = [0], []
+        for minute in range(10, 120, 10):
+            tries = [attempt("a", minute - at, 0, redelivery=at > 0) for at in sent]
+            if self.ids(*tries):
+                sent.append(minute)
+                replayed.append(minute)
+        self.assertEqual(replayed, [10, 20, 40, 80])
 
     def test_an_event_first_sent_before_the_window_is_left_alone(self):
         """Replays alone in the list mean the event was first sent before the window."""

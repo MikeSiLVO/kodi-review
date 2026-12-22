@@ -49,7 +49,7 @@ An edit counts as a new ask only when the comment's writer changes what it asks 
 
 A review that can't start or finish because the bot's account is out of usage posts "The review is queued and will start on its own. I can't say when, and nobody needs to do anything." and tries again about every 30 minutes, on that note, until it runs; the finished review hides the note. Its run ends cancelled with a notice, not failed. Every other waiting review holds until that next try too, and they start one a minute. A waiting review that posts nothing within 90 minutes of its start is started again, up to three times in all.
 
-A comment, opening or push that GitHub fails to deliver to the bot is sent again within about 10 minutes, up to three tries in all, while it is under two hours old.
+A comment, opening or push that GitHub fails to deliver to the bot is sent again within about 10 minutes, and if that fails too, up to three more times over the next hour or so.
 
 ## Commits check
 
