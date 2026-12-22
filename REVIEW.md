@@ -476,11 +476,14 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   its reasons standing.
 - These candidates also count even outside `new.diff`, each taken through "Deciding each
   candidate" again: a problem someone raises in `discussion.md`; a break where this change meets
-  a pull request in `related.md`; each `dropped.json` entry; and the problems `last-review.md`
+  a pull request in `related.md`; each `dropped.json` entry; the problems `last-review.md`
   carries, which appear nowhere else: its findings under "Not on a changed line", the problems it
   set aside, and any problem its summary calls real without a finding, other than a break
-  "Summary only" sent there. That your last review kept a problem out of its findings, set it
-  aside or dropped it proves nothing: prove each step again at head.
+  "Summary only" sent there; and a problem in what `full.diff` changes that you come across during
+  this re-review, also when `new.diff` is empty. Do not go looking for that last kind, but never
+  leave one out because its lines are older than `new.diff` or because your last review did not
+  raise it. That your last review kept a problem out of its findings, set it aside or dropped it
+  proves nothing: prove each step again at head.
 - When `new.diff` is empty, the code you review has not changed since your last review: return no
   new findings except for the candidates the item above lists, and keep the verdict unless the
   description, the discussion, `related.md`, `prior.json`, `status.json` or the carried code
