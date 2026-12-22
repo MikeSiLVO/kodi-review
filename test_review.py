@@ -268,8 +268,51 @@ class ReferenceTests(unittest.TestCase):
                                   "- #9 T9, by other (team); same files: a.cpp, b.h",
                                   "- #12 T12, by merger (team); same files: a.cpp",
                                   "- #10 T10, by me, same author, draft"])
-        self.assertEqual(diffs, {"9.diff": "--- a/a.cpp\n+++ b/a.cpp\n@@ -1 +1 @@\n-x\n+y",
-                                 "10.diff": "--- a/z.cpp\n+++ b/z.cpp\n@@ -1 +1 @@\n-m\n+n"})
+        self.assertEqual(diffs, {
+            "9.diff": "diff --git a/a.cpp b/a.cpp\n--- a/a.cpp\n+++ b/a.cpp\n@@ -1 +1 @@\n-x\n+y",
+            "10.diff": "diff --git a/z.cpp b/z.cpp\n--- a/z.cpp\n+++ b/z.cpp\n@@ -1 +1 @@\n-m\n+n"})
+
+    def test_a_related_diff_names_the_files_it_cuts(self):
+        """Shared files come first, then small ones; one cut or without a patch stays named."""
+        row = {"number": 9, "same": True, "shared": ["big.cpp", "gone.cpp", "small.cpp"]}
+        files = [{"filename": "big.cpp", "patch": "b" * 30}, {"filename": "gone.cpp"},
+                 {"filename": "own.cpp", "patch": "o"}, {"filename": "small.cpp", "patch": "s" * 5}]
+        with mock.patch.object(review, "request", return_value=files), \
+                mock.patch.object(review, "RELATED_DIFF_LIMIT", 20):
+            text, partial = review.related_diff(row)
+        sections = {path: text[start:end].splitlines()[3:]
+                    for start, end, path in review.diff_sections(text)}
+        cut = ["b" * 15, "[cut here: the rest of this file is not shown]"]
+        self.assertEqual(sections, {"gone.cpp": ["[not shown]"], "small.cpp": ["sssss"],
+                                    "big.cpp": cut, "own.cpp": ["[not shown]"]})
+        self.assertEqual(partial, ["gone.cpp", "big.cpp", "own.cpp"])
+        listed = review.related_line({**row, "title": "T", "author": "me", "team": False,
+                                      "draft": False}, partial)
+        self.assertTrue(listed.endswith("; not shown in full: gone.cpp, big.cpp, own.cpp"))
+
+    def test_a_related_diff_of_a_full_page_says_files_may_be_missing(self):
+        """A related PR that fills GitHub's page of 100 files is marked as maybe having more."""
+        row = {"number": 9, "same": True, "shared": []}
+        for count, expected in ((99, []), (100, ["any file past its first 100"])):
+            files = [{"filename": f"{n}.cpp", "patch": "x"} for n in range(count)]
+            with mock.patch.object(review, "request", return_value=files):
+                self.assertEqual(review.related_diff(row)[1], expected)
+
+    def test_a_related_diff_that_fails_to_load_is_marked(self):
+        """A related PR whose files can't be fetched is listed with no file shown."""
+        row = {"number": 9, "title": "T", "author": "other", "team": False, "same": False,
+               "draft": False, "shared": ["a.cpp"]}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "related_prs", return_value=[row]), \
+                mock.patch.object(review, "request", side_effect=OSError):
+            (Path(tmp) / "pr.json").write_text(json.dumps({"number": 7, "author": "me"}))
+            (Path(tmp) / "full.diff").write_text("")
+            review.cmd_related()
+            listed = (Path(tmp) / "related.md").read_text().splitlines()[-1]
+            self.assertFalse((Path(tmp) / "related").exists())
+        self.assertEqual(listed,
+                         "- #9 T, by other; same files: a.cpp; not shown in full: every file")
 
     def test_a_master_change_is_merged_into_the_kodi22_copies(self):
         """A master change merges into Kodi 22 like a cherry-pick; a Piers one is not merged."""

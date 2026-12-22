@@ -666,13 +666,14 @@ def cmd_related():
         return
     lines = ["Open pull requests that change files this one changes, or by the same author. "
              "`related/<number>.diff` holds their changes to those files, or all of them for the "
-             "author's own.\n"]
+             "author's own. Each file in it opens with a `diff --git` line. `not shown in full` "
+             "names the first few files it cuts or leaves out.\n"]
     for row in rows:
-        lines.append(related_line(row))
         try:
-            text = related_diff(row)
+            text, partial = related_diff(row)
         except OSError:
-            continue
+            text, partial = "", ["every file"]
+        lines.append(related_line(row, partial))
         if text:
             dest = RUN_DIR / "related" / f"{row['number']}.diff"
             dest.parent.mkdir(exist_ok=True)
@@ -802,15 +803,20 @@ def patch_id(diff):
     return out[0] if out else ""
 
 
-def related_line(row):
-    """Return a related PR's related.md line, its shared files cut to the first few."""
+def related_line(row, partial):
+    """Return a related PR's related.md line, naming a few shared files and a few not in full."""
     login = row["author"] + (TEAM_LABEL if row["team"] else "")
     kind = ", same author" if row["same"] else ""
     draft = ", draft" if row["draft"] else ""
-    names, more = row["shared"][:RELATED_NAMES], len(row["shared"]) - RELATED_NAMES
-    shared = (f"; same files: {', '.join(names)}{f' and {more} more' if more > 0 else ''}"
-              if names else "")
-    return f"- #{row['number']} {row['title']}, by {login}{kind}{draft}{shared}"
+    shared = f"; same files: {first_names(row['shared'])}" if row["shared"] else ""
+    cut = f"; not shown in full: {first_names(partial)}" if partial else ""
+    return f"- #{row['number']} {row['title']}, by {login}{kind}{draft}{shared}{cut}"
+
+
+def first_names(names):
+    """List the first few names and the number left."""
+    more = len(names) - RELATED_NAMES
+    return ", ".join(names[:RELATED_NAMES]) + (f" and {more} more" if more > 0 else "")
 
 
 def related_prs(number, author, ours):
@@ -851,14 +857,21 @@ def recent_open_prs():
 
 
 def related_diff(row):
-    """Return a related PR's changes to shared files, or all for the author's own, cut to size."""
+    """Return changes to shared files, or all for the author's own, and the files not in full."""
     files = request("GET", f"/repos/{UPSTREAM}/pulls/{row['number']}/files?per_page=100")
-    parts = [f"--- a/{f['filename']}\n+++ b/{f['filename']}\n{f['patch']}" for f in files
-             if f.get("patch") and (row["same"] or f["filename"] in row["shared"])]
-    text = "\n".join(parts)
-    if len(text) > RELATED_DIFF_LIMIT:
-        text = text[:RELATED_DIFF_LIMIT] + "\n[cut here: the rest is not shown]"
-    return text
+    wanted = [f for f in files if row["same"] or f["filename"] in row["shared"]]
+    wanted.sort(key=lambda f: (f["filename"] not in row["shared"], len(f.get("patch") or "")))
+    partial = ["any file past its first 100"] if len(files) == 100 else []
+    parts, room = [], RELATED_DIFF_LIMIT
+    for f in wanted:
+        name, patch = f["filename"], f.get("patch") or ""
+        shown = patch[:max(room, 0)]
+        room -= len(patch)
+        if not shown or shown != patch:
+            partial.append(name)
+            shown += "\n[cut here: the rest of this file is not shown]" if shown else "[not shown]"
+        parts.append(f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n{shown}")
+    return "\n".join(parts), partial
 
 
 def changed_functions(diff):

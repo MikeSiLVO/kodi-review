@@ -265,7 +265,11 @@ skin variable, list the inputs that now reach a different branch and check each.
 
 Other open pull requests: open a `related/<number>.diff` when its title or files in `related.md`
 suggest the two meet: one renames, removes or changes the meaning of something the other uses,
-both change the same lines, or both add ids to the same file. Where merging both as they stand
+both change the same lines, or both add ids to the same file. After `not shown in full`,
+`related.md` names the first few files that diff cuts or leaves out and counts the others; the
+diff marks each with `[cut here` or `[not shown]`. Never conclude from a search of that diff that
+the two do not meet in such a file; a break that depends on a part not shown leaves at the
+`unproven` exit. Where merging both as they stand
 would break the build or behavior, that is a finding at the line in this change where the two
 meet, naming the other pull request, at the severity it would have with both merged. This is an
 exception to judging against the merge base, and the other pull request's code counts as a real
