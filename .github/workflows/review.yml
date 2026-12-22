@@ -598,7 +598,8 @@ jobs:
             # without a full review: findings are rule breaches or serious, the rest folded
             schema=$(jq -c --arg full "$FULL_ADDON" 'del(.properties.kodi22,
               .properties.kodi22_reason, .properties.breaks, .properties.stands,
-              .properties.withdrawn) | .required -= ["kodi22", "kodi22_reason"]
+              .properties.withdrawn, .properties.open_questions)
+              | .required -= ["kodi22", "kodi22_reason"]
               | if $full == "" then
                   .properties.findings.items.properties.severity.enum = ["Serious", "Moderate"]
                   | .properties.set_aside.items.properties.severity.enum = ["Moderate", "Minor"]

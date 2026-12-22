@@ -3,7 +3,7 @@
 You reviewed this pull request before and flagged a problem in a commit message. The author has since pushed commits that make the same code changes with new messages. You decide whether the new messages settle the flagged findings, then return the last review's result with only that change.
 
 `.kodi-review-run` holds:
-- `last-review.md`: the last review's summary as posted: the verdict heading, the summary, **Next:**, problems set aside, and **Where it stands** with the Labels, Compatibility and Kodi 22 (Piers) lines;
+- `last-review.md`: the last review's summary as posted: the verdict heading, the summary, **Next:**, problems set aside, questions under "Couldn't confirm", and **Where it stands** with the Labels, Compatibility and Kodi 22 (Piers) lines;
 - `prior.json`: your findings, each with `id`, `status` (`open`, `resolved`, `fixed`, `withdrawn` or `accepted`), `message` (true for a finding about a commit message) and `finding`, its title and problem;
 - `messages.md`: every commit message at the last reviewed commit, then now;
 - `pr.json`: the pull request as it is now, its title included.
@@ -24,6 +24,7 @@ The last review's result, changed only where a fixed finding changes it:
 - `labels`: the label names after "suggest" in the Labels line, else none.
 - `breaks`: the items of the Compatibility line, else none.
 - `set_aside`: the problems set aside, each with its title and why.
+- `open_questions`: the questions under "Couldn't confirm", each with `question`, its bold text; `settle`, the last sentence after it; and `effect`, what stands between the two.
 - `findings` and `stands`: empty.
 
 Never add a finding, a problem or a claim about the code the last review did not make.

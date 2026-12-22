@@ -381,6 +381,17 @@ ADDON_ASIDE_NOTE = ("Spotted along the way. This review checks the add-on rules 
                     "complete. They may be worth a look, with the rest of the add-on, the next "
                     "time you work on it.")
 SET_ASIDE_LIMIT = 5
+QUESTIONS_TITLE = "Couldn't confirm"
+QUESTIONS_NOTE = ("I couldn't settle these from the code. Each one may be a real problem or "
+                  "nothing, so they don't affect the verdict. If you know an answer, comment with "
+                  "its number, like `@kodi-review feedback question 1: yes, it does`, and I'll "
+                  "log it.")
+QUESTIONS_LIMIT = 3
+QUESTIONS_FOLD = re.compile(rf"<details><summary>{QUESTIONS_TITLE} \(\d\)</summary>.*?</details>",
+                            re.S)
+QUESTION_LINE = re.compile(r"^\d\. \*\*.+$", re.M)
+QUESTION_ANSWER = re.compile(r"@kodi-review[\s,:.!]*feedback\b|\bquestion\s*#?\d", re.I)
+QUESTIONS_THEN = "Questions in the review summary at that time:"
 OUTSIDE_TITLE = "Outside this pull request"
 OUTSIDE_ADVICE = "Worth fixing in a pull request of its own."
 FEEDBACK_FOOTER = ("Disagree with a finding? Give it a 👎, or reply with `@kodi-review feedback` "
@@ -1936,6 +1947,8 @@ def discussion_text(comments, team=None, resolved=frozenset(), commit_dates=()):
         body = (c.get("body") or "").strip()
         if other_claim(c):
             body = claim_text(body)
+        elif QUESTION_ANSWER.search(body):
+            body = f"{body}\n{questions_at(comments, c['created_at'])}".strip()
         date = c["created_at"][:10]
         where = comment_where(c, by_id) + (", thread resolved" if c["id"] in resolved else "")
         if later := sum(d > c["created_at"] for d in commit_dates):
@@ -2730,8 +2743,26 @@ def earlier_lines(fixed, withdrawn, still_open):
     return [f"**Earlier findings:** {found}"] if found else []
 
 
+def questions_fold(result):
+    """Format the fold of doubts only a person can settle, the first few; empty with none."""
+    listed = (result.get("open_questions") or [])[:QUESTIONS_LIMIT]
+    items = "\n".join(" ".join(f"{n}. **{q['question']}** {q['effect']} {q['settle']}".split())
+                      for n, q in enumerate(listed, 1))
+    return [f"<details><summary>{QUESTIONS_TITLE} ({len(listed)})</summary>\n\n{QUESTIONS_NOTE}"
+            f"\n\n{items}\n\n</details>"] if listed else []
+
+
+def questions_at(comments, when):
+    """Return the numbered questions of the bot's newest summary at that time, under a lead."""
+    summaries = [c for c in comments if (c.get("user") or {}).get("type") == "Bot"
+                 and MARKER.match(c.get("body") or "") and c["created_at"] <= when]
+    newest = max(summaries, key=lambda c: c["created_at"], default={"body": ""})
+    fold = QUESTIONS_FOLD.search(newest["body"])
+    return "\n".join([QUESTIONS_THEN, *QUESTION_LINE.findall(fold[0])]) if fold else ""
+
+
 def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), withdrawn=0):
-    """Format the summary comment: verdict heading, Next, problems set aside, Where it stands."""
+    """Format the summary comment: verdict heading, Next, folds, Where it stands."""
     counted = dict(result, findings=result["findings"] + list(still_open))
     parts = [f"### {verdict_line(counted, status)}\n{result['summary']}"]
     if loose:
@@ -2748,6 +2779,7 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
                        else (SET_ASIDE_TITLE, ""))
         parts.append(f"<details><summary>{title} ({len(folded)})</summary>\n\n{note}{items}"
                      "\n\n</details>")
+    parts += questions_fold(result)
     earlier = earlier_lines(fixed, withdrawn, len(still_open))
     if lines := earlier + status_lines(status, result):
         parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
@@ -4284,7 +4316,8 @@ def cmd_part():
             if result:
                 done.append({"part": int(path.stem), "files": files,
                              "findings": result["findings"],
-                             "set_aside": result.get("set_aside") or []})
+                             "set_aside": result.get("set_aside") or [],
+                             "open_questions": result.get("open_questions") or []})
             else:
                 kept = RUN_DIR / "missing" / path.name
                 kept.parent.mkdir(exist_ok=True)
@@ -5068,9 +5101,10 @@ def log_command_feedback():
         skip_confused(path, "The feedback command has no text.")
     anchor = f"issuecomment-{number}" if kind == "issue" else f"discussion_r{number}"
     quote = "\n".join(f"> {line}" for line in unlinked(text)[:FEEDBACK_QUOTE_LIMIT].splitlines())
+    asked = questions_at(summary_comments(), comment["created_at"])
     log_feedback(f"Feedback from {login} on {REPO} {noun} {pr}",
                  f"{login} sent feedback on {REPO} {noun} {pr}.\n\n{quote}\n\n"
-                 f"{thread_link(thread, anchor)}",
+                 f"{thread_link(thread, anchor)}\n\n{asked}".strip(),
                  f"{REPO}#{pr}/{login}", login, pr, feedback_issue(login, pr))
     react({"kind": kind, "comment": number})
     cmd_start()

@@ -34,6 +34,14 @@ def changed(name, patch, sha="0"):
     return {"filename": name, "patch": patch, "sha": sha}
 
 
+def question_summary(when, question):
+    """Return a posted summary comment that asks one question."""
+    asked = [{"question": question, "effect": "Bad.", "settle": "Try it."}]
+    text = review.summary_text(dict(RESULT, open_questions=asked), {}, "f" * 40, [], "")
+    return {"id": when, "user": {"login": review.BOT_LOGIN, "type": "Bot"}, "created_at": when,
+            "body": f"<!-- kodi-review sha={'f' * 40} -->\n{text}"}
+
+
 def block(status):
     """Return the Where it stands lines of the rendered summary, list markers stripped."""
     text = review.summary_text(RESULT, status, "f" * 40, [], "")
@@ -1310,6 +1318,21 @@ class KnowledgeTests(unittest.TestCase):
         self.assertNotIn("<details>", review.summary_text(dict(RESULT, set_aside=[]), {},
                                                           "f" * 40, [], ""))
 
+    def test_open_questions(self):
+        """Questions fold numbered after the set-asides, three at most; the verdict stays."""
+        asked = [{"question": f"Does {n} hold?", "effect": f"Effect\n{n}.", "settle": f"Try {n}."}
+                 for n in range(1, 5)]
+        aside = [{"title": "Glitch", "severity": "Moderate", "why": "Base b.cpp:9."}]
+        text = review.summary_text(dict(RESULT, set_aside=aside, open_questions=asked), {},
+                                   "f" * 40, [], "")
+        self.assertIn(f"Base b.cpp:9.\n\n</details>\n\n<details><summary>{review.QUESTIONS_TITLE} "
+                      f"(3)</summary>\n\n{review.QUESTIONS_NOTE}\n\n1. **Does 1 hold?** Effect 1. "
+                      "Try 1.\n2. **Does 2 hold?** Effect 2. Try 2.\n3. **Does 3 hold?** Effect 3. "
+                      "Try 3.\n\n</details>\n\n---\n\n", text)
+        self.assertTrue(text.startswith("### Ready to merge\n"))
+        self.assertEqual(review.summary_text(dict(RESULT, open_questions=[]), {}, "f" * 40, [], ""),
+                         review.summary_text(RESULT, {}, "f" * 40, [], ""))
+
     def test_addon_set_aside(self):
         """An add-on's set-asides fold as noticed along the way, with what the review checks."""
         aside = [{"title": "Wrong sort", "severity": "Minor", "why": "Listing a.py:3."}]
@@ -1856,6 +1879,20 @@ class DiscussionTests(unittest.TestCase):
         self.assertEqual(text, f"lead{review.TEAM_LABEL}, 2026-01-03, review approved\n"
                                "Only cosmetic.\n\nauthor, 2026-01-02, a.cpp:7, replying to dev\n"
                                "Cosmetic.\n\ndev, 2026-01-01, a.cpp:7\nLists it.\n")
+
+    def test_an_answer_carries_the_questions_it_was_sent_under(self):
+        """A numbered answer or feedback shows the questions listed then; other comments don't."""
+        said = [self.comment(1, "dev", "User", "2026-01-02T00:00:00Z", "Question 1: yes."),
+                self.comment(2, "dev", "User", "2026-01-04T00:00:00Z", "@kodi-review feedback no"),
+                self.comment(3, "dev", "User", "2026-01-05T00:00:00Z", "Rebased.")]
+        text = review.discussion_text([question_summary("2026-01-03T00:00:00Z", "New?"), *said,
+                                       question_summary("2026-01-01T00:00:00Z", "Old?")])
+        self.assertEqual(text.split("\n\n", 1)[1],
+                         "dev, 2026-01-05\nRebased.\n\n"
+                         f"dev, 2026-01-04\n@kodi-review feedback no\n{review.QUESTIONS_THEN}\n"
+                         "1. **New?** Bad. Try it.\n\n"
+                         f"dev, 2026-01-02\nQuestion 1: yes.\n{review.QUESTIONS_THEN}\n"
+                         "1. **Old?** Bad. Try it.\n")
 
     def test_reviews_are_looked_up_once_a_job(self):
         """The status and discussion steps share one reviews lookup, kept for the job."""
@@ -3631,7 +3668,8 @@ class PartTests(unittest.TestCase):
             self.assertEqual((run / "missing" / "2.diff").read_text(),
                              self.section("f2.cpp", 1, 1))
         self.assertEqual(parts["parts"], [{"part": 1, "files": ["f1.cpp"],
-                                           "findings": [finding], "set_aside": []}])
+                                           "findings": [finding], "set_aside": [],
+                                           "open_questions": []}])
         self.assertEqual(parts["missing"], [
             {"part": 2, "files": ["f2.cpp"], "diff": "missing/2.diff"},
             {"part": 10, "files": ["f10.cpp"], "diff": "missing/10.diff"}])
@@ -4444,7 +4482,7 @@ class FeedbackTests(unittest.TestCase):
                 return list(issues)
             if path.endswith("/comments?per_page=100"):
                 return list(comments)
-            return {"body": body, "user": {"login": "dev"}}
+            return {"body": body, "user": {"login": "dev"}, "created_at": "2026-01-02T00:00:00Z"}
 
         env = {"REACTOR": "dev", "FINDING": comment, "COMMENT": comment, "FORK_PR": "7",
                "ISSUE_TOKEN": "issues", "GITHUB_REPOSITORY": "MikeSiLVO/kodi-review",
@@ -4607,6 +4645,18 @@ class FeedbackTests(unittest.TestCase):
         posted = [c for c in calls if c[0][0] == "POST"]
         self.assertEqual(posted[0][0][2]["title"], "Feedback from dev on xbmc/xbmc PR 7")
         self.assertIn("pull/7#discussion_r5", posted[0][0][2]["body"])
+
+    def test_the_feedback_command_logs_the_questions_it_was_sent_under(self):
+        """The issue lists the questions of the summary up at the time, not a later one's."""
+        calls, _ = self.run_feedback(kind="feedback", comment="issue/5",
+                                     body="@kodi-review feedback question 1: yes",
+                                     thread=[question_summary("2026-01-01T00:00:00Z", "Old?"),
+                                             question_summary("2026-01-03T00:00:00Z", "New?")])
+        body = next(c[0][2]["body"] for c in calls if c[0][0] == "POST")
+        self.assertTrue(body.endswith("\n\n> question 1: yes\n\nhttps://redirect.github.com/xbmc/"
+                                      f"xbmc/pull/7#issuecomment-5\n\n{review.QUESTIONS_THEN}\n"
+                                      "1. **Old?** Bad. Try it."))
+        self.assertEqual(review.CLAIM.findall(body), [("dev", "> question 1: yes")])
 
     def test_the_feedback_command_from_others_or_without_text_gets_a_confused_face(self):
         """Someone neither team nor author, or a command with no text, gets 😕 and logs nothing."""

@@ -57,6 +57,19 @@
         }
       }
     },
+    "open_questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["question", "effect", "settle"],
+        "properties": {
+          "question": {"type": "string", "maxLength": 140},
+          "effect": {"type": "string"},
+          "settle": {"type": "string"}
+        }
+      }
+    },
     "dropped": {
       "type": "array",
       "items": {

@@ -20,7 +20,8 @@ DEV_EXCLUDES = (".github", ".gitignore", ".gitattributes", ".editorconfig", "doc
 AGENT_CONFIG = (".claude", ".mcp.json", ".claude.json", ".gitmodules", ".ripgreprc", "CLAUDE.md",
                 "CLAUDE.local.md", "AGENTS.md", ".husky")
 NESTED_CONFIG = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
-ADDON_SCHEMA_DROPS = ("kodi22", "kodi22_reason", "breaks", "stands", "withdrawn")
+ADDON_SCHEMA_DROPS = ("kodi22", "kodi22_reason", "breaks", "stands", "withdrawn",
+                      "open_questions")
 FINDING_SEVERITIES = ["Serious", "Moderate"]
 ASIDE_SEVERITIES = ["Moderate", "Minor"]
 REVIEW_TIMEOUT = 3600

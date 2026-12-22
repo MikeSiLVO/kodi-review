@@ -4,12 +4,13 @@
 This pull request's diff is too wide to review well in one run, so it was split into parts, and
 a run for each part reviewed it under the review instructions, reporting only at lines in its
 part and leaving to you a problem that needs another part's changes. `parts.json` lists each
-part's `files` with the `findings` and `set_aside` its run returned, and in `missing` the parts
-whose run failed or gave no result, each with `diff`, the file holding exactly that part. The
-part runs' findings are posted with yours as they stand: never repeat one in `findings`, count
-each in `verdict`, `summary` and the `covered` reason of `dropped` as if it were yours, and
-choose `set_aside` from theirs and
-yours under the same limits, applied once to the whole change.
+part's `files` with the `findings`, `set_aside` and `open_questions` its run returned, and in
+`missing` the parts whose run failed or gave no result, each with `diff`, the file holding
+exactly that part. The part runs' findings are posted with yours as they stand: never repeat one
+in `findings`, count each in `verdict`, `summary` and the `covered` reason of `dropped` as if it
+were yours. Choose `set_aside` and `open_questions` from theirs and yours under the same limits,
+applied once to the whole change. The doubt behind a part's question is in that part's `dropped`
+already, so it needs no entry in yours.
 
 Your review covers what no part sees alone: how changes in different parts work together, the
 description's promises against the whole change, commit messages and the title, and the rest of

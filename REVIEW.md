@@ -317,7 +317,8 @@ the step you are unsure of, then keep the candidate when the code proves the wro
 it when the code does not. A point someone in `discussion.md` already answered, a resolved thread
 included, leaves at the exit the answer shows (`disproved` or `unreachable`), with that exit's
 proof, only when the code confirms that answer; otherwise it goes on, and its finding says
-why the answer does not hold. A thread with no answer, and another review bot's
+why the answer does not hold. The `unproven` exit alone settles an answer to a question posted
+under "Couldn't confirm". A thread with no answer, and another review bot's
 claim, are checked in the code like your own candidates; such a claim becomes your own finding
 only when the code proves it.
 
@@ -366,11 +367,19 @@ Exits:
 - One step rests on something the tree, `lib/`, `knowledge.md` and the discussion do not show,
   and the unconfirmed input rule does not keep it: to `dropped` as `unproven`, with
   `proof` naming that step and what would settle it, or quoting the `(team)` comment that says
-  the input never arrives. Such doubts are never findings: whether an SDK or a library outside
-  `lib/` has a symbol, whether a patch applies, what a library outside `lib/` returns from a
-  call, how often or how fast a device sends. A race is never such a step once the tree or `lib/`
-  shows which thread runs each access: when one thread writes shared state that another reads
-  without the ordering "Where to look" asks for, the code shows the race, and what the race does
+  the input never arrives. An answer in `discussion.md` to a question an earlier review posted
+  under "Couldn't confirm" shows the step, with no proof in the code needed, when the code does not
+  contradict it and one of these holds: its author is marked `(team)`, or, whoever its author is,
+  the answer describes a result its author saw or quotes what a source says. When the answer
+  confirms the wrong result, go on to the next step; the input is no longer an unconfirmed one, so
+  "Each finding" gives the severity. When it rules the wrong result out, leave here with `proof`
+  quoting the answer. A number in
+  an answer is the question's number in the list `discussion.md` prints under that answer;
+  `last-review.md` can number them differently. Without such an answer, these doubts are never
+  findings: whether an SDK or a library outside `lib/` has a symbol, whether a patch applies, what
+  a library outside `lib/` returns from a call, how often or how fast a device sends. A race is
+  never such a step once the tree or `lib/` shows which thread runs each access: when one thread
+  writes shared state that another reads without the ordering "Where to look" asks for, the code shows the race, and what the race does
   under a given compiler or standard library only sets the severity "Each finding" gives. Nor is
   which callers or inputs in the tree reach the candidate's code: read them, then leave at
   `unreachable` with the check that stops each one, or go on to the next step.
@@ -611,8 +620,8 @@ returned), name each lost part that later code reads, not only the one you follo
   problem, goes where "Deciding each candidate" sends it, never in `summary` alone, such as with
   the note that the problem is real but does not block. Never recap what the pull
   request does or list what you checked; "The callers and the tests already handle the new value"
-  is such a list and does not belong. A problem in `set_aside` stays out of `summary` and
-  does not change `verdict` or `kodi22`.
+  is such a list and does not belong. A problem in `set_aside` or behind an `open_questions`
+  entry stays out of `summary` and `next_step` and does not change `verdict` or `kodi22`.
 - `set_aside`: the real problems, traced with a concrete input, that "On this change's code"
   sends here. Never search the tree for problems the change does not lead you to. Which ones to
   list goes by the severity the problem would have as a finding, never by how likely
@@ -627,6 +636,23 @@ returned), name each lost part that later code reads, not only the one you follo
   Never style, wording or what you checked and found fine. On a re-review with `new.diff`, list
   only problems its changes bring into view and the candidates "Re-reviews" counts outside it.
   Empty is the usual case.
+- `open_questions`: doubts only a person can settle, posted under "Couldn't confirm" for anyone
+  who knows the answer. At most three, the ones with the largest effect on users. Each is a
+  candidate that leaves at the `unproven` exit in this review, a `dropped.json` entry included,
+  and it keeps its entry in `dropped`. All of these hold for it:
+  - every other step is traced, and the open step is the only thing between the candidate and a
+    `Serious` or `Moderate` finding;
+  - someone with the device, operating system, server, add-on or library in question can answer it
+    today, by a check you can name or from its documentation. A step the tree, `lib/` or
+    `knowledge.md` settles is yours to settle, one a build answers is left to CI, and one only a
+    later change could bring is no question;
+  - the wrong result is no security hole: that doubt stays in `dropped` alone;
+  - nobody in `discussion.md` has answered it, with or without proof.
+  Each entry has three fields, in plain words for someone who has not read the code: `question`,
+  the open step as one question that names the device, system, server, add-on or library and ends
+  in a question mark; `effect`, one sentence saying which answer is the bad one and what users
+  would then see; and `settle`, one sentence naming the check or source that answers it. Empty is
+  the usual case.
 - `dropped`: your record for the next review; nobody else reads it. One entry for every candidate
   that leaves "Deciding each candidate" at a `dropped` exit and is not a sentence in `summary`,
   however quickly you let it go: `id`, the `dropped.json` id for an entry from there and empty
