@@ -107,6 +107,7 @@ Each add-on check rule whose errors a review shows wrong gets one issue in this 
 | File | What it is |
 | --- | --- |
 | `REVIEW.md` | The reviewer's instructions |
+| `LIST.md` | The instructions for the list of candidates a Kodi review keeps as it goes, read after `REVIEW.md` when one run reviews the whole change |
 | `schema.json` | The result Claude returns |
 | `thinking.pem` | The public key each run encrypts the model's thinking with |
 | `ANSWER.md` | The instructions for answering a question, read before `REVIEW.md` |

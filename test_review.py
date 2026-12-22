@@ -4147,6 +4147,97 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(review.unseal((run / review.LEDGER).read_bytes()),
                              [answered] + self.DROPPED + [missed])
 
+    def list_run(self, rows, recalled=()):
+        """Return a run folder holding a candidate list with these rows, and recalled entries."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        run = Path(folder.name)
+        (run / review.CANDIDATES).write_text("".join(f"{row}\n" for row in [*rows, "LIST-END"]))
+        if recalled:
+            (run / "dropped.json").write_text(json.dumps(recalled))
+        return run
+
+    def list_check(self, run):
+        """Return what the hook refuses the result with, or None when it lets it through."""
+        with mock.patch.object(review, "RUN_DIR", run), \
+                mock.patch.object(sys, "stdin", io.StringIO("{}")), \
+                mock.patch("builtins.print") as printed:
+            review.cmd_list_check()
+        if not printed.called:
+            return None
+        answer = json.loads(printed.call_args[0][0])["hookSpecificOutput"]
+        self.assertEqual(answer["permissionDecision"], "deny")
+        return answer["permissionDecisionReason"]
+
+    def test_keep_builds_the_ledger_from_the_candidate_list(self):
+        """Dropped and open candidates and unanswered recalls are kept, shown ones are not."""
+        recalled = [dict(self.DROPPED[0], id=f"d{n}", place=f"old.cpp:{n}") for n in (1, 2, 3)]
+        run = self.list_run(["1\topen\ta.cpp:1\tphoto lost", "1\treported\ta.cpp:9\tshown",
+                             "2\topen\tb.cpp:2\tother callers?",
+                             "2\tdisproved\tc.cpp:9\tall end it",
+                             "3\topen\tb.cpp:7\tnever read", "d1\tdisproved\told.cpp:4\tchecked",
+                             "d2\treported\told.cpp:8\tcrashes"], recalled)
+        execution = run / "execution.json"
+        execution.write_text(json.dumps([{"type": "result", "structured_output": RESULT}]))
+        with mock.patch.dict(os.environ, self.KEY), mock.patch.object(review, "RUN_DIR", run), \
+                mock.patch.object(sys, "argv", ["review.py", "keep", str(execution)]):
+            review.cmd_keep()
+            kept = review.unseal((run / review.LEDGER).read_bytes())
+        self.assertEqual(json.loads((run / "result.json").read_text()), RESULT)
+        self.assertEqual(kept, [
+            {"id": "", "place": "b.cpp:2", "problem": "other callers?", "reason": "disproved",
+             "proof": "c.cpp:9: all end it"},
+            {"id": "", "place": "b.cpp:7", "problem": "never read", "reason": "unproven",
+             "proof": review.LEFT_OPEN},
+            {"id": "d1", "place": "old.cpp:1", "problem": "p", "reason": "disproved",
+             "proof": "old.cpp:4: checked"},
+            recalled[2]])
+
+    def test_queued_run_with_a_list_keeps_no_ledger(self):
+        """A run that ended without a review gives no ledger entries, even with a list."""
+        run = self.list_run(["1\topen\ta.cpp:1\tphoto lost"])
+        with mock.patch.object(review, "RUN_DIR", run):
+            self.assertIsNone(review.ledger_entries({"queued": True}))
+
+    def test_unsettled_list_is_refused_once(self):
+        """The first result is refused with the numbers to settle, the second goes through."""
+        run = self.list_run(["1\topen\ta.cpp:1\tphoto lost",
+                             "2\topen\tb.cpp:2\tq", "2\twanted\t-\tso",
+                             "3\topen\tb.cpp:3\tq", "3\tdisproved\t-\tcannot happen",
+                             "4\topen\tb.cpp:4\tq", "4\tunreachable\txbmc/\tno `Reset(` caller",
+                             "5\topen\tb.cpp:5\tq", "5\tpredates\t-\tCMakeLists.txt:12 has it"],
+                            [dict(self.DROPPED[0], id="d1")])
+        said = self.list_check(run) or ""
+        self.assertIn(" Still open: 1. No row for: d1. No code named for: 3. ", said)
+        self.assertIsNone(self.list_check(run))
+
+    def test_settled_list_and_a_run_without_one_pass(self):
+        """A settled list is not asked about, and neither is a run that keeps none."""
+        run = self.list_run(["1\topen\ta.cpp:1\tq", "1\tdisproved\ta.cpp:9\tchecked there"])
+        self.assertIsNone(self.list_check(run))
+        (run / review.CANDIDATES).unlink()
+        self.assertIsNone(self.list_check(run))
+
+    def test_empty_list_is_asked_about(self):
+        """A list without rows is asked about once."""
+        run = self.list_run([])
+        self.assertIn("The list has no rows.", self.list_check(run) or "")
+        self.assertIsNone(self.list_check(run))
+
+    def test_list_states_match_the_schema_and_the_instructions(self):
+        """Drop states are ledger reasons; LIST.md names every state and its example passes."""
+        bot = Path(review.__file__).parent
+        reasons = json.loads((bot / "schema.json").read_text())["properties"]["dropped"]
+        self.assertLessEqual(set(review.DROP_STATES),
+                             set(reasons["items"]["properties"]["reason"]["enum"]))
+        text = (bot / "LIST.md").read_text()
+        for state in review.SHOWN_STATES + review.DROP_STATES:
+            self.assertIn(f"`{state}`", text)
+        rows = [line for line in text.splitlines() if re.match(r"\d\t", line)]
+        run = self.list_run(rows)
+        self.assertEqual(len(rows), 4)
+        self.assertIsNone(self.list_check(run))
+
     def test_no_key_no_ledger(self):
         """Without the key the dropped list is still kept out of the result, and nowhere else."""
         output = dict(RESULT, dropped=self.DROPPED)

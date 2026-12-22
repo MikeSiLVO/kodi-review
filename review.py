@@ -280,6 +280,16 @@ WITHHELD = ("Withheld: the review output contained something that looks like a c
             "Check the run.")
 LEDGER = "ledger.enc"
 RECALLED = ".dropped.enc"
+CANDIDATES = "candidates.tsv"
+LIST_ASKED = ".list-asked"
+LIST_GAP = re.compile(r"\t+| {2,}")
+SHOWN_STATES = ("reported", "aside", "summary")
+PROVEN_STATES = ("disproved", "unreachable", "predates")
+DROP_STATES = (*PROVEN_STATES, "covered", "unproven", "wanted", "preference")
+CODE_LINE = re.compile(r"[\w.+-]+:\d+")
+LEFT_OPEN = "The last review left this open."
+LIST_ASK = ('Settle these as "The candidate list" says, then return the whole result again. '
+            "This is asked once.")
 LEDGER_CIPHER = ("openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000",
                  "-pass", "env:LEDGER_KEY")
 LIB_DIR = RUN_DIR / "lib"
@@ -4707,16 +4717,17 @@ def cmd_keep():
     result = found[-1] if found else None
     if result is None and out_of_usage(messages):
         result = {"queued": True}
-    dropped = result.pop("dropped", None) if isinstance(result, dict) else None
+    kept = None
     if isinstance(result, dict):
+        kept = ledger_entries(result)
         drop_unlisted_fixes(result.get("set_aside") or [])
     text = json.dumps(result, ensure_ascii=False) if result is not None else ""
     if CREDENTIAL.search(text):
         text = json.dumps({"withheld": True})
     RUN_DIR.mkdir(exist_ok=True)
     (RUN_DIR / "result.json").write_text(text)
-    if isinstance(dropped, list) and not CREDENTIAL.search(json.dumps(dropped)):
-        seal(with_recalled(dropped))
+    if kept is not None and not CREDENTIAL.search(json.dumps(kept)):
+        seal(kept)
 
 
 def drop_unlisted_fixes(aside):
@@ -4740,14 +4751,88 @@ def out_of_usage(messages):
                for text in [str(ends[-1].get("result") or ""), *replies[-1:]])
 
 
-def with_recalled(dropped):
-    """Return the dropped list with every recalled entry the run left out added back unchanged."""
+def recalled_entries():
+    """Read back the dropped candidates recalled for this run."""
     try:
-        recalled = json.loads((RUN_DIR / "dropped.json").read_text())
+        return json.loads((RUN_DIR / "dropped.json").read_text())
     except (OSError, json.JSONDecodeError):
-        return dropped
-    returned = {item.get("id") for item in dropped if isinstance(item, dict)}
-    return dropped + [entry for entry in recalled if entry.get("id") not in returned]
+        return []
+
+
+def ledger_entries(result):
+    """Pop a result's dropped; return it or the list's drops plus unanswered recalls, or None."""
+    dropped, listed = result.pop("dropped", None), candidate_list()
+    recalled = recalled_entries()
+    if listed is not None and "findings" in result:
+        dropped, answered = listed_drops(listed, recalled), set(listed)
+    elif isinstance(dropped, list):
+        answered = {item.get("id") for item in dropped if isinstance(item, dict)}
+    else:
+        return None
+    return dropped + [entry for entry in recalled if entry.get("id") not in answered]
+
+
+def candidate_list():
+    """Return each candidate's first place and text with its last row's; None without a list."""
+    path = RUN_DIR / CANDIDATES
+    if not path.exists():
+        return None
+    listed = {}
+    for line in path.read_text(errors="replace").splitlines():
+        fields = LIST_GAP.split(line.strip(), 3)
+        if len(fields) < 3:
+            continue
+        number, state, place, text = [*fields, ""][:4]
+        row = listed.setdefault(number, {"place": place, "problem": text})
+        row.update(state=state.lower(), at=place, why=text)
+    return listed
+
+
+def listed_drops(listed, recalled):
+    """Return ledger entries for the listed candidates that were dropped or left open."""
+    known = {entry.get("id"): entry for entry in recalled}
+    drops = []
+    for number, row in listed.items():
+        if row["state"] in SHOWN_STATES:
+            continue
+        first, settled = known.get(number, row), row["state"] in DROP_STATES
+        drops.append({"id": number if number in known else "", "place": first["place"],
+                      "problem": first["problem"],
+                      "reason": row["state"] if settled else "unproven",
+                      "proof": f"{row['at']}: {row['why']}" if settled else LEFT_OPEN})
+    return drops
+
+
+def names_code(row):
+    """Whether a row names a code line, or for an unreachable candidate the folder searched."""
+    return bool(CODE_LINE.search(f"{row['at']} {row['why']}")
+                or row["state"] == "unreachable" and row["at"] != "-")
+
+
+def unsettled(listed, recalled):
+    """Say which candidates lack a settling row or its proof in code, and when the list is empty."""
+    groups = {
+        "Still open": [number for number, row in listed.items()
+                       if row["state"] not in SHOWN_STATES + DROP_STATES],
+        "No row for": [entry["id"] for entry in recalled if entry["id"] not in listed],
+        "No code named for": [number for number, row in listed.items()
+                              if row["state"] in PROVEN_STATES and not names_code(row)]}
+    said = [f"{label}: {', '.join(numbers)}." for label, numbers in groups.items() if numbers]
+    return " ".join(said if listed else ["The list has no rows.", *said])
+
+
+def cmd_list_check():
+    """Refuse the first result a run returns with an unsettled candidate list, as a hook."""
+    sys.stdin.read()
+    asked, listed = RUN_DIR / LIST_ASKED, candidate_list()
+    if listed is None or asked.exists():
+        return
+    left = unsettled(listed, recalled_entries())
+    if left:
+        asked.write_text(left)
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "deny",
+            "permissionDecisionReason": f"{CANDIDATES} is not settled. {left} {LIST_ASK}"}}))
 
 
 def seal(items):
@@ -4921,8 +5006,11 @@ def thinking_text(messages):
 
 
 def cmd_thinking():
-    """Print the thinking, replies, calls and limits used, to encrypt and keep out of the log."""
+    """Print thinking, replies, calls, limits used and candidate list, to encrypt before upload."""
     print(thinking_text(json.loads(Path(sys.argv[2]).read_text())))
+    for path in (RUN_DIR / CANDIDATES, RUN_DIR / LIST_ASKED):
+        if path.exists():
+            print(f"\n##### {path.name}\n{path.read_text(errors='replace')}")
 
 
 def refreshed_summary(body, problems, labels):
@@ -5723,7 +5811,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "touches": cmd_touches, "status": cmd_status,
             "discussion": cmd_discussion, "post": cmd_post, "render": cmd_render,
             "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,
-            "preload": cmd_preload, "keep": cmd_keep,
+            "preload": cmd_preload, "keep": cmd_keep, "list-check": cmd_list_check,
             "usage": cmd_usage, "thinking": cmd_thinking, "format": cmd_format,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
             "help": cmd_help, "state": cmd_state, "resolve": cmd_resolve,

@@ -813,9 +813,18 @@ jobs:
             echo "task=Answer the question in question.md about" >> "$GITHUB_OUTPUT"
           elif [ -z "$ADDON_FOLDER" ]; then
             python3 "$BOT/review.py" touches || echo "Touches unavailable"
-            echo "parts=$(python3 "$BOT/review.py" parts)" >> "$GITHUB_OUTPUT"
+            parts=$(python3 "$BOT/review.py" parts)
+            echo "parts=$parts" >> "$GITHUB_OUTPUT"
             cp "$BOT/REVIEW.md" "$RUNNER_TEMP/instructions.md"
-            echo "schema=$(jq -c . "$BOT/schema.json")" >> "$GITHUB_OUTPUT"
+            if [ -z "$parts" ]; then
+              cat "$BOT/LIST.md" >> "$RUNNER_TEMP/instructions.md"
+              echo LIST-END > .kodi-review-run/candidates.tsv
+              {
+                echo "list=true"
+                echo "schema=$(jq -c 'del(.properties.dropped) | .required -= ["dropped"]' \
+                  "$BOT/schema.json")"
+              } >> "$GITHUB_OUTPUT"
+            fi
             echo "task=Review" >> "$GITHUB_OUTPUT"
           fi
           if [ -s .kodi-review-run/knowledge.md ]; then
@@ -891,7 +900,11 @@ jobs:
           github_token: ${{ github.token }}
           # the add-on check starts an automatic review with this repo's own token
           allowed_bots: github-actions
-          settings: '{"permissions": {"blockReadsOutsideWorkingDirectories": true}}'
+          # python exits 2 on a missing script, which would refuse every result
+          settings: |
+            {"permissions": {"blockReadsOutsideWorkingDirectories": true},
+             "hooks": {"PreToolUse": [{"matcher": "StructuredOutput", "hooks": [{"type": "command",
+               "command": "python3 .kodi-review-bot/review.py list-check || exit 0"}]}]}}
           display_report: "false"
           show_full_output: "false"
           prompt: |
@@ -909,9 +922,10 @@ jobs:
             --append-system-prompt-file ${{ runner.temp }}/instructions.md
             --permission-mode dontAsk
             --exclude-dynamic-system-prompt-sections
-            --tools "Read,Grep,Glob"
+            --tools "Read,Grep,Glob${{ steps.prep.outputs.list && ',Edit' || '' }}"
             --allowedTools "Read(./**)" "Grep(./**)" "Glob(./**)"
-            --disallowedTools "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch"
+            ${{ steps.prep.outputs.list && '--allowedTools "Edit(./.kodi-review-run/candidates.tsv)"' || '--disallowedTools "Edit"' }}
+            --disallowedTools "Bash,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch"
             --disallowedTools "Read(//proc/**)" "Read(//sys/**)" "Read(~/.claude/**)"
             --disallowedTools "Read(./.git/**)"
             --json-schema '${{ steps.prep.outputs.schema }}'
