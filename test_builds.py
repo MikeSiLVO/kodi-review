@@ -6,7 +6,7 @@ from unittest import mock
 
 import builds
 
-PR = "https://jenkins.kodi.tv/job/BuildMulti-PR/44136/"
+PR = "https://jenkins.kodi.tv/job/buildMulti-PR-pipeline/job/PR-7/3/"
 OSX = "https://jenkins.kodi.tv/job/OSX-64/49232/"
 CLANG = "/Users/Shared/jenkins/workspace/OSX-64/"
 FILES = {"xbmc/filesystem/BlurayDirectory.h", "xbmc/utils/Timer.cpp",
@@ -109,7 +109,7 @@ class LogTests(unittest.TestCase):
 
     def test_unknown_log(self):
         """A log matching no known pattern gives no cause."""
-        log = "Build step 'Execute shell' marked build as failure\nFinished: FAILURE\n"
+        log = "ERROR: script returned exit code 1\nFinished: FAILURE\n"
         self.assertEqual(builds.log_cause(log, FILES), builds.Cause("", False))
 
 
@@ -170,17 +170,37 @@ class ReportTests(unittest.TestCase):
 class BuildTests(unittest.TestCase):
     """A PR build's failed platforms, grouped by cause."""
 
+    def log(self, *platforms, end=""):
+        """Return a patch of fetch answering a PR build's log with these platforms' results."""
+        lines = ["Timeout set to expire in 5 hr 0 min"]
+        for number, (name, result) in enumerate(platforms, 1):
+            job = f"{name} #{number}"
+            lines.append(f"{name}: started {job} https://jenkins.kodi.tv/job/{name}/{number}/")
+            if result:
+                lines.append(f"{name}: {name} xbmc-PR7-ab12cd3-#{number} finished with {result}")
+        text = "\n".join([*lines, end, "Finished: FAILURE"])
+        return mock.patch.object(builds, "fetch", return_value=text.encode())
+
+    def test_a_retried_platform_counts_its_last_try(self):
+        """A platform started again after a known failure is judged on the later build alone."""
+        log = ("OSX-64: started OSX-64 #1 https://jenkins.kodi.tv/job/OSX-64/1/\n[Pipeline] echo\n"
+               "OSX-64: OSX-64 xbmc-PR7-ab12cd3-#1 finished with FAILURE\n"
+               "OSX-64: known failure, retrying (1 of 2)\n"
+               "OSX-64: started OSX-64 #2 https://jenkins.kodi.tv/job/OSX-64/2/\n"
+               "TVOS: started TVOS #5 https://jenkins.kodi.tv/job/TVOS/5/\n"
+               "OSX-64: OSX-64 xbmc-PR7-ab12cd3-#2 finished with SUCCESS\n")
+        self.assertEqual(builds.platform_builds(log), {
+            "OSX-64": ("https://jenkins.kodi.tv/job/OSX-64/2/", "SUCCESS"),
+            "TVOS": ("https://jenkins.kodi.tv/job/TVOS/5/", "")})
+
     def test_platforms_group_by_cause(self):
         """Platforms with one cause share a group; passed ones are left out."""
-        build = {"result": "FAILURE", "subBuilds": [
-            {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/1/"},
-            {"jobName": "OSX-ARM64", "result": "FAILURE", "url": "job/OSX-ARM64/2/"},
-            {"jobName": "WIN-64", "result": "FAILURE", "url": "job/WIN-64/3/"},
-            {"jobName": "LINUX", "result": "SUCCESS", "url": "job/LINUX/4/"}]}
         warned = builds.Cause("over the warning limit, with 1 clang warning in this PR's files",
                               True, "x.h:1: warning")
         causes = {"OSX": warned, "WIN": builds.Cause("", False)}
-        with mock.patch.object(builds, "api", return_value=build), \
+        with self.log(("OSX-64", "FAILURE"), ("OSX-ARM64", "FAILURE"), ("WIN-64", "FAILURE"),
+                      ("LINUX", "SUCCESS")), \
+                mock.patch.object(builds, "mark_shared"), \
                 mock.patch.object(builds, "platform_cause",
                                   side_effect=lambda url, _files: causes[url.split("/")[4][:3]]):
             self.assertEqual(builds.failure_causes(PR, FILES), [
@@ -193,16 +213,11 @@ class BuildTests(unittest.TestCase):
     def test_errors_show_once_across_groups(self):
         """An error shows under its first group; a later group with it names those platforms."""
         one, two = "xbmc/x.h:1:1: error: one", "xbmc/y.h:2:1: error: two"
-        build = {"result": "FAILURE", "subBuilds": [
-            {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/1/"},
-            {"jobName": "OSX-ARM64", "result": "FAILURE", "url": "job/OSX-ARM64/2/"},
-            {"jobName": "LINUX", "result": "FAILURE", "url": "job/LINUX/3/"},
-            {"jobName": "TVOS", "result": "FAILURE", "url": "job/TVOS/4/"}]}
         causes = {"OSX": builds.Cause("a", True, one, (one,)),
                   "LIN": builds.Cause("b", True, two, (two, one.replace("xbmc/", "xbmc\\"))),
                   "TVO": builds.Cause("c", True, one, (one,))}
         shown = "Also the errors shown above for OSX-64, OSX-ARM64."
-        with mock.patch.object(builds, "api", return_value=build), \
+        with self.log(*((name, "FAILURE") for name in ("OSX-64", "OSX-ARM64", "LINUX", "TVOS"))), \
                 mock.patch.object(builds, "mark_shared"), \
                 mock.patch.object(builds, "platform_cause",
                                   side_effect=lambda url, _files: causes[url.split("/")[4][:3]]):
@@ -215,50 +230,44 @@ class BuildTests(unittest.TestCase):
             return [{"parameters": [{"name": "ghprbPullId", "value": pr},
                                     {"name": "ghprbTargetBranch", "value": branch},
                                     {"name": "ghprbPullAuthorLogin", "value": author}]}]
-        ours = {"result": "FAILURE", "actions": params("1", author="me"), "subBuilds": [
-            {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/1/"}]}
-        recent = {"builds": [
-            {"actions": params("2", author="me"), "subBuilds": [
-                {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/2/"}]},
-            {"actions": params("3", branch="Piers"), "subBuilds": [
-                {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/3/"}]},
-            {"actions": params("4"), "subBuilds": [
-                {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/4/"}]},
-            {"actions": params("5"), "subBuilds": [
-                {"jobName": "OSX-64", "result": "FAILURE", "url": "job/OSX-64/5/"}]}]}
+        actions = {6: params("6"), 5: params("5"), 4: params("4"), 3: params("3", branch="Piers"),
+                   2: params("2", author="me"), 1: params("1", author="me")}
+        recent = {"builds": [{"url": f"https://jenkins.kodi.tv/job/OSX-64/{number}/",
+                              "result": "SUCCESS" if number == 6 else "FAILURE", "actions": found}
+                             for number, found in actions.items()]}
         broke = builds.Cause("build error at `a.cpp:1`: `x`", True, "log")
         for later, shared in ((broke, True), (builds.Cause("other", True), False)):
-            texts = {"1": broke, "2": broke, "3": broke, "4": builds.Cause("", False), "5": later}
-            by_build = [texts[number] for number in ("1", "4", "5")]
-            with mock.patch.object(builds, "api", side_effect=[ours, recent]), \
+            by_build = [broke, builds.Cause("", False), later]
+            with self.log(("OSX-64", "FAILURE")), \
+                    mock.patch.object(builds, "api", return_value=recent) as api, \
                     mock.patch.object(builds, "platform_cause", side_effect=by_build) as read:
                 cause = builds.failure_causes(PR, FILES)[0]
             self.assertEqual((cause["text"], cause["code"]),
                              (broke.text + builds.SHARED, False) if shared else (broke.text, True))
             read_builds = [call.args[0].split("/")[-2] for call in read.call_args_list]
-            self.assertEqual(read_builds, ["1", "4", "5"])
-        with mock.patch.object(builds, "api", side_effect=[ours, OSError("down")]), \
+            self.assertEqual(read_builds, ["1", "5", "4"])
+            self.assertIn("https://jenkins.kodi.tv/job/OSX-64/api/json?", api.call_args.args[0])
+        with self.log(("OSX-64", "FAILURE")), \
+                mock.patch.object(builds, "api", side_effect=OSError("down")), \
                 mock.patch.object(builds, "platform_cause", return_value=broke):
             self.assertTrue(builds.failure_causes(PR, FILES)[0]["code"])
 
     def test_timed_out_build(self):
-        """A build aborted by its timeout names the platforms still running."""
-        build = {"result": "ABORTED", "subBuilds": [
-            {"jobName": "WIN-UWP-64", "result": "ABORTED", "url": "job/WIN-UWP-64/5/"}]}
-        log = b"Build timed out (after 150 minutes). Marking the build as aborted.\n"
-        with mock.patch.object(builds, "api", return_value=build), \
-                mock.patch.object(builds, "fetch", return_value=log):
-            self.assertEqual(builds.failure_causes(PR, FILES)[0]["text"],
-                             "timed out after 150 minutes, a rerun may pass")
-        with mock.patch.object(builds, "api", return_value=build), \
-                mock.patch.object(builds, "fetch", return_value=b"Aborted by a user\n"):
+        """A build its timeout cut off names the platforms still running; a stopped one doesn't."""
+        platforms = (("TVOS", "SUCCESS"), ("WIN-UWP-64", ""))
+        with self.log(*platforms, end="Cancelling nested steps due to timeout"):
+            self.assertEqual(builds.failure_causes(PR, FILES), [
+                {"platforms": [["WIN-UWP-64", "https://jenkins.kodi.tv/job/WIN-UWP-64/2/"]],
+                 "text": "timed out after 5 hr 0 min, a rerun may pass", "code": False,
+                 "excerpt": ""}])
+        with self.log(*platforms, end="Aborted by a user"):
             self.assertEqual(builds.failure_causes(PR, FILES), [])
 
     def test_only_jenkins_pr_builds(self):
         """A status link anywhere but a Jenkins PR build is never fetched."""
-        with mock.patch.object(builds, "api") as api:
+        with mock.patch.object(builds, "fetch") as fetch:
             self.assertEqual(builds.failure_causes("https://example.com/job/1/", FILES), [])
-        api.assert_not_called()
+        fetch.assert_not_called()
 
     def test_unreadable_platform_has_no_cause(self):
         """A platform whose log is gone gives no cause rather than failing the rest."""
