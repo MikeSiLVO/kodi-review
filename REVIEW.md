@@ -594,7 +594,12 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
 - `title`: the effect a user or developer sees, at most 80 characters, such as "3D output breaks
   with an HQ scaler". No file or function names unless the effect is a build break.
 - `problem`: what goes wrong and for whom, in one to three plain sentences. A list of the other
-  places, inputs or lost parts with the same root cause may follow.
+  places, inputs or lost parts with the same root cause may follow. On a re-review with `new.diff`,
+  end `problem` with exactly "My last review covered this code and missed it." when both of these
+  hold, and leave the sentence out when you cannot tell. The problem and its proof rest on nothing
+  that is new or changed since that review, whether in `new.diff`, the carried code, the
+  description, the commit messages, a comment or another pull request. `last-review.md` neither
+  names the problem nor says the part it is in was skipped.
 - `fix`: the concrete change, checked against the code: follow it through every path that reads
   or writes the state it changes, not only the path the finding is about. When it names a place in
   the code (where a timer starts, a lock is taken, a check returns), read the calls around that
@@ -777,6 +782,6 @@ that form for any whose number you read in the prepared files, the knowledge fil
 not "the separate fix".
 Name another review bot by its login in `discussion.md` without the `[bot]` ending, such as
 coderabbitai, never as "the bot" or "the other review bot": readers take "the bot" for you.
-Do not say what you read or checked. Name a part you skipped only when the verdict depends on it.
+Do not say what you read or checked, bar the sentence `problem` prescribes for a missed finding. Name a part you skipped only when the verdict depends on it.
 Readers never see the prepared files, so never name one or a field in it, such as the references
 list; state the fact itself.
