@@ -4,6 +4,7 @@ import bisect
 import contextlib
 import functools
 import hashlib
+import http.client
 import io
 import json
 import math
@@ -404,6 +405,10 @@ QUEUED_NOTE = "The review is queued and will run again on its own."
 QUEUE_RETRY = timedelta(minutes=30)
 OUT_OF_USAGE = re.compile(r"hit your .{0,30}limit|usage limit", re.I)
 SIZE_MARKER = "<!-- kodi-review refused size -->"
+HELD_MARKER = "<!-- kodi-review refused replay "
+HELD_NOTE = ("No automatic review. I couldn't tell this push's edits apart from the code I "
+             "reviewed at `{sha}`, and the whole change is too large to read again. The next push "
+             "tries again.")
 RESUME_STEP = timedelta(minutes=1)  # the relay's cron that starts waiting reviews
 SIZE_LIMIT = 20_000
 NOT_COUNTED = re.compile(r"(^|/)docs/|\.(md|po|pot)$")
@@ -445,6 +450,8 @@ PART_FROM = 2_000
 ADDON_PART_FROM = 5_000
 PART_SIZE = 1_500
 PART_MAX = 8
+RUNAWAY_TIMES = 3
+RUNAWAY_ROOM = 300
 BOT_MENTION = re.compile(r"(?<![\w-])@kodi-review(?![\w-])", re.I)
 QUOTED = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`|<!--.*?-->|^[ \t]*>[^\n]*", re.S | re.M)
 ASKER = re.compile(r"(issue|review)/(\d+)")
@@ -475,7 +482,7 @@ def send_request(req, pauses):
         try:
             with urllib.request.urlopen(req) as resp:
                 return resp.read()
-        except OSError as err:
+        except (OSError, http.client.HTTPException) as err:
             # a 4xx answer won't change
             if not pauses or (isinstance(err, urllib.error.HTTPError) and err.code < 500):
                 raise
@@ -497,11 +504,11 @@ def paged(path):
 
 
 def summary_comments(notes=False):
-    """Return the bot's summary comments, oldest first, with limit, size, queued notes if asked."""
+    """Return the bot's summary comments, oldest first, with its notes on unrun reviews if asked."""
     return [c for c in paged(f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments")
             if c["user"]["type"] == "Bot" and (MARKER.match(c["body"]) or notes and c["body"]
                                                .startswith((LIMIT_MARKER, SIZE_MARKER,
-                                                            QUEUED_MARKER)))]
+                                                            QUEUED_MARKER, HELD_MARKER)))]
 
 
 def summary_comment():
@@ -747,7 +754,21 @@ def carried_candidates(prs, number, author, ours):
 
 def deepen(head, count):
     """Deepen the clone to cover a change of that many commits and the commit below it."""
-    git("fetch", "-q", "--no-tags", f"--depth={count + 1}", "origin", head)
+    fetch(f"--depth={count + 1}", "origin", head)
+
+
+def fetch(*args):
+    """Fetch commits into the clone, trying again after each pause a failed read gets."""
+    for pause in (*READ_RETRY_PAUSES, 0):
+        try:
+            git("fetch", "-q", "--no-tags", *args)
+            return
+        except subprocess.CalledProcessError as err:
+            if not pause:
+                raise
+            print(f"git fetch failed ({err.stderr.strip()}), retrying in {pause} s",
+                  file=sys.stderr)
+            time.sleep(pause)
 
 
 def change_ids(head, count):
@@ -4023,10 +4044,15 @@ def diff_lines(diff):
                if not NOT_COUNTED.search(path))
 
 
+def part_from():
+    """Changed lines past which a diff counts as wide in this repository."""
+    return ADDON_PART_FROM if REPO in ADDON_REPOS else PART_FROM
+
+
 def diff_parts(diff):
     """Split wide diff's counted files into parts even in changed lines; none if narrow."""
     total = diff_lines(diff)
-    if total <= (ADDON_PART_FROM if REPO in ADDON_REPOS else PART_FROM):
+    if total <= part_from():
         return []
     target = math.ceil(total / min(PART_MAX, math.ceil(total / PART_SIZE)))
     pieces = [(text, len(changed_lines(text))) for text in diff_pieces(diff, target)]
@@ -4082,32 +4108,85 @@ def merged_onto(base, was_base, was):
 
 
 def cmd_rebased():
-    """Write new.diff: head against last review's change on this base; no wide one on a conflict."""
-    was, now = sys.argv[2:4], (os.environ["BASE_SHA"], os.environ["HEAD_SHA"])
+    """Write new.diff, edits since last review, if found, not too big; exit 3 on runaway review."""
     limit = [os.environ["ADDON_FOLDER"]] if os.environ.get("ADDON_FOLDER") else []
+    now, full = (os.environ["BASE_SHA"], os.environ["HEAD_SHA"]), RUN_DIR / "full.diff"
+    spans, new = [], None
+    try:
+        was, commits = last_change(sys.argv[2])
+        spans, new = since_review(was, now, commits, limit)
+    except (OSError, LookupError, http.client.HTTPException, subprocess.CalledProcessError) as err:
+        print(f"Could not compare with the last review: {err}")
+    whole = full.read_text(errors="replace") if full.exists() else tree_diff(limit, *now)
+    if new is not None and diff_lines(new) > max(diff_lines(whole), RUNAWAY_ROOM):
+        print("The edits since the last review outsize the whole change: full review")
+        new = None
+    if new is not None:
+        (RUN_DIR / "new.diff").write_text(new)
+    if runs_away(diff_lines(whole if new is None else new), spans, whole, limit):
+        sys.exit(SKIP_EXIT)
+
+
+def runs_away(reads, spans, whole, limit):
+    """Whether a wide re-review reads far more lines than differ from what the last one read."""
+    if reads <= part_from():
+        return False
+    # commits left to a PR now closed or in draft have no review yet
+    if len(spans) > 1 and left_unread():
+        spans = spans[:1]
+    edit = min((edited_lines(tree_diff(limit, *span), whole) for span in spans), default=0)
+    print(f"The re-review would read {reads:,} lines for {edit:,} edited ones")
+    return reads > RUNAWAY_TIMES * edit + RUNAWAY_ROOM
+
+
+def edited_lines(was, now):
+    """Count the changed lines only one of two diffs has, leaving out docs and translations."""
+    before, after = (Counter((path, line) for start, end, path in diff_sections(diff)
+                             if not NOT_COUNTED.search(path)
+                             for line in changed_lines(diff[start:end])) for diff in (was, now))
+    return ((before - after) + (after - before)).total()
+
+
+def last_change(prev):
+    """Fetch reviewed commit, its merge base and current base; return its span and commit count."""
+    found = request("GET", f"/repos/{REPO}/compare/{os.environ['BASE_REF']}...{prev}?per_page=1")
+    base = found["merge_base_commit"]["sha"]
+    thin = ["--filter=blob:none"] if os.environ.get("ADDON_FOLDER") else []
+    fetch("--depth=1", *thin, "origin", prev, base, os.environ["BASE_SHA"])
+    return (base, prev), found["total_commits"]
+
+
+def since_review(was, now, commits, limit):
+    """Commit pairs the last review read, own first, and the edits since; None if too wide."""
     facts = json.loads((RUN_DIR / "pr.json").read_text())
-    commits = int(sys.argv[4])
-    starts = own_starts(facts, was[1], commits, int(sys.argv[5] or commits))
+    spans = [was]
+    starts = own_starts(facts, was[1], commits, int(sys.argv[3] or commits))
     if starts:
         was, now = (starts[0], was[1]), (starts[1], now[1])
+        spans.insert(0, was)
         print("Comparing the commits after the carried ones")
     tree, conflicts = merged_onto(now[0], *was)
     if not conflicts:
-        (RUN_DIR / "new.diff").write_text(tree_diff(limit, tree, now[1]))
-        return
+        return spans, tree_diff(limit, tree, now[1])
     if facts.get("carried") and not starts:
         conflicts = None  # merged tree against head would show the carried pull request's edits
     new = conflicted_diff(tree, conflicts, was, now, limit)
     files = len(SECTION.findall(new))
     if diff_parts(new):
         print(f"The rebase altered {files} files, too wide for new.diff: full review")
-        return
-    (RUN_DIR / "new.diff").write_text(new)
+        return spans, None
     print(f"The rebase altered the change in {files} files; new.diff holds those")
+    return spans, new
+
+
+def cmd_held():
+    """Note once per reviewed commit that a push got no review, its edits not told apart."""
+    reviewed = reviewed_sha()
+    say_once(f"replay sha={reviewed}", HELD_NOTE.format(sha=reviewed[:12]))
 
 
 def own_starts(facts, prev, commits, own):
-    """Base of own commits at last review and at head, or None; exits when left ones are unclear."""
+    """Base of own commits at last review and at head, or None; raises if left ones are unclear."""
     done = facts["carried"]["commits"] if facts.get("carried") else 0
     left = max(commits - own, 0)
     if not done and not left:
@@ -4120,7 +4199,7 @@ def own_starts(facts, prev, commits, own):
             now = authored(os.environ["HEAD_SHA"], done + len(facts["commits"])) if done else now
     if not was or done and not now:
         if left:
-            sys.exit("Can't tell which commits the last review left out")
+            raise LookupError("can't tell which commits the last review left out")
         return None
     same = not left and done < commits and was[done][1] in {stamp for _, stamp in now[done:]}
     start = done if same else left
@@ -5229,6 +5308,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "refresh": cmd_refresh, "explain": cmd_explain,
             "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
             "rebased": cmd_rebased, "nothing-new": cmd_nothing_new, "kept": cmd_kept,
+            "held": cmd_held,
             "recall": cmd_recall, "libs": cmd_libs, "oversize": cmd_oversize,
             "too-large": cmd_too_large}
 

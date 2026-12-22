@@ -559,15 +559,14 @@ jobs:
               exit 0
             fi
             if [[ "$prev" =~ ^[0-9a-f]{40}$ ]] && [ "$prev" != "$HEAD_SHA" ]; then
-              read -r prev_base prev_commits < <(gh api \
-                "repos/$UPSTREAM/compare/$BASE_REF...$prev" \
-                --jq '"\(.merge_base_commit.sha) \(.total_commits)"') || true
-              # last review's change on current base; its commit may be rebased or force-pushed away
-              if [ -n "$prev_base" ] \
-                  && git fetch -q --no-tags --depth=1 ${ADDON_FOLDER:+--filter=blob:none} origin \
-                    "$prev" "$prev_base" "$BASE_SHA"; then
-                python3 "$BOT/review.py" rebased "$prev_base" "$prev" "$prev_commits" "$prev_own" \
-                  || rm -f .kodi-review-run/new.diff
+              # an asked review still runs; a push waits for the next one or an ask
+              if ! python3 "$BOT/review.py" rebased "$prev" "$prev_own" \
+                  && [ "$MODE" = review ] && [ "$SOURCE" = push ]; then
+                echo "::warning::No review: the push's edits since ${prev:0:12} could not be told" \
+                  "apart from the code reviewed there"
+                echo "skip=held" >> "$GITHUB_OUTPUT"
+                echo "prepared=true" >> "$GITHUB_OUTPUT"
+                exit 0
               fi
               if [ "$MODE" = review ] && [ "$SOURCE" = push ] && [ -z "$ADDON_FOLDER" ] \
                   && kept=$(python3 "$BOT/review.py" nothing-new) && [ -n "$kept" ]; then
@@ -576,8 +575,8 @@ jobs:
                 echo "prepared=true" >> "$GITHUB_OUTPUT"
                 exit 0
               fi
-              [ -f .kodi-review-run/new.diff ] || echo "::notice::Full review: the change" \
-                "reviewed at ${prev:0:12} could not be replayed on base ${BASE_SHA:0:12}"
+              [ -f .kodi-review-run/new.diff ] || echo "::notice::Full review: no smaller diff" \
+                "against the change reviewed at ${prev:0:12} on base ${BASE_SHA:0:12}"
               if [ -f .kodi-review-run/new.diff ] || [ -z "$ADDON_FOLDER" ]; then
                 python3 "$BOT/review.py" last-review || echo "Last review unavailable"
               fi
@@ -949,6 +948,7 @@ jobs:
         run: |
           case "$SKIP" in
             kept) python3 bot/review.py kept; exit 0 ;;
+            held) python3 bot/review.py held; exit 0 ;;
             ?*) python3 bot/review.py too-large "$SKIP"; exit 0 ;;
           esac
           case "$MODE" in

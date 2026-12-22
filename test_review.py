@@ -2,6 +2,7 @@
 
 import bz2
 import gzip
+import http.client
 import io
 import json
 import lzma
@@ -3210,10 +3211,11 @@ class RebaseTests(unittest.TestCase):
             if text is not None:
                 (self.run_dir / name).write_text(text)
         env = {"BASE_SHA": now[0], "HEAD_SHA": now[1], "ADDON_FOLDER": folder}
-        commits = review.git("rev-list", "--count", f"{was[0]}..{was[1]}").strip()
+        commits = int(review.git("rev-list", "--count", f"{was[0]}..{was[1]}"))
         with mock.patch.object(review, "RUN_DIR", self.run_dir), \
                 mock.patch.object(review, "deepen"), \
-                mock.patch.object(sys, "argv", ["review.py", "rebased", *was, commits, own]), \
+                mock.patch.object(review, "last_change", return_value=(was, commits)), \
+                mock.patch.object(sys, "argv", ["review.py", "rebased", was[1], own]), \
                 mock.patch.dict(os.environ, env), mock.patch("builtins.print"):
             review.cmd_rebased()
         new = self.run_dir / "new.diff"
@@ -3367,8 +3369,89 @@ class RebaseTests(unittest.TestCase):
         merged = self.save(two, {"other.cpp": "master\n"})
         onto = self.save(merged, {"own.cpp": "own\n"}, day=3)
         self.assertEqual(self.rebased((two, prev), (merged, onto), own="1"), "")
-        with mock.patch.object(review, "CARRIED_COMMITS", 2), self.assertRaises(SystemExit):
-            self.rebased((base, prev), (master, head), own="1")
+        with mock.patch.object(review, "CARRIED_COMMITS", 2):
+            self.assertIsNone(self.rebased((base, prev), (master, head), own="1"))
+
+    def held(self, was, now, **given):
+        """Whether the rebased command holds the push, with every change wide and no spare room."""
+        with mock.patch.object(review, "PART_FROM", 1), \
+                mock.patch.object(review, "RUNAWAY_ROOM", 0):
+            try:
+                self.rebased(was, now, **given)
+            except SystemExit as stop:
+                self.assertEqual(stop.code, review.SKIP_EXIT)
+                return True
+        return False
+
+    def test_wide_review_of_a_small_edit_is_held(self):
+        """A conflict that leaves a wide change to read again holds a push of a few edits."""
+        base = self.save(None, {"a.cpp": self.LINES})
+        prev = self.save(base, {"a.cpp": self.edited(n5="mine\n"), "new.cpp": self.LINES})
+        master = self.save(base, {"a.cpp": self.edited(n5="master\n")})
+        head = self.save(master, {"a.cpp": self.edited(n5="both\n"), "new.cpp": self.LINES})
+        self.assertTrue(self.held((base, prev), (master, head)))
+        rewritten = self.save(head, {"new.cpp": self.LINES.replace("line", "row")})
+        self.assertFalse(self.held((base, prev), (master, rewritten)))
+
+    def test_unread_last_review_holds_only_a_wide_change(self):
+        """When the last review can't be compared a wide change is held, a narrow one read whole."""
+        base = self.save(None, {"a.cpp": self.LINES})
+        head = self.save(base, {"a.cpp": self.edited(n5="mine\n", n9="mine\n")})
+        for error in (urllib.error.URLError("down"), KeyError("merge_base_commit"),
+                      http.client.IncompleteRead(b""),
+                      subprocess.CalledProcessError(128, "git")):
+            with mock.patch.object(review, "merged_onto", side_effect=error):
+                self.assertTrue(self.held((base, head), (base, head)))
+                self.assertIsNone(self.rebased((base, head), (base, head)))
+
+    def test_commits_left_to_another_pr_are_held_until_it_closes(self):
+        """Commits last left to a PR still covering them hold a push; else they are new code."""
+        base = self.save(None, {"a.cpp": self.LINES})
+        left = self.save(base, {"part.cpp": self.LINES})
+        prev = self.save(left, {"a.cpp": self.edited(n5="own\n")}, day=2)
+        for unread in (False, True):
+            with mock.patch.object(review, "left_unread", return_value=unread):
+                self.assertIs(self.held((base, prev), (base, prev), own="1"), not unread)
+
+    def test_edits_outsizing_the_change_leave_the_full_review(self):
+        """Code dropped from a now small change is not listed, the full review reads less."""
+        base = self.save(None, {"a.cpp": self.LINES})
+        prev = self.save(base, {"big.cpp": self.LINES * 10})
+        review.git("checkout", "-q", base)
+        head = self.save(None, {"a.cpp": self.edited(n5="mine\n")})
+        self.assertIsNone(self.rebased((base, prev), (base, head)))
+        with mock.patch.object(review, "RUNAWAY_ROOM", 1_000):
+            self.assertIsNotNone(self.rebased((base, prev), (base, head)))
+
+    def test_last_change_retries_its_fetch(self):
+        """The fetch of the reviewed commit and both bases is tried again until the pauses end."""
+        found = {"merge_base_commit": {"sha": "m"}, "total_commits": 4}
+        gone = subprocess.CalledProcessError(128, "git", stderr="early EOF")
+        env = {"BASE_REF": "master", "BASE_SHA": "b", "ADDON_FOLDER": "script.x"}
+        tries = len(review.READ_RETRY_PAUSES) + 1
+        for replies, count in (([gone, ""], 2), ([gone] * tries, tries)):
+            with mock.patch.object(review, "request", return_value=found), \
+                    mock.patch.object(review, "git", side_effect=replies) as git, \
+                    mock.patch.object(review.time, "sleep") as slept, \
+                    mock.patch.dict(os.environ, env), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO):
+                if count == tries:
+                    self.assertRaises(subprocess.CalledProcessError, review.last_change, "p")
+                else:
+                    self.assertEqual(review.last_change("p"), (("m", "p"), 4))
+            self.assertEqual((git.call_count, slept.call_count), (count, count - 1))
+            self.assertEqual(git.call_args.args, (
+                "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin",
+                "p", "m", "b"))
+
+    def test_held_note_names_the_reviewed_commit(self):
+        """The note for a held push carries the held marker and names the reviewed commit."""
+        with mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
+                mock.patch.object(review, "say_once") as said:
+            review.cmd_held()
+        key, text = said.call_args.args
+        self.assertTrue(f"<!-- kodi-review refused {key} -->".startswith(review.HELD_MARKER))
+        self.assertIn(f"`{'a' * 12}`", text)
 
     def test_merge_among_the_commits_gives_no_stamps(self):
         """A merge among the counted commits gives no stamps; a commit above it alone gives one."""
@@ -4303,10 +4386,11 @@ class RequestRetryTests(unittest.TestCase):
         return urllib.error.HTTPError("u", code, "x", Message(), io.BytesIO())
 
     def test_a_read_retries_server_and_network_errors(self):
-        """A GET retries a 5xx or a dropped connection, pausing 2 s then 5 s."""
+        """A GET retries a 5xx, a dropped connection or a cut reply, after 2, 5 and 15 s."""
         reset = urllib.error.URLError(ConnectionResetError("EOF"))
-        self.assertEqual(self.call("GET", self.error(502), reset, b'{"ok": 1}'),
-                         ({"ok": 1}, 3, [2, 5]))
+        cut = http.client.IncompleteRead(b"")
+        self.assertEqual(self.call("GET", self.error(502), reset, cut, b'{"ok": 1}'),
+                         ({"ok": 1}, 4, [2, 5, 15]))
 
     def test_a_read_gives_up_after_its_retries(self):
         """The failure after the last retry is raised."""
