@@ -655,9 +655,12 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   five `Moderate` ones in all, those carried from `last-review.md` included, the ones with the
   largest effect on users; never a `Minor` one. Each entry has three fields:
   `title`, the problem in one plain sentence; `severity`, `Serious` or `Moderate`, on the proof a
-  finding of that severity needs; and `why`, one sentence on its relation to this change, naming
-  for one that predates it the `file:line` at head, unchanged from the base, that has it, and for
-  one made smaller what is left. List only problems a reviewer reading the code could raise.
+  finding of that severity needs; and `why`, one or two sentences that give the input the problem
+  happens with and its relation to this change. The input includes each condition the problem
+  needs, such as the menu or window playback starts from, a setting or an earlier action, when the
+  problem does not happen without it. The relation names, for one that predates this change, the
+  `file:line` at head, unchanged from the base, that has it, and for one made smaller what is
+  left. List only problems a reviewer reading the code could raise.
   Never style, wording or what you checked and found fine. On a re-review with `new.diff`, list
   only problems its changes bring into view and the candidates "Re-reviews" counts outside it.
   Empty is the usual case.
