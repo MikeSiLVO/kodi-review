@@ -68,7 +68,7 @@ For every candidate, read the code the claim depends on (the function, its calle
 - A thread-safety claim names the two threads, the shared state and the exact order of events.
 - A claim about what Kodi, a Python library or a web API does rests on `knowledge.md`, on code in the add-on, or on behavior you can show from the add-on's own use of it. Never infer behavior from a name.
 - You have no network access. Never claim from memory that an API, release, URL or version exists or does not.
-- A suggested fix must change the outcome, keep the add-on working on the target Kodi and newer ones, run on the target branch's Python, and leave every input outside the bug's case behaving as before.
+- A suggested fix must change the outcome, keep the add-on working on the target Kodi and newer ones, run on the target branch's Python, and leave every input outside the bug's case behaving as before. Before you report it, follow each input and place the finding names through the code as the fix leaves it, and the other forms such an input takes, such as an empty setting or a `special://` path. When one still goes wrong, change the fix; a fix you replace in a later review costs the author another round.
 
 Exits:
 - The code does not do what the candidate says: to `dropped` as `disproved`, with `proof` naming the `file:line` that shows it.

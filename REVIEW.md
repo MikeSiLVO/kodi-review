@@ -312,7 +312,11 @@ only when the code proves it.
 - You have no network access. Never claim from memory that a tag, version, release or commit
   exists or does not; only the tree and the files prepared for you count.
 - A suggested fix must change the outcome, keep earlier fixes working, compile against the real
-  signatures, and leave every input outside the bug's case behaving as before.
+  signatures, and leave every input outside the bug's case behaving as before. Before you report
+  it, follow each input and place the finding names through the code as the fix leaves it, and
+  the other forms such an input takes, such as an `smb://` path inside a `zip://` or
+  `bluray://` one. When one still goes wrong, change the fix; a fix you replace in a later review
+  costs the author another round.
 - The unconfirmed input: keep the candidate when all three hold: you traced one specific input
   through this change's code to a wrong result; the only thing you cannot show is that a device,
   the operating system, a server or an add-on sends that input; and one of two sources covers the
