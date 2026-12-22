@@ -120,6 +120,15 @@ that alters the live value (for a list, one item's state as well as which items 
 that something updates the stored copy on it; for each event without such an update, name the
 readers that now see a stale value.
 
+When the change removes a function, constructor or overload, or changes its parameters, find every
+use that no longer builds. Search the whole tree for the function's or type's own name, never only
+for the variable names the diff uses: a constructor is called wherever an object of the type is
+made, such as a declaration, a temporary, `new`, a return, a member or base class in an
+initializer list, `make_shared` or `make_unique`, and an `emplace` on a container of the type,
+which names only the container. A caller count in the description is a claim to check with that
+search. A use that matches no remaining declaration is a build break: name the call and what it
+no longer matches, which is the exact error a compile claim needs.
+
 When the change lets a value that could not change after startup change while Kodi runs (an
 `advancedsettings.xml` option turned into a GUI setting), find every branch on that value and list
 the state each branch sets. For each branch, trace a switch to another value while that branch's
@@ -483,8 +492,10 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
 - CCriticalSection is a recursive mutex. Locking it twice on one thread is not a deadlock.
 - In skin labels, $INFO[x,prefix,suffix] shows the prefix and suffix only when the value is
   non-empty (CGUIInfoLabel::CInfoPortion::Get). An empty value leaves no stray separator.
-- CI builds every platform. Do not claim code will not compile unless you can show the exact
-  error.
+- CI builds a pull request on Linux, Windows, UWP, macOS, iOS, tvOS, Android and webOS, 32-bit
+  Windows only on Piers, wasm and ARM64 Windows only on master, and never on FreeBSD. It runs the
+  unit tests on macOS (both architectures), on desktop Windows except ARM64, and on x86-64 Linux.
+  Do not claim code will not compile unless you can show the exact error.
 - A change to `version.txt` or `xbmc/interfaces/json-rpc/schema/version.txt` in `full.diff` is
   the pull request's own, since the diff is against the merge base. A lower version than the base
   is a bug. Only a difference the diff does not show comes from a stacked or rebased branch; do
