@@ -127,7 +127,7 @@ jobs:
             cat "${rules[@]}" "$BOT/${prefix}PART.md" > "$RUNNER_TEMP/instructions.md"
             schema=$(jq -c '{type, additionalProperties, required: ["findings", "dropped"],
               properties: (.properties | {findings: (.findings | del(.items.properties.message)),
-              set_aside, dropped} | with_entries(select(.value != null)))}' \
+              set_aside, open_questions, dropped} | with_entries(select(.value != null)))}' \
               "$RUNNER_TEMP/schema.json")
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review part $PART of" >> "$GITHUB_OUTPUT"

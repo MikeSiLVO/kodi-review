@@ -4007,6 +4007,16 @@ class PartTests(unittest.TestCase):
                 review.cmd_parts()
             printed.assert_not_called()
 
+    def test_part_schema_has_the_fields_part_runs_return(self):
+        """A part run's schema holds exactly the fields PART.md tells it to return."""
+        bot = Path(review.__file__).parent
+        asked = re.search(r"Return only (.+?);", (bot / "PART.md").read_text(), re.S)
+        text = (bot / ".github" / "workflows" / "review-part.yml").read_text()
+        kept = re.search(r"\.items\.properties\.message\)\),\s*([\w, ]+)\} \| with_entries", text)
+        assert asked and kept
+        self.assertEqual({"findings", *kept[1].split(", ")},
+                         set(re.findall(r"`(\w+)`", asked[1])))
+
     def test_part_run_scoped(self):
         """A part run gets its diff as scope.diff, with knowledge and touches built from it."""
         with tempfile.TemporaryDirectory() as tmp, \
