@@ -285,7 +285,7 @@ class PendingDependencyTests(unittest.TestCase):
                          "PR 12 submits 0.2.40 to omega")
 
     def test_dependency_repo(self):
-        """A dependency is looked up in the repository its type goes to, none for an unknown one."""
+        """A submission is looked up in and named with its type's repository, none if unknown."""
         listed = mock.Mock(return_value=[self.pull(13, "piers", f"[{self.DEP}] 0.2.39", "p")])
         with mock.patch.object(addon, "REPO", "xbmc/repo-plugins"), \
                 mock.patch.object(addon, "paged", listed), \
@@ -293,7 +293,7 @@ class PendingDependencyTests(unittest.TestCase):
                 mock.patch.object(addon, "version_above", side_effect=self.above):
             self.assertEqual(addon.pending_submission(self.DEP, "0.2.39", "piers", [],
                                                       Path("scratch")),
-                             "PR 13 submits 0.2.39 to piers")
+                             "xbmc/repo-scripts#13 submits 0.2.39 to piers")
             listed.assert_called_once_with("/repos/xbmc/repo-scripts/pulls?state=open")
             version.assert_called_once_with("p", self.DEP, "xbmc/repo-scripts")
             self.assertIsNone(addon.pending_submission("inputstream.adaptive", "21.0.0", "piers",

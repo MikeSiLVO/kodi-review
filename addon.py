@@ -237,6 +237,7 @@ def pending_submission(dep, needed, branch, pulls, scratch):
     names = list(RELEASES)
     reach = names[:names.index(branch) + 1]
     listed = pulls if repo == REPO else paged(f"/repos/{repo}/pulls?state=open")
+    name = "PR " if repo == REPO else f"{repo}#"
     submits = [p for p in listed if not p.get("draft") and p["base"]["ref"] in reach
                and (m := RELEASE_TITLE.fullmatch((p["title"] or "").strip())) and m[1] == dep]
     for pull in sorted(submits, key=lambda p: reach.index(p["base"]["ref"]), reverse=True):
@@ -247,7 +248,7 @@ def pending_submission(dep, needed, branch, pulls, scratch):
         # a newer branch's own copy shadows the older branch's for the target's users
         if all(holds_folder(dep, newer, repo) is False
                for newer in reach[reach.index(where) + 1:]):
-            return f"PR {pull['number']} submits {held} to {where}"
+            return f"{name}{pull['number']} submits {held} to {where}"
     return None
 
 
