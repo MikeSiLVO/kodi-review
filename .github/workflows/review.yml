@@ -904,7 +904,7 @@ jobs:
             --model ${{ env.MODEL }}
             --effort ${{ steps.prep.outputs.effort || env.EFFORT }}
             --thinking-display summarized
-            ${{ env.MODE == 'answer' && '--max-turns 40' || '' }}
+            ${{ env.MODE == 'answer' && '--max-turns 200' || '' }}
             --append-system-prompt-file ${{ runner.temp }}/instructions.md
             --permission-mode dontAsk
             --exclude-dynamic-system-prompt-sections
