@@ -1,7 +1,8 @@
 ---
 paths: xbmc/windowing/wasm/* xbmc/platform/wasm/* tools/wasm/** xbmc/cores/VideoPlayer/MediaBackend* xbmc/cores/VideoPlayer/MediaPipelineWasm*
 content: TARGET_WASM|EM_ASM|emscripten_\w+
-summary: WebAssembly build - which thread may own and touch browser objects.
+summary: WebAssembly build - which thread may own and touch browser objects, and the Samsung TV player's position events.
 ---
 - convention [23+]: Kodi runs on a pthread in the WebAssembly build. The WebGL context is created on the browser main thread and proxied, since a thread that never returns to its event loop (Kodi's modal dialog loops) must not own per-frame browser resources; document, clipboard and DOM input exist only on the main thread. | check: wasm code never touches document, the canvas or other DOM objects from Kodi threads; that work goes through the main thread proxy (MAIN_THREAD_ASYNC_EM_ASM, kodi_pre.js) | at: `xbmc/windowing/wasm/WinSystemWasmGLESContext.cpp:CreateProxiedGLContext`, `xbmc/platform/wasm/kodi_pre.js`
 - external [23+]: An IndexedDB transaction that fails while committing (quota exceeded, the database closed) fires abort on the transaction and no error event, so a promise settled only on complete and error never settles. | check: each IndexedDB transaction the Wasm code waits on also rejects on abort | at: `xbmc/platform/wasm/kodi_pre.js:installIdbfsPersistence`
+- external [23+]: On Samsung TVs the data source (tizentvwasm.ElementaryMediaStreamSource) and the media element are out of sync during a seek, since the source can finish seeking while the element is still seeking; Samsung's docs say to control the source by its own events, never by the element's timeupdate. | check: code that decides what to send to the Samsung source takes the position from the source's playbackpositionchanged, not from timeupdate on the video element | at: `xbmc/platform/wasm/tizen_emss.js:tizen_emss_create`, `xbmc/cores/VideoPlayer/MediaBackendEmss.cpp:Position`
