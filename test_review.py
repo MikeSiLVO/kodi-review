@@ -4715,6 +4715,39 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(status, {"original": 31066, "state": "merged", "differs": [], "masters": [
             {"number": 31066, "state": "merged", "open": [{"severity": "Minor", "link": link}]}]})
 
+    def test_the_original_is_read_from_the_backports_text(self):
+        """The first master PR a backport's text names is its original; a passing mention isn't."""
+        fix = "Backport of the `[GUI] Ask` commit (01050a7) of #31208 for Piers.\nSince #27627"
+        for title, body, number in (
+                ("[Backport] Fix", fix, 31208),
+                ("[Backport] Fix", "https://github.com/xbmc/xbmc/pull/31218\r\n", 31218),
+                ("[Backport] Fix", "Backport of https://github.com/xbmc/xbmc/pull/31218", 31218),
+                ("[Backport] Fix", "Backport of the crash fix. Regression from #30816", None),
+                ("[Backport] Fix", "Replaces #31399, master has it since #30816", None)):
+            pr = {"title": title, "body": body}
+            with mock.patch.object(review, "search", return_value=[]), \
+                    mock.patch.object(review, "request", side_effect=lambda _method, path: {
+                        "number": int(path.rsplit("/", 1)[1]), "base": {"ref": "master"}}):
+                original = review.find_original(pr)
+            self.assertEqual(original and original["number"], number, body)
+
+    def test_a_later_found_original_replaces_not_found(self):
+        """A refresh that finds the original a review missed names it in the Kodi 22 line."""
+        line = "- **Kodi 22 (Piers):** Yes, for 22.0. Small fix.{}\n- **Next:**"
+        body = self.summary("### Ready to merge", "").replace(
+            "- **Next:**", line.format(review.NO_ORIGINAL))
+        original = {"number": 31218, "state": "open", "merged": False, "draft": False}
+        files = [{"filename": "a", "patch": "+a"}]
+        with mock.patch.object(review, "changed_files", return_value=files), \
+                mock.patch.object(review, "paged", return_value=files), \
+                mock.patch.object(review, "find_original", return_value=original), \
+                mock.patch.object(review, "carried_masters", return_value=[]):
+            refreshed = review.refreshed_backport(body, {"number": 31420})
+        self.assertIn(line.format(
+            " Original [PR 31218](https://redirect.github.com/xbmc/xbmc/pull/31218) not merged "
+            "yet, same changes."), refreshed)
+        self.assertIn("### Ready to merge once PR 31218 is merged on master\n", refreshed)
+
     def test_an_unfound_original_keeps_its_merged_wait(self):
         """A refresh that cannot find the original leaves the wait on its merge as it was."""
         body = self.summary("### Ready to merge once PR 30879 is merged on master", "")

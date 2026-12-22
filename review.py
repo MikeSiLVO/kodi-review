@@ -187,6 +187,7 @@ MASTERS_MARK = re.compile(r"\n\n<!-- kodi-review masters=[\d,]+ -->$")
 OWN_MARK = re.compile(r"\n\n<!-- kodi-review carried=(\d+) own=(\d+) -->")
 ORIGINAL_STATE = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .* Original (?:\[PR \d+\]\([^)\s]*\)"
                             r"|PR \d+)) (?:merged|closed unmerged|not merged yet)(?=, )", re.M)
+NO_ORIGINAL = " Original master PR not found."
 STATUS_END = re.compile(r"(?<=\n)(?=\n<sub>Reviewed up to )")
 STANDING_HEAD = "\n---\n\n**Where it stands**\n"
 EMPTY_STANDING = re.compile(re.escape(STANDING_HEAD) + r"(?=\n<sub>Reviewed up to )")
@@ -237,7 +238,8 @@ AREA_QUERY = ("query($owner: String!, $name: String!, $ref: String!, $since: Git
               "repository(owner: $owner, name: $name) { object(expression: $ref) { ... on Commit "
               "{ %s } } } }")
 METAINFO = "tools/Linux/kodi.metainfo.xml.in"
-BACKPORT_OF = re.compile(r"backport(?:s| of)?\s+\S*?(?:#|/pull/)(\d+)", re.I)
+BACKPORT_OF = re.compile(r"backports?(?:\s+\S*?|\s+of\s(?:(?!\.\s).)*?)(?:#|/pull/)(\d+)", re.I)
+LONE_REF = re.compile(r"^\s*(?:https://github\.com/xbmc/xbmc/pull/|#)(\d+)\s*$", re.M)
 BACKPORT_TAG = re.compile(r"^\s*\[backport\]\s*", re.I)
 KODI_REF = re.compile(r"(?:github\.com/xbmc/xbmc/(?:pull|issues)/|\bxbmc/xbmc#|(?<![\w&/])#)"
                       r"(\d{3,})\b")
@@ -1663,7 +1665,8 @@ def differing_files(ours, theirs):
 def find_original(pr):
     """Find the master pull request a backport copies, or None."""
     text = f"{pr['title']}\n{pr['body'] or ''}"
-    for number in dict.fromkeys(BACKPORT_OF.findall(text) + re.findall(r"#(\d+)", pr["title"])):
+    for number in dict.fromkeys(BACKPORT_OF.findall(text) + LONE_REF.findall(text)
+                                + re.findall(r"#(\d+)", pr["title"])):
         try:
             original = request("GET", f"/repos/{UPSTREAM}/pulls/{number}")
         except urllib.error.HTTPError:
@@ -2208,7 +2211,7 @@ def backport_text(backport):
         found = ", ".join(f"PR {b['number']} {b['state']}" for b in backport["backports"])
         return f" Backport: {found or 'none yet'}."
     if backport["original"] is None:
-        return " Original master PR not found."
+        return NO_ORIGINAL
     differs = backport["differs"]
     same = f"changes differ in {', '.join(differs)}" if differs else "same changes"
     return f" Original PR {backport['original']} {original_state(backport)}, {same}."
@@ -4641,6 +4644,17 @@ def refreshed_conflicts(body, conflicts, base):
     return with_waits(body, {CONFLICTS_WAIT: conflicts})
 
 
+def refreshed_backport(body, pr):
+    """Return a Piers backport's summary with its original, found late too, and masters redone."""
+    files, original = changed_files(), find_original(pr)
+    backport = original_status(original) | {"masters": carried_masters(pr, files, original)}
+    if original and NO_ORIGINAL in body:
+        theirs = paged(f"/repos/{UPSTREAM}/pulls/{original['number']}/files")
+        found = backport_text(backport | {"differs": differing_files(files, theirs)})
+        body = body.replace(NO_ORIGINAL, unlinked(found))
+    return refreshed_masters(body, backport)
+
+
 def refreshed_masters(body, backport):
     """Return the summary with a backport's master line, waits, original state and mark redone."""
     found = master_count(backport)
@@ -4717,11 +4731,7 @@ def cmd_refresh():
     body = refreshed_reviews(body, writer_reviews(review_status(pr)))
     if pr["base"]["ref"] == "Piers":
         try:
-            files = list(paged(f"/repos/{UPSTREAM}/pulls/{pr['number']}/files"))
-            original = find_original(pr)
-            backport = original_status(original) | {
-                "masters": carried_masters(pr, files, original)}
-            body = refreshed_masters(body, backport)
+            body = refreshed_backport(body, pr)
         except (urllib.error.URLError, RuntimeError) as err:
             print(f"Could not refresh the master PRs: {err}")
     if description_edited(pr):
