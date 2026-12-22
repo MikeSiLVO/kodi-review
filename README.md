@@ -6,7 +6,7 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
 
 ## How a review runs
 
-1. Someone with write access to the repo comments `@kodi-review` alone on an open pull request (`@kodi-review review` works too). The comment gets a 👀 reaction and the review starts. A mention inside code, a quote or an HTML comment does not count, and a command counts only when the mention opens the comment. A pull request that changes more than 20,000 lines, not counting docs, Markdown and translations, gets a reply saying so instead of a review, and a question on it gets the same reply. For a review, leading commits that belong to another open pull request don't count either.
+1. Someone with write access to the repo comments `@kodi-review` alone on an open pull request (`@kodi-review review` works too). The comment gets a 👀 reaction and the review starts. A mention inside code, a quote or an HTML comment does not count, and a command counts only when the mention opens the comment. A pull request that changes more than 20,000 lines, not counting docs, Markdown and translations, gets a reply saying so instead of a review, and a question on it gets the same reply. For a review, leading commits that belong to another open pull request don't count either. In xbmc/xbmc a pull request holding copies of commits already on its target branch gets a note with the command that drops them instead of a review, whether asked for or not.
 
    In the repos the relay's `AUTO_REVIEW_REPOS` lists, a pull request also gets a review without a mention when it opens, reopens, leaves draft or takes a push, unless a bot or Weblate opened it. One already reviewed goes by the push rule in step 3, and one over the size limit gets a single note saying so instead of a review. For repo-scripts and repo-plugins, see [Add-on review](#add-on-review).
 
@@ -58,7 +58,8 @@ In xbmc/xbmc every pull request out of draft gets the commits check when it open
 | Rule | Severity | Finds |
 |---|---|---|
 | `format.head` | error | The pull request's changes as a whole need clang-format. The comment folds the patch, split by commit when several need it, and a block that applies it. The split leaves out a change a later commit already made, which gets `format.commit` instead; a patch that can't be split by commit is shown whole. When the patch is too large to paste, the `git clang-format` command that makes the same changes replaces the block. |
-| `pr.merge-commit` | error | A merge commit |
+| `pr.copied-commit` | error | Copies of commits already on the target branch, by author, date and subject, as a rebase onto an out-of-date branch leaves behind. Only looked for when the pull request has commits by someone other than its author. The finding counts them and gives the rebase command that drops them; formatting is checked once they are gone. |
+| `pr.merge-commit` | error | A merge commit, with the same rebase command |
 | `pr.fixup-commit` | error | A `fixup!`, `squash!` or `amend!` commit still to be squashed into the commit it fixes |
 | `format.commit` | warning | A commit not clang-formatted on its own that a later commit fixes. Not checked on a backport with the same changes as its master original. |
 | `pr.commit-subject` | warning | A commit subject with no component prefix, `[Component]` or `Component:` as xbmc's CONTRIBUTING.md asks. A revert of one passes, and commits by Weblate or a bot account are not checked. |

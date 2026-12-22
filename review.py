@@ -47,7 +47,7 @@ COMMITS_TITLE = "Commits check"
 COMMITS_CLEAN = "No problems."
 FORMATTING_CHECK = "Formatting"
 COMMITS_CHECK = "Commits"
-COMMITS_RULES = 2  # raise with any rule change; the relay's sweep rechecks heads checked before
+COMMITS_RULES = 3  # raise with any rule change; the relay's sweep rechecks heads checked before
 BACKPORT_OPEN = "Backport already open"
 SUBJECT_SHOWN = 100
 LISTED_PER_RULE = 3
@@ -67,8 +67,12 @@ WARNING_PHRASES = {
 WARNING_NOTE = re.compile(r" The commits check's \S+, .+ (?:is|are) worth a look before merging\.$")
 NEXT_PARAGRAPH = re.compile(r"^(?:- )?\*\*Next:\*\* .*$", re.M)
 COMMIT_FINDINGS = {
-    "pr.merge-commit": ("error", "{} is a merge commit; rebase onto the target branch instead",
-                        "{} are merge commits; rebase onto the target branch instead"),
+    "pr.copied-commit": ("error", "{} is a copy of a commit already on {target}; drop it with "
+                                  "`{rebase}` and a force push",
+                         "{count} commits, such as {}, are copies of commits already on {target}; "
+                         "drop them with `{rebase}` and a force push"),
+    "pr.merge-commit": ("error", "{} is a merge commit; drop it with `{rebase}` and a force push",
+                        "{} are merge commits; drop them with `{rebase}` and a force push"),
     "pr.fixup-commit": ("error", "{} is still to be squashed into the commit it fixes, for example "
                                  "with `git rebase -i --autosquash`",
                         "{} are still to be squashed into the commit they fix, for example with "
@@ -101,6 +105,7 @@ RELATED_LIMIT = 10
 RELATED_NAMES = 5
 RELATED_DIFF_LIMIT = 20_000
 CARRIED_COMMITS = 50
+TARGET_PAGES = 10
 SOURCES = ("*.c", "*.cc", "*.cpp", "*.h", "*.hpp", "*.inl", "*.m", "*.mm")
 SECTION = re.compile(r'^diff --git "?a/.+ "?b/(.+?)"?$', re.M)
 HUNK_FUNCTION = re.compile(r"^@@ [^@\n]* @@ [^(\n]*?(\w+)\s*\(", re.M)
@@ -199,7 +204,8 @@ EMPTY_STANDING = re.compile(re.escape(STANDING_HEAD) + r"(?=\n<sub>Reviewed up t
 CONFLICTS_TEXT = "**Conflicts:** yes, needs a rebase onto {}"
 MERGEABLE_TRIES = 5
 MERGEABLE_WAIT = 3
-AUTHOR_ASK = (r"(?:applies the formatting patch(?: above)?|rebases to drop the merge commits?"
+AUTHOR_ASK = (r"(?:applies the formatting patch(?: above)?"
+              r"|rebases to drop the (?:merge|copied|merge and copied) commits?"
               r"|squashes the fixup commits?)")
 NEXT_LINE = re.compile(rf"^(- )?\*\*Next:\*\* (?:The author {AUTHOR_ASK}"
                        rf"(?:(?:, | and ){AUTHOR_ASK})*\. )?", re.M)
@@ -444,6 +450,9 @@ HELD_MARKER = "<!-- kodi-review refused replay "
 HELD_NOTE = ("No automatic review. I couldn't tell this push's edits apart from the code I "
              "reviewed at `{sha}`, and the whole change is too large to read again. The next push "
              "tries again.")
+COPIED_MARKER = "<!-- kodi-review refused copies "
+COPIED_NOTE = ("No review yet. {count} of the {total} commits here {copies} on {target}. "
+               "`{rebase}` and a force push clean that up. The review waits until then.")
 RESUME_STEP = timedelta(minutes=1)  # the relay's cron that starts waiting reviews
 SIZE_LIMIT = 20_000
 NOT_COUNTED = re.compile(r"(^|/)docs/|\.(md|po|pot)$")
@@ -544,7 +553,8 @@ def summary_comments(notes=False):
     return [c for c in paged(f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments")
             if c["user"]["type"] == "Bot" and (MARKER.match(c["body"]) or notes and c["body"]
                                                .startswith((LIMIT_MARKER, SIZE_MARKER,
-                                                            QUEUED_MARKER, HELD_MARKER)))]
+                                                            QUEUED_MARKER, HELD_MARKER,
+                                                            COPIED_MARKER)))]
 
 
 def summary_comment():
@@ -1377,6 +1387,62 @@ def machine_commit(commit):
     return author == WEBLATE or author.endswith("[bot]")
 
 
+def rebase_command(target):
+    """Command that rebases a branch onto its target, leaving out merges and copies."""
+    return f"git pull --rebase https://github.com/{UPSTREAM}.git {target}"
+
+
+def authored_as(commit):
+    """What a commit keeps when it is rebased: its author, date and subject."""
+    author = commit["commit"]["author"]
+    return (author["name"], author["email"], author["date"],
+            commit["commit"]["message"].partition("\n")[0])
+
+
+def copied_commits(commits, target, author):
+    """Commits the target has under other shas; none when only the author's own are."""
+    others = [c for c in commits if (c.get("author") or {}).get("login") != author]
+    if not others:
+        return []
+    span = f"{os.environ['HEAD_SHA']}...{urllib.parse.quote(target)}"
+    merged = set()
+    try:
+        for page in range(1, TARGET_PAGES + 1):
+            found = request("GET", f"/repos/{UPSTREAM}/compare/{span}?per_page=100&page={page}")
+            merged.update(authored_as(c) for c in found["commits"])
+            if len(found["commits"]) < 100:
+                break
+    except urllib.error.URLError as err:
+        print(f"Could not look for copies of {target}'s commits: {err}")
+    if not any(authored_as(c) in merged for c in others):
+        return []
+    return [c for c in commits if authored_as(c) in merged]
+
+
+def target_copies(commits, target, author):
+    """Commits copied from the target, looked up once per job."""
+    kept = Path(os.environ["COPIED_FILE"]) if os.environ.get("COPIED_FILE") else None
+    if kept and kept.exists():
+        shas = json.loads(kept.read_text())
+        return [c for c in commits if c["sha"] in shas]
+    copies = copied_commits(commits, target, author)
+    if kept:
+        kept.write_text(json.dumps([c["sha"] for c in copies]) + "\n")
+    return copies
+
+
+def copied_rows(copies, target):
+    """Report commits already on the target branch as one finding, or none."""
+    if not copies:
+        return []
+    severity, one, many = COMMIT_FINDINGS["pr.copied-commit"]
+    link = commit_link(copies[0]["sha"], copies[0]["commit"]["message"].partition("\n")[0])
+    text = (many if len(copies) > 1 else one).format(link, count=len(copies), target=target,
+                                                     rebase=rebase_command(target))
+    row = bot_row(COMMITS_CHECK, "pr.copied-commit", severity, text, subject=link)
+    return [dict(row, count=len(copies))]
+
+
 def commit_rows(commits, shown, later, apply, version, copied):
     """Check the commit rules, a row per rule and subject, and formatting at head and per commit."""
     rows = []
@@ -1400,7 +1466,8 @@ def commit_rows(commits, shown, later, apply, version, copied):
     for (rule, _), found in shared.items():
         severity, one, many = COMMIT_FINDINGS[rule]
         link = commits_link([sha for sha, _ in found], found[0][1])
-        message = (many if len(found) > 1 else one).format(link)
+        rebase = rebase_command(os.environ.get("BASE_REF", ""))
+        message = (many if len(found) > 1 else one).format(link, rebase=rebase)
         rows.append(dict(bot_row(COMMITS_CHECK, rule, severity, message, subject=link),
                          count=len(found)))
     return rows
@@ -1457,9 +1524,12 @@ def cmd_format():
         use_base_configs(base)
         # a pull request of only reverts restores code as it was reviewed
         restores = all(REVERT.match(c["commit"]["message"]) for c in commits)
+        target = os.environ.get("BASE_REF", "")
+        copies = target_copies(commits, target, os.environ.get("PR_AUTHOR"))
         patched = []
         for commit in commits:
-            if len(commit["parents"]) != 1 or restores:
+            # with copies the change at head holds merged code too
+            if len(commit["parents"]) != 1 or restores or copies:
                 continue
             patch = format_commit(commit["parents"][0]["sha"], commit["sha"])
             if patch:
@@ -1468,9 +1538,11 @@ def cmd_format():
         apply = format_commit(base, head) if patched else ""
         shown, later = (head_split(patched, apply) if apply else ([], patched)) or ([], [])
         version = version.split("version", 1)[1].split()[0]
+        own = [c for c in commits if c not in copies]
         facts = {"version": version, "checked": len(commits), "base": base,
-                 "target": os.environ.get("BASE_REF", ""), "commits": shown, "apply": apply,
-                 "rows": commit_rows(commits, shown, later, apply, version, copies_original)}
+                 "target": target, "commits": shown, "apply": apply,
+                 "rows": copied_rows(copies, target)
+                 + commit_rows(own, shown, later, apply, version, copies_original)}
     except (OSError, KeyError, IndexError, RuntimeError, subprocess.CalledProcessError,
             urllib.error.URLError) as err:
         print(f"Commits check unavailable: {err}")
@@ -1494,7 +1566,7 @@ def body_as_of(edits, cutoff, current):
 
 
 def cmd_pr():
-    """Write title, description, commits, target and state to pr.json, as of a replay's head."""
+    """Write PR facts to pr.json, as of a replay's head; live Kodi reviews also look up copies."""
     pr = request("GET", f"/repos/{UPSTREAM}/pulls/{os.environ['UPSTREAM_PR']}")
     body, state = pr["body"], pr["state"]
     if os.environ.get("REPLAY_SHA"):
@@ -1513,6 +1585,9 @@ def cmd_pr():
                                 default=None),
              "author": pr["user"]["login"], "target": pr["base"]["ref"], "state": state,
              "draft": pr["draft"]}
+    if (os.environ.get("MODE", "review") == "review" and not os.environ.get("REPLAY_SHA")
+            and not os.environ.get("ADDON_FOLDER")):
+        target_copies(commits, facts["target"], facts["author"])
     RUN_DIR.mkdir(exist_ok=True)
     (RUN_DIR / "pr.json").write_text(json.dumps(facts, indent=1) + "\n")
 
@@ -2514,9 +2589,11 @@ def commits_next(facts):
     """Open the Next line with what the commits check's errors ask of the author."""
     rules = {r["rule"] for r in facts.get("rows") or [] if r["severity"] == "error"}
     merges = sum(r["count"] for r in facts.get("rows") or [] if r["rule"] == "pr.merge-commit")
+    copies = sum(r["count"] for r in facts.get("rows") or [] if r["rule"] == "pr.copied-commit")
     fixups = sum(r["count"] for r in facts.get("rows") or [] if r["rule"] == "pr.fixup-commit")
     asks = ["applies the formatting patch"] * ("format.head" in rules)
-    asks += [f"rebases to drop the merge commit{'s' if merges > 1 else ''}"] * bool(merges)
+    if kinds := ["merge"] * bool(merges) + ["copied"] * bool(copies):
+        asks.append(f"rebases to drop the {joined(kinds)} commit{'s' * (merges + copies > 1)}")
     asks += [f"squashes the fixup commit{'s' if fixups > 1 else ''}"] * bool(fixups)
     return f"The author {joined(asks)}. " if asks else ""
 
@@ -3422,6 +3499,17 @@ def cmd_too_large():
         tell("size", refusal)
 
 
+def cmd_copied():
+    """Tell the asker, or note once on a push, that copied commits hold the review."""
+    facts, count = load_facts(), int(sys.argv[2])
+    target = facts["target"]
+    copies = "are copies of commits already" if count > 1 else "is a copy of a commit already"
+    text = COPIED_NOTE.format(count=count, total=len(facts["commits"]), copies=copies,
+                              target=target, rebase=rebase_command(target))
+    key = f"copies sha={reviewed_sha() or 'none'}"
+    (say_once if os.environ.get("SOURCE") == "push" else tell)(key, text)
+
+
 def size_status(pr):
     """Return the counted lines, the lines left out and the size class the count falls in."""
     files = changed_files()
@@ -4014,9 +4102,9 @@ def waiting_state(comments):
 
 
 def held_state(comments):
-    """Return the key and text of a size or held push note newer than the last review, or None."""
+    """Return key and text of a size, copies or held push note newer than last review, or None."""
     for comment in reversed(comments):
-        if comment["body"].startswith((SIZE_MARKER, HELD_MARKER)):
+        if comment["body"].startswith((SIZE_MARKER, COPIED_MARKER, HELD_MARKER)):
             return "held", comment["body"].split("\n", 1)[1]
         if MARKER.match(comment["body"]):
             break
@@ -5607,7 +5695,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "named": cmd_named, "name-causes": cmd_name_causes,
             "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
             "rebased": cmd_rebased, "nothing-new": cmd_nothing_new, "kept": cmd_kept,
-            "held": cmd_held,
+            "held": cmd_held, "copied": cmd_copied,
             "recall": cmd_recall, "libs": cmd_libs, "oversize": cmd_oversize,
             "too-large": cmd_too_large}
 

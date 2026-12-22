@@ -833,8 +833,14 @@ class FormatTests(unittest.TestCase):
         """Next opens with each error's ask, or nothing; warnings alone close it with a note."""
         merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
         fixup = review.bot_row("Commits", "pr.fixup-commit", "error", "f")
+        copied = dict(review.bot_row("Commits", "pr.copied-commit", "error", "c"), count=9)
         cases = ((self.facts(PATCH), "The author applies the formatting patch. "),
                  ({"rows": [merge, merge]}, "The author rebases to drop the merge commits. "),
+                 ({"rows": [dict(copied, count=1)]},
+                  "The author rebases to drop the copied commit. "),
+                 ({"rows": [copied]}, "The author rebases to drop the copied commits. "),
+                 ({"rows": [copied, merge]},
+                  "The author rebases to drop the merge and copied commits. "),
                  ({"rows": [fixup]}, "The author squashes the fixup commit. "),
                  ({"rows": [dict(fixup, count=3)]}, "The author squashes the fixup commits. "),
                  (dict(self.facts(PATCH), rows=self.facts(PATCH)["rows"] + [merge]),
@@ -1093,7 +1099,7 @@ class FormatTests(unittest.TestCase):
                    commit("8", "Game API v7.2.0: Allow setting game FPS"),
                    commit("9", "Don't spin a core when paused"), commit("0", ""),
                    commit("5" * 2, "@team `x` <b>](https://e) " + "y" * 200)]
-        with mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
+        with mock.patch.dict(os.environ, {"UPSTREAM_PR": "7", "BASE_REF": "Piers"}):
             rows = review.commit_rows(commits, [], [], "", "23.1.3", lambda: False)
         linked = [re.findall(r"/pull/7/commits/(\w+)\)", r["message"])[0][:12] for r in rows]
         self.assertEqual([(r["rule"], r["severity"], sha)
@@ -1109,6 +1115,9 @@ class FormatTests(unittest.TestCase):
         url = f"https://redirect.github.com/{review.UPSTREAM}/pull/7/commits/{'c' * 40}"
         self.assertEqual(rows[0]["message"], f"[`Fix capture formatting`]({url}) has no "
                                              "component prefix, such as [Component] or Component:")
+        self.assertTrue(rows[1]["message"].endswith(
+            f"is a merge commit; drop it with `git pull --rebase https://github.com/"
+            f"{review.UPSTREAM}.git Piers` and a force push"))
         self.assertTrue(rows[2]["message"].endswith("is still to be squashed into the commit it "
                                                     "fixes, for example with `git rebase -i "
                                                     "--autosquash`"))
@@ -1120,6 +1129,98 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(len(hostile.split("`")[1]), review.SUBJECT_SHOWN)
         messages = [r["message"] for r in rows]
         self.assertEqual([review.unlinked(m) for m in messages], messages)
+
+    @staticmethod
+    def authored(sha, name, subject, day=1):
+        """Build a commit as GitHub's compare lists it, its login the author's name."""
+        author = {"name": name, "email": f"{name}@x", "date": f"2026-12-0{day}T00:00:00Z"}
+        return {"sha": sha * 40, "parents": [{"sha": "0" * 40}], "author": {"login": name},
+                "commit": {"message": f"{subject}\n\nbody", "author": author}}
+
+    def test_copied_commits(self):
+        """Commits the target has too count as copies only with someone else's among them."""
+        mine, theirs = self.authored("a", "me", "[A] Mine"), self.authored("b", "you", "[B] Theirs")
+        merged = [self.authored("c", "me", "[A] Mine"), self.authored("d", "you", "[B] Theirs")]
+        other = [self.authored(str(n % 10), "x", f"[X] {n}") for n in range(100)]
+        cases = (([mine], [merged], [], 0),
+                 ([mine, theirs], [merged], [mine, theirs], 1),
+                 ([mine, theirs], [merged[1:]], [theirs], 1),
+                 ([mine, theirs], [merged[:1]], [], 1),
+                 ([theirs], [other, merged], [theirs], 2),
+                 ([theirs], [other] * (review.TARGET_PAGES + 1), [], review.TARGET_PAGES),
+                 ([theirs], [[self.authored("d", "you", "[B] Theirs", day=2)]], [], 1),
+                 ([theirs], urllib.error.URLError("down"), [], 1))
+        for commits, pages, expected, calls in cases:
+            effect = pages if isinstance(pages, Exception) else [{"commits": p} for p in pages]
+            with mock.patch.object(review, "request", side_effect=effect) as request, \
+                    mock.patch("sys.stdout", new_callable=io.StringIO), \
+                    mock.patch.dict(os.environ, {"HEAD_SHA": "f" * 40}):
+                self.assertEqual(review.copied_commits(commits, "master", "me"), expected)
+            self.assertEqual([c.args[1] for c in request.call_args_list],
+                             [f"/repos/{review.UPSTREAM}/compare/{'f' * 40}...master"
+                              f"?per_page=100&page={page}" for page in range(1, calls + 1)])
+
+    def test_copies_share_one_row(self):
+        """Copies get one error with their count and the rebase that drops them."""
+        copies = [self.authored("a", "x", "[A] One"), self.authored("b", "y", "[B] Two")]
+        with mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
+            both, = review.copied_rows(copies, "Piers")
+            one, = review.copied_rows(copies[1:], "master")
+        url = f"https://redirect.github.com/{review.UPSTREAM}/pull/7/commits/"
+        pull = f"`git pull --rebase https://github.com/{review.UPSTREAM}.git"
+        self.assertEqual((both["message"], both["severity"], both["count"]),
+                         (f"2 commits, such as [`[A] One`]({url}{'a' * 40}), are copies of commits "
+                          f"already on Piers; drop them with {pull} Piers` and a force push",
+                          "error", 2))
+        self.assertEqual((one["message"], one["count"]),
+                         (f"[`[B] Two`]({url}{'b' * 40}) is a copy of a commit already on master; "
+                          f"drop it with {pull} master` and a force push", 1))
+        self.assertEqual(review.unlinked(both["message"]), both["message"])
+        self.assertEqual(review.copied_rows([], "master"), [])
+
+    def test_copies_leave_only_own_commits_to_check(self):
+        """Other rules skip copies, formatting waits for them; a job that looked won't again."""
+        copy, own = self.authored("a", "x", "No prefix"), self.authored("b", "me", "Mine")
+        env = {"BASE_SHA": "a" * 40, "HEAD_SHA": "b" * 40, "BASE_REF": "master",
+               "PR_AUTHOR": "me", "CLANG_FORMAT": "cf", "UPSTREAM_PR": "7"}
+        found = ["pr.copied-commit", "pr.commit-subject"]
+        for looked, rules, calls in ((None, found, 2), (["a" * 40], found, 1),
+                                     ([], ["pr.commit-subject"] * 2, 1)):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "request", side_effect=[
+                        {"commits": [copy, own]}, {"commits": [copy]}]) as ask, \
+                    mock.patch.object(review, "git"), \
+                    mock.patch.object(review, "use_base_configs"), \
+                    mock.patch.object(review, "format_commit", return_value="") as formatted, \
+                    mock.patch.object(review.subprocess, "run") as run, \
+                    mock.patch.dict(os.environ, dict(env, COPIED_FILE=f"{tmp}/copied.json")):
+                run.return_value.stdout = "clang-format version 23.1.3"
+                if looked is not None:
+                    Path(tmp, "copied.json").write_text(json.dumps(looked))
+                review.cmd_format()
+                facts = json.loads(Path(tmp, "format.json").read_text())
+            self.assertEqual([r["rule"] for r in facts["rows"]], rules)
+            self.assertEqual((ask.call_count, formatted.called), (calls, looked == []))
+
+    def test_copies_hold_the_review(self):
+        """Copies hold the review: a push gets one note per reviewed commit, an ask an answer."""
+        facts = {"target": "master", "commits": ["m"] * 5}
+        for source, copied, start in (("push", 2, "No review yet. 2 of the 5 commits here are "
+                                       "copies of commits already on master. `git pull"),
+                                      ("", 1, "No review yet. 1 of the 5 commits here is a copy of "
+                                       "a commit already on master. `git pull")):
+            with mock.patch.object(review, "load_facts", return_value=facts), \
+                    mock.patch.object(sys, "argv", ["review.py", "copied", str(copied)]), \
+                    mock.patch.object(review, "reviewed_sha", return_value=""), \
+                    mock.patch.object(review, "say_once") as said, \
+                    mock.patch.object(review, "tell") as told, \
+                    mock.patch.dict(os.environ, {"SOURCE": source}):
+                review.cmd_copied()
+            key, text = (said if source else told).call_args.args
+            self.assertTrue(f"<!-- kodi-review refused {key} -->".startswith(review.COPIED_MARKER))
+            self.assertTrue(text.startswith(start), text)
+            self.assertFalse((told if source else said).called)
 
     def test_commits_sharing_a_subject_share_a_line(self):
         """Commits breaking one rule under one subject get one line naming each by short sha."""
@@ -2397,7 +2498,8 @@ class TrimTests(unittest.TestCase):
         env = {"UPSTREAM_PR": "1", "BASE_SHA": "b" * 40, "HEAD_SHA": "h" * 40}
         for dates, expected in ((["2026-12-06T13:49:26Z", "2026-07-27T10:00:00Z"], "2026-12-06"),
                                 ([], None)):
-            commits = [{"commit": {"message": "m", "committer": {"date": d}}} for d in dates]
+            commits = [{"commit": {"message": "m", "committer": {"date": d}},
+                        "author": {"login": "a"}} for d in dates]
             with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env), \
                     mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                     mock.patch.object(review, "request", side_effect=[pr, {"commits": commits}]):
@@ -2406,6 +2508,30 @@ class TrimTests(unittest.TestCase):
                 facts = json.loads((Path(tmp) / "pr.json").read_text())
             self.assertEqual(facts["last_commit"], expected)
             self.assertEqual(facts["commit_dates"], dates)
+
+    def test_copies_kept_for_the_job(self):
+        """A review keeps the shas of copies; a replay, an answer or an add-on doesn't look."""
+        pr = {"number": 1, "title": "Fix", "body": "", "user": {"login": "a"},
+              "base": {"ref": "master"}, "state": "open", "draft": False}
+        copy = FormatTests.authored("c", "x", "[X] Theirs")
+        copy["commit"]["committer"] = {"date": "2026-12-06T00:00:00Z"}
+        env = {"UPSTREAM_PR": "1", "BASE_SHA": "b" * 40, "HEAD_SHA": "h" * 40, "MODE": "review",
+               "ADDON_FOLDER": "", "REPLAY_SHA": ""}
+        edits = {"data": {"repository": {"pullRequest": {"userContentEdits": {"nodes": []}}}}}
+        for extra, replies, kept in (({}, [pr, {"commits": [copy]}, {"commits": [copy]}], True),
+                                     ({"MODE": "answer"}, [pr, {"commits": [copy]}], False),
+                                     ({"ADDON_FOLDER": "a"}, [pr, {"commits": [copy]}], False),
+                                     ({"REPLAY_SHA": "h"}, [pr, copy, edits, {"commits": [copy]}],
+                                      False)):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.dict(os.environ, dict(env, COPIED_FILE=f"{tmp}/copied", **extra)), \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "request", side_effect=replies) as request:
+                review.cmd_pr()
+                found = Path(tmp, "copied")
+                self.assertEqual(found.exists(), kept)
+                self.assertTrue(not kept or json.loads(found.read_text()) == ["c" * 40])
+            self.assertEqual(request.call_count, len(replies))
 
     def test_prior_finding_text(self):
         """An earlier finding keeps its title and problem, not its fix or folding."""

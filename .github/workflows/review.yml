@@ -585,6 +585,7 @@ jobs:
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
           echo "base_ref=$base_ref" >> "$GITHUB_OUTPUT"
+          echo "author=$(jq -r .user.login <<<"$meta")" >> "$GITHUB_OUTPUT"
           if [[ " $ADDON_REPOS " == *" $UPSTREAM "* ]]; then
             folder=$(gh api --paginate "repos/$UPSTREAM/pulls/$UPSTREAM_PR/files" --jq '.[].filename' \
               | awk -F/ 'NF > 1 && $1 !~ /^\./ { print $1 }' | sort -u | head -1)
@@ -662,6 +663,7 @@ jobs:
           ADDON_FOLDER: ${{ steps.refs.outputs.folder }}
           TEAM_FILE: ${{ runner.temp }}/team.json
           OPEN_PRS_FILE: ${{ runner.temp }}/open-prs.json
+          COPIED_FILE: ${{ runner.temp }}/copied.json
           REVIEWS_FILE: ${{ runner.temp }}/reviews.json
           THREADS_FILE: ${{ runner.temp }}/threads.json
           COMMENTS_FILE: ${{ runner.temp }}/comments.json
@@ -677,6 +679,14 @@ jobs:
           if [ -n "$ADDON_FOLDER" ]; then limit=(-- "$ADDON_FOLDER"); fi
           if [ -z "$REPLAY_SHA" ]; then
             if [ -z "$ADDON_FOLDER" ]; then
+              # a dispatch by hand reviews the branch as it is
+              if [ "$MODE" = review ] && [ -n "$SOURCE$COMMENT" ] \
+                  && copied=$(jq length "$COPIED_FILE") && [ "$copied" -gt 0 ]; then
+                echo "::notice::No review: the branch holds copies of commits already on $BASE_REF"
+                echo "skip=copied:$copied" >> "$GITHUB_OUTPUT"
+                echo "prepared=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
               python3 "$BOT/review.py" status || echo "Status unavailable"
               original=$(jq -r '.backport.original // empty' .kodi-review-run/status.json || true)
               if [ -n "$original" ]; then
@@ -940,6 +950,8 @@ jobs:
           HEAD_SHA: ${{ steps.refs.outputs.head_sha }}
           BASE_SHA: ${{ steps.refs.outputs.base_sha }}
           BASE_REF: ${{ steps.refs.outputs.base_ref }}
+          PR_AUTHOR: ${{ steps.refs.outputs.author }}
+          COPIED_FILE: ${{ runner.temp }}/copied.json
           CLANG_FORMAT: ${{ runner.temp }}/clang-format/bin/clang-format
           GIT_CLANG_FORMAT: ${{ runner.temp }}/git-clang-format/bin/git-clang-format
         run: |
@@ -1114,6 +1126,7 @@ jobs:
           case "$SKIP" in
             kept) python3 bot/review.py kept; exit 0 ;;
             held) python3 bot/review.py held; exit 0 ;;
+            copied:*) python3 bot/review.py copied "${SKIP#copied:}"; exit 0 ;;
             ?*) python3 bot/review.py too-large "$SKIP"; exit 0 ;;
           esac
           case "$MODE" in
