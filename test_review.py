@@ -2188,6 +2188,17 @@ class PriorTests(unittest.TestCase):
                          {"**Minor: Found**", "**Minor: Found**\n\nDetail."})
         self.assertEqual(found[0]["comment"], 11)
 
+    def test_prior_fix(self):
+        """A finding's fix comes without its folding or marks, cut to length, empty without one."""
+        finding = {"severity": "Minor", "title": "T", "problem": "P.", "fix": "Do\n\nit.",
+                   "message": True}
+        text = review.finding_text(finding)
+        for body in (text, review.fold_finding("**Fixed in `a`.**\n\n", text)):
+            self.assertEqual(review.prior_fix(body), "Do\n\nit.")
+        self.assertEqual(review.prior_fix("**Minor: T**\n\nP."), "")
+        self.assertEqual(len(review.prior_fix(text + "x" * 2 * review.PRIOR_FIX_LIMIT)),
+                         review.PRIOR_FIX_LIMIT)
+
     def test_post_marks_listed_only(self):
         """Only listed fixed ids get the note and fold their detail; open ones still count."""
         result = dict(RESULT, fixed=["T1", "T9", "T1"])

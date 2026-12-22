@@ -470,6 +470,7 @@ REVIEW_STATES = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested
                  "COMMENTED": "commented", "DISMISSED": "dismissed"}
 BUILD_LOGINS = {"jenkins4kodi"}
 PRIOR_LIMIT = 600
+PRIOR_FIX_LIMIT = 1_000
 REVIEW_ASK = re.compile(r"[\s,:.!]*(?:review\b|$)", re.I)
 FORMAT_ASK = re.compile(r"[\s,:.!]*commits?[\s,:.!]*$", re.I)
 HELP_ASK = re.compile(r"[\s,:.!]*help[\s,:.!?]*$", re.I)
@@ -2162,6 +2163,12 @@ def prior_text(body):
     return re.sub(r"\n{3,}", "\n\n", body.split("\n\n**Fix:**", 1)[0]).strip()[:PRIOR_LIMIT]
 
 
+def prior_fix(body):
+    """Return the fix a finding suggested, without its folding or marks, capped."""
+    fix = body.partition("\n\n**Fix:**")[2].replace("</details>", "")
+    return HTML_COMMENT.sub("", fix).strip()[:PRIOR_FIX_LIMIT]
+
+
 def earlier_findings(threads, author=None, author_team=False):
     """Return the bot's findings, whether a person replied, and who resolved a rechecked one."""
     found = []
@@ -2173,6 +2180,7 @@ def earlier_findings(threads, author=None, author_team=False):
         comments = t["comments"]["nodes"]
         entry = {"id": t["id"], "comment": comments[0].get("databaseId"), "path": t["path"],
                  "line": t["line"], "status": status, "finding": prior_text(finding),
+                 "fix": prior_fix(finding),
                  "message": MESSAGE_MARK in comments[0]["body"],
                  "optional": OPTIONAL_FIX in finding,
                  "replied": any(written_by(c, "User") for c in comments[1:])}

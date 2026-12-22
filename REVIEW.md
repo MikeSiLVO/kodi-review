@@ -28,7 +28,7 @@ These files in `.kodi-review-run/` were prepared for you:
 - `dropped.json`: only after an earlier review: the candidates it weighed and did not report, each
   with an `id`, `place`, `problem`, `reason` and `proof`.
 - `prior.json`: your earlier findings on this pull request, each with an `id`, its `finding`
-  text opening with its severity, and a `status`:
+  text opening with its severity, the `fix` you suggested in it, and a `status`:
   `open`, or settled as `fixed`, `withdrawn` (shown wrong, or its case stated as wanted or, for
   an optional fix, as staying as it is),
   `accepted` (the team chose to merge with it) or `resolved` (a person closed the thread). A
@@ -299,8 +299,8 @@ The same problem, whatever line it now sits on, is already one of these; it goes
 `covered`, with `proof` naming which. A different problem at the same spot is new.
 - a `prior.json` finding, whatever its `status`, except a `fixed` one whose problem `new.diff`
   brings back, which is new;
-- one of your findings; another place or input with the same root cause goes in that finding's
-  `problem` instead, under "Each finding";
+- one of your findings; another place or input with the same root cause, or another fault in the
+  same text, goes in that finding's `problem` instead, under "Each finding";
 - a finding `backport.masters` lists as open in the backport's files;
 - a shared id that the id rule under "Other open pull requests" leaves to the other pull request;
 - something missing here that another of the author's open pull requests already does, unless
@@ -599,7 +599,10 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   hold, and leave the sentence out when you cannot tell. The problem and its proof rest on nothing
   that is new or changed since that review, whether in `new.diff`, the carried code, the
   description, the commit messages, a comment or another pull request. `last-review.md` neither
-  names the problem nor says the part it is in was skipped.
+  names the problem nor says the part it is in was skipped. When the code at fault does what a
+  `fix` in `prior.json` asked for, and following that `fix` is what causes the problem, end
+  `problem` with exactly "The fix I suggested earlier caused this." and leave the other sentence
+  out.
 - `fix`: the concrete change, checked against the code: follow it through every path that reads
   or writes the state it changes, not only the path the finding is about. When it names a place in
   the code (where a timer starts, a lock is taken, a check returns), read the calls around that
@@ -618,6 +621,13 @@ One finding per root cause: report it once, name in `problem` each other place a
 to that cause, and make `fix` close all of them. When the cause loses a whole object or set (a
 CFileItem rebuilt from its path alone loses what GetProperty(), GetMimeType() and ContentLookup()
 returned), name each lost part that later code reads, not only the one you followed.
+
+A text is the exception: all the faults in one string, help text, comment or commit message that
+pass "Deciding each candidate" are one finding, whatever their causes, at the severity of the worst
+of them. A promise in the text that the code should keep is a code problem, not a fault in the
+text, and stays its own finding. Before you report a fault in a text the change adds or edits, read
+that text to its end for others, and give the whole corrected sentence, or the whole text when
+several sentences change, in `fix`, unless the fix is to delete the text.
 
 Keep the fix of a `Minor` finding in proportion. Look first for a small change that closes it, and
 give that one. When every change that closes it is large, name the trade-off in `fix` instead of
