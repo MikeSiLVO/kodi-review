@@ -268,10 +268,18 @@ FFMPEG_CALLS = re.compile(r"\b(?:avcodec|avformat|avfilter|avutil|av_frame|av_pa
                           r"|av_hwdevice|av_hwframe|sws|swr)_\w+\s*\(|\bAV(?:CodecContext|Frame"
                           r"|Packet|FormatContext|Stream|PixelFormat|BufferRef|HWDeviceContext"
                           r"|HWFramesContext)\b")
-FFMPEG_VERSION_FILE = "tools/depends/target/ffmpeg/FFMPEG-VERSION"
-FFMPEG_MIRROR = "https://mirrors.kodi.tv/build-deps/sources"
-FFMPEG_DIRS = ("libavcodec", "libavformat", "libavfilter", "libavutil", "libswscale",
-               "libswresample")
+BLURAY_CALLS = re.compile(r"^diff --git a/xbmc/cores/VideoPlayer/DVDInputStreams/DVDInputStreamBlu"
+                          r"|\bbd_[a-z]\w*\s*\(|\bBD_(?:EVENT|OVERLAY|VK)_[A-Z]"
+                          r"|\bBLURAY_(?:TITLE|DISC|CLIP|STREAM)_INFO\b", re.M)
+NFS_CALLS = re.compile(r"^diff --git a/xbmc/filesystem/NFS|\bnfs_[a-z]\w*\s*\("
+                       r"|\bstruct nfs(?:_context|fh)\b", re.M)
+LIB_MIRROR = "https://mirrors.kodi.tv/build-deps/sources"
+PINNED_LIBS = (
+    (FFMPEG_CALLS, "tools/depends/target/ffmpeg/FFMPEG-VERSION",
+     ("libavcodec", "libavformat", "libavfilter", "libavutil", "libswscale", "libswresample")),
+    (BLURAY_CALLS, "tools/depends/target/libbluray/LIBBLURAY-VERSION", ("src",)),
+    (NFS_CALLS, "tools/depends/target/libnfs/LIBNFS-VERSION",
+     ("include", "lib", "mount", "nfs", "nfs4", "nlm", "portmap")))
 DRM_CALLS = re.compile(r"^diff --git a/xbmc/windowing/gbm/|\bdrmMode\w+\s*\(|\bDRM_MODE_[A-Z_]+",
                        re.M)
 LINUX_TAG = "v6.18"
@@ -4367,43 +4375,45 @@ def cmd_recall():
 
 
 def cmd_libs():
-    """Fetch into lib/ the source of the libraries the diff calls, for claims about them."""
+    """Fetch into lib/ source of the libraries the diff calls or whose Kodi files it touches."""
     try:
         diff = (RUN_DIR / "full.diff").read_text(errors="replace")
     except OSError:
         return
-    if FFMPEG_CALLS.search(diff):
-        fetch_ffmpeg()
+    for calls, version_file, folders in PINNED_LIBS:
+        if calls.search(diff):
+            fetch_pinned(version_file, folders)
     if DRM_CALLS.search(diff):
         fetch_linux()
 
 
-def fetch_ffmpeg():
-    """Fetch into lib/ the FFmpeg libraries Kodi pins at the base commit, once the hash matches."""
+def fetch_pinned(version_file, folders):
+    """Fetch into lib/ a library's source as Kodi pins it at the base, once the hash matches."""
     try:
-        pinned = request("GET", f"/repos/{UPSTREAM}/contents/{FFMPEG_VERSION_FILE}"
+        pinned = request("GET", f"/repos/{UPSTREAM}/contents/{version_file}"
                          f"?ref={os.environ['BASE_SHA']}", raw=True).decode()
         fields = dict(line.split("=", 1) for line in pinned.splitlines() if "=" in line)
-        name = f"{fields['LIBNAME']}-{fields['VERSION']}"
-        ask = urllib.request.Request(f"{FFMPEG_MIRROR}/{name}.tar.xz",
+        archive = (fields["ARCHIVE"].strip().replace("$(LIBNAME)", fields["LIBNAME"].strip())
+                   .replace("$(VERSION)", fields["VERSION"].strip()))
+        ask = urllib.request.Request(f"{LIB_MIRROR}/{archive}",
                                      headers={"User-Agent": "kodi-review"})
         with urllib.request.urlopen(ask, timeout=120) as resp:
             data = resp.read()
     except (OSError, KeyError) as err:
-        print(f"FFmpeg source unavailable: {err}", file=sys.stderr)
+        print(f"No source for {version_file}: {err}", file=sys.stderr)
         return
     if hashlib.sha512(data).hexdigest() != fields.get("SHA512", "").strip().lower():
-        print(f"{name}.tar.xz does not match its pinned SHA512; not unpacked.", file=sys.stderr)
+        print(f"{archive} does not match its pinned SHA512; not unpacked.", file=sys.stderr)
         return
     try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as tar:
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             wanted = [m for m in tar.getmembers()
-                      if m.name.partition("/")[2].split("/")[0] in FFMPEG_DIRS]
+                      if m.name.partition("/")[2].split("/")[0] in folders]
             tar.extractall(LIB_DIR, members=wanted, filter="data")
     except tarfile.TarError as err:
-        print(f"{name}.tar.xz not unpacked: {err}", file=sys.stderr)
+        print(f"{archive} not unpacked: {err}", file=sys.stderr)
         return
-    print(f"FFmpeg {fields['VERSION']} source in {LIB_DIR / name}")
+    print(f"{archive} source in {LIB_DIR}")
 
 
 def fetch_linux():

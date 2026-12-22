@@ -55,13 +55,17 @@ These files in `.kodi-review-run/` were prepared for you:
   another name; search for those yourself.
 - `tests.txt`: the test files that include a header the diff touches. They state how that code
   is meant to behave; read the relevant ones before judging a change to it.
-- `lib/`: FFmpeg's source at the version Kodi's depends build pins, in `lib/ffmpeg-<version>/`,
-  only when the diff calls FFmpeg, and the Linux kernel's DRM core and headers, in
+- `lib/`: library source at the version Kodi's depends build pins: FFmpeg in
+  `lib/ffmpeg-<version>/`, only when the diff calls FFmpeg; libbluray in
+  `lib/libbluray-<version>/`, only when the diff calls libbluray or touches
+  `DVDInputStreamBluray.*`; libnfs in `lib/libnfs-libnfs-<version>/`, only when the diff calls
+  libnfs or touches `xbmc/filesystem/NFS*`. The Linux kernel's DRM core and headers are in
   `lib/linux-<tag>/`, only when the diff touches DRM code. Search a folder by giving it as the
   path. Read the source, or an `external` fact in `knowledge.md`, before you rely on how the
-  library or the kernel behaves, such as which thread runs a callback or what a call
-  returns or refuses, and name in the finding the version, or for the kernel the tag, taken from
-  the folder name: distributions build Kodi with other FFmpeg versions and run other kernels.
+  library or the kernel behaves, such as which thread runs a callback, when the library sends an
+  event, or what a call returns or refuses, and name in the finding the version, or for the
+  kernel the tag, taken from the folder name: distributions build Kodi with other library
+  versions and run other kernels.
 - `knowledge.md`, also at the end of these instructions: facts about Kodi for every area whose
   paths or code the diff touches: real inputs that break code, invariants, outside behavior, past
   traps and conventions, one per line with what to check and where. Use them to choose the inputs and

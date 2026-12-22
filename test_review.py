@@ -1,7 +1,10 @@
 """Offline tests for the review helpers: patch comparison, label rules, Where it stands block."""
 
+import bz2
+import gzip
 import io
 import json
+import lzma
 import os
 import re
 import shutil
@@ -3610,45 +3613,59 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][-1], "repos/o/bot/actions/artifacts/2/zip")
 
     def test_libs_follow_the_calls_in_the_diff(self):
-        """FFmpeg comes for a libav call, the kernel's DRM files for GBM code, neither otherwise."""
-        cases = {"+  avcodec_send_packet(ctx, pkt);\n": (1, 0),
-                 "diff --git a/xbmc/windowing/gbm/DRMAtomic.cpp b/x\n": (0, 1),
-                 "+  int a = b;\n": (0, 0)}
-        for diff, (ffmpeg, linux) in cases.items():
+        """A library comes for its calls or Kodi's file on it, the kernel's DRM files for GBM."""
+        cases = {"+  avcodec_send_packet(ctx, pkt);\n": (["FFMPEG"], 0),
+                 "+  bd_get_event(m_bd, &m_event);\n": (["LIBBLURAY"], 0),
+                 "   case BD_EVENT_POPUP:\n": (["LIBBLURAY"], 0),
+                 "diff --git a/xbmc/cores/VideoPlayer/DVDInputStreams/DVDInputStreamBluray.h b/x\n":
+                     (["LIBBLURAY"], 0),
+                 "+  nfs_pread(ctx, fh, buf, size, 0);\n": (["LIBNFS"], 0),
+                 "diff --git a/xbmc/filesystem/NFSFile.cpp b/x\n": (["LIBNFS"], 0),
+                 "+  avcodec_open2(c); nfs_close(ctx, fh);\n": (["FFMPEG", "LIBNFS"], 0),
+                 "diff --git a/xbmc/windowing/gbm/DRMAtomic.cpp b/x\n": ([], 1),
+                 "+  if (m_type == BLURAY_PLAYLIST) nfs = GetNfs();\n": ([], 0)}
+        for diff, (libs, linux) in cases.items():
             with self.subTest(diff=diff), tempfile.TemporaryDirectory() as tmp, \
                     mock.patch.object(review, "RUN_DIR", Path(tmp)), \
-                    mock.patch.object(review, "fetch_ffmpeg") as got_ffmpeg, \
+                    mock.patch.object(review, "fetch_pinned") as got, \
                     mock.patch.object(review, "fetch_linux") as got_linux:
                 (Path(tmp) / "full.diff").write_text(diff)
                 review.cmd_libs()
-                self.assertEqual((got_ffmpeg.call_count, got_linux.call_count), (ffmpeg, linux))
+                fetched = [Path(call.args[0]).name for call in got.call_args_list]
+                self.assertEqual(fetched, [f"{lib}-VERSION" for lib in libs])
+                self.assertEqual(got_linux.call_count, linux)
 
-    def ffmpeg(self, archive, digest):
-        """Run the FFmpeg fetch on a served tarball and pinned hash; return the .c files it left."""
-        pinned = f"LIBNAME=ffmpeg\nVERSION=9.1\nSHA512={digest}\n".encode()
+    def unpacked(self, archive, digest, kind="xz"):
+        """Run a library fetch on a served tarball and pinned hash; return the .c files it left."""
+        pinned = (f"LIBNAME=ffmpeg\nVERSION=9.1\nARCHIVE=$(LIBNAME)-$(VERSION).tar.{kind}\n"
+                  f"SHA512={digest}\n").encode()
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = archive
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "LIB_DIR", Path(tmp, "lib")), \
                 mock.patch.dict(os.environ, {"BASE_SHA": "b" * 40}), \
                 mock.patch.object(review, "request", return_value=pinned), \
-                mock.patch.object(review.urllib.request, "urlopen", return_value=response), \
+                mock.patch.object(review.urllib.request, "urlopen", return_value=response) as ask, \
                 mock.patch("builtins.print"):
-            review.fetch_ffmpeg()
+            review.fetch_pinned("tools/depends/target/ffmpeg/FFMPEG-VERSION", ("libavcodec",))
+            self.assertTrue(ask.call_args.args[0].full_url.endswith(f"/ffmpeg-9.1.tar.{kind}"))
             return sorted(str(path.relative_to(tmp)) for path in Path(tmp).rglob("*.c"))
 
-    def test_ffmpeg_unpacks_only_the_libraries_of_a_matching_archive(self):
-        """A verified archive yields its library folders; a mismatched digest unpacks nothing."""
+    def test_a_pinned_library_unpacks_only_its_folders_of_a_matching_archive(self):
+        """A verified xz, bz2 or gz archive yields only the wanted folders; a mismatch, none."""
         archive = io.BytesIO()
-        with review.tarfile.open(fileobj=archive, mode="w:xz") as tar:
+        with review.tarfile.open(fileobj=archive, mode="w") as tar:
             for name in ("ffmpeg-9.1/libavcodec/decode.c", "ffmpeg-9.1/fftools/ffmpeg.c"):
                 info = review.tarfile.TarInfo(name)
                 info.size = 4
                 tar.addfile(info, io.BytesIO(b"int;"))
-        data = archive.getvalue()
-        digest = review.hashlib.sha512(data).hexdigest()
-        self.assertEqual(self.ffmpeg(data, digest), ["lib/ffmpeg-9.1/libavcodec/decode.c"])
-        self.assertEqual(self.ffmpeg(data, "0" * 128), [])
+        for kind, compress in (("xz", lzma.compress), ("bz2", bz2.compress), ("gz", gzip.compress)):
+            data = compress(archive.getvalue())
+            digest = review.hashlib.sha512(data).hexdigest()
+            with self.subTest(kind=kind):
+                self.assertEqual(self.unpacked(data, digest, kind),
+                                 ["lib/ffmpeg-9.1/libavcodec/decode.c"])
+                self.assertEqual(self.unpacked(data, "0" * 128, kind), [])
 
 
 class TouchesTests(unittest.TestCase):
