@@ -36,6 +36,9 @@ const VERDICT_STATES = new Set(["approved", "changes_requested"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
 const LIMIT_NOTE = /^<!-- kodi-review refused (limit|queued) until=(\S+) -->/;
+const WAITING_STARTS = 3;
+// time for a review in parts to finish
+const REPORT_TIME = 90 * 60000;
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
 const SWEEP_CRON = "17 4 * * *";
@@ -316,7 +319,7 @@ async function trackReviewComment(payload, repo, db) {
   return true;
 }
 
-/** Store a new or moved summary and pending builds, mark its backports due; keep its masters. */
+/** Store a new or moved summary, pending builds and masters; end its wait, mark backports due. */
 async function trackSummary(payload, repo, db, sha) {
   const { comment, issue: { number } } = payload;
   const from = payload.changes?.body?.from || "";
@@ -340,12 +343,18 @@ async function trackSummary(payload, repo, db, sha) {
       ? db.prepare("INSERT OR REPLACE INTO builds (repo, pr, sha) VALUES (?, ?, ?)")
         .bind(repo, number, sha)
       : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
+    db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number),
     ...masters]);
   return true;
 }
 
-/** Store the bot's checks, its finished or moved summaries and its limit and queued notes. */
+/** Return a time in the form the bot's limit and queued notes carry, which sorts as text. */
+function noteTime(ms) {
+  return `${new Date(ms).toISOString().slice(0, 19)}Z`;
+}
+
+/** Store checks, summaries and waits; new or moved summary ends a wait, queued note holds all. */
 async function trackIssueComment(payload, repo, db) {
   const comment = payload.comment;
   if (comment?.user?.login !== BOT) return false;
@@ -359,11 +368,20 @@ async function trackIssueComment(payload, repo, db) {
   if (!payload.issue.pull_request) return false;
   const reviewedSha = FINISHED_SUMMARY.exec(comment.body || "")?.[1];
   if (reviewedSha !== undefined) return trackSummary(payload, repo, db, reviewedSha);
+  if (created && SUMMARY.test(comment.body || "")) {
+    const { meta } = await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?")
+      .bind(repo, number).run();
+    return meta.changes > 0;
+  }
   const [, kind, due] = LIMIT_NOTE.exec(comment.body || "") || [];
   // a queued review that fails again moves its note's time on instead of posting a new note
   if (!due || !(created || (kind === "queued" && payload.action === "edited"))) return false;
-  await db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
-    .bind(repo, number, due).run();
+  await db.batch([
+    db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
+      .bind(repo, number, due),
+    // out of usage for one review is out for all
+    ...kind === "queued"
+      ? [db.prepare("UPDATE waiting SET due = ? WHERE due < ?").bind(due, due)] : []]);
   return true;
 }
 
@@ -398,18 +416,24 @@ export async function track(event, payload, allowed, db) {
   return false;
 }
 
-/** Resume the review each pull request waits for once its time has come; drop it if started. */
+/** Resume the longest due review and move its time on; drop due ones started three times. */
 export async function resumeWaiting(db, send, now = Date.now()) {
-  const { results } = await db.prepare("SELECT repo, pr, due FROM waiting").all();
-  for (const row of results.filter((r) => Date.parse(r.due) <= now)) {
-    const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "", mode: "review",
-      source: "push" });
-    if (reply.ok) {
-      await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?")
-        .bind(row.repo, row.pr).run();
-    } else {
-      console.log(`${row.repo}#${row.pr}: waiting review not started, ${reply.status}`);
-    }
+  const { results: spent } = await db.prepare(
+    "DELETE FROM waiting WHERE starts >= ? AND due <= ? RETURNING repo, pr")
+    .bind(WAITING_STARTS, noteTime(now)).all();
+  for (const row of spent) {
+    console.log(`${row.repo}#${row.pr}: waiting review dropped, ${WAITING_STARTS} starts`);
+  }
+  const { results: [row] } = await db.prepare(
+    "SELECT repo, pr FROM waiting WHERE due <= ? ORDER BY due LIMIT 1").bind(noteTime(now)).all();
+  if (!row) return;
+  const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "", mode: "review",
+    source: "push" });
+  if (reply.ok) {
+    await db.prepare("UPDATE waiting SET due = ?, starts = starts + 1 WHERE repo = ? AND pr = ?")
+      .bind(noteTime(now + REPORT_TIME), row.repo, row.pr).run();
+  } else {
+    console.log(`${row.repo}#${row.pr}: waiting review not started, ${reply.status}`);
   }
 }
 

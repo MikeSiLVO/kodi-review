@@ -771,15 +771,60 @@ test("a limit note stores its pull request until the review is due, and starts i
     await resumeWaiting(db, send, Date.parse("2026-12-04T18:40:59Z"));
     assert.equal(sent.length, 0);
     await resumeWaiting(db, send, Date.parse("2026-12-04T18:41:00Z"));
-    await resumeWaiting(db, send, Date.parse("2026-12-04T18:51:00Z"));
+    await resumeWaiting(db, send, Date.parse("2026-12-04T18:42:00Z"));
+    await resumeWaiting(db, send, Date.parse("2026-12-04T18:43:00Z"));
     const run = { pr: "8", repo: "xbmc/xbmc", comment: "", mode: "review", source: "push" };
     assert.deepEqual(sent, [run, run]);
-    assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM waiting").get().n, 0);
-    await track("issue_comment", botNote(note), REPOS, db);
     const closed = { action: "closed", repository: { full_name: "xbmc/xbmc" },
       pull_request: { number: 8, state: "closed" } };
     await track("pull_request", closed, REPOS, db);
     assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM waiting").get().n, 0);
+  });
+
+test("a started review waits on until a summary reports it, three starts at most", async (t) => {
+  t.mock.method(console, "log", () => {});
+  const db = store();
+  const note = "<!-- kodi-review refused queued until=2026-12-04T18:00:00Z -->\nQueued.";
+  const summary = (text, sha = "a") => `<!-- kodi-review sha=${sha.repeat(40)} -->\n${text}`;
+  const waits = () => db.sqlite.prepare("SELECT count(*) AS n FROM waiting").get().n;
+  let sent = 0;
+  const send = async () => ({ ok: Boolean(++sent) });
+  const at = (time) => resumeWaiting(db, send, Date.parse(`2026-12-04T${time}:00Z`));
+  await track("issue_comment", botNote(note), REPOS, db);
+  for (const [time, starts, left] of [["18:00", 1, 1], ["19:29", 1, 1], ["19:30", 2, 1],
+    ["21:00", 3, 1], ["22:29", 3, 1], ["22:30", 3, 0]]) {
+    await at(time);
+    assert.deepEqual([sent, waits()], [starts, left], time);
+  }
+  const edited = (body, from) => ({ ...botNote(body), action: "edited",
+    changes: { body: { from } } });
+  const old = summary("### Ready to merge\nFine.");
+  for (const [event, left] of [[botNote(old), 0], [botNote(summary("It did not finish.")), 0],
+    [edited(summary("### Ready to merge\nFine.", "b"), old), 0],
+    [edited(summary("### Ready to merge\nStill fine."), old), 1]]) {
+    await track("issue_comment", botNote(note), REPOS, db);
+    await track("issue_comment", event, REPOS, db);
+    assert.equal(waits(), left, event.comment.body);
+  }
+});
+
+test("due reviews start one a minute, and one out of usage holds the rest to its time",
+  async (t) => {
+    t.mock.method(console, "log", () => {});
+    const db = store();
+    db.sqlite.exec(`INSERT INTO waiting (repo, pr, due) VALUES
+      ('xbmc/xbmc', 1, '2026-12-04T18:02:00Z'), ('xbmc/xbmc', 2, '2026-12-04T18:01:00Z'),
+      ('xbmc/xbmc', 3, '2026-12-04T18:03:00Z'), ('xbmc/xbmc', 4, '2026-12-05T09:00:00Z')`);
+    const sent = [];
+    const send = async (inputs) => ({ ok: Boolean(sent.push(inputs.pr)) });
+    await resumeWaiting(db, send, Date.parse("2026-12-04T18:05:00Z"));
+    await resumeWaiting(db, send, Date.parse("2026-12-04T18:06:00Z"));
+    assert.deepEqual(sent, ["2", "1"]);
+    const queued = "<!-- kodi-review refused queued until=2026-12-04T18:37:00Z -->\nQueued.";
+    await track("issue_comment", botNote(queued, { number: 2, pull_request: {} }), REPOS, db);
+    assert.deepEqual(db.sqlite.prepare("SELECT pr, due, starts FROM waiting ORDER BY pr").all()
+      .map((r) => `${r.pr} ${r.due} ${r.starts}`), ["1 2026-12-04T19:36:00Z 1",
+      "2 2026-12-04T18:37:00Z 0", "3 2026-12-04T18:37:00Z 0", "4 2026-12-05T09:00:00Z 0"]);
   });
 
 test("the bot's commits checks are stored, and their reactions name the check", async () => {
@@ -922,7 +967,8 @@ test("the minute cron dispatches the feedback job once per new 👎 and only rec
 test("the minute cron starts a review whose wait is over, and the other cron does not",
   async (t) => {
     const db = store();
-    db.sqlite.exec("INSERT INTO waiting VALUES ('xbmc/xbmc', 8, '2026-12-01T18:41:00Z')");
+    db.sqlite.exec("INSERT INTO waiting (repo, pr, due) "
+      + "VALUES ('xbmc/xbmc', 8, '2026-12-01T18:41:00Z')");
     const dispatched = [];
     t.mock.method(globalThis, "fetch", async (url) => {
       dispatched.push(String(url));
