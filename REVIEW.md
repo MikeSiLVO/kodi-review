@@ -29,10 +29,11 @@ These files in `.kodi-review-run/` were prepared for you:
   with an `id`, `place`, `problem`, `reason` and `proof`.
 - `prior.json`: your earlier findings on this pull request, each with an `id`, its `finding`
   text opening with its severity, and a `status`:
-  `open`, or settled as `fixed`, `withdrawn` (shown wrong, or its case stated as wanted),
+  `open`, or settled as `fixed`, `withdrawn` (shown wrong, or its case stated as wanted or, for
+  an optional fix, as staying as it is),
   `accepted` (the team chose to merge with it) or `resolved` (a person closed the thread). A
   `resolved` finding with `recheck` true is not settled: check it for `fixed`, `withdrawn` or
-  `stands`.
+  `stands`. `optional` true marks a finding whose fix you posted as "Optional.".
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
   the whole change merges into Kodi 22, as a cherry-pick would: `Merges into Kodi 22 without
@@ -613,6 +614,18 @@ to that cause, and make `fix` close all of them. When the cause loses a whole ob
 CFileItem rebuilt from its path alone loses what GetProperty(), GetMimeType() and ContentLookup()
 returned), name each lost part that later code reads, not only the one you followed.
 
+Keep the fix of a `Minor` finding in proportion. Look first for a small change that closes it, and
+give that one. When every change that closes it is large, name the trade-off in `fix` instead of
+working the change out. A change is large when it needs a new database column or schema version, a
+new setting or saved file, a new JSON-RPC, Python, builtin or add-on API, a change to the name,
+parameters or result format of such an API the base already has, or a rework of code the pull
+request does not otherwise touch. Such a `fix` starts with "Optional.", then says in at most three
+more sentences what stays wrong when the author leaves it, what closing it would take (for example
+"a new artist column"), and that the author can leave it by writing in the description or a code
+comment that this case stays as it is. `summary` and `next_step` do not ask for the large change
+either. The size of a fix only shapes `fix`: it never drops a candidate and never lowers a
+severity, so a `Moderate` or `Serious` finding always gets its concrete change.
+
 ## The rest of the result
 
 - `summary`: one or two sentences giving the reason for the verdict. With no findings, no
@@ -704,7 +717,8 @@ returned), name each lost part that later code reads, not only the one you follo
   finding is not fixed: leave its `id` out. While that finding is open or in `stands`, count it in
   `verdict` and name in `summary` the input that still fails.
 - `withdrawn`: each `prior.json` finding, open or with `recheck` true, that is not Serious and
-  whose exact case the description or a code comment at head states as wanted: its `id`, and
+  whose exact case the description or a code comment at head states as wanted, or, for a `Minor`
+  finding with `optional` true, says stays as it is: its `id`, and
   `reason`, one sentence naming the description or the comment's file and what the text says. A
   general statement that does not name the finding's case does not count; leave the finding out
   when unsure. A withdrawn finding is settled: never also list it in `fixed` or

@@ -2135,6 +2135,19 @@ class PriorTests(unittest.TestCase):
         self.assertTrue(review.flagged_message(found))
         self.assertFalse(review.flagged_message([dict(found[0], status="fixed"), found[1]]))
 
+    def test_an_optional_fix_is_read_back(self):
+        """A finding posted with an optional fix reads back as optional, folded or not."""
+        finding = {"severity": "Minor", "title": "A namesake's details stay",
+                   "problem": "The old biography is kept.", "fix": "Optional. It needs a column."}
+        body = review.finding_text(finding)
+        folded = review.fold_finding(review.FIXED_NOTE.format("a" * 12), body)
+        plain = review.finding_text(dict(finding, fix="Clear it. Optional."))
+        found = review.earlier_findings([self.thread("T1", ["kodi-review"], body=body),
+                                         self.thread("T2", ["kodi-review"], body=folded),
+                                         self.thread("T3", ["kodi-review"], body=plain)])
+        self.assertEqual([f["optional"] for f in found], [True, True, False])
+        self.assertNotIn("Optional", found[0]["finding"])
+
     def test_a_reworded_flagged_message_asks_for_a_message_check(self):
         """Kept code with reworded commits under an open message finding writes the check input."""
         flagged = [{"id": "T1", "status": "open", "message": True}]

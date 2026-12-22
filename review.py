@@ -358,6 +358,7 @@ SETTLED = re.compile(r"^\*\*(Fixed in|Withdrawn:|Accepted by)[^\n]*\n\n"
                      r"(\*\*(?:Serious|Moderate|Minor)\b.*)", re.S)
 SETTLED_STATUS = {"Fixed in": "fixed", "Withdrawn:": "withdrawn", "Accepted by": "accepted"}
 MESSAGE_MARK = "<!-- kodi-review message -->"
+OPTIONAL_FIX = "**Fix:** Optional."
 MESSAGES_EFFORT = "low"
 CHANGES_SCOPE = ", changes since the last review only"
 MESSAGES_SCOPE = ", commit messages only since the last review"
@@ -2084,6 +2085,7 @@ def earlier_findings(threads, author=None, author_team=False):
         entry = {"id": t["id"], "comment": comments[0].get("databaseId"), "path": t["path"],
                  "line": t["line"], "status": status, "finding": prior_text(finding),
                  "message": MESSAGE_MARK in comments[0]["body"],
+                 "optional": OPTIONAL_FIX in finding,
                  "replied": any(written_by(c, "User") for c in comments[1:])}
         if status == "resolved" and (comments[0].get("createdAt") or "") >= RECHECK_FROM:
             entry.update(recheck_facts(t, author, author_team))
