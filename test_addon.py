@@ -379,8 +379,8 @@ class IndexTests(unittest.TestCase):
                 raise addon.SkinError("404")
             target.write_bytes(link.encode())
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(addon, "download", side_effect=fetch), \
-                mock.patch.object(addon.time, "sleep") as sleep:
+                mock.patch.object(skin, "download", side_effect=fetch), \
+                mock.patch.object(skin.time, "sleep") as sleep:
             folder = Path(tmp)
             addon.fetch_indexes(folder)
             self.assertEqual((folder / "q.xml.gz").read_bytes(),

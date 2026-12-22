@@ -116,10 +116,13 @@ def clean(scratch):
 
 
 def cached(link, cache):
-    """Return a download stand-in that fetches a link once, then copies it from the cache."""
+    """Return a download stand-in that keeps one link's file in the cache and fetches any other."""
     real = skin.download
 
-    def fetch(_link, target):
+    def fetch(asked, target):
+        if asked != link:
+            real(asked, target)
+            return
         if not cache.exists():
             cache.parent.mkdir(parents=True, exist_ok=True)
             real(link, cache)

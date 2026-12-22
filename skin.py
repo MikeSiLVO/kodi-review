@@ -5,11 +5,13 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
 import stat
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -57,6 +59,8 @@ MARKUP = re.compile(r"([\\`*_\[\]#|~!])")
 ISSUE_REF = re.compile(r"#(?=\d)")
 USER_AGENT = "kodi-review"
 DEFAULT_PORTS = {"http": 80, "https": 443}
+INDEX_URL = "https://mirrors.kodi.tv/addons/{}/addons.xml.gz"
+INDEX_RETRY_PAUSES = (10, 30)
 
 
 class SkinError(Exception):
@@ -126,6 +130,20 @@ def download(link, target):
                 out.write(chunk)
     except (urllib.error.URLError, TimeoutError, OSError) as err:
         raise SkinError(f"could not download {code(link[:200])}: {code(str(err)[:200])}") from err
+
+
+def fetch_index(branch, target, pauses=INDEX_RETRY_PAUSES):
+    """Fetch one branch's add-on index unless the file is there, retrying after each pause."""
+    for pause in (*pauses, None):
+        if target.exists() and target.stat().st_size:
+            break
+        try:
+            download(INDEX_URL.format(branch), target)
+        except SkinError as err:
+            print(f"No {branch} index: {err}")
+            target.unlink(missing_ok=True)
+            if pause:
+                time.sleep(pause)
 
 
 def safe_name(name):
@@ -306,6 +324,8 @@ def validate(tree, skin, release, kodi, out):
     args = ["validate", "--isolated", "--release", release]
     if kodi:
         args += ["--kodi-path", "/check"]
+    if (tree / ".index").is_dir():
+        args += ["--index", "/check/.index"]
     return run_kdk(tree, out, *args, f"/check/{skin}")
 
 
@@ -366,11 +386,21 @@ def existing(head_rows, rows):
     return [[*kind, n] for kind, n in counts.items() if n > 0]
 
 
+def add_index(release, index, trees):
+    """Add the release's add-on index to each tree, fetched if missing, for kdk's import check."""
+    index.mkdir(parents=True, exist_ok=True)
+    fetch_index(release, index / f"{release}.xml.gz")
+    for tree in trees:
+        shutil.copytree(index, tree / ".index", copy_function=os.link)
+
+
 def skin_result(head, base, release, kodi, branch):
     """Run kdk on the head and any base (tree, skin folder) pair; return facts for the comment."""
     tree, skin = head
     info = addon_info(tree / skin / "addon.xml") or {}
     out = tree.parent / f"out-{tree.name}"
+    if not kodi:
+        add_index(release, tree.parent.parent / "index", [side[0] for side in (head, base) if side])
     head_run = validate(tree, skin, release, kodi, out / "head")
     base_run = validate(base[0], base[1], release, kodi, out / "base") if base else None
     sides = ["/check/base/kdk.json"] * bool(base_run) + ["/check/head/kdk.json"]

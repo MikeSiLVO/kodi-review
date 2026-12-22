@@ -341,6 +341,54 @@ class CompareTests(unittest.TestCase):
                          ("muted", True, "theme name"))
 
 
+class IndexTests(unittest.TestCase):
+    """The add-on index kdk checks a skin's imports against."""
+
+    def check(self, kodi, found=True):
+        """Check a skin update with kdk mocked; return its kdk commands and index links tried."""
+        asked, commands = [], []
+
+        def fetch(link, target):
+            asked.append(link)
+            if not found:
+                raise skin.SkinError("404")
+            target.write_bytes(b"index")
+
+        def kdk(tree, _out, *args):
+            held = [p.name for p in tree.glob(".index/*")]
+            commands.append((args[0], "/check/.index" in args, held))
+            return changes(run(), run()) if args[0] == "compare" else run()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(skin, "download", side_effect=fetch), \
+                mock.patch.object(skin.time, "sleep"), \
+                mock.patch.object(skin, "run_kdk", side_effect=kdk):
+            head, base = (Path(tmp) / side / "skin.test" for side in ("head", "base"))
+            for tree in (head, base):
+                (tree / "skin.test").mkdir(parents=True)
+                (tree / "skin.test" / "addon.xml").write_text(SKIN_ADDON)
+            skin.skin_result((head, "skin.test"), (base, "skin.test"), "piers", kodi, "piers")
+        return commands, asked
+
+    def test_skin_gets_its_release_index(self):
+        """Both versions are checked against the release's index, fetched once."""
+        commands, asked = self.check(kodi=False)
+        self.assertEqual(commands, [("validate", True, ["piers.xml.gz"])] * 2
+                         + [("compare", False, [])])
+        self.assertEqual(asked, [skin.INDEX_URL.format("piers")])
+
+    def test_check_runs_without_an_index(self):
+        """A skin is still checked, with an empty index folder, when every index fetch fails."""
+        commands, asked = self.check(kodi=False, found=False)
+        self.assertEqual(commands, [("validate", True, [])] * 2 + [("compare", False, [])])
+        self.assertEqual(len(asked), 3)
+
+    def test_kodi_pull_request_fetches_none(self):
+        """A Kodi pull request's skin is checked with no index."""
+        commands, asked = self.check(kodi=True)
+        self.assertEqual(commands, [("validate", False, [])] * 2 + [("compare", False, [])])
+        self.assertEqual(asked, [])
+
+
 class RenderTests(unittest.TestCase):
     """The skin check comment and the run summary report."""
 

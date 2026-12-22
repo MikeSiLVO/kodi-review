@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -18,12 +17,11 @@ from typing import Any, NamedTuple
 
 from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments, bot_row,
                     diff_sections, hide_summaries, joined, paged, pull_mark, request, unlinked)
-from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, REPORT_LIMIT, SEVERITY_WORDS, USER_AGENT,
-                  OutOfScope, SkinError, check_public, check_sandbox, code, commits_checked,
-                  compared, download, existing, feedback_line, findings, git_tree, kdk_link,
-                  plain, plural,
-                  problems, report_rows, run_kdk, run_link, sandbox_command, severity_section,
-                  skin_part, verdict)
+from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, INDEX_RETRY_PAUSES, REPORT_LIMIT,
+                  SEVERITY_WORDS, USER_AGENT, OutOfScope, SkinError, check_public, check_sandbox,
+                  code, commits_checked, compared, existing, feedback_line, fetch_index, findings,
+                  git_tree, kdk_link, plain, plural, problems, report_rows, run_kdk, run_link,
+                  sandbox_command, severity_section, skin_part, verdict)
 
 RELEASES = {"matrix": "Kodi 19 (Matrix)", "nexus": "Kodi 20 (Nexus)",
             "omega": "Kodi 21 (Omega)", "piers": "Kodi 22 (Piers)", "q": "Kodi 23 (Q)"}
@@ -52,8 +50,6 @@ DEDICATED_REPOS = ("repo-resources", "repo-scrapers", "repo-skins", "repo-webint
 POINT_KINDS = {"xbmc.python.weather": "weather", "xbmc.gui.skin": "skin",
                "xbmc.webinterface": "webinterface", "kodi.resource": "resource",
                "xbmc.metadata.scraper": "metadata"}
-INDEX_URL = "https://mirrors.kodi.tv/addons/{}/addons.xml.gz"
-INDEX_RETRY_PAUSES = (10, 30)
 # Kodi 23 (Q) reads the piers mirror until its own exists
 INDEX_STAND_INS = {"q": "piers"}
 RELEASED_RULES = ("addon.version-not-higher",)
@@ -396,20 +392,6 @@ def provider_rows(meta, addon, base_addon, folder, branch):
         rows.append(bot_row(PULL_CHECK, "addon.provider-changed", "hint",
                             f"{submitter} submits an add-on that {before} submitted last"))
     return rows
-
-
-def fetch_index(branch, target, pauses):
-    """Fetch one branch's index unless the file is there, retrying after each pause."""
-    for pause in (*pauses, None):
-        if target.exists() and target.stat().st_size:
-            break
-        try:
-            download(INDEX_URL.format(branch), target)
-        except SkinError as err:
-            print(f"No {branch} index: {err}")
-            target.unlink(missing_ok=True)
-            if pause:
-                time.sleep(pause)
 
 
 def fetch_indexes(folder):
