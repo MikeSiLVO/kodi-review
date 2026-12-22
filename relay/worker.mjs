@@ -2,6 +2,7 @@ const MENTION = /(?<![\w-])@kodi-review(?![\w-])/i;
 const REVIEW_ASK = /^[\s,:.!]*(?:review\b|$)/i;
 const FORMAT_ASK = /^[\s,:.!]*commits?[\s,:.!]*$/i;
 const HELP_ASK = /^[\s,:.!]*help[\s,:.!?]*$/i;
+const STATUS_ASK = /^[\s,:.!]*status[\s,:.!?]*$/i;
 const SKIN_ASK = /^[\s,:.!]*skin\b/i;
 const ADDON_ASK = /^[\s,:.!]*addon\b/i;
 const FULL_ASK = /^[\s,:.!]*full\b/i;
@@ -14,9 +15,9 @@ export function spoken(body) {
   return body.replace(QUOTED, " ");
 }
 const STRANGERS = new Set(["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]);
-const OPEN_MODES = new Set(["format", "skin", "addon", "help", "feedback"]);
+const OPEN_MODES = new Set(["format", "skin", "addon", "help", "status", "feedback"]);
 const SKIN_REPO_MODES = new Set(["skin", "help", "feedback"]);
-const ADDON_REPO_MODES = new Set(["review", "full", "addon", "help", "feedback"]);
+const ADDON_REPO_MODES = new Set(["review", "full", "addon", "help", "status", "feedback"]);
 const CHECK_ACTIONS = new Set(["opened", "reopened", "synchronize"]);
 const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
 const WEBLATE = "weblate";
@@ -126,8 +127,9 @@ export async function recordChecked(request, env, keys = actionsKeys) {
   return new Response("Recorded", { status: 201 });
 }
 
-const ASKS = [["format", FORMAT_ASK], ["help", HELP_ASK], ["skin", SKIN_ASK],
-  ["addon", ADDON_ASK], ["full", FULL_ASK], ["feedback", FEEDBACK_ASK], ["review", REVIEW_ASK]];
+const ASKS = [["format", FORMAT_ASK], ["help", HELP_ASK], ["status", STATUS_ASK],
+  ["skin", SKIN_ASK], ["addon", ADDON_ASK], ["full", FULL_ASK], ["feedback", FEEDBACK_ASK],
+  ["review", REVIEW_ASK]];
 
 /** Return the thread a comment event is on, the comment's kind and whether it is an issue. */
 function commentThread(event, payload) {
@@ -153,24 +155,49 @@ function repoRefuses(mode, onIssue, skinRepo, addonRepo) {
   return repoRule || ((onIssue || skinRepo) && (!SKIN_REPO_MODES.has(mode) || !skinRepo));
 }
 
-/** Return a new mention's inputs, or null; mode refuse when repo, page or asker rules it out. */
+/** Return what a comment asks for and the text after its mention, or null without a mention. */
+function askIn(body) {
+  const words = spoken(body || "");
+  const at = MENTION.exec(words)?.index;
+  if (at === undefined) return null;
+  const after = words.slice(at + "@kodi-review".length);
+  return { mode: words.slice(0, at).trim() ? "answer" : askedCommand(after), after };
+}
+
+/** Whether the event brings an ask: a new comment, or its writer's edit to ask something else. */
+function newAsk({ action, changes, comment, sender }) {
+  return action === "created" || action === "edited" && changes?.body !== undefined
+    && sender?.login === comment?.user?.login
+    && askIn(changes.body.from)?.mode !== askIn(comment.body)?.mode;
+}
+
+/** Whether the pull request's author wrote the comment as a reply in a line comment's thread. */
+function authorReply(comment, pr) {
+  return Boolean(comment.in_reply_to_id && pr.user?.login) && comment.user?.login === pr.user.login;
+}
+
+/** Whether the asker lacks what the command needs; review.py checks real write access later. */
+function askerRefused({ mode, after }, comment, pr) {
+  const again = (mode === "skin" || mode === "addon") && AGAIN.test(after.split("\n", 1)[0]);
+  return (!OPEN_MODES.has(mode) || again) && STRANGERS.has(comment.author_association)
+    && !(mode === "answer" && authorReply(comment, pr));
+}
+
+/** Return a new ask's inputs, or null; mode refuse when repo, page or asker rules it out. */
 export function trigger(event, payload, allowed, skinRepos = [], addonRepos = []) {
-  if (payload.action !== "created" || !allowed.includes(payload.repository?.full_name)) return null;
+  if (!newAsk(payload) || !allowed.includes(payload.repository?.full_name)) return null;
   const comment = payload.comment;
-  const words = spoken(comment?.body || "");
-  if (!comment || comment.user?.type === "Bot" || !MENTION.test(words)) return null;
+  const asked = askIn(comment?.body);
+  if (!asked || comment.user?.type === "Bot") return null;
   const thread = commentThread(event, payload);
   if (!thread?.pr) return null;
   const { pr, kind, onIssue } = thread;
-  const at = MENTION.exec(words).index;
-  const after = words.slice(at + "@kodi-review".length);
-  const mode = words.slice(0, at).trim() ? "answer" : askedCommand(after);
+  const { mode } = asked;
   const repo = payload.repository.full_name;
-  const again = (mode === "skin" || mode === "addon") && AGAIN.test(after.split("\n", 1)[0]);
   // feedback on a finding stays useful after the merge
   const refused = pr.state !== "open" && mode !== "feedback"
     || repoRefuses(mode, onIssue, skinRepos.includes(repo), addonRepos.includes(repo))
-    || ((!OPEN_MODES.has(mode) || again) && STRANGERS.has(comment.author_association));
+    || askerRefused(asked, comment, pr);
   const run = { pr: String(pr.number), repo, comment: `${kind}/${comment.id}`,
     mode: refused ? "refuse" : mode, source: onIssue ? "issue" : "mention" };
   // a full review runs in the review queue
@@ -259,12 +286,13 @@ async function pushRuns(repo, pr, automatic, get) {
   return modes;
 }
 
-/** Return the answer run for a non-stranger's reply to one of the bot's findings, else null. */
+/** Return the answer run for a non-stranger's or the author's reply to a bot finding, else null. */
 async function replyRuns(event, payload, get) {
   const comment = payload.comment;
   if (event !== "pull_request_review_comment" || payload.action !== "created"
       || !comment?.in_reply_to_id || comment.user?.type === "Bot"
-      || STRANGERS.has(comment.author_association)) return null;
+      || STRANGERS.has(comment.author_association)
+      && !authorReply(comment, payload.pull_request)) return null;
   const repo = payload.repository.full_name;
   const parent = await get(`/repos/${repo}/pulls/comments/${comment.in_reply_to_id}`);
   const body = parent?.body || "";

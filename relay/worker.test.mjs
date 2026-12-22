@@ -108,6 +108,31 @@ test("help alone lists the commands for anyone, skin repos and their issues incl
   assert.equal(asked("@kodi-review help", { issue: { number: 3, state: "open" } }).mode, "refuse");
 });
 
+test("status alone asks where the review stands, from anyone, but not on skin repos", () => {
+  const base = issueComment();
+  const asked = (body, name = "xbmc/xbmc") => trigger("issue_comment", issueComment({
+    repository: { full_name: name }, comment: { ...base.comment, body,
+      author_association: "NONE" } }), [...REPOS, "xbmc/repo-skins", "xbmc/repo-scripts"],
+    ["xbmc/repo-skins"], ["xbmc/repo-scripts"]).mode;
+  assert.equal(asked("@kodi-review status"), "status");
+  assert.equal(asked("@kodi-review: Status?"), "status");
+  assert.equal(asked("@kodi-review status", "xbmc/repo-scripts"), "status");
+  assert.equal(asked("@kodi-review status of the lock"), "refuse");
+  assert.equal(asked("@kodi-review status", "xbmc/repo-skins"), "refuse");
+});
+
+test("an edit asks only when its writer changes what the comment asks for", () => {
+  const edit = (from, body, sender = "dev") => trigger("issue_comment", issueComment({
+    action: "edited", changes: { body: { from } }, sender: { login: sender },
+    comment: { ...issueComment().comment, body, user: { type: "User", login: "dev" } } }), REPOS);
+  assert.equal(edit("This looks wrong.", "@kodi-review feedback it looks wrong").mode, "feedback");
+  assert.equal(edit("@kodi-review comits", "@kodi-review commits").mode, "format");
+  assert.equal(edit("Hm.", "@kodi-review feedback wrong", "maintainer"), null);
+  assert.equal(edit("@kodi-review", "@kodi-review review"), null);
+  assert.equal(edit("@kodi-review why?", "@kodi-review why not?"), null);
+  assert.equal(edit("@kodi-review why?", "Never mind."), null);
+});
+
 test("an ask on a closed thread, an issue or from a stranger comes as a refusal", () => {
   const base = issueComment();
   const refused = [
@@ -471,6 +496,24 @@ test("a member's reply to an open or settled finding asks for an answer", async 
     assert.deepEqual(await followUp("pull_request_review_comment", threadReply(), REPOS, get), [
       { pr: "8", repo: "xbmc/xbmc", comment: "review/6", mode: "answer", source: "reply" }]);
   }
+});
+
+test("a newcomer gets an answer run only in a thread on their own pull request", async () => {
+  const get = lookup({ "/repos/xbmc/xbmc/pulls/comments/4": {
+    user: { login: "kodi-review[bot]" }, body: "**Minor: Typo**" } });
+  const reply = (author, changes = {}) => threadReply({
+    pull_request: { number: 8, state: "open", user: { login: author } },
+    comment: { ...threadReply().comment, author_association: "FIRST_TIME_CONTRIBUTOR",
+      user: { type: "User", login: "dev" }, ...changes } });
+  const event = "pull_request_review_comment";
+  assert.equal((await followUp(event, reply("dev"), REPOS, get))[0].mode, "answer");
+  assert.equal(await followUp(event, reply("other"), REPOS, get), null);
+  const why = { body: "@kodi-review why?" };
+  assert.equal(trigger(event, reply("dev", why), REPOS).mode, "answer");
+  assert.equal(trigger(event, reply("other", why), REPOS).mode, "refuse");
+  assert.equal(trigger(event, reply("dev", { ...why, in_reply_to_id: undefined }), REPOS).mode,
+    "refuse");
+  assert.equal(trigger(event, reply("dev", { body: "@kodi-review" }), REPOS).mode, "refuse");
 });
 
 test("replies by strangers or bots, or to anything but the bot's findings are ignored", async () => {

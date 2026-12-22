@@ -13,8 +13,10 @@ Start a comment with one of these:
 - `@kodi-review feedback` and why: when one of my findings or checks looks wrong, log it for
   review. For the team and the pull request's author.
   [More](https://github.com/MikeSiLVO/kodi-review#feedback)
+- `@kodi-review status`: whether a review is running, waiting or done. Anyone can ask.
+  [More](https://github.com/MikeSiLVO/kodi-review#status)
 - `@kodi-review help`: this list. Anyone can ask.
 
-A reply under one of my findings needs no mention.
+A reply under one of my findings needs no mention. The team and the pull request's author get an answer there.
 After a review, each push that changes the code gets a recheck.
 Once a pull request has my skin check, each push gets a new one.

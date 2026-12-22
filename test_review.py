@@ -2409,7 +2409,7 @@ class TriggerTests(unittest.TestCase):
     def run_trigger(self, comment, access: str | None = "write", asker="issue/5", mode="review",
                     posted=(), skins=(), source="mention", build="kdk=1 style=a", thread=None,
                     told=(), addons=(), base="omega", force=False, files=(), summaries=(),
-                    full=False):
+                    full=False, inline=(), notes=()):
         """Run trigger on fake replies, saving output; return requests and exit code or skip."""
         calls, refusals = [], []
 
@@ -2427,23 +2427,21 @@ class TriggerTests(unittest.TestCase):
             if path.endswith("/issues/7"):
                 return thread or {"state": "open", "pull_request": {}}
             if "/pulls/7/comments" in path:
-                return []
+                return list(inline)
             if "/issues/7/comments" in path and told:
                 return [{"user": {"type": "Bot"}, "body": f"<!-- kodi-review refused {key} -->"}
                         for key in told]
             if "/issues/7/comments" in path:
-                return ([{"user": {"type": "Bot"},
-                          "body": review.format_marker(sha, {"rows": [], "target": base})}
+                bot = {"user": {"type": "Bot"}, "html_url": "https://github.com/o/r/pull/7#c"}
+                return ([dict(bot, body=review.format_marker(sha, {"rows": [], "target": base}))
                          for sha in posted]
-                        + [{"user": {"type": "Bot"},
-                            "body": f"<!-- kodi-review skin sha={sha}@omega kdk=1 style=a -->"}
-                           for sha in skins]
-                        + [{"user": {"type": "Bot"},
-                            "body": f"<!-- kodi-review addon sha={sha}@omega kdk=1 style=a -->"}
-                           for sha in addons]
-                        + [{"user": {"type": "Bot"}, "body": f"<!-- kodi-review sha={sha} -->",
-                            "created_at": when, "html_url": "https://github.com/o/r/pull/7#c"}
-                           for sha, when in summaries])
+                        + [dict(bot, body=f"<!-- kodi-review skin sha={sha}@omega kdk=1 "
+                                          "style=a -->") for sha in skins]
+                        + [dict(bot, body=f"<!-- kodi-review addon sha={sha}@omega kdk=1 "
+                                          "style=a -->") for sha in addons]
+                        + [dict(bot, body=f"<!-- kodi-review sha={sha} -->", created_at=when)
+                           for sha, when in summaries]
+                        + [dict(bot, body=note) for note in notes])
             if path.endswith("/permission"):
                 if access is None:
                     refusals.append(urllib.error.HTTPError(path, 404, "Not Found", Message(), None))
@@ -2647,8 +2645,21 @@ class TriggerTests(unittest.TestCase):
         self.assertEqual(calls[-1], ("POST", f"/repos/{review.REPO}/issues/comments/5/reactions"))
         calls, code = self.run_trigger(self.comment(body="@kodi-review commits"), access="none",
                                        mode="format", posted=["a" * 40])
-        self.assertIn("already posted", str(code))
+        self.assertIn("already posted: https://github.com/o/r/pull/7#c", str(code))
         self.assertEqual(calls[-1], ("POST", f"/repos/{review.REPO}/issues/7/comments"))
+
+    def test_anyone_may_ask_where_the_review_stands(self):
+        """Status alone asks where the review stands, from anyone, with no 👀; not in skin repos."""
+        for body in ("@kodi-review status", "@kodi-review: Status?"):
+            calls, code = self.run_trigger(self.comment(body=body), access="none", mode="status")
+            self.assertIsNone(code, body)
+            self.assertNotIn("POST", [method for method, _ in calls])
+            self.assertFalse(any(path.endswith("/permission") for _, path in calls))
+        self.assertTrue(self.run_trigger(self.comment(body="@kodi-review status of the lock"),
+                                         mode="status")[1])
+        with mock.patch.object(review, "REPO", "xbmc/repo-skins"):
+            code = self.run_trigger(self.comment(body="@kodi-review status"), mode="refuse")[1]
+        self.assertEqual(code, 0)
 
     def test_anyone_may_ask_for_the_skin_check_once_per_head(self):
         """A skin ask needs no write access, and is refused once the head has its skin check."""
@@ -2826,14 +2837,47 @@ class TriggerTests(unittest.TestCase):
                                  ("POST", "/repos/xbmc/repo-scripts/issues/comments/5/reactions"))
 
     def test_low_access_reply_under_a_finding_is_not_told(self):
-        """A reply without a mention from someone without write access ends in silence."""
+        """A reply without a mention ends in silence from anyone but a writer or the author."""
         reply = {"body": "Fixed.", "pull_request_url": "https://api.github.com/repos/o/r/pulls/7",
                  "user": {"login": "dev"}}
-        with mock.patch.object(review, "replies_to_finding", return_value=True):
+        with mock.patch.object(review, "answered_finding", return_value={"id": 4}):
             calls, code = self.run_trigger(reply, "read", asker="review/5", mode="answer",
                                            source="reply")
         self.assertIn("a reply needs write access", str(code))
         self.assertNotIn("POST", [method for method, _ in calls])
+
+    def test_an_author_without_access_is_answered_on_the_reviewed_head(self):
+        """The author's reply under an open finding of the head runs, until the answers run out."""
+        bot = {"login": review.BOT_LOGIN, "type": "Bot"}
+        finding = {"id": 4, "user": bot, "body": "**Minor: A**"}
+        fixed = dict(finding, body="**Fixed in `abc`.**\n\n**Minor: A**")
+        said = [{"id": n, "in_reply_to_id": 4, "user": bot, "body": "It stands."}
+                for n in range(10, 10 + review.AUTHOR_ANSWERS)]
+        head, older = ([(sha * 40, "2026-12-17T14:55:00Z")] for sha in "ab")
+        for login, summaries, inline, runs in (("me", head, [finding], True),
+                                               ("me", head, [finding, *said[1:]], True),
+                                               ("me", head, [finding, *said], False),
+                                               ("me", older, [finding], False),
+                                               ("me", head, [fixed], False),
+                                               ("dev", head, [finding], False)):
+            reply = {"body": "It predates this.", "in_reply_to_id": 4, "user": {"login": login},
+                     "pull_request_url": "https://api.github.com/repos/o/r/pulls/7"}
+            for source, body in (("reply", reply["body"]), ("mention", "@kodi-review why?")):
+                with mock.patch.object(review, "answered_finding", return_value=finding):
+                    code = self.run_trigger(dict(reply, body=body), "read", asker="review/5",
+                                            mode="answer", source=source, summaries=summaries,
+                                            inline=inline)[1]
+                self.assertEqual(code is None, runs, (login, summaries, len(inline), source))
+
+    def test_a_refused_question_names_the_waiting_review(self):
+        """A refused question says the review is queued only while a note shows it waiting."""
+        until = datetime.now(timezone.utc) - timedelta(minutes=5)
+        note = f"{review.QUEUED_MARKER}until={until:%Y-%m-%dT%H:%M:%SZ} -->\nQueued."
+        for notes, told in (([note], True), ([], False)):
+            code = self.run_trigger(self.comment(body="@kodi-review how long?"), "read",
+                                    mode="answer", notes=notes)[1]
+            self.assertIn("Questions need write access", str(code))
+            self.assertEqual(review.QUEUED_NOTE in str(code), told)
 
     def test_relay_refusals_pass_once_told_why(self):
         """A relay refusal passes once told: closed, not a pull request, or no write access."""
@@ -2875,11 +2919,83 @@ class TriggerTests(unittest.TestCase):
             self.assertTrue(body["body"].endswith("Reviews need write access."))
             self.assertNotIn("@someone", body["body"])
 
+    def test_first_words_skip_the_quote_a_comment_opens_with(self):
+        """The quoted ask is the asker's first own line, not the lines they quote above it."""
+        for body, words in (("> <!-- kodi-review refused queued until=x -->\n> Queued.\n\n"
+                             "ok, how long?\nThanks", "ok, how long?"),
+                            ("@kodi-review why?\n> quoted", "@kodi-review why?"), ("", "")):
+            self.assertEqual(review.first_words(body), words)
+
     def test_deleted_comment(self):
         """A deleted comment ends the run with a message, not a traceback."""
         calls, code = self.run_trigger(None)
         self.assertEqual(code, "skipped: The comment that asked for this run has been deleted.")
         self.assertEqual(calls, [("GET", f"/repos/{review.REPO}/issues/comments/5")])
+
+
+class StateTests(unittest.TestCase):
+    """Telling an asker where the review stands."""
+
+    def state(self, *comments, eyes=False, draft=False, head="a", repo="xbmc/xbmc"):
+        """Run the command over comment bodies with times; return the told key and text."""
+        posted = [{"user": {"type": "Bot"}, "body": body, "created_at": when}
+                  for body, when in comments]
+        up = [{"user": {"login": review.BOT_LOGIN}}] if eyes else []
+        with mock.patch.object(review, "paged",
+                               side_effect=lambda path: up if "reactions" in path else posted), \
+                mock.patch.object(review, "request", return_value={
+                    "head": {"sha": head * 40}, "draft": draft}), \
+                mock.patch.object(review, "code_unchanged", return_value=False), \
+                mock.patch.object(review, "REPO", repo), \
+                mock.patch.object(review, "tell") as told, \
+                mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            review.cmd_state()
+        return told.call_args.args
+
+    def note(self, kind, hours):
+        """Return a limit or queued note due that many hours from now, posted long ago."""
+        due = datetime.now(timezone.utc) + timedelta(hours=hours)
+        return (f"<!-- kodi-review refused {kind} until={due:%Y-%m-%dT%H:%M:%SZ} -->\nNote.",
+                "2026-12-01T00:00:00Z")
+
+    def test_a_running_or_waiting_review_is_named_without_a_time_it_can_miss(self):
+        """Only the daily limit gives a time; a queued review never does."""
+        done = (f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine.",
+                "2026-12-02T00:00:00Z")
+        self.assertEqual(self.state(done, eyes=True),
+                         ("status running aaaaaaaaaaaa", review.RUNNING_STATE))
+        self.assertEqual(self.state(done, self.note("queued", -1)),
+                         ("status queued aaaaaaaaaaaa", review.QUEUED_NOTE))
+        self.assertNotRegex(review.QUEUED_NOTE, r"\d|hour|day")
+        key, text = self.state(done, self.note("limit", 5))
+        self.assertTrue(key.startswith("status limit 2"), key)
+        self.assertRegex(text, r"^This pull request has had its 3 reviews for the day\. The next "
+                               r"one starts after \d\d:\d\d UTC on \w+ \d+\.$")
+        self.assertIn("This add-on has", self.state(self.note("limit", 5),
+                                                    repo="xbmc/repo-scripts")[1])
+        self.assertEqual(self.state(self.note("limit", -1))[1], review.QUEUED_NOTE)
+
+    def test_an_old_or_answered_note_no_longer_waits(self):
+        """A note due before the last review, or long past every restart, waits no more."""
+        now = datetime.now(timezone.utc)
+        done = (f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine.",
+                f"{now:%Y-%m-%dT%H:%M:%SZ}")
+        reviewed = ("status reviewed aaaaaaaaaaaa",
+                    review.REVIEWED_STATE.format("a" * 12) + review.NEXT_PUSH_STATE)
+        self.assertEqual(self.state(self.note("queued", -1), done), reviewed)
+        self.assertEqual(self.state(self.note("queued", -7)),
+                         ("status unreviewed none", review.UNREVIEWED_STATE))
+
+    def test_with_nothing_waiting_it_says_how_far_the_review_reached(self):
+        """A held push repeats its note; else the last reviewed commit or the draft is named."""
+        done = (f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine.",
+                "2026-12-02T00:00:00Z")
+        held = (f"{review.HELD_MARKER}sha=abc -->\nNo automatic review.", "2026-12-03T00:00:00Z")
+        self.assertEqual(self.state(done, held, head="b")[1], "No automatic review.")
+        self.assertEqual(self.state(held, done, head="b")[1],
+                         review.BEHIND_STATE.format("a" * 12))
+        self.assertEqual(self.state(done, draft=True)[1], review.REVIEWED_STATE.format("a" * 12))
+        self.assertEqual(self.state(done, head="b", draft=True)[1], review.DRAFT_STATE)
 
 
 class AnswerTests(unittest.TestCase):
@@ -2910,7 +3026,7 @@ class AnswerTests(unittest.TestCase):
             review.cmd_question()
         saved = json.loads(Path(".kodi-review-run/question.json").read_text())
         self.assertEqual(saved, {"kind": "review", "comment": 3, "finding": 1, "asker": "dev",
-                                 "quote": "@kodi-review is this intended?"})
+                                 "team": True, "quote": "@kodi-review is this intended?"})
         text = Path(".kodi-review-run/question.md").read_text()
         self.assertIn("Its first comment is your finding", text)
         self.assertLess(text.index("**Minor: Leak**"), text.index("It is freed later."))
@@ -3038,6 +3154,28 @@ class AnswerTests(unittest.TestCase):
                 self.assertEqual([c for c in calls if c[0] == "POST"], posts)
                 self.assertEqual(calls[-1][0], "PATCH")
                 shutil.rmtree(".kodi-review-run")
+
+    def test_an_author_without_access_is_named_and_accepts_nothing(self):
+        """The question names an author without write access, whose acceptance is dropped."""
+        finding = self.line_comment(1, "kodi-review[bot]", "**Minor: Leak**", "Bot")
+        asked = self.line_comment(2, "dev", "Merging anyway.", reply_to=1)
+        Path(".kodi-review-run").mkdir()
+        Path(".kodi-review-run/pr.json").write_text('{"author": "dev"}')
+        for team, trusted in ((set(), False), ({"dev"}, True)):
+            with mock.patch.object(review, "request", return_value=asked), \
+                    mock.patch.object(review, "paged", return_value=[asked, finding]), \
+                    mock.patch.object(review, "team_people", return_value=team), \
+                    mock.patch.dict(os.environ, {"COMMENT": "review/2", "FORK_PR": "7"}):
+                review.cmd_question()
+            self.assertEqual("author without write access"
+                             in Path(".kodi-review-run/question.md").read_text(), not trusted)
+            saved = json.loads(Path(".kodi-review-run/question.json").read_text())
+            self.assertEqual(saved["team"], trusted)
+        shutil.rmtree(".kodi-review-run")
+        calls, _ = self.run_reply(dict(saved, team=False), {"reply": "The team decides that.",
+                                                            "accept": "Merging anyway."})
+        self.assertEqual([c[0] for c in calls], ["POST"])
+        self.assertEqual(calls[0][2], {"body": "The team decides that."})
 
     def test_acceptance_without_a_finding_is_a_plain_reply(self):
         """An acceptance asked in the conversation, with no finding, posts the reply as written."""
@@ -4570,10 +4708,10 @@ class FeedbackTests(unittest.TestCase):
                                      {"body": review.FINDING_ASK.format("dev")}), None))
 
     def test_the_authors_thumbs_down_counts_and_others_are_only_recorded(self):
-        """The PR author's 👎 is logged and asked about for the next review; others post nothing."""
+        """The PR author's 👎 is logged and asked about in the thread; others post nothing."""
         calls, code = self.run_feedback(access="read", author="dev")
         self.assertIsNone(code)
-        self.assertEqual(calls[-1][0][2], {"body": review.FINDING_ASK_AUTHOR.format("dev")})
+        self.assertEqual(calls[-1][0][2], {"body": review.FINDING_ASK.format("dev")})
         calls, code = self.run_feedback(access="read")
         self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 2))
 
@@ -4701,6 +4839,24 @@ class FeedbackTests(unittest.TestCase):
         posted = [c for c in calls if c[0][0] == "POST"]
         self.assertEqual(posted[0][0][2]["title"], "Feedback from dev on xbmc/xbmc PR 7")
         self.assertIn("pull/7#discussion_r5", posted[0][0][2]["body"])
+
+    def test_the_feedback_command_under_a_finding_goes_to_the_findings_issue(self):
+        """Feedback under a finding joins that finding's issue, or opens one naming it."""
+        finding = {"id": 9, "body": "**Minor: Leak in #30999**\n\nDetail."}
+        mine = [{"number": 4, "body": "<!-- feedback xbmc/xbmc#8 -->\n"
+                                      "<!-- feedback-by xbmc/xbmc#7 dev -->\nOther finding."},
+                {"number": 3, "body": "<!-- feedback xbmc/xbmc#9 -->\nThis finding."}]
+        for issues, path in ((mine, "issues/3/comments"), (mine[:1], "issues")):
+            with mock.patch.object(review, "answered_finding", return_value=finding):
+                calls, _ = self.run_feedback(kind="feedback", comment="review/5", issues=issues,
+                                             body="@kodi-review feedback it predates this")
+            posted = next(c[0] for c in calls if c[0][0] == "POST")
+            self.assertEqual(posted[1], f"/repos/MikeSiLVO/kodi-review/{path}")
+            self.assertIn("dev sent feedback on xbmc/xbmc PR 7: Minor: Leak in PR 30999.",
+                          posted[2]["body"])
+            self.assertEqual(review.CLAIM.findall(posted[2]["body"]),
+                             [("dev", "> it predates this")])
+        self.assertTrue(posted[2]["body"].startswith("<!-- feedback xbmc/xbmc#9 -->\n"))
 
     def test_the_feedback_command_logs_the_questions_it_was_sent_under(self):
         """The issue lists the questions of the summary up at the time, not a later one's."""

@@ -335,7 +335,7 @@ STANDS_UNSEEN = "I didn't see a reply explaining why it was resolved, and it sti
 STANDS_ANSWERED = "The explanation given doesn't change it: {}"
 STANDS_REOPENED = (f"{STANDS_MARKER}\nI've reopened this once to ask for feedback. {{}} It counts "
                    "until the code changes or the team accepts it. Please reply with why you "
-                   "closed it; I'll read it at the next review. If the finding is wrong, give this "
+                   "closed it and I'll check it again. If the finding is wrong, give this "
                    "comment a 👎 and say why.")
 STANDS_TEAM = (f"{STANDS_MARKER}\n{{}} It counts until the code changes. If the team is merging "
                "with it, reply saying so and I'll mark it accepted. If the finding is wrong, give "
@@ -368,8 +368,7 @@ ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
 WITHDRAWN_REPLY = f"Withdrawn. {{}} {RESOLVE_NOTE}"
 REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
 FINDING_ASK = "@{} if you can share what doesn't look right here, reply and I'll check it again."
-FINDING_ASK_AUTHOR = ("@{} if you can share what doesn't look right here, reply and I'll read it "
-                      "at the next review.")
+AUTHOR_ANSWERS = 3
 SUMMARY_ASK = ("@{} if you can share what doesn't look right in [this review]({}), mention "
                "`@kodi-review` in your reply and I'll look into it.")
 SUMMARY_ASK_AUTHOR = ("@{} if you can share what doesn't look right in [this review]({}), reply "
@@ -423,7 +422,18 @@ LIMIT_NOTE = (f"Active development has reached the limit of {RECHECK_LIMIT} revi
               "{place}. I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
 QUEUED_MARKER = "<!-- kodi-review refused queued "
-QUEUED_NOTE = "The review is queued and will run again on its own."
+QUEUED_NOTE = ("The review is queued and will start on its own. I can't say when, and nobody needs "
+               "to do anything.")
+RUNNING_STATE = "A review is running now."
+LIMIT_STATE = (f"This {{place}} has had its {RECHECK_LIMIT} reviews for the day. The next one "
+               "starts after {time} UTC on {day}.")
+DRAFT_STATE = "This is a draft. I'll review it once it's marked ready."
+REVIEWED_STATE = "I've reviewed this up to `{}`."
+NEXT_PUSH_STATE = " The next push that changes code gets a review."
+BEHIND_STATE = "My last review is of `{}`. No review of the newest commit has started yet."
+UNREVIEWED_STATE = "I haven't reviewed this yet, and no review is waiting."
+WAITING_NOTE = re.compile(r"<!-- kodi-review refused (limit|queued) until=(\S+) -->")
+WAITING_LOST = timedelta(hours=6)  # past every restart the relay gives a waiting review
 QUEUE_RETRY = timedelta(minutes=30)
 OUT_OF_USAGE = re.compile(r"hit your .{0,30}limit|usage limit", re.I)
 SIZE_MARKER = "<!-- kodi-review refused size -->"
@@ -451,6 +461,7 @@ PRIOR_LIMIT = 600
 REVIEW_ASK = re.compile(r"[\s,:.!]*(?:review\b|$)", re.I)
 FORMAT_ASK = re.compile(r"[\s,:.!]*commits?[\s,:.!]*$", re.I)
 HELP_ASK = re.compile(r"[\s,:.!]*help[\s,:.!?]*$", re.I)
+STATUS_ASK = re.compile(r"[\s,:.!]*status[\s,:.!?]*$", re.I)
 SKIN_ASK = re.compile(r"[\s,:.!]*skin\b", re.I)
 ADDON_ASK = re.compile(r"[\s,:.!]*addon\b", re.I)
 FULL_ASK = re.compile(r"[\s,:.!]*full\b", re.I)
@@ -3497,15 +3508,32 @@ def cmd_start():
         start_review(pr, addon_comments())
 
 
-def replies_to_finding(comment):
-    """Whether a review comment replies to one of the bot's findings, open or settled."""
+def answered_finding(comment):
+    """Return the bot's finding a review comment replies to, open or settled, or None."""
+    parent = comment.get("in_reply_to_id")
+    if not parent:
+        return None
+    first = fetch_comment(f"/repos/{REPO}/pulls/comments/{parent}")
+    body = first.get("body") or ""
+    if (first.get("user") or {}).get("login") != BOT_LOGIN:
+        return None
+    return first if PRIOR_SEVERITY.match(body) or SETTLED.match(body) else None
+
+
+def author_may_reply(comment):
+    """Whether the PR author replies to an open finding at the reviewed head with answers left."""
     parent = comment.get("in_reply_to_id")
     if not parent:
         return False
-    first = fetch_comment(f"/repos/{REPO}/pulls/comments/{parent}")
-    body = first.get("body") or ""
-    return ((first.get("user") or {}).get("login") == BOT_LOGIN
-            and bool(PRIOR_SEVERITY.match(body) or SETTLED.match(body)))
+    path = f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}"
+    pr = request("GET", path)
+    if comment["user"]["login"] != pr["user"]["login"] or reviewed_sha() != pr["head"]["sha"]:
+        return False
+    said = {c["id"]: c for c in paged(f"{path}/comments")
+            if parent in (c["id"], c.get("in_reply_to_id"))
+            and (c.get("user") or {}).get("login") == BOT_LOGIN}
+    is_open = parent in said and PRIOR_SEVERITY.match(said[parent]["body"])
+    return bool(is_open) and len(said) <= AUTHOR_ANSWERS
 
 
 def skin_comments():
@@ -3545,8 +3573,13 @@ def asks_again(body):
     return bool(mention and AGAIN.search(said[mention.end():].partition("\n")[0]))
 
 
+def first_words(body):
+    """Return the first line a comment adds itself, after any lines it quotes, capped."""
+    return LEADING_QUOTES.sub("", body, count=1).strip().split("\n", 1)[0][:300]
+
+
 def tell(key, text):
-    """Tell the asker why an ask runs nothing, or react 😕 if the thread already has that reply."""
+    """Tell the asker a refusal or status, or react 😕 if the thread already has that reply."""
     kind, number = asking_comment()
     pr = os.environ["FORK_PR"]
     marker = f"<!-- kodi-review refused {key} -->"
@@ -3560,8 +3593,7 @@ def tell(key, text):
         request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies",
                 {"body": f"{marker}\n{text}"})
     else:
-        asked = (fetch_comment(path).get("body") or "").strip()
-        quote = unlinked(asked.split("\n", 1)[0][:300])
+        quote = unlinked(first_words(fetch_comment(path).get("body") or ""))
         request("POST", f"/repos/{REPO}/issues/{pr}/comments",
                 {"body": f"{marker}\n> {quote}\n\n{text}" if quote else f"{marker}\n{text}"})
 
@@ -3608,7 +3640,7 @@ def check_asks_here(comment, kind, mention, reply):
     pr_url = comment.get("issue_url") or comment.get("pull_request_url") or ""
     if not (mention or reply) or not pr_url.endswith(f"/{os.environ['FORK_PR']}"):
         skip_run("The comment does not ask the bot anything on this pull request.")
-    if reply and (kind != "review" or not replies_to_finding(comment)):
+    if reply and (kind != "review" or not answered_finding(comment)):
         skip_run("The comment does not reply to a finding of the bot.")
 
 
@@ -3616,9 +3648,9 @@ def asked_command(body, mention):
     """Return the command a mention opens the comment with, else "answer" for a question."""
     if not mention or body[:mention.start()].strip():
         return "answer"
-    for asked, pattern in (("format", FORMAT_ASK), ("help", HELP_ASK), ("skin", SKIN_ASK),
-                           ("addon", ADDON_ASK), ("full", FULL_ASK), ("feedback", FEEDBACK_ASK),
-                           ("review", REVIEW_ASK)):
+    for asked, pattern in (("format", FORMAT_ASK), ("help", HELP_ASK), ("status", STATUS_ASK),
+                           ("skin", SKIN_ASK), ("addon", ADDON_ASK), ("full", FULL_ASK),
+                           ("feedback", FEEDBACK_ASK), ("review", REVIEW_ASK)):
         if pattern.match(body, mention.end()):
             return asked
     return "answer"
@@ -3640,10 +3672,11 @@ def refuse_repo(asked):
                "Anyone with write access can ask me for a review with `@kodi-review` on its "
                "own, or a full code review with `@kodi-review full`, and anyone can ask for the "
                "add-on check with `@kodi-review addon`.")
-    if REPO in ADDON_REPOS and asked not in ("review", "full", "addon", "help", "feedback"):
+    if REPO in ADDON_REPOS and asked not in ("review", "full", "addon", "help", "status",
+                                             "feedback"):
         refuse("script-repo", "Only `@kodi-review` on its own, `@kodi-review full`, "
-               "`@kodi-review addon`, `@kodi-review feedback` and `@kodi-review help` run on "
-               "this repository.")
+               "`@kodi-review addon`, `@kodi-review status`, `@kodi-review feedback` and "
+               "`@kodi-review help` run on this repository.")
     if asked == "addon" and REPO not in ADDON_REPOS:
         refuse("addon-repo",
                "The add-on check runs on repo-scripts and repo-plugins pull requests.")
@@ -3660,19 +3693,21 @@ def refuse_checked(asked):
     head, mark = current_pull()
     build, posted, marker = ((skin_build(), skin_comments(), SKIN_MARKER) if asked == "skin"
                              else (addon_build(), addon_comments(), ADDON_MARKER))
-    if any(m[2] == mark and m[3].strip() == build
-           for c in posted if (m := marker.match(c["body"]))):
+    if same := [c for c in posted if (m := marker.match(c["body"]))
+                and m[2] == mark and m[3].strip() == build]:
         refuse(f"{asked} sha={mark} {build}",
-               f"Already checked at `{head[:12]}`, and my checks haven't changed since.")
+               f"Already checked at `{head[:12]}`, and my checks haven't changed since: "
+               f"{same[-1]['html_url']}")
 
 
 def refuse_formatted():
     """Refuse a commits check already posted for the head and target branch."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     head, mark = pr["head"]["sha"], pull_mark(pr["head"]["sha"], pr["base"]["ref"])
-    if mark in checked_pulls():
+    if same := [c for c in format_comments() if (m := FORMAT_MARKER.match(c["body"]))
+                and m[2] and pull_mark(m[1], m[4]) == mark]:
         refuse(f"format sha={mark}",
-               f"The commits check of `{head[:12]}` is already posted.")
+               f"The commits check of `{head[:12]}` is already posted: {same[-1]['html_url']}")
 
 
 def refuse_reviewed(comment):
@@ -3690,20 +3725,21 @@ def refuse_reviewed(comment):
 
 
 def refuse_access(comment, asked, again, reply):
-    """Refuse an ask from a commenter without write access; skip quietly on such a reply."""
+    """Refuse an ask without write access, name a waiting review; skip a reply, bar an author's."""
     login = (comment.get("user") or {}).get("login", "")
-    try:
-        access = request("GET", f"/repos/{REPO}/collaborators/{login}/permission")["permission"]
-    except urllib.error.HTTPError:
-        access = "none"
-    if access not in CAN_ASK and reply:
-        skip_run(f"{login} has {access} access; a reply needs write access to be answered.")
-    if access not in CAN_ASK:
-        print(f"{login} has {access} access.")
-        needs = (f"`{asked} again` needs" if again
-                 else "Reviews need" if asked in ("review", "full") else "Questions need")
-        refuse(f"access {'again' if again else asked}",
-               f"{needs} write access. `@kodi-review help` lists what anyone can ask.")
+    access = repo_access(login)
+    if access in CAN_ASK or asked == "answer" and author_may_reply(comment):
+        return
+    if reply:
+        skip_run(f"{login} has {access} access; a reply needs write access to be answered, or an "
+                 "open finding on the reviewed commit of their own pull request.")
+    print(f"{login} has {access} access.")
+    needs = (f"`{asked} again` needs" if again
+             else "Reviews need" if asked in ("review", "full") else "Questions need")
+    waiting = None if again else waiting_state(summary_comments(notes=True))
+    refuse(f"access {'again' if again else asked}",
+           f"{needs} write access. `@kodi-review help` lists what anyone can ask."
+           + (f"\n\n{waiting[1]}" if waiting else ""))
 
 
 def refuse_unneeded(comment, asked, reply):
@@ -3714,12 +3750,12 @@ def refuse_unneeded(comment, asked, reply):
             refuse_checked(asked)
     elif asked == "format":
         refuse_formatted()
-    elif asked not in ("help", "feedback") and os.environ.get("FORCE") != "1":
+    elif asked not in ("help", "status", "feedback") and os.environ.get("FORCE") != "1":
         refuse_access(comment, asked, again, reply)
 
 
 def cmd_trigger():
-    """Exit unless allowed; tell refused mentions why, 0 if relay; react unless help or a reply."""
+    """Exit unless allowed; tell refused asks why, 0 if relay; react bar help, status, replies."""
     if os.environ.get("SOURCE") == "push":
         check_push()
         return
@@ -3746,7 +3782,7 @@ def cmd_trigger():
         refuse_reviewed(comment)
     if mode in ("review", "answer"):
         check_limits(asked)
-    if reply or asked == "help":
+    if reply or asked in ("help", "status"):
         return
     try:
         request("POST", f"{path}/reactions", {"content": "eyes"})
@@ -3767,7 +3803,7 @@ def review_due():
 
 
 def cmd_question():
-    """Write the question and thread to question.md, its ids, asker and quote to question.json."""
+    """Write question and thread to question.md; ids, asker, team flag, quote to question.json."""
     kind, number = asking_comment()
     if kind == "issue":
         asked = fetch_comment(f"/repos/{REPO}/issues/comments/{number}")
@@ -3778,12 +3814,14 @@ def cmd_question():
     login = (asked.get("user") or {}).get("login", "ghost")
     question = (asked.get("body") or "").strip()[:QUOTE_LIMIT]
     RUN_DIR.mkdir(exist_ok=True)
-    heading = (f"Reply from {login}, without mentioning you" if os.environ.get("SOURCE") == "reply"
-               else f"Comment from {login}, mentioning you")
+    outsider = login == load_facts().get("author") and login not in team_people()
+    who = f"{login}, the pull request's author without write access" if outsider else login
+    heading = (f"Reply from {who}, not mentioning you" if os.environ.get("SOURCE") == "reply"
+               else f"Comment from {who}, mentioning you")
     (RUN_DIR / "question.md").write_text(f"{heading}:\n\n{question}\n\n{where}\n")
     (RUN_DIR / "question.json").write_text(json.dumps(
         {"kind": kind, "comment": int(number), "finding": finding, "asker": login,
-         "quote": question.split("\n", 1)[0][:300]}) + "\n")
+         "team": not outsider, "quote": first_words(question)}) + "\n")
 
 
 def thread_question(asked):
@@ -3896,6 +3934,8 @@ def cmd_reply():
     """Reply, react or stay quiet; fixed text on settle; settle finding; withhold a leak, exit 1."""
     asked = json.loads((RUN_DIR / "question.json").read_text())
     result = reply_result()
+    if not asked.get("team", True):
+        result.pop("accept", None)
     pr = os.environ["FORK_PR"]
     empty = not (result.get("reply") or "").strip()
     accepting, withdrawing = (bool((result.get(key) or "").strip()) and bool(asked.get("finding"))
@@ -3922,6 +3962,59 @@ def cmd_help():
         request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies", {"body": body})
     else:
         request("POST", f"/repos/{REPO}/issues/{pr}/comments", {"body": body})
+
+
+def waiting_state(comments):
+    """Return the key and text of a review the bot's notes show waiting, or None."""
+    finished = finished_summary([c for c in comments if MARKER.match(c["body"])])
+    since = finished["created_at"] if finished else ""
+    until, kind = max(((m[2], m[1]) for c in comments
+                       if (m := WAITING_NOTE.match(c["body"])) and m[2] > since),
+                      default=("", ""))
+    if not until:
+        return None
+    due, now = datetime.fromisoformat(until.replace("Z", "+00:00")), datetime.now(timezone.utc)
+    if kind == "limit" and due > now:
+        place = "add-on" if check_starts_review() else "pull request"
+        return f"limit {until}", LIMIT_STATE.format(place=place, time=f"{due:%H:%M}",
+                                                    day=f"{due:%B} {due.day}")
+    return ("queued", QUEUED_NOTE) if now - due < WAITING_LOST else None
+
+
+def held_state(comments):
+    """Return the key and text of a size or held push note newer than the last review, or None."""
+    for comment in reversed(comments):
+        if comment["body"].startswith((SIZE_MARKER, HELD_MARKER)):
+            return "held", comment["body"].split("\n", 1)[1]
+        if MARKER.match(comment["body"]):
+            break
+    return None
+
+
+def under_review():
+    """Whether the pull request carries the bot's 👀, which is up only while a review runs."""
+    path = f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/reactions?content=eyes"
+    return any((r.get("user") or {}).get("login") == BOT_LOGIN for r in paged(path))
+
+
+def reached_state(sha):
+    """Return the key and text of how far the last review reached, with nothing running or held."""
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    automatic = REPO in AUTO_REVIEW_REPOS and not pr["draft"]
+    if sha and (sha == pr["head"]["sha"] or code_unchanged(sha)):
+        return "reviewed", REVIEWED_STATE.format(sha[:12]) + (NEXT_PUSH_STATE if automatic else "")
+    if pr["draft"]:
+        return "draft", DRAFT_STATE
+    return ("behind", BEHIND_STATE.format(sha[:12])) if sha else ("unreviewed", UNREVIEWED_STATE)
+
+
+def cmd_state():
+    """Tell the asker where the review stands, once for each state and last reviewed commit."""
+    comments = summary_comments(notes=True)
+    sha = reviewed_sha([c for c in comments if MARKER.match(c["body"])])
+    key, text = (("running", RUNNING_STATE) if under_review()
+                 else waiting_state(comments) or held_state(comments) or reached_state(sha))
+    tell(f"status {key} {sha[:12] or 'none'}", text)
 
 
 def other_diff_reviewed():
@@ -5076,7 +5169,7 @@ def cmd_feedback():
     if os.environ.get("FEEDBACK_KIND") == "check":
         log_comment_feedback(login, number, thread, access in CAN_ASK)
     else:
-        log_finding_feedback(login, number, thread["number"], access in CAN_ASK)
+        log_finding_feedback(login, number, thread["number"])
 
 
 def repo_access(login):
@@ -5103,7 +5196,18 @@ def thread_link(thread, anchor):
     return f"https://redirect.github.com/{REPO}/{kind}/{thread['number']}#{anchor}"
 
 
-def log_finding_feedback(login, number, pr, team):
+def finding_headline(body):
+    """Return a finding's first line, open or settled, with its pings and backlinks broken."""
+    settled = SETTLED.match(body)
+    return unlinked((settled.group(2) if settled else body).split("\n", 1)[0])
+
+
+def finding_title(headline):
+    """Return a finding's headline as plain text for an issue title."""
+    return REDIRECTED.sub(r"\1", headline).strip("*")
+
+
+def log_finding_feedback(login, number, pr):
     """Log a 👎 on a finding; ask why once in its thread, by feedback command in add-on repos."""
     try:
         body = request("GET", f"/repos/{REPO}/pulls/comments/{number}")["body"]
@@ -5116,11 +5220,10 @@ def log_finding_feedback(login, number, pr, team):
     markers = (STANDS_MARKER, FEEDBACK_ASKED.format(number))
     asked = any((c.get("user") or {}).get("login") == BOT_LOGIN
                 and (c.get("body") or "").startswith(markers) for c in thread)
-    headline = unlinked((settled.group(2) if settled else body).split("\n", 1)[0])
+    headline = finding_headline(body)
     link = f"https://redirect.github.com/{REPO}/pull/{pr}#discussion_r{number}"
-    title = REDIRECTED.sub(r"\1", headline).strip("*")
     note = finding_note(settled, replied, asked)
-    log_feedback(f"👎 from {login}: {title}",
+    log_feedback(f"👎 from {login}: {finding_title(headline)}",
                  f"{login} gave 👎 to a finding on {REPO} PR {pr}. {note}\n\n{headline}\n\n{link}",
                  f"{REPO}#{number}", login, pr)
     if settled or replied or asked:
@@ -5128,7 +5231,7 @@ def log_finding_feedback(login, number, pr, team):
     if REPO in ADDON_REPOS:
         ask = f"{FEEDBACK_ASKED.format(number)}\n{COMMAND_ASK.format(login)}"
     else:
-        ask = (FINDING_ASK if team else FINDING_ASK_AUTHOR).format(login)
+        ask = FINDING_ASK.format(login)
     request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies", {"body": ask})
 
 
@@ -5193,7 +5296,7 @@ def command_text(body):
 
 
 def log_command_feedback():
-    """Log a feedback command on asker's newest issue or a new one; may start the review."""
+    """Log a feedback command on its finding's issue, else the asker's; may start the review."""
     kind, number = asking_comment()
     path = f"/repos/{REPO}/{'issues' if kind == 'issue' else 'pulls'}/comments/{number}"
     comment = fetch_comment(path)
@@ -5209,10 +5312,14 @@ def log_command_feedback():
     anchor = f"issuecomment-{number}" if kind == "issue" else f"discussion_r{number}"
     quote = "\n".join(f"> {line}" for line in unlinked(text)[:FEEDBACK_QUOTE_LIMIT].splitlines())
     asked = questions_at(summary_comments(), comment["created_at"])
-    log_feedback(f"Feedback from {login} on {REPO} {noun} {pr}",
-                 f"{login} sent feedback on {REPO} {noun} {pr}.\n\n{quote}\n\n"
-                 f"{thread_link(thread, anchor)}\n\n{asked}".strip(),
-                 f"{REPO}#{pr}/{login}", login, pr, feedback_issue(login, pr))
+    if finding := answered_finding(comment) if kind == "review" else None:
+        title = finding_title(finding_headline(finding["body"]))
+        about, key, issue = f"{noun} {pr}: {title}", f"{REPO}#{finding['id']}", None
+    else:
+        about, key, issue = f"{noun} {pr}", f"{REPO}#{pr}/{login}", feedback_issue(login, pr)
+    log_feedback(f"Feedback from {login} on {REPO} {about}",
+                 f"{login} sent feedback on {REPO} {about}.\n\n{quote}\n\n"
+                 f"{thread_link(thread, anchor)}\n\n{asked}".strip(), key, login, pr, issue)
     react({"kind": kind, "comment": number})
     cmd_start()
 
@@ -5461,7 +5568,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "preload": cmd_preload, "keep": cmd_keep,
             "usage": cmd_usage, "thinking": cmd_thinking, "format": cmd_format,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
-            "help": cmd_help, "resolve": cmd_resolve,
+            "help": cmd_help, "state": cmd_state, "resolve": cmd_resolve,
             "feedback": cmd_feedback, "claims": cmd_claims, "rulings": cmd_rulings,
             "ruling": cmd_ruling, "start": cmd_start,
             "refresh": cmd_refresh, "explain": cmd_explain,
