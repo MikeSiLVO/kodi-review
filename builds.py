@@ -18,6 +18,10 @@ ERROR_CONTEXT = 12
 EXCERPT_LIMIT = 6000
 ERRORS_LIMIT = 12_000
 PATCH_WINDOW = 200
+END_LINES = 300
+HINTS_SHOWN = 60
+HINT_WIDTH = 300
+LOG_SHOWN_LIMIT = 48_000
 CODE_LINES = 2
 SHOWN_ABOVE = "Also the errors shown above for {}."
 SHOWN_FILES = 3
@@ -61,6 +65,8 @@ FOLLOW_ON = re.compile(r"Command failed|exited (?:with code|prematurely)"
                        r"|Compilation (?:failed|error)")
 CRASH = re.compile(r": line \d+: +\d+ (?:Segmentation fault|Bus error|Abort|Illegal instruction|"
                    r"Trace/BPT trap|Floating point exception).*kodi-test")
+HINT = re.compile(r"\b(?:error|fatal|failed|failure|cannot|can't|unable|denied|not found|exception"
+                  r"|killed)\b(?!\.)", re.I)
 RUNNING_TEST = re.compile(r"\[ RUN      \] (\S+)")
 ENDED_TEST = re.compile(r"\[\s+(?:OK|FAILED|SKIPPED)\s+\] ([^\s,]+)")
 INCLUDED = re.compile(r"^(?:In file included from |\s+from \S|\S.*: In (?:\w+ )*?(?:function|"
@@ -109,19 +115,39 @@ def failure_causes(url, files):
     groups: dict[tuple[str, bool], dict[str, str]] = {}
     excerpts: dict[tuple[str, bool], str] = {}
     errors: dict[tuple[str, bool], list[str]] = {}
+    logs = {}
     for name, (link, result) in platform_builds(log).items():
         if (cause := job_cause(link, result, files, limit)) is None:
             continue
         groups.setdefault(cause[:2], {})[name] = link
-        excerpts.setdefault(cause[:2], cause.excerpt)
+        excerpts.setdefault(cause[:2], cause.excerpt if cause.text else "")
+        if not cause.text and cause.excerpt:
+            logs[name] = cause.excerpt
         if cause.blocks:
             errors.setdefault(cause[:2], []).extend(cause.blocks)
     excerpts.update(group_errors(errors, groups))
     causes = [{"platforms": [[name, link] for name, link in names.items()], "text": text,
                "code": code, "excerpt": excerpts[text, code]}
+              | ({"logs": logs} if logs and not text else {})
               for (text, code), names in groups.items()]
     mark_shared(causes, files)
     return causes
+
+
+def with_names(causes, names):
+    """Return the causes with each unnamed platform given the cause found for its build link."""
+    known = [cause for cause in causes if cause["text"]]
+    unnamed = [cause for cause in causes if not cause["text"]]
+    found: dict[str, list[list[str]]] = {}
+    left = []
+    for cause in unnamed:
+        for name, link in cause["platforms"]:
+            if text := names.get(link):
+                found.setdefault(text, []).append([name, link])
+        rest = [spot for spot in cause["platforms"] if not names.get(spot[1])]
+        left += [cause | {"platforms": rest}] if rest else []
+    return known + [{"platforms": spots, "text": text, "code": False, "excerpt": ""}
+                    for text, spots in found.items()] + left
 
 
 def platform_builds(log) -> dict[str, tuple[str, str]]:
@@ -289,7 +315,7 @@ def spots_text(spots):
 
 
 def log_cause(text, files):
-    """Say why a build failed from its console log, or empty when no known pattern fits."""
+    """Say why a build failed from its console log; no text, only the log, when nothing fits."""
     for pattern, cause in INFRA:
         if pattern.search(text):
             return Cause(cause + RERUN, False)
@@ -302,7 +328,16 @@ def log_cause(text, files):
             return download_cause(lines[:stop], files)
         if cause := error_cause(lines, stop):
             return cause
-    return msbuild_cause(lines)
+    return msbuild_cause(lines) or Cause("", False, log_shown(lines))
+
+
+def log_shown(lines):
+    """Return the part of a log a model gets: earlier lines that mention an error, then the end."""
+    lines = [line for line in lines if not line.startswith("[Pipeline]")]
+    early, end = lines[:-END_LINES], lines[-END_LINES:]
+    hints = list(dict.fromkeys(line[:HINT_WIDTH] for line in early if HINT.search(line)))
+    parts = ["\n".join(part) for part in (hints[-HINTS_SHOWN:], end) if part]
+    return paths_cut("\n\n[...]\n\n".join(parts))[-LOG_SHOWN_LIMIT:]
 
 
 def msvc_cause(lines):
@@ -344,12 +379,12 @@ def step_cause(lines, n):
 
 
 def msbuild_cause(lines):
-    """Name the first MSBuild error that says why, or empty when none does."""
+    """Name the first MSBuild error that says why, or None when none does."""
     for n, line in enumerate(lines):
         if (found := MSBUILD_ERROR.match(line)) and not FOLLOW_ON.search(found[2]):
             return Cause(error_text("", 0, f"{found[1]}: {found[2]}", found[3]), True,
                          around(lines, n))
-    return Cause("", False)
+    return None
 
 
 def cmake_message(lines, n, said):
@@ -490,7 +525,12 @@ def blocks_text(blocks):
 
 def excerpt(text):
     """Excerpt log text for the model up to a size cap, workspace and system include paths cut."""
-    return SYSTEM_INCLUDE.sub("", WORKSPACE_ANY.sub("", text))[:EXCERPT_LIMIT]
+    return paths_cut(text)[:EXCERPT_LIMIT]
+
+
+def paths_cut(text):
+    """Return log text with the workspace and system include folders cut from its paths."""
+    return SYSTEM_INCLUDE.sub("", WORKSPACE_ANY.sub("", text))
 
 
 def download_cause(lines, files):

@@ -119,7 +119,7 @@ class LogTests(unittest.TestCase):
         """An MSBuild error that says why is named; one that only passes a failure on is not."""
         follow = (r"C:\VS\Microsoft.CppCommon.targets(254,5): error MSB8066: Custom build for "
                   r"'x.rule' exited with code 1. [C:\jenkws\workspace\WIN-64\libkodi.vcxproj]" "\n")
-        self.assertEqual(builds.log_cause(follow, FILES), builds.Cause("", False))
+        self.assertEqual(builds.log_cause(follow, FILES).text, "")
         missing_project = "MSBUILD : error MSB1009: Project file does not exist.\n"
         self.assertEqual(builds.log_cause(follow + missing_project, FILES)[:2], (
             "build error: `MSB1009: Project file does not exist.`", True))
@@ -136,7 +136,7 @@ class LogTests(unittest.TestCase):
                                           FILES)[:2],
                          ("build error: `The source directory does not exist.`", True))
         failed = "CMake Error at a-build.cmake:49 (message):\n  Command failed: 2\n\n   'make'\n"
-        self.assertEqual(builds.log_cause(failed, FILES), builds.Cause("", False))
+        self.assertEqual(builds.log_cause(failed, FILES).text, "")
 
     def test_patch_that_does_not_apply(self):
         """A failed patch names its file and the dependency, from patch or from git apply."""
@@ -196,7 +196,7 @@ class LogTests(unittest.TestCase):
         run, crash = log.splitlines()[2:]
         for end in ("[       OK ] Modes/TestTimer.Restart/1 (1 ms)",
                     "[  FAILED  ] Modes/TestTimer.Restart/1, where GetParam() = 1 (1 ms)"):
-            self.assertEqual(builds.log_cause(f"{run}\n{end}\n", FILES), builds.Cause("", False))
+            self.assertEqual(builds.log_cause(f"{run}\n{end}\n", FILES).text, "")
             self.assertEqual(builds.log_cause(f"{run}\n{end}\n{crash}\n", FILES).text,
                              "the tests crashed right after `Modes/TestTimer.Restart/1`")
 
@@ -210,9 +210,19 @@ class LogTests(unittest.TestCase):
             "build error at `xbmc/utils/Foo.cpp:12`: `unknown type`", True))
 
     def test_unknown_log(self):
-        """A log matching no known pattern gives no cause."""
+        """A log matching no known pattern gives no cause, only the log for the model."""
         log = "ERROR: script returned exit code 1\nFinished: FAILURE\n"
-        self.assertEqual(builds.log_cause(log, FILES), builds.Cause("", False))
+        self.assertEqual(builds.log_cause(log, FILES), builds.Cause("", False, log.strip()))
+
+    def test_log_shown_to_the_model(self):
+        """The model gets each early line on an error once, then the log's end, up to a cap."""
+        early = ["signing failed: /Users/Shared/jenkins/workspace/OSX-64@2/Kodi.app", "step 1"] * 2
+        end = ["[Pipeline] sh"] + [f"line {n}" for n in range(builds.END_LINES)]
+        shown = builds.log_shown(early + end)
+        self.assertTrue(shown.startswith("signing failed: Kodi.app\n\n[...]\n\nline 0\nline 1\n"))
+        self.assertTrue(shown.endswith(f"\nline {builds.END_LINES - 1}"))
+        with mock.patch.object(builds, "LOG_SHOWN_LIMIT", 8):
+            self.assertEqual(builds.log_shown(early + end), shown[-8:])
 
 
 class ReportTests(unittest.TestCase):
@@ -325,6 +335,29 @@ class BuildTests(unittest.TestCase):
                  "text": warned.text, "code": True, "excerpt": "x.h:1: warning"},
                 {"platforms": [["WIN-64", "https://jenkins.kodi.tv/job/WIN-64/3/"]],
                  "text": "", "code": False, "excerpt": ""}])
+
+    def test_unnamed_failures_keep_their_logs(self):
+        """Platforms with no cause found share one entry holding each one's log."""
+        with self.log(("OSX-64", "FAILURE"), ("WIN-64", "FAILURE"), ("TVOS", "FAILURE")), \
+                mock.patch.object(builds, "platform_cause", side_effect=[
+                    builds.Cause("", False, "a"), builds.Cause("", False, "b"),
+                    builds.Cause("", False)]):
+            cause, = builds.failure_causes(PR, FILES)
+        self.assertEqual([name for name, _ in cause["platforms"]], ["OSX-64", "WIN-64", "TVOS"])
+        self.assertEqual((cause["excerpt"], cause["logs"]), ("", {"OSX-64": "a", "WIN-64": "b"}))
+
+    def test_with_names(self):
+        """A named platform leaves the unnamed entry; platforms with one name share an entry."""
+        spots = [["OSX-64", "u1"], ["TVOS", "u2"], ["WIN-64", "u3"]]
+        known = {"platforms": [["FreeBSD", "u4"]], "text": "timed out", "code": True, "excerpt": ""}
+        unnamed = {"platforms": spots, "text": "", "code": False, "excerpt": ""}
+        named = {"platforms": spots[:2], "text": "no signing", "code": False, "excerpt": ""}
+        names = {"u1": "no signing", "u2": "no signing", "u4": "another"}
+        self.assertEqual(builds.with_names([unnamed, known], names),
+                         [known, named, unnamed | {"platforms": spots[2:]}])
+        self.assertEqual(builds.with_names([unnamed], names | {"u3": "no signing"}),
+                         [named | {"platforms": spots}])
+        self.assertEqual(builds.with_names([known, unnamed], {}), [known, unnamed])
 
     def test_errors_show_once_across_groups(self):
         """An error shows under its first group; a later group with it names those platforms."""

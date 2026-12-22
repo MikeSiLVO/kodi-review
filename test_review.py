@@ -5149,6 +5149,122 @@ class RefreshTests(unittest.TestCase):
                     self.assertEqual(json.loads((Path(tmp) / "explain.json").read_text()),
                                      {"head": head})
 
+    def test_first_failure_with_no_cause_goes_to_the_model(self):
+        """Builds turning failing keep the logs of unnamed ones once; a name given stays."""
+        head = "a" * 40
+        pending = self.summary("### Ready to merge once the test builds pass", "").replace(
+            "sha= ", f"sha={head} ")
+        cause = {"platforms": [["OSX-64", "https://j/2"], ["TVOS", "https://j/3"]], "text": "",
+                 "code": False, "excerpt": "", "logs": {"OSX-64": "signing failed"}}
+        builds = {"count": 1, "failing": ["Jenkins"], "pending": [], "links": {}, "causes": [cause]}
+        pr = {"title": "Fix", "labels": [], "milestone": None, "head": {"sha": head},
+              "base": {"ref": "master"}}
+        named = review.refreshed_builds(pending, dict(builds, causes=review.with_names(
+            [cause], {"https://j/2": "not signed: `signing failed`"})))
+        for body, written in ((pending, True), (named, False)):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "request", return_value=pr) as request, \
+                    mock.patch.object(review, "paged", side_effect=[
+                        [{"id": 1, "body": body, "user": {"type": "Bot"}}], []]), \
+                    mock.patch.object(review, "build_status", return_value=dict(builds)), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.cmd_refresh()
+                shown = Path(tmp) / "unnamed.md"
+                self.assertEqual(shown.exists(), written)
+                self.assertFalse((Path(tmp) / "explain.md").exists())
+                if written:
+                    self.assertIn("## OSX-64\n\n````````text\nsigning failed\n````````\n",
+                                  shown.read_text())
+                    self.assertEqual(json.loads((Path(tmp) / "unnamed.json").read_text()), {
+                        "head": head, "code": [], "logs": [
+                            {"name": "OSX-64", "link": "https://j/2", "log": "signing failed"}]})
+            edited = next(c.args[2]["body"] for c in request.call_args_list
+                          if c.args[0] == "PATCH")
+        self.assertIn("  - [OSX-64](https://j/2): not signed: `signing failed`\n"
+                      "  - [TVOS](https://j/3)\n", edited)
+
+    def named(self, *answers):
+        """Run the check of a model's causes; return the names and the explain inputs' causes."""
+        logs = [{"name": "OSX-64", "link": "u1", "log": "step 1\n  codesign:  no identity\nend"},
+                {"name": "WIN-64", "link": "u2", "log": "fxc: bad shader\nend"}]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "write_explain_inputs") as explain, \
+                mock.patch("builtins.print"):
+            (Path(tmp) / "unnamed.json").write_text(json.dumps(
+                {"head": "a" * 40, "logs": logs, "code": ["scan"]}))
+            (Path(tmp) / "result.json").write_text(json.dumps({"platforms": [
+                dict(zip(("name", "kind", "cause", "lines"), answer, strict=True))
+                for answer in answers]}))
+            review.cmd_named()
+            found = json.loads((Path(tmp) / "named.json").read_text())
+        self.assertEqual(found["head"], "a" * 40)
+        return found["names"], explain.call_args and explain.call_args.args[1]["causes"]
+
+    def test_a_named_cause_must_quote_the_log(self):
+        """A cause posts with its log line; a misquote, a guess or an unfit one is dropped."""
+        self.assertEqual(self.named(("OSX-64", "machine", "The app was not signed.",
+                                     ["codesign: no identity"]),
+                                    ("WIN-64", "unknown", "", [])),
+                         ({"u1": "The app was not signed: `codesign: no identity`, a rerun may "
+                                 "pass"}, None))
+        for answer in (("OSX-64", "machine", "not signed", ["codesign: no key"]),
+                       ("OSX-64", "machine", "not signed", ["codesign: no identity", "missing"]),
+                       ("OSX-64", "machine", "not signed", []),
+                       ("OSX-64", "machine", "not signed", [" "]),
+                       ("OSX-64", "machine", "", ["end"]),
+                       ("OSX-64", "unknown", "not signed", ["end"]),
+                       ("OSX-64", "machine", "see https://x.org", ["end"]),
+                       ("OSX-64", "machine", "key ghp_" + "a" * 36, ["end"]),
+                       ("TVOS", "machine", "not signed", ["end"])):
+            self.assertEqual(self.named(answer), ({}, None), answer)
+
+    def test_a_named_cause_in_code_is_explained(self):
+        """A cause in code joins the scan's own for the explain step, with its log lines."""
+        names, causes = self.named(("WIN-64", "code", "a shader is broken", ["fxc: bad shader"]))
+        text = "a shader is broken: `fxc: bad shader`"
+        self.assertEqual(names, {"u2": text})
+        self.assertEqual(causes, ["scan", {"platforms": [["WIN-64", "u2"]], "text": text,
+                                           "code": True, "excerpt": "fxc: bad shader\nend"}])
+
+    def test_no_model_result_names_nothing(self):
+        """A run whose model gave no usable result leaves the logs unnamed."""
+        for result in (None, "", "null", '{"withheld": true}', '{"queued": true}'):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)):
+                (Path(tmp) / "unnamed.json").write_text(json.dumps(
+                    {"head": "a", "logs": [], "code": []}))
+                if result is not None:
+                    (Path(tmp) / "result.json").write_text(result)
+                review.cmd_named()
+                self.assertEqual(json.loads((Path(tmp) / "named.json").read_text()),
+                                 {"head": "a", "names": {}})
+
+    def test_named_causes_join_the_summary_of_their_head(self):
+        """Names go on their platforms' lines; no names or another head's summary edits nothing."""
+        head = "a" * 40
+        lines = ("- **Test builds:** failing ([Jenkins](https://j/1))\n"
+                 "  - [linux](https://j/4): `A.B` failed\n"
+                 "  - [OSX-64](https://j/2), [TVOS](https://j/3)\n")
+        body = self.summary("### Needs more work", "").replace("sha= ", f"sha={head} ").replace(
+            "- **Test builds:** pending (Jenkins)\n", lines)
+        self.assertIn(lines, body)
+        for sha, names, patched in ((head, {"https://j/2": "ask @me: `x`"}, True),
+                                    ("b" * 40, {"https://j/2": "x"}, False), (head, {}, False)):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "finished_summary",
+                                      return_value={"id": 5, "body": body}), \
+                    mock.patch.object(review, "request") as request, mock.patch("builtins.print"):
+                (Path(tmp) / "named.json").write_text(json.dumps({"head": sha, "names": names}))
+                review.cmd_name_causes()
+            self.assertEqual([c.args for c in request.call_args_list], [(
+                "PATCH", f"/repos/{review.REPO}/issues/comments/5", {"body": body.replace(
+                    "  - [OSX-64](https://j/2), [TVOS](https://j/3)\n",
+                    "  - [OSX-64](https://j/2): ask @\u200bme: `x`\n"
+                    "  - [TVOS](https://j/3)\n")})] if patched else [])
+
     def explain(self, result, head="a" * 40):
         """Run the explain post on a model result; return the POST calls."""
         finding = {"severity": "Serious", "title": "Breaks the macOS build", "problem": "P.",

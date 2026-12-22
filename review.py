@@ -27,7 +27,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, NoReturn
 
-from builds import failure_causes
+from builds import RERUN, around, code_span, failure_causes, with_names
 
 API =os.environ.get("GITHUB_API_URL", "https://api.github.com")
 REPO = os.environ.get("REVIEW_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
@@ -168,6 +168,11 @@ FAILING_BUILDS = re.compile(r"^- \*\*Test builds:\*\* failing", re.M)
 NAMED_PATH = re.compile(r"\b((?:xbmc|cmake|tools|addons|system|lib)/[\w./+-]+\.\w+)")
 EXPLAIN_PATCH_LIMIT = 60_000
 EXPLAIN_FILE_LINES = 3000
+LINKED = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
+LINKED_SPOT = r"\[[^\]]+\]\([^)\s]+\)"
+CAUSE_LINE = re.compile(rf"  - ({LINKED_SPOT}(?:, {LINKED_SPOT})*)(?:: (.+))?")
+UNNAMED_LIMIT = 4
+LOG_FENCE = "`" * 8
 AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Add-on check|Conflicts|Labels|Size"
                           r"|Kodi 22|Next|Unavailable)\b", re.M)
 COMMITS_LINE = re.compile(r"^- \*\*(?:Formatting|Commits check):\*\* .*\n(?:(?:  .*)?\n)*", re.M)
@@ -1667,6 +1672,7 @@ def review_builds(pr):
     builds = build_status(pr)
     for cause in builds.get("causes") or []:
         cause.pop("excerpt", None)
+        cause.pop("logs", None)
     return builds
 
 
@@ -4773,7 +4779,7 @@ def finished_summary(comments=None):
 
 
 def cmd_refresh():
-    """Refresh summary status, head builds, labels off add-ons; first code failure: explain.md."""
+    """Refresh summary status, head builds, labels off add-ons; first failure: the model's files."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     summary = finished_summary()
     if not summary:
@@ -4792,9 +4798,11 @@ def cmd_refresh():
         body = with_status_line(body, DESCRIPTION_LINE, AFTER_DESCRIPTION, DESCRIPTION_TEXT)
     if (marker := MARKER.match(old)) and marker[1] == pr["head"]["sha"]:
         builds = build_status(pr)
+        builds["causes"] = with_names(builds.get("causes") or [], names_given(old))
         body = refreshed_builds(body, builds)
         if not FAILING_BUILDS.search(old):
             write_explain_inputs(pr["head"]["sha"], builds)
+            write_unnamed(pr["head"]["sha"], builds)
     if body == old:
         print("The summary already fits the pull request.")
         return
@@ -4816,6 +4824,90 @@ def write_explain_inputs(head, builds):
     RUN_DIR.mkdir(exist_ok=True)
     (RUN_DIR / "explain.md").write_text(explain_text(head, causes, files))
     (RUN_DIR / "explain.json").write_text(json.dumps({"head": head}) + "\n")
+
+
+def write_unnamed(head, builds):
+    """Write unnamed.md for the model and unnamed.json, the logs of builds with no cause found."""
+    causes = builds.get("causes") or []
+    logs = [{"name": name, "link": link, "log": cause["logs"][name]}
+            for cause in causes for name, link in cause["platforms"]
+            if name in cause.get("logs", {})][:UNNAMED_LIMIT]
+    if not logs:
+        return
+    RUN_DIR.mkdir(exist_ok=True)
+    parts = [f"## {item['name']}\n\n{LOG_FENCE}text\n{item['log']}\n{LOG_FENCE}" for item in logs]
+    (RUN_DIR / "unnamed.md").write_text("\n\n".join(parts) + "\n")
+    (RUN_DIR / "unnamed.json").write_text(json.dumps(
+        {"head": head, "logs": logs, "code": [cause for cause in causes if cause["code"]]}) + "\n")
+
+
+def cmd_named():
+    """Write named.json, the causes the model found, and explain.md when one is in code."""
+    unnamed = json.loads((RUN_DIR / "unnamed.json").read_text())
+    try:
+        result = json.loads((RUN_DIR / "result.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        result = {}
+    answers = result.get("platforms") if isinstance(result, dict) else None
+    logs = {item["name"]: item for item in unnamed["logs"]}
+    names, code = {}, []
+    for answer in answers or []:
+        item = logs.get(answer["name"])
+        found = named_cause(answer, item["log"]) if item else None
+        if not item or not found:
+            print(f"No cause named for {answer['name'][:40]!r}: {answer['kind']}")
+            continue
+        names[item["link"]], shown = found
+        if answer["kind"] == "code":
+            code.append({"platforms": [[item["name"], item["link"]]], "text": found[0],
+                         "code": True, "excerpt": shown})
+    (RUN_DIR / "named.json").write_text(json.dumps({"head": unnamed["head"], "names": names}))
+    if code:
+        write_explain_inputs(unnamed["head"], {"causes": unnamed["code"] + code})
+
+
+def named_cause(answer, log):
+    """Return a model's cause and its log lines; None when unsure, unfit to post or misquoted."""
+    lines = log.splitlines()
+    flat = [" ".join(line.split()) for line in lines]
+    spots = [next((n for n, line in enumerate(flat) if quote and quote in line), None)
+             for quote in (" ".join(line.split()) for line in answer["lines"])]
+    said = " ".join(answer["cause"].split()).rstrip(".")
+    if answer["kind"] == "unknown" or not said or not spots or None in spots:
+        return None
+    text = (f"{said}: {code_span(lines[spots[0]])}"
+            + (RERUN if answer["kind"] == "machine" else ""))
+    return None if "://" in said or CREDENTIAL.search(text) else (text, around(lines, spots[0]))
+
+
+def summary_causes(body):
+    """Return the failure causes a summary's Test builds line lists."""
+    block = BUILDS_LINE.search(body)
+    found = [CAUSE_LINE.fullmatch(line) for line in (block[0].splitlines()[1:] if block else [])]
+    return [{"platforms": [list(spot) for spot in LINKED.findall(line[1])], "text": line[2] or "",
+             "code": False, "excerpt": ""} for line in found if line]
+
+
+def names_given(body):
+    """Map each failed platform build's link to the cause its summary gives it."""
+    return {link: cause["text"] for cause in summary_causes(body) if cause["text"]
+            for _, link in cause["platforms"]}
+
+
+def cmd_name_causes():
+    """Name the model's causes in the summary, while it covers the failed head."""
+    named = json.loads((RUN_DIR / "named.json").read_text())
+    summary = finished_summary() if named["names"] else None
+    marker = MARKER.match(summary["body"]) if summary else None
+    if not summary or not marker or marker[1] != named["head"]:
+        print("No cause to post.")
+        return
+    body = summary["body"]
+    names = {link: unlinked(text) for link, text in named["names"].items()}
+    lines = [f"  - {cause_text(cause)}\n" for cause in with_names(summary_causes(body), names)]
+    body = BUILDS_LINE.sub(lambda m: m[0].split("\n", 1)[0] + "\n" + "".join(lines), body, count=1)
+    if body != summary["body"]:
+        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
 
 
 def explain_text(head, causes, files):
@@ -5371,6 +5463,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "feedback": cmd_feedback, "claims": cmd_claims, "rulings": cmd_rulings,
             "ruling": cmd_ruling, "start": cmd_start,
             "refresh": cmd_refresh, "explain": cmd_explain,
+            "named": cmd_named, "name-causes": cmd_name_causes,
             "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
             "rebased": cmd_rebased, "nothing-new": cmd_nothing_new, "kept": cmd_kept,
             "held": cmd_held,

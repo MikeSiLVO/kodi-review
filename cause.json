@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["platforms"],
+  "properties": {
+    "platforms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "cause", "lines"],
+        "properties": {
+          "name": {"type": "string"},
+          "kind": {"type": "string", "enum": ["code", "machine", "unknown"]},
+          "cause": {"type": "string", "maxLength": 100},
+          "lines": {"type": "array", "maxItems": 5, "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}
