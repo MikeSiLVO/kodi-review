@@ -452,9 +452,10 @@ CAN_ASK = ("admin", "write")
 READ_RETRY_PAUSES = (2, 5, 15, 30, 60)
 
 
-def request(method, path, body=None, raw=False, token=None, read=False) -> Any:
+def request(method, path, body=None, raw: bool | str = False, token=None, read=False) -> Any:
     """Request an API endpoint, retrying a read on 5xx or network error; return JSON or bytes."""
-    accept = "application/vnd.github.raw+json" if raw else "application/vnd.github+json"
+    kind = raw if isinstance(raw, str) else "raw"
+    accept = f"application/vnd.github.{kind}+json" if raw else "application/vnd.github+json"
     req = urllib.request.Request(
         path if path.startswith("http") else API + path,
         data=json.dumps(body).encode() if body is not None else None,
@@ -1944,10 +1945,27 @@ def attachable_lines(patch):
         hunk = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", row)
         if hunk:
             new = int(hunk.group(1))
-        elif not row.startswith(("-", "\\")):
+        elif new and not row.startswith(("-", "\\")):
             lines.add(new)
             new += 1
     return lines
+
+
+def comment_lines(findings):
+    """Map files to commentable lines, from the whole diff where a finding's file has no patch."""
+    files = changed_files()
+    lines = {f["filename"]: attachable_lines(f.get("patch")) for f in files}
+    cut = {f["filename"] for f in files if not f.get("patch")} & {f["path"] for f in findings}
+    if not cut:
+        return lines
+    try:
+        diff = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}", raw="diff")
+    except OSError as err:
+        print(f"No diff for {', '.join(sorted(cut))}: {err}")
+        return lines
+    text = diff.decode(errors="replace")
+    return lines | {path: attachable_lines(text[start:end])
+                    for start, end, path in diff_sections(text) if path in cut}
 
 
 def load_result():
@@ -2967,8 +2985,7 @@ def cmd_post():
     result = dict(result, findings=[
         f for f in result["findings"] if (f["path"], f["line"]) not in spots
         or rank(f["severity"]) < rank(spots[(f["path"], f["line"])])])
-    lines = {f["filename"]: attachable_lines(f.get("patch")) for f in changed_files()}
-    inline, loose = place_findings(result["findings"], lines)
+    inline, loose = place_findings(result["findings"], comment_lines(result["findings"]))
     scope = (MESSAGES_SCOPE if (RUN_DIR / "messages.md").exists()
              else CHANGES_SCOPE if (RUN_DIR / "new.diff").exists() else "")
     still_open = [{"severity": severity} for severity in finding_spots(prior, settled).values()]
@@ -4669,8 +4686,7 @@ def cmd_explain():
     if pr["head"]["sha"] != head:
         print(f"The pull request moved past {head[:12]}.")
         return
-    lines = {f["filename"]: attachable_lines(f.get("patch")) for f in changed_files()}
-    inline, loose = place_findings(findings, lines)
+    inline, loose = place_findings(findings, comment_lines(findings))
     if any(CREDENTIAL.search(text) for text in [c["body"] for c in inline] + loose):
         print("Not posting: a finding holds a credential.")
         sys.exit(1)

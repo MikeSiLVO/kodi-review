@@ -4885,6 +4885,24 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(posts[1][1], f"/repos/{review.REPO}/issues/7/comments")
         self.assertTrue(posts[1][2]["body"].startswith("`xbmc/C.h:9`\n**Serious:"))
 
+    def test_too_long_patch_is_read_from_the_diff(self):
+        """A finding in a file listed without a patch goes on its line; no diff, no line."""
+        files = [{"filename": "a.cpp", "patch": "@@ -1 +1,2 @@\n x\n+y"}, {"filename": "b.cpp"},
+                 {"filename": "c.cpp"}]
+        diff = "".join(f"diff --git a/{name} b/{name}\nindex 1..2 100644\n--- a/{name}\n"
+                       f"+++ b/{name}\n@@ -7,2 +8,3 @@ void F()\n x\n-y\n+y\n+z\n"
+                       for name in ("b.cpp", "c.cpp"))
+        error = urllib.error.HTTPError("u", 406, "Not Acceptable", Message(), None)
+        for path, reply, lines in (("a.cpp", None, set()), ("b.cpp", diff.encode(), {8, 9, 10}),
+                                   ("b.cpp", error, set())):
+            with mock.patch.object(review, "changed_files", return_value=files), \
+                    mock.patch.object(review, "request", side_effect=[reply]) as request, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}), mock.patch("builtins.print"):
+                found = review.comment_lines([{"path": path, "line": 9}])
+            self.assertEqual(found, {"a.cpp": {1, 2}, "b.cpp": lines, "c.cpp": set()})
+            self.assertEqual(request.called, reply is not None)
+        error.close()
+
     def test_build_findings_join_the_summary_verdict(self):
         """Build findings count in the heading, replace a no-problems lead and join Next."""
         serious = [{"severity": "Serious"}]
