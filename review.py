@@ -4987,10 +4987,11 @@ def with_waits(body, needed):
     heading = READY_HEADING.search(body)
     if not heading:
         return body
-    waits = [w for w in re.split(r", | and ", heading[2] or "") if w and w not in needed]
+    named = REDIRECTED.sub(r"\1", heading[2] or "")
+    waits = [w for w in re.split(r", | and ", named) if w and w not in needed]
     waits += [w for w, need in needed.items() if need]
     waits.sort(key=lambda w: WAIT_ORDER.index(w) if w in WAIT_ORDER else len(WAIT_ORDER))
-    ready = "### " + ready_text(heading[1], waits)
+    ready = "### " + unlinked(ready_text(heading[1], waits))
     return body[:heading.start()] + ready + body[heading.end():]
 
 

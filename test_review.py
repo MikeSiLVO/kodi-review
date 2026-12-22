@@ -5106,9 +5106,9 @@ class RefreshTests(unittest.TestCase):
 
     def test_masters_refresh_their_line_waits_and_original(self):
         """A backport's master line, waits, original state and hidden list follow the master PRs."""
-        kodi22 = ("- **Kodi 22 (Piers):** Yes, for 22.0. Original [PR 30879]"
-                  "(https://redirect.github.com/xbmc/xbmc/pull/30879) {}, same changes.\n")
-        body = self.summary("### Ready to merge once PR 30879 is merged on master", "").replace(
+        link = "[PR 30879](https://redirect.github.com/xbmc/xbmc/pull/30879)"
+        kodi22 = f"- **Kodi 22 (Piers):** Yes, for 22.0. Original {link} {{}}, same changes.\n"
+        body = self.summary(f"### Ready to merge once {link} is merged on master", "").replace(
             "- **Next:**", kodi22.format("not merged yet") + "- **Next:**")
         found = [{"severity": "Minor", "link": "x"}]
         backport = {"original": 30879, "state": "merged", "masters": [
@@ -5172,15 +5172,26 @@ class RefreshTests(unittest.TestCase):
                 mock.patch.object(review, "find_original", return_value=original), \
                 mock.patch.object(review, "carried_masters", return_value=[]):
             refreshed = review.refreshed_backport(body, {"number": 31420})
-        self.assertIn(line.format(
-            " Original [PR 31218](https://redirect.github.com/xbmc/xbmc/pull/31218) not merged "
-            "yet, same changes."), refreshed)
-        self.assertIn("### Ready to merge once PR 31218 is merged on master\n", refreshed)
+        link = "[PR 31218](https://redirect.github.com/xbmc/xbmc/pull/31218)"
+        self.assertIn(line.format(f" Original {link} not merged yet, same changes."), refreshed)
+        self.assertIn(f"### Ready to merge once {link} is merged on master\n", refreshed)
 
     def test_an_unfound_original_keeps_its_merged_wait(self):
         """A refresh that cannot find the original leaves the wait on its merge as it was."""
-        body = self.summary("### Ready to merge once PR 30879 is merged on master", "")
+        link = "[PR 30879](https://redirect.github.com/xbmc/xbmc/pull/30879)"
+        body = self.summary(f"### Ready to merge once {link} is merged on master", "")
         self.assertEqual(review.refreshed_masters(body, {"original": None, "masters": []}), body)
+
+    def test_a_refresh_names_a_linked_original_once(self):
+        """A wait whose PR is linked counts as the same wait, a doubled one included."""
+        link = "[PR 30879](https://redirect.github.com/xbmc/xbmc/pull/30879)"
+        body = self.summary(f"### Ready to merge once {link} is merged on master", "")
+        backport = {"original": 30879, "state": "open", "masters": []}
+        self.assertEqual(review.refreshed_masters(body, backport), body)
+        doubled = body.replace(" on master", " on master and PR 30879 is merged on master")
+        self.assertEqual(review.refreshed_masters(doubled, backport), body)
+        self.assertIn("### Ready to merge\n",
+                      review.refreshed_masters(doubled, backport | {"state": "merged"}))
 
     def test_named_masters_change_the_backport_files(self):
         """Master PRs named by people, not bots, that change a backport's files are carried."""
@@ -5206,10 +5217,11 @@ class RefreshTests(unittest.TestCase):
 
     def test_a_lost_label_adds_the_line_and_the_wait_before_a_backport(self):
         """A rule broken after the review gets its line and waits before the master original."""
-        body = self.summary("### Ready to merge once PR 30879 is merged on master", "")
+        link = "[PR 30879](https://redirect.github.com/xbmc/xbmc/pull/30879)"
+        body = self.summary(f"### Ready to merge once {link} is merged on master", "")
         self.assertEqual(review.refreshed_summary(body, ["no version label"], []),
                          self.summary("### Ready to merge once the pull request rules are met and "
-                                      "PR 30879 is merged on master",
+                                      f"{link} is merged on master",
                                       "- **Labels:** no version label\n"))
         area = review.refreshed_summary(self.summary("### Ready to merge", ""), [review.NO_AREA],
                                         [])
