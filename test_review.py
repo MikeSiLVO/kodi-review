@@ -3338,6 +3338,16 @@ class RebaseTests(unittest.TestCase):
         new = self.rebased((base, prev), (base, head), facts=facts) or ""
         self.assertEqual(review.SECTION.findall(new), ["a.cpp"])
 
+    def test_own_commits_stay_reviewed_when_the_other_pr_gains_one(self):
+        """The first own commit is not new when the PR below it has one more commit than before."""
+        base = self.save(None, dict.fromkeys(("part.cpp", "a.cpp", "b.cpp"), self.LINES))
+        carried = self.save(base, {"part.cpp": "part\n"})
+        prev = self.save(self.save(carried, {"a.cpp": "own\n"}, day=2), {"b.cpp": "own\n"}, day=3)
+        moved = self.save(self.save(base, {"part.cpp": "part\n"}), {"part.cpp": "fix\n"}, day=9)
+        head = self.save(self.save(moved, {"a.cpp": "own\n"}, day=2), {"b.cpp": "own\n"}, day=3)
+        facts = {"commits": ["c", "c"], "carried": {"pr": 1, "commits": 2}}
+        self.assertEqual(self.rebased((base, prev), (base, head), facts=facts, own="2"), "")
+
     def test_commits_left_out_last_time_show_once_they_are_own(self):
         """Commits the last review left to another PR show when own now, not once in the base."""
         base = self.save(None, dict.fromkeys(("one.cpp", "two.cpp", "own.cpp"), self.LINES))

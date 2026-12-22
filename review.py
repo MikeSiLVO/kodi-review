@@ -4122,7 +4122,7 @@ def own_starts(facts, prev, commits, own):
         if left:
             sys.exit("Can't tell which commits the last review left out")
         return None
-    same = left < done < commits and was[done][1] in {stamp for _, stamp in now[done:]}
+    same = not left and done < commits and was[done][1] in {stamp for _, stamp in now[done:]}
     start = done if same else left
     if not start:
         return None
