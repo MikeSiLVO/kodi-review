@@ -23,7 +23,7 @@ NESTED_CONFIG = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 ADDON_SCHEMA_DROPS = ("kodi22", "kodi22_reason", "breaks", "stands", "withdrawn",
                       "open_questions")
 FINDING_SEVERITIES = ["Serious", "Moderate"]
-ASIDE_SEVERITIES = ["Moderate", "Minor"]
+ASIDE_SEVERITIES = ["Serious", "Moderate", "Minor"]
 REVIEW_TIMEOUT = 3600
 MODEL = r"^\s+MODEL: (\S+)$"
 EFFORT = r"inputs\.effort \|\| '(\w+)'"

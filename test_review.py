@@ -1386,6 +1386,21 @@ class KnowledgeTests(unittest.TestCase):
                       "\n\n- **Wrong sort.** Listing a.py:3.\n\n</details>", text)
         self.assertTrue(text.startswith(f"### {review.ADDON_READY}\n"))
 
+    def test_serious_addon_set_aside(self):
+        """An add-on's serious set-asides fold too, first and marked; the verdict stays."""
+        aside = [{"title": f"Glitch {n}", "severity": "Minor", "why": f"a.py:{n}."}
+                 for n in range(1, 6)] + [{"title": "Key in the log", "severity": "Serious",
+                                           "why": "client.py:9."}]
+        with mock.patch.object(review, "REPO", "xbmc/repo-plugins"), \
+                mock.patch.dict(os.environ, {"FULL_ADDON": ""}):
+            text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
+        self.assertIn(f"Also noticed (5)</summary>\n\n{review.ADDON_ASIDE_NOTE}\n\n- **Serious, "
+                      "already in the repo's copy: Key in the log.** client.py:9.\n- **Glitch 1.** "
+                      "a.py:1.\n", text)
+        self.assertNotIn("Glitch 5", text)
+        self.assertNotIn(review.OUTSIDE_TITLE, text)
+        self.assertTrue(text.startswith(f"### {review.ADDON_READY}\n"))
+
     def test_serious_set_aside(self):
         """Serious set-asides show unfolded with advice, uncapped; the fold counts the rest."""
         aside = [{"title": f"Crash {n}.", "severity": "Serious", "why": f"Base a.cpp:{n}."}

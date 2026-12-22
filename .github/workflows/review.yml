@@ -766,7 +766,7 @@ jobs:
               | .required -= ["kodi22", "kodi22_reason"]
               | if $full == "" then
                   .properties.findings.items.properties.severity.enum = ["Serious", "Moderate"]
-                  | .properties.set_aside.items.properties.severity.enum = ["Moderate", "Minor"]
+                  | .properties.set_aside.items.properties.severity.enum = ["Serious", "Moderate", "Minor"]
                 else del(.properties.set_aside) end' "$BOT/schema.json")
             if [ -f .kodi-review-run/feedback.md ]; then
               schema=$(jq -c --slurpfile feedback "$BOT/feedback.json" \

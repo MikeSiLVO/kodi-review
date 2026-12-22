@@ -385,6 +385,7 @@ ADDON_ASIDE_NOTE = ("Spotted along the way. This review checks the add-on rules 
                     "as a whole, so these don't hold up the submission and the list isn't "
                     "complete. They may be worth a look, with the rest of the add-on, the next "
                     "time you work on it.")
+ADDON_ASIDE_SERIOUS = "Serious, already in the repo's copy: "
 SET_ASIDE_LIMIT = 5
 QUESTIONS_TITLE = "Couldn't confirm"
 QUESTIONS_NOTE = ("I couldn't settle these from the code. Each one may be a real problem or "
@@ -2775,13 +2776,18 @@ def earlier_lines(fixed, withdrawn, still_open):
     return [f"**Earlier findings:** {found}"] if found else []
 
 
+def closed_fold(title, body):
+    """Format a fold GitHub shows collapsed until clicked."""
+    return f"<details><summary>{title}</summary>\n\n{body}\n\n</details>"
+
+
 def questions_fold(result):
     """Format the fold of doubts only a person can settle, the first few; empty with none."""
     listed = (result.get("open_questions") or [])[:QUESTIONS_LIMIT]
     items = "\n".join(" ".join(f"{n}. **{q['question']}** {q['effect']} {q['settle']}".split())
                       for n, q in enumerate(listed, 1))
-    return [f"<details><summary>{QUESTIONS_TITLE} ({len(listed)})</summary>\n\n{QUESTIONS_NOTE}"
-            f"\n\n{items}\n\n</details>"] if listed else []
+    return [closed_fold(f"{QUESTIONS_TITLE} ({len(listed)})",
+                        f"{QUESTIONS_NOTE}\n\n{items}")] if listed else []
 
 
 def questions_at(comments, when):
@@ -2791,6 +2797,31 @@ def questions_at(comments, when):
     newest = max(summaries, key=lambda c: c["created_at"], default={"body": ""})
     fold = QUESTIONS_FOLD.search(newest["body"])
     return "\n".join([QUESTIONS_THEN, *QUESTION_LINE.findall(fold[0])]) if fold else ""
+
+
+def aside_item(aside, mark=""):
+    """Format one set-aside problem as a fold's bullet, any label in bold ahead of it."""
+    return f"- **{mark}{aside['title'].rstrip('.')}.** {aside['why']}"
+
+
+def aside_parts(aside):
+    """Format a core review's set-asides: serious ones unfolded with advice, the rest in a fold."""
+    parts = [f"**{OUTSIDE_TITLE}:** {a['title'].rstrip('.')}. {a['why']} {OUTSIDE_ADVICE}"
+             for a in aside if a.get("severity") == "Serious"]
+    if rest := [a for a in aside if a.get("severity") != "Serious"][:SET_ASIDE_LIMIT]:
+        parts.append(closed_fold(f"{SET_ASIDE_TITLE} ({len(rest)})",
+                                 "\n".join(map(aside_item, rest))))
+    return parts
+
+
+def addon_aside_fold(aside):
+    """Format an add-on review's set-asides as one fold, marked serious ones first."""
+    serious = [aside_item(a, ADDON_ASIDE_SERIOUS) for a in aside if a.get("severity") == "Serious"]
+    others = [aside_item(a) for a in aside if a.get("severity") != "Serious"]
+    if not (items := (serious + others)[:SET_ASIDE_LIMIT]):
+        return []
+    return [closed_fold(f"{ADDON_ASIDE_TITLE} ({len(items)})",
+                        ADDON_ASIDE_NOTE + "\n\n" + "\n".join(items))]
 
 
 def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), withdrawn=0):
@@ -2803,14 +2834,7 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     parts.append(f"**Next:** {commits_next(commits)}{result['next_step']}"
                  f"{commits_warning_note(commits)}")
     aside = result.get("set_aside") or []
-    parts += [f"**{OUTSIDE_TITLE}:** {a['title'].rstrip('.')}. {a['why']} {OUTSIDE_ADVICE}"
-              for a in aside if a.get("severity") == "Serious"]
-    if folded := [a for a in aside if a.get("severity") != "Serious"][:SET_ASIDE_LIMIT]:
-        items = "\n".join(f"- **{a['title'].rstrip('.')}.** {a['why']}" for a in folded)
-        title, note = ((ADDON_ASIDE_TITLE, ADDON_ASIDE_NOTE + "\n\n") if rules_review()
-                       else (SET_ASIDE_TITLE, ""))
-        parts.append(f"<details><summary>{title} ({len(folded)})</summary>\n\n{note}{items}"
-                     "\n\n</details>")
+    parts += addon_aside_fold(aside) if rules_review() else aside_parts(aside)
     parts += questions_fold(result)
     earlier = earlier_lines(fixed, withdrawn, len(still_open))
     if lines := earlier + status_lines(status, result):
