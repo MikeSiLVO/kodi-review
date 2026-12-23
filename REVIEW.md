@@ -380,7 +380,10 @@ only when the code proves it.
 - You have no network access. Never claim from memory that a tag, version, release or commit
   exists or does not; only the tree and the files prepared for you count.
 - A suggested fix must change the outcome, keep earlier fixes working, compile against the real
-  signatures, and leave every input outside the bug's case behaving as before. Before you report
+  signatures, and leave every input outside the bug's case behaving as before. An input that the
+  same cause already sends to the same wrong result is inside that case, even when you met it only
+  while checking the fix: never narrow the fix to leave such an input as it is, make the fix cover
+  it and name it in `problem`. Before you report
   it, follow each input and place the finding names through the code as the fix leaves it, and
   the other forms such an input takes, such as an `smb://` path inside a `zip://` or
   `bluray://` one. When one still goes wrong, change the fix; a fix you replace in a later review
@@ -600,6 +603,14 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   Windows only on Piers, wasm and ARM64 Windows only on master, and never on FreeBSD. It runs the
   unit tests on macOS (both architectures), on desktop Windows except ARM64, and on x86-64 Linux.
   Do not claim code will not compile unless you can show the exact error.
+- On master, Jenkins fails the wasm job when Clang gives one warning in a file under `xbmc/`, also
+  for a warning that cmake/scripts/common/ArchSetup.cmake does not turn into an error. A warning a
+  pull request to master brings into code the wasm build compiles is a build break, not
+  formatting: name the flag that gives it and that ArchSetup.cmake turns on (`-Wall` and `-Wextra`
+  included), such as `-Wmisleading-indentation` for a line indented like the body of the `if`
+  without braces above it. That flag and the line that sets it off are the exact error the bullet
+  above asks for. The wasm build leaves out the unit tests and the code only other platforms
+  compile.
 - A change to `version.txt` or `xbmc/interfaces/json-rpc/schema/version.txt` in `full.diff` is
   the pull request's own, since the diff is against the merge base. A lower version than the base
   is a bug. Only a difference the diff does not show comes from a stacked or rebased branch; do
