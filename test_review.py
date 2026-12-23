@@ -4351,6 +4351,22 @@ class LedgerTests(unittest.TestCase):
         self.assertIn(" Still open: 1. No row for: d1. No code named for: 3. ", said)
         self.assertIsNone(self.list_check(run))
 
+    def test_wanted_needs_a_quote_of_the_pull_request(self):
+        """An older comment is asked about; the description, cut or wrapped, and new lines pass."""
+        rows = [f"{n}\topen\ta.cpp:{n}\tq" for n in range(1, 7)]
+        run = self.list_run([*rows, '1\twanted\ta.cpp:9\tcomment: "so that we can move back"',
+                             '2\twanted\t-\tdescription: "Back leaves the window"',
+                             '3\twanted\t-\tdescription: "Note ... leaves"; more',
+                             '4\twanted\ta.cpp:4\tcomment: “keeps the old folder”',
+                             "5\twanted\t-\tthe description says so",
+                             '6\twanted\t-\tdescription: "Note ... never written"'])
+        (run / "pr.json").write_text(json.dumps({"body": "Note that `Back` leaves\nthe window."}))
+        (run / "full.diff").write_text("+++ b/a.cpp\n-// so that we can move back\n"
+                                       "+  // keeps the old\n+  // folder\n")
+        said = self.list_check(run) or ""
+        self.assertIn(" No quote of this pull request for: 1, 5, 6. ", said)
+        self.assertIsNone(self.list_check(run))
+
     def test_settled_list_and_a_run_without_one_pass(self):
         """A settled list is not asked about, and neither is a run that keeps none."""
         run = self.list_run(["1\topen\ta.cpp:1\tq", "1\tdisproved\ta.cpp:9\tchecked there"])

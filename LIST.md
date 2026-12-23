@@ -47,6 +47,14 @@ Before you return the result, go back through the list from the last number to t
 
 A result is refused once, with the numbers, when a row is still open, a `dropped.json` entry has
 no row, a candidate settled as `disproved` or `predates` names no `file:line`, one settled as
-`unreachable` names neither code nor a searched folder, or the list has no rows at all. Settle
-those, or leave the list as it is when it has no rows because you had no candidate, then return
-the whole result again.
+`unreachable` names neither code nor a searched folder, one settled as `wanted` quotes neither the
+description nor a line this pull request adds, or the list has no rows at all. Settle those, or
+leave the list as it is when it has no rows because you had no candidate, then return the whole
+result again.
+
+The row of a `wanted` candidate quotes, word for word in double quotes, the sentence of the
+description or of the code comment at head that states this result for this input. A comment that
+this pull request does not add is refused that once because most such comments say how the older
+code was meant to work. Read the refused comment again. When it names both this exact input and
+this exact result, leave the row as it is. When it does not, the comment proves nothing here: take
+the candidate through "Deciding each candidate" again without it, and add its new settling row.

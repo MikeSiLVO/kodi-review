@@ -293,6 +293,8 @@ SHOWN_STATES = ("reported", "aside", "summary")
 PROVEN_STATES = ("disproved", "unreachable", "predates")
 DROP_STATES = (*PROVEN_STATES, "covered", "unproven", "wanted", "preference")
 CODE_LINE = re.compile(r"[\w.+-]+:\d+")
+ROW_QUOTE = re.compile(r'"([^"]+)"|“([^”]+)”')
+QUOTE_CUT = re.compile(r"\.{3}|…")
 LEFT_OPEN = "The last review left this open."
 LIST_ASK = ('Settle these as "The candidate list" says, then return the whole result again. '
             "This is asked once.")
@@ -4890,14 +4892,41 @@ def names_code(row):
                 or row["state"] == "unreachable" and row["at"] != "-")
 
 
-def unsettled(listed, recalled):
-    """Say which candidates lack a settling row or its proof in code, and when the list is empty."""
+def squeezed(text):
+    """Squeeze text to letters and digits, all lowercase, to compare past wrapping and markup."""
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def own_words():
+    """Squeezed description and added lines of the pull request, or None without its facts."""
+    facts, diff = RUN_DIR / "pr.json", RUN_DIR / "full.diff"
+    if not facts.exists():
+        return None
+    lines = diff.read_text(errors="replace").splitlines() if diff.exists() else []
+    return squeezed("\n".join([json.loads(facts.read_text())["body"] or "",
+                               *(line[1:] for line in lines if line.startswith("+"))]))
+
+
+def quotes_own_words(row, own):
+    """Whether a row quotes the description or an added line, cuts in the quote allowed."""
+    for quote in ROW_QUOTE.findall(row["why"]):
+        parts = [part for cut in QUOTE_CUT.split("".join(quote)) if (part := squeezed(cut))]
+        if parts and all(part in own for part in parts):
+            return True
+    return False
+
+
+def unsettled(listed, recalled, own):
+    """Say which candidates lack a settling row or its proof, and when the list is empty."""
     groups = {
         "Still open": [number for number, row in listed.items()
                        if row["state"] not in SHOWN_STATES + DROP_STATES],
         "No row for": [entry["id"] for entry in recalled if entry["id"] not in listed],
         "No code named for": [number for number, row in listed.items()
-                              if row["state"] in PROVEN_STATES and not names_code(row)]}
+                              if row["state"] in PROVEN_STATES and not names_code(row)],
+        "No quote of this pull request for": [
+            number for number, row in listed.items()
+            if own is not None and row["state"] == "wanted" and not quotes_own_words(row, own)]}
     said = [f"{label}: {', '.join(numbers)}." for label, numbers in groups.items() if numbers]
     return " ".join(said if listed else ["The list has no rows.", *said])
 
@@ -4908,7 +4937,7 @@ def cmd_list_check():
     asked, listed = RUN_DIR / LIST_ASKED, candidate_list()
     if listed is None or asked.exists():
         return
-    left = unsettled(listed, recalled_entries())
+    left = unsettled(listed, recalled_entries(), own_words())
     if left:
         asked.write_text(left)
         print(json.dumps({"hookSpecificOutput": {
