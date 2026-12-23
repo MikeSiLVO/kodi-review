@@ -130,7 +130,7 @@ A policy call is a question only the repo's maintainers can answer, never a find
 
 When `summary` has to name one of these policy calls, choose `Needs a team decision` if no finding, an open `prior.json` finding included, is Moderate or Serious and the discussion does not show the pull request superseded or abandoned:
 - whether an add-on of this kind or scope belongs in the repo
-- a third party updating another author's add-on, or an add-on that copies another as a whole; a missing copyright notice or a license that does not fit is still a finding under the Add-on rules
+- a third party updating another author's add-on, or bringing back a new add-on's id that `checks.md` names an earlier submitter for (`addon.new-submitter`), or an add-on that copies another as a whole; a missing copyright notice or a license that does not fit is still a finding under the Add-on rules
 - an add-on that works around geo blocks (a spoofed `X-Forwarded-For`, a VPN feature)
 
 ## Re-reviews

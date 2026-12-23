@@ -397,19 +397,75 @@ class IndexTests(unittest.TestCase):
 
 
 class ProviderTests(unittest.TestCase):
-    """Provider name and submitter changes against the copy on the branch."""
+    """Provider name and submitter changes against the served copy or merged submissions."""
+
+    META = {"number": 500, "user": {"login": "newcomer"}}
+
+    def rows(self, *replies, provider="someone", base: dict | None = ADDON):
+        """Return rule and message of each row for GitHub's replies to the lookups in turn."""
+        with mock.patch.object(addon, "request", side_effect=replies):
+            found = addon.provider_rows(self.META, {**ADDON, "provider": provider}, base,
+                                        "script.test", "piers")
+        return [(r["rule"], r["message"]) for r in found]
 
     def test_changes(self):
-        """A changed provider or submitter is a hint, case-blind, and only for an update."""
-        meta = {"user": {"login": "newcomer"}}
-        last = [{"author": {"login": "someone"}}]
-        with mock.patch.object(addon, "request", return_value=last):
-            rows = addon.provider_rows(meta, {**ADDON, "provider": "other"}, ADDON,
-                                       "script.test", "piers")
-        self.assertEqual(rules(rows), ["addon.provider-changed"] * 2)
-        with mock.patch.object(addon, "request", return_value=[{"author": {"login": "Newcomer"}}]):
-            self.assertEqual(addon.provider_rows(meta, ADDON, ADDON, "script.test", "piers"), [])
-        self.assertEqual(addon.provider_rows(meta, ADDON, None, "script.test", "piers"), [])
+        """A new submitter and a provider name alone get their own rules, logins case-blind."""
+        self.assertEqual(self.rows([{"author": {"login": "someone"}}], provider="other"),
+                         [("addon.new-submitter",
+                           "someone submitted the version on Kodi 22 (Piers); this one comes from "
+                           "newcomer, and the provider name changed from 'someone' to 'other'")])
+        self.assertEqual(self.rows([{"author": {"login": "Newcomer"}}], provider="other"),
+                         [("addon.provider-changed",
+                           "The provider name changed from 'someone' to 'other'")])
+        self.assertEqual(self.rows([{"author": {"login": "Newcomer"}}]), [])
+
+    def test_merged_submissions(self):
+        """Merged pull requests name the last submitter when no copy or account does."""
+        def merged(number, title, login):
+            """Return a merged pull request as GitHub's search lists it."""
+            return {"number": number, "title": title, "user": {"login": login},
+                    "pull_request": {"merged_at": "2016-02-17T21:13:15Z"}}
+        other = merged(400, "[script.test.more] 1.0.0", "other")
+        last = merged(357, "[script.test] 2.0.8 mark as broken", "someone")
+        self.assertEqual(self.rows({"items": [merged(600, "script.test 3", "later"), other, last]},
+                                   base=None),
+                         [("addon.new-submitter",
+                           "someone submitted it last, in PR 357 on February 17, 2016 "
+                           "('[script.test] 2.0.8 mark as broken'); this one comes from "
+                           "newcomer")])
+        self.assertEqual([rule for rule, _ in self.rows([{"author": None}], {"items": [last]},
+                                                        provider="other")],
+                         ["addon.new-submitter", "addon.provider-changed"])
+        own = merged(300, "script.test 1.0.0", "Newcomer")
+        self.assertEqual(self.rows({"items": [last, own]}, base=None), [])
+        self.assertEqual(self.rows({"items": [other]}, base=None), [])
+        self.assertEqual(self.rows(urllib.error.URLError("down"), base=None), [])
+
+
+class BrokenMarkTests(unittest.TestCase):
+    """A broken mark the served copy has and the new version drops."""
+
+    def messages(self, copy, head):
+        """Return the notes for two addon.xml metadata blocks."""
+        with tempfile.TemporaryDirectory() as folder:
+            for name, inner in (("head", head), ("copy", copy)):
+                (Path(folder) / name).write_text('<addon><extension point="xbmc.addon.metadata">'
+                                                 f"{inner}</extension></addon>")
+            rows = addon.mark_rows(Path(folder) / "head", Path(folder) / "copy", "omega")
+        return [r["message"] for r in rows]
+
+    def test_removed(self):
+        """Both ways to mark count, the English reason is given, and a kept mark says nothing."""
+        old = "<broken>gone</broken>"
+        new = ('<lifecyclestate type="broken" lang="de_DE">weg</lifecyclestate>'
+               '<lifecyclestate type="broken" lang="en_GB">site\n closed</lifecyclestate>')
+        said = "the version on Kodi 21 (Omega) is marked broken ('{}'), this one is not"
+        self.assertEqual(self.messages(old, ""), [said.format("gone")])
+        self.assertEqual(self.messages(new, ""), [said.format("site closed")])
+        self.assertEqual(self.messages(new, old), [])
+        self.assertEqual(self.messages("", new), [])
+        self.assertEqual(self.messages('<lifecyclestate type="deprecated">x</lifecyclestate>', ""),
+                         [])
 
 
 def kdk_row(rule, severity, message, file="addon.xml"):
@@ -469,6 +525,21 @@ class RenderTests(unittest.TestCase):
         text = review.unlinked(addon.addon_text(facts(pull=[older])))
         self.assertIn("- `pr.older-branch` · `PR 3007 submits it` · "
                       "[PR 3007](https://redirect.github.com/", text)
+
+    def test_merge_section(self):
+        """Notes for whoever merges share an open section above the findings, out of the counts."""
+        rows = [addon.bot_row(addon.PULL_CHECK, "addon.new-submitter", "hint",
+                              "someone submitted it last, in PR 357 ('[a] 1'); this one is by b"),
+                addon.bot_row(addon.PULL_CHECK, "addon.mark-removed", "hint", "the version is")]
+        text = review.unlinked(addon.addon_text(facts(pull=rows)))
+        self.assertIn("1 new error and 1 new hint.\n\n<details open><summary>ℹ️ <b>Before merging"
+                      "</b></summary>\n\n<dl><dd>\n\n- **New submitter:** someone submitted it "
+                      "last, in [PR 357](https://redirect.github.com/", text)
+        self.assertIn("(`[a] 1`); this one is by b. Check with the earlier submitter first.\n"
+                      "- **Marked broken:** the version is. Check that the reason no longer holds."
+                      "\n\n</dd></dl>\n\n</details>\n\n<details open><summary>🔴", text)
+        self.assertNotIn("addon.new-submitter", text)
+        self.assertNotIn("Before merging", addon.addon_text(facts()))
 
     def test_not_checked(self):
         """A failed check states its reason."""

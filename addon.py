@@ -7,21 +7,24 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter
+from datetime import date
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments, bot_row,
                     diff_sections, hide_summaries, joined, paged, pull_mark, request, unlinked)
 from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, INDEX_RETRY_PAUSES, REPORT_LIMIT,
-                  SEVERITY_WORDS, USER_AGENT, OutOfScope, SkinError, check_public, check_sandbox,
-                  code, commits_checked, compared, existing, feedback_line, fetch_index, findings,
-                  git_tree, kdk_link, plain, plural, problems, report_rows, run_kdk, run_link,
-                  sandbox_command, severity_section, skin_part, verdict)
+                  SECTION_ICONS, SEVERITY_WORDS, USER_AGENT, OutOfScope, SkinError, check_public,
+                  check_sandbox, code, commits_checked, compared, existing, feedback_line,
+                  fetch_index, findings, fold, git_tree, kdk_link, nice, plain, plural, problems,
+                  report_rows, run_kdk, run_link, sandbox_command, severity_section, skin_part,
+                  verdict)
 
 RELEASES = {"matrix": "Kodi 19 (Matrix)", "nexus": "Kodi 20 (Nexus)",
             "omega": "Kodi 21 (Omega)", "piers": "Kodi 22 (Piers)", "q": "Kodi 23 (Q)"}
@@ -37,7 +40,12 @@ BOT_RULES = {"pr.one-addon": "One add-on folder per pull request",
              "pr.older-branch": "Same add-on already submitted to an older branch",
              "addon.url-broken": "Metadata link does not open",
              "addon.url-redirect": "Metadata link redirects elsewhere",
-             "addon.provider-changed": "Provider or submitter changed"}
+             "addon.new-submitter": "Someone else submitted this add-on before",
+             "addon.provider-changed": "Provider name changed",
+             "addon.mark-removed": "Broken mark removed"}
+MERGE_NOTES = {"addon.new-submitter": ("New submitter", " Check with the earlier submitter first."),
+               "addon.provider-changed": ("Provider name", ""),
+               "addon.mark-removed": ("Marked broken", " Check that the reason no longer holds.")}
 OLD_RELEASES = ("gotham", "helix", "isengard", "jarvis", "krypton", "leia")
 PREFIX_REPOS = {"plugin": "repo-plugins", "script": "repo-scripts", "service": "repo-scripts",
                 "context": "repo-scripts", "screensaver": "repo-scripts",
@@ -377,24 +385,74 @@ def link_rows(tag, link):
                     f"<{tag}> {link} does not open: {why}", "addon.xml")]
 
 
-def provider_rows(meta, addon, base_addon, folder, branch):
-    """Check the provider name and the submitter against the copy on the branch."""
-    if not base_addon:
+def login_of(item):
+    """Return the login of a pull request's or commit's account, empty when GitHub names none."""
+    return (item.get("user") or item.get("author") or {}).get("login") or ""
+
+
+def returning_rows(meta, folder):
+    """Name an add-on's last submitter from merged pull requests when all of them are others'."""
+    q = urllib.parse.quote(f'repo:{REPO} is:pr is:merged in:title "{folder}"')
+    try:
+        found = request("GET", f"/search/issues?q={q}&sort=created&order=desc&per_page=50")["items"]
+    except urllib.error.URLError as err:
+        print(f"No earlier pull requests for {folder} looked up: {err!r}")
         return []
-    rows = []
+    named = re.compile(rf"(?<![\w.-]){re.escape(folder)}(?![\w-]|\.\w)", re.I)
+    earlier = [p for p in found if p["number"] < meta["number"] and named.search(p["title"])]
+    submitter = login_of(meta)
+    if not earlier or submitter.lower() in {login_of(p).lower() for p in earlier}:
+        return []
+    last = earlier[0]
+    merged = date.fromisoformat(last["pull_request"]["merged_at"][:10])
+    return [bot_row(PULL_CHECK, "addon.new-submitter", "hint",
+                    f"{login_of(last)} submitted it last, in PR {last['number']} on "
+                    f"{merged:%B} {merged.day}, {merged.year} ('{last['title']}'); this one comes "
+                    f"from {submitter}")]
+
+
+def provider_rows(meta, addon, base_addon, folder, branch):
+    """Check provider name against the served copy, submitter against it or merged submissions."""
+    if not base_addon:
+        return returning_rows(meta, folder)
     old, new = base_addon.get("provider", ""), addon.get("provider", "")
-    if old != new:
-        rows.append(bot_row(PULL_CHECK, "addon.provider-changed", "hint",
-                            f"The provider name changed from '{old}' to '{new}'", "addon.xml"))
+    renamed = f"provider name changed from '{old}' to '{new}'" if old != new else ""
     path = urllib.parse.quote(folder)
     last = request("GET", f"/repos/{REPO}/commits?sha={urllib.parse.quote(branch)}&path={path}"
                           "&per_page=1")
-    before = ((last[0].get("author") or {}).get("login") or "") if last else ""
-    submitter = (meta.get("user") or {}).get("login") or ""
+    before, submitter = login_of(last[0]) if last else "", login_of(meta)
     if before and submitter and before.lower() != submitter.lower():
-        rows.append(bot_row(PULL_CHECK, "addon.provider-changed", "hint",
-                            f"{submitter} submits an add-on that {before} submitted last"))
+        return [bot_row(PULL_CHECK, "addon.new-submitter", "hint",
+                        f"{before} submitted the version on {RELEASES[branch]}; this one comes "
+                        f"from {submitter}" + (f", and the {renamed}" if renamed else ""))]
+    rows = [] if before else returning_rows(meta, folder)
+    if renamed:
+        rows.append(bot_row(PULL_CHECK, "addon.provider-changed", "hint", f"The {renamed}",
+                            "addon.xml"))
     return rows
+
+
+def broken_reason(path):
+    """Return why an addon.xml marks its add-on broken, in English when it can; None unmarked."""
+    try:
+        root = addon_root(path.read_bytes())
+    except OSError:
+        root = None
+    marks = [] if root is None else [
+        e for ext in root.iter("extension") if ext.get("point") in METADATA_POINTS
+        for e in ext if e.tag == "broken" or (e.tag, e.get("type")) == ("lifecyclestate", "broken")]
+    marks.sort(key=lambda e: e.get("lang", "en_GB") != "en_GB")
+    return " ".join((marks[0].text or "").split()) if marks else None
+
+
+def mark_rows(head, copy, branch):
+    """Name the served copy's reason for its broken mark when the new version has no mark."""
+    reason = broken_reason(copy)
+    if reason is None or broken_reason(head) is not None:
+        return []
+    given = f" ('{textwrap.shorten(reason, 118, placeholder='...')}')" if reason else ""
+    return [bot_row(PULL_CHECK, "addon.mark-removed", "hint",
+                    f"the version on {RELEASES[branch]} is marked broken{given}, this one is not")]
 
 
 def fetch_indexes(folder):
@@ -572,6 +630,9 @@ def check_pull(scratch, meta, base, files, commits):
                  for r in link_rows(tag, link)]
         extra += provider_rows(meta, result, result["base_facts"], folder,
                                result["from_branch"] or branch)
+        if copy:
+            extra += mark_rows(head_tree / folder / "addon.xml",
+                               copy.tree / folder / "addon.xml", copy.older or branch)
         result["rows"] += extra
         result["all"] += extra
         facts["pull"] += title_rows(meta, commits, result)
@@ -646,6 +707,17 @@ def footer(facts):
             f"{feedback_line(rows)}</sub>")
 
 
+def with_merge_section(result):
+    """Move what only whoever merges can act on out of the findings into one open section."""
+    moved = [r for r in result["rows"] if r["rule"] in MERGE_NOTES]
+    if not moved:
+        return result
+    notes = [(MERGE_NOTES[r["rule"]], nice(r["message"])) for r in moved]
+    lines = "\n".join(f"- **{label}:** {message}.{ask}" for (label, ask), message in notes)
+    return {**result, "rows": [r for r in result["rows"] if r not in moved],
+            "sections": [fold(f"{SECTION_ICONS['info']} <b>Before merging</b>", lines, True, True)]}
+
+
 def addon_text(facts):
     """Format the add-on check comment from addon.json."""
     title = ADDON_WORDS["title"]
@@ -657,8 +729,9 @@ def addon_text(facts):
             return f"**{title}** · not checked: the pull request changes no add-on folder."
         return f"{pull_part(facts, rules)}\n\n{footer(facts)}"
     room = COMMENT_LIMIT // len(facts["addons"])
-    parts = [skin_part({**result, "branch": facts["branch"],
-                        "rows": result["rows"] + (facts["pull"] if i == 0 else [])},
+    parts = [skin_part(with_merge_section(
+                           {**result, "branch": facts["branch"],
+                            "rows": result["rows"] + (facts["pull"] if i == 0 else [])}),
                        rules, room, facts.get("run", ""), ADDON_WORDS)
              for i, result in enumerate(facts["addons"])]
     return "\n\n".join([*parts, footer(facts)])

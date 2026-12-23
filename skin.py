@@ -42,7 +42,7 @@ COMMENT_LIMIT = 60_000
 PLACES_SHOWN = 10
 ROWS_SHOWN = 25
 UNFOLDED_UP_TO = 3
-SECTION_ICONS = {"error": "🔴", "warning": "🟡", "hint": "⚪", "fixed": "✅"}
+SECTION_ICONS = {"error": "🔴", "warning": "🟡", "hint": "⚪", "fixed": "✅", "info": "ℹ️"}
 SEVERITY_WORDS = {"error": "Error", "warning": "Warning", "hint": "Hint"}
 REPORT_LIMIT = 900_000
 ASK_START = re.compile(r"@kodi-review", re.I)
@@ -910,6 +910,7 @@ def skin_body(result, rules, rows_shown, bare, words=SKIN_WORDS):
     if result.get("raised"):
         parts.append("Kodi repo findings that block a submission count as errors.")
     parts += [f"> {nice(notice)}" for notice in result["notices"]]
+    parts += result.get("sections", [])
     for severity in SEVERITY_WORDS:
         prefix = "" if result["new"] else "new "
         if part := severity_section(kinds, severity, rules, rows_shown, bare, prefix):
