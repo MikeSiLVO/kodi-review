@@ -11,6 +11,7 @@ PLATFORM_LINE = re.compile(r"^([\w.-]+): (?:started \S.* "
                            r"(https://jenkins\.kodi\.tv/job/[\w.-]+/\d+/)"
                            r"|\S.* finished with ([A-Z_]+))$", re.M)
 FAILED = ("FAILURE", "UNSTABLE")
+ABORTED = "ABORTED"
 FETCH_TIMEOUT = 60
 LOG_LIMIT = 96 * 1024 * 1024
 ERROR_WINDOW = 2000
@@ -162,12 +163,29 @@ def platform_builds(log) -> dict[str, tuple[str, str]]:
 
 
 def job_cause(link, result, files, limit):
-    """Return why one platform build failed or timed out; None for any other result."""
+    """Return why one platform build failed, was aborted or timed out; None for any other result."""
     if result in FAILED:
         return platform_cause(link, files)
+    if result == ABORTED:
+        return aborted_cause(link)
     if limit and not result:
         return Cause(f"timed out after {limit[1]}{RERUN}", False)
     return None
+
+
+def aborted_cause(build):
+    """Say that a platform build was aborted, by hand or not and after how long if Jenkins says."""
+    try:
+        facts = api(f"{build}api/json?tree=duration,actions[causes[_class]]")
+        minutes = max(1, round(facts["duration"] / 60_000))
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        print(f"No abort details for {build}: {err!r}")
+        return Cause(f"aborted{RERUN}", False)
+    stopped = any((cause.get("_class") or "").endswith("UserInterruption")
+                  for action in facts.get("actions") or [] if action
+                  for cause in action.get("causes") or [])
+    return Cause(f"{'stopped by hand' if stopped else 'aborted'} after {minutes} "
+                 f"minute{'s' if minutes != 1 else ''}{RERUN}", False)
 
 
 def mark_shared(causes, files):

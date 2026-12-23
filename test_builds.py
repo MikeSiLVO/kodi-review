@@ -412,6 +412,23 @@ class BuildTests(unittest.TestCase):
         with self.log(*platforms, end="Aborted by a user"):
             self.assertEqual(builds.failure_causes(PR, FILES), [])
 
+    def test_an_aborted_platform_says_who_ended_it(self):
+        """An aborted platform tells a person's stop from any other, with how long it ran."""
+        by_hand = {"_class": "jenkins.model.CauseOfInterruption$UserInterruption"}
+        upstream = {"_class": "hudson.model.Cause$UpstreamCause"}
+        for facts, text in (
+                ({"duration": 12_785_164, "actions": [{}, None, {"causes": [upstream]},
+                                                      {"causes": [by_hand]}]},
+                 "stopped by hand after 213 minutes, a rerun may pass"),
+                ({"duration": 20_000, "actions": [{"causes": [upstream]}]},
+                 "aborted after 1 minute, a rerun may pass"),
+                (OSError("gone"), "aborted, a rerun may pass")):
+            with self.subTest(text), self.log(("TVOS", "ABORTED"), ("WIN-64", "SUCCESS")), \
+                    mock.patch.object(builds, "api", side_effect=[facts]):
+                self.assertEqual(builds.failure_causes(PR, FILES), [
+                    {"platforms": [["TVOS", "https://jenkins.kodi.tv/job/TVOS/1/"]],
+                     "text": text, "code": False, "excerpt": ""}])
+
     def test_only_jenkins_pr_builds(self):
         """A status link anywhere but a Jenkins PR build is never fetched."""
         with mock.patch.object(builds, "fetch") as fetch:
