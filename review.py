@@ -447,6 +447,8 @@ OUTSIDE_TITLE = "Outside this pull request"
 OLD_CODE = "*This code was here before your pull request. It counts because {}.*"
 OUTSIDE_ADVICE = "Worth fixing in a pull request of its own."
 OUTSIDE_OPEN = "Open #{} looks like it fixes this."
+KODI22_FACTS = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .*?) "
+                          r"(?:Backport: |Original (?:\[?PR |master PR )).*$", re.M)
 OPEN_PRS_LIST = "open-prs.txt"
 REPLY_LINE = ("Think a finding is wrong, or have a question about it? Reply in that finding's "
               "thread.")
@@ -2291,12 +2293,13 @@ def cmd_prior():
 
 
 def cmd_last_review():
-    """Write the newest finished review's summary to last-review.md, for a re-review."""
+    """Write newest finished review's summary to last-review.md, less advice and backport facts."""
     texts = [OWN_MARK.sub("", MASTERS_MARK.sub("", MARKER.sub("", c["body"]))).strip()
              for c in summary_comments()]
     finished = [text for text in texts if text.startswith("### ")]
     if finished:
-        (RUN_DIR / "last-review.md").write_text(finished[-1] + "\n")
+        text = KODI22_FACTS.sub(r"\1", finished[-1].replace(f" {OUTSIDE_ADVICE}", ""))
+        (RUN_DIR / "last-review.md").write_text(text + "\n")
 
 
 def load_prior():

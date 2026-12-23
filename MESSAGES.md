@@ -24,7 +24,7 @@ The last review's result, changed only where a fixed finding changes it:
 - `tier`: in the Tier line, the letter before "recommended", or the only letter when that word is not there; `tier_reason`: the sentence in that line that says why the review recommends that tier, without the rows under it about approvals and time. With no Tier line: `none` and an empty reason.
 - `labels`: the label names after "suggest" in the Labels line, else none.
 - `breaks`: the items of the Compatibility line, else none.
-- `set_aside`: the problems set aside, each with its title and why.
+- `set_aside`: the problems set aside, each with its `title`, `severity` (`Serious` for one under "Outside this pull request", `Moderate` for one under "Also seen, not blocking") and `why`. When its text ends "Open PR N looks like it fixes this.", leave that sentence out of `why` and put N in `open_pr`.
 - `open_questions`: the questions under "Couldn't confirm", each with `question`, its bold text; `settle`, the last sentence after it; and `effect`, what stands between the two.
 - `findings` and `stands`: empty.
 

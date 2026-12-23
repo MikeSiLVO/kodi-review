@@ -4952,6 +4952,24 @@ class FollowUpTests(unittest.TestCase):
                 path = Path(tmp) / "last-review.md"
                 self.assertEqual(path.read_text() if path.exists() else None, expected)
 
+    def test_last_review_leaves_out_what_the_post_adds(self):
+        """Advice and backport facts, new at each post, stay out; the bot's own words are kept."""
+        for reason, facts in (("Same bug.", " Backport: none yet."),
+                              ("Same bug.", " Backport: [PR 5](https://a.b/5) open."),
+                              ("Same fix.", " Original [PR 5](https://a.b/5) not merged yet."),
+                              ("Same fix.", " Original master PR not found."),
+                              ("The Backport already open is enough.", "")):
+            own = "- **Kodi 22 (Piers):** Yes, for 22.0. " + reason
+            aside = f"**{review.OUTSIDE_TITLE}:** Crash. Base a.cpp:1."
+            body = (f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\n{aside} "
+                    f"{review.OUTSIDE_ADVICE}\n\n{own}{facts}\n- **Labels:** none")
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "summary_comments", return_value=[{"body": body}]):
+                review.cmd_last_review()
+                self.assertEqual((Path(tmp) / "last-review.md").read_text(),
+                                 f"### Ready to merge\n{aside}\n\n{own}\n- **Labels:** none\n")
+
     def test_size_note_posts_once(self):
         """An over-limit push or opening says why once; a later run finds the note, stays quiet."""
         note = {"user": {"type": "Bot"}, "body": "<!-- kodi-review refused size -->\nx"}
