@@ -31,6 +31,7 @@ const SUMMARY = /^<!-- kodi-review sha=/;
 const CHECK_COMMENT = /^<!-- kodi-review (?:format sha=|skin |addon )/;
 const FINISHED_SUMMARY = /^<!-- kodi-review sha=(\S*) -->\n### /;
 const MASTERS = /<!-- kodi-review masters=([\d,]+) -->$/;
+const LAYOUT = /<!-- kodi-review layout=(\d+) -->/;
 const PENDING_BUILDS = /^- \*\*Test builds:\*\* (?:pending|not started)/m;
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
 const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$/;
@@ -359,7 +360,15 @@ async function trackReviewComment(payload, repo, db) {
   return true;
 }
 
-/** Store a new or moved summary, pending builds and masters; end its wait, mark backports due. */
+/** Return the statements that store a summary's layout when it is new or changed. */
+function layoutRows(payload, repo, db, sha) {
+  const layout = LAYOUT.exec(payload.comment.body)?.[1];
+  if (!layout || layout === LAYOUT.exec(payload.changes?.body?.from || "")?.[1]) return [];
+  return [db.prepare("INSERT OR REPLACE INTO checked (repo, pr, kind, head, rules) "
+    + "VALUES (?, ?, 'summary', ?, ?)").bind(repo, payload.issue.number, sha, Number(layout))];
+}
+
+/** Store a summary, its layout, pending builds and masters; end its wait, mark backports due. */
 async function trackSummary(payload, repo, db, sha) {
   const { comment, issue: { number } } = payload;
   const from = payload.changes?.body?.from || "";
@@ -371,9 +380,10 @@ async function trackSummary(payload, repo, db, sha) {
     ...listed.split(",").filter(Boolean).map((master) => db.prepare(
       "INSERT OR IGNORE INTO backports (repo, pr, master) VALUES (?, ?, ?)")
       .bind(repo, number, Number(master)))] : [];
+  const lists = [...masters, ...layoutRows(payload, repo, db, sha)];
   if (!created && !moved) {
-    if (masters.length) await db.batch(masters);
-    return masters.length > 0;
+    if (lists.length) await db.batch(lists);
+    return lists.length > 0;
   }
   await db.batch([
     db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)").bind(repo, number),
@@ -385,7 +395,7 @@ async function trackSummary(payload, repo, db, sha) {
       : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number),
-    ...masters]);
+    ...lists]);
   return true;
 }
 
@@ -440,7 +450,8 @@ async function trackThread(event, payload, repo, db) {
       .bind(closed, repo, number),
     db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number),
-    db.prepare("DELETE FROM checked WHERE repo = ? AND pr = ?").bind(repo, number),
+    db.prepare("DELETE FROM checked WHERE repo = ? AND pr = ? AND kind = 'commits'")
+      .bind(repo, number),
     db.prepare("DELETE FROM backports WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number)]);
   return true;
@@ -535,7 +546,7 @@ export async function finishedBuilds(db, query, send) {
   }
 }
 
-/** Return the recently active open PRs whose commits check is missing or stale, newest first. */
+/** Return active PRs with a missing or stale commits check, and others with an old summary. */
 export async function sweepDue(db, query, repo, now = Date.now()) {
   const since = new Date(now - SWEEP_DAYS * 86400000).toISOString().slice(0, 10);
   const q = `repo:${repo} is:pr is:open draft:false updated:>=${since} sort:updated-desc`;
@@ -552,26 +563,44 @@ export async function sweepDue(db, query, repo, now = Date.now()) {
     "SELECT pr, head, rules FROM checked WHERE repo = ? AND kind = 'commits'").bind(repo).all();
   const rules = Math.max(0, ...results.map((row) => row.rules));
   const rows = new Map(results.map((row) => [row.pr, row]));
-  return open.filter(({ number, headRefOid }) => {
+  const commits = open.filter(({ number, headRefOid }) => {
     const row = rows.get(number);
     return !row || row.head !== headRefOid || row.rules < rules;
   }).map(({ number }) => number);
+  const old = await oldLayouts(db, repo);
+  // a commits check edits the summary too, two runs at once would undo each other's edit
+  const summaries = open.map(({ number }) => number)
+    .filter((number) => old.has(number) && !commits.includes(number));
+  return { commits, summaries };
 }
 
-/** Dispatch the due commits checks, forced past a checked head, up to the cap a run. */
+/** Return the reviewed PRs whose summary has an older layout than the newest one stored. */
+async function oldLayouts(db, repo) {
+  const { results } = await db.prepare("SELECT reviewed.pr, COALESCE(checked.rules, 0) AS layout "
+    + "FROM reviewed LEFT JOIN checked ON checked.repo = reviewed.repo "
+    + "AND checked.pr = reviewed.pr AND checked.kind = 'summary' WHERE reviewed.repo = ?")
+    .bind(repo).all();
+  const newest = Math.max(0, ...results.map((row) => row.layout));
+  return new Set(results.filter((row) => row.layout < newest).map((row) => row.pr));
+}
+
+/** Dispatch due commits checks, forced past a checked head, then refreshes, up to the cap a run. */
 async function sweep(env) {
   const query = (text, variables) => queryGitHub(text, variables, env.DISPATCH_TOKEN);
   let left = SWEEP_DISPATCHES;
   for (const repo of (env.SWEEP_REPOS || "").split(/\s+/).filter(Boolean)) {
-    const due = await sweepDue(env.DB, query, repo);
+    const { commits, summaries } = await sweepDue(env.DB, query, repo);
+    const due = [...commits.map((pr) => ({ pr, mode: "format", force: "true" })),
+      ...summaries.map((pr) => ({ pr, mode: "refresh" }))];
     const started = due.slice(0, left);
     left -= started.length;
-    for (const pr of started) {
+    for (const { pr, ...run } of started) {
       const reply = await dispatch(env, "review.yml",
-        { pr: String(pr), repo, comment: "", mode: "format", source: "push", force: "true" });
-      if (!reply.ok) console.log(`${repo}#${pr}: sweep check not started, ${reply.status}`);
+        { pr: String(pr), repo, comment: "", source: "push", ...run });
+      if (!reply.ok) console.log(`${repo}#${pr}: sweep ${run.mode} not started, ${reply.status}`);
     }
-    console.log(`sweep of ${repo}: ${started.length} of ${due.length} due checks dispatched`);
+    console.log(`sweep of ${repo}: ${started.length} of ${commits.length} due checks and `
+      + `${summaries.length} due refreshes dispatched`);
   }
 }
 

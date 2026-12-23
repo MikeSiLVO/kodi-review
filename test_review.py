@@ -5487,6 +5487,11 @@ class RefreshTests(unittest.TestCase):
                 + labels_line + "- **Size:** small, 3 lines\n- **Next:** Merge it.\n\n"
                 "<sub>Reviewed up to abc.</sub>")
 
+    def current(self, heading, labels_line):
+        """Return a finished summary in the current layout, without the size line."""
+        return review.with_layout(self.summary(heading, labels_line).replace(
+            "- **Size:** small, 3 lines\n", ""))
+
     def test_reviews_line_follows_the_standing_reviews(self):
         """A later review adds or rewrites the Reviews line above Test builds; none cuts it."""
         approved = {"login": "a", "state": "APPROVED", "team": True}
@@ -5549,16 +5554,16 @@ class RefreshTests(unittest.TestCase):
                 review.cmd_refresh()
             edited = request.call_args.args[2]["body"]
             self.assertIn(ready.format("a tier label is set") + "\n", edited)
-            self.assertIn(f"{tier}{row}- **Labels:** missing tier{ending}\n- **Size:**", edited)
+            self.assertIn(f"{tier}{row}- **Labels:** missing tier{ending}\n- **Next:**", edited)
 
     def test_tier_line_follows_labels_and_approvals(self):
-        """A label or approval rewrites the Tier line and its wait; a summary without one stays."""
+        """A label or approval rewrites the Tier line and its wait."""
         ready = "### Ready to merge once {}"
         tier = "- **Tier:** {}. It changes playback.\n  - {}\n"
         builds, wait = "the test builds pass", review.TIER_WAIT
-        old = self.summary(ready.format(f"{builds} and {wait}"), tier.format(
+        old = self.current(ready.format(f"{builds} and {wait}"), tier.format(
             "C recommended", "Needs 1 approval from someone who knows the area."))
-        approved = [{"login": "a", "state": "APPROVED"}]
+        approved, pr = [{"login": "a", "state": "APPROVED"}], {"labels": []}
         done = "Has the approval and time it needs."
         for facts, reviews, heading, line in (
                 (OPENED, approved, builds, tier.format("C recommended", done)),
@@ -5567,10 +5572,47 @@ class RefreshTests(unittest.TestCase):
                                             "someone who knows the area.")),
                 (None, [], builds, "")):
             with mock.patch.object(review, "tier_status", return_value=facts):
-                self.assertEqual(review.refreshed_tier(old, {}, reviews),
-                                 self.summary(ready.format(heading), line))
-        before = self.summary(ready.format(builds), "")
-        self.assertEqual(review.refreshed_tier(before, {}, approved), before)
+                self.assertEqual(review.refreshed_tier(old, pr, reviews),
+                                 self.current(ready.format(heading), line))
+
+    def test_a_tier_people_gave_shows_where_the_review_recommended_none(self):
+        """A given tier replaces a size line above Labels and updates; no given tier, no line."""
+        approved, labels = [{"login": "a", "state": "APPROVED"}], "- **Labels:** missing version\n"
+        opened = f"{datetime.now(timezone.utc) - timedelta(days=1):%Y-%m-%dT%H:%M:%SZ}"
+        tier = "- **Tier:** {}.\n  - {}\n"
+        waits = f"### Ready to merge once {review.TIER_WAIT}"
+        body = self.summary("### Ready to merge", labels)
+        for repo, pr, reviews, heading, line in (
+                (review.KODI, {"labels": [{"name": "Tier: B"}], "body": "Proposed tier: C"},
+                 approved, "### Ready to merge",
+                 tier.format("B set", "Approved, needs no wait.")),
+                (review.KODI, {"labels": [], "body": "Proposed tier: D"}, [], waits, tier.format(
+                    "D proposed", "Needs an agreed design and 2 approvals, one from someone who "
+                                  f"knows the area. Stays open until {self.day(13)}.")),
+                (review.KODI, {"labels": [], "body": None}, approved, "### Ready to merge", ""),
+                ("xbmc/repo-plugins", {"labels": [], "body": "Proposed tier: D"}, [],
+                 "### Ready to merge", "")):
+            given = {"opened": opened, "owner": False, "proposed": review.tiers.proposed_tier(
+                pr["body"]), "label": "B" if pr["labels"] else None}
+            with mock.patch.object(review, "REPO", repo), \
+                    mock.patch.object(review, "tier_status", return_value=given):
+                body = review.refreshed_tier(body, pr, reviews)
+            self.assertEqual(review.with_layout(body), self.current(heading, line + labels), line)
+
+    def day(self, days):
+        """Return the day that many days from now the way a Tier line writes it."""
+        ends = datetime.now(timezone.utc) + timedelta(days=days)
+        return f"{ends:%B} {ends.day}"
+
+    def test_the_layout_mark_follows_the_footer_once(self):
+        """The mark replaces an older one, ahead of the other marks; a note gets none."""
+        marks = "\n\n<!-- kodi-review carried=3 own=2 -->\n\n<!-- kodi-review masters=7 -->"
+        old = self.summary("### Ready to merge", "")
+        mark = f"\n\n<!-- kodi-review layout={review.LAYOUT} -->"
+        self.assertEqual(review.with_layout(old + marks), old + mark + marks)
+        self.assertEqual(review.with_layout(f"{old}\n\n<!-- kodi-review layout=0 -->{marks}"),
+                         old + mark + marks)
+        self.assertEqual(review.with_layout(review.WITHHELD), review.WITHHELD)
 
     def test_met_rules_drop_the_line_wait_and_applied_suggestions(self):
         """Labels that meet the rules clear their wait and the suggestions now applied."""
@@ -5720,7 +5762,7 @@ class RefreshTests(unittest.TestCase):
 
     def test_only_a_changed_finished_summary_is_edited(self):
         """The newest finished summary is patched, and only when the refresh changes it."""
-        body = self.summary("### Needs more work · 1 problem (Minor)",
+        body = self.current("### Needs more work · 1 problem (Minor)",
                             "- **Labels:** missing milestone\n")
         unfinished = "<!-- kodi-review sha= -->\nReviewing."
         comments = [{"id": 1, "body": body, "user": {"type": "Bot"}},
@@ -5739,7 +5781,7 @@ class RefreshTests(unittest.TestCase):
 
     def test_a_description_edited_during_the_run_gets_a_line(self):
         """A description edited after the run read it adds a line; CodeRabbit's notes don't."""
-        body = self.summary("### Ready to merge", "")
+        body = self.current("### Ready to merge", "")
         comments = [{"id": 1, "body": body, "user": {"type": "Bot"}}]
         notes = f"<!-- This is an {review.RABBIT}\nSummary\n<!-- end of {review.RABBIT}"
         pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
@@ -5905,7 +5947,7 @@ class RefreshTests(unittest.TestCase):
 
     def test_builds_refresh_only_at_the_reviewed_commit(self):
         """A summary of an older commit keeps its builds wait, since the builds are the head's."""
-        body = self.summary("### Ready to merge once the test builds pass", "").replace(
+        body = self.current("### Ready to merge once the test builds pass", "").replace(
             "sha= ", f"sha={'b' * 40} ")
         comments = [{"id": 1, "body": body, "user": {"type": "Bot"}}]
         builds = {"count": 1, "failing": [], "pending": []}

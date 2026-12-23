@@ -129,6 +129,13 @@ def tier_line(letter, reason, facts, approvals, now):
     return f"**Tier:** {said}. {reason}.\n  - {needs}", waits
 
 
+def given_line(facts, approvals, now):
+    """Format the Tier line of a set or proposed tier no review judged, and say if it waits."""
+    tier = facts["label"] or facts["proposed"]
+    needs, waits = tier_needs(tier, facts, approvals, now)
+    return f"**Tier:** {tier} {'set' if facts['label'] else 'proposed'}.\n  - {needs}", waits
+
+
 def said_tier(body):
     """Return the recommended tier and its reason from a summary's Tier line, or None."""
     line = LINE.search(body)

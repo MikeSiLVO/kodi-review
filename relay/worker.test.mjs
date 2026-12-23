@@ -1190,14 +1190,59 @@ test("the sweep wants each window pull request not checked at its head under the
       return variables.after ? searched([4, 5]) : searched([3, 2, 1], "c1");
     };
     assert.deepEqual(await sweepDue(db, query, "xbmc/xbmc", Date.parse("2026-12-07T04:17:00Z")),
-      [3, 2, 4]);
+      { commits: [3, 2, 4], summaries: [] });
     assert.deepEqual(asked, [
       { q: "repo:xbmc/xbmc is:pr is:open draft:false updated:>=2026-11-07 sort:updated-desc",
         after: null },
       { q: "repo:xbmc/xbmc is:pr is:open draft:false updated:>=2026-11-07 sort:updated-desc",
         after: "c1" }]);
-    assert.deepEqual(await sweepDue(store(), async () => null, "xbmc/xbmc"), []);
+    assert.deepEqual(await sweepDue(store(), async () => null, "xbmc/xbmc"),
+      { commits: [], summaries: [] });
   });
+
+test("the sweep wants each reviewed summary below the newest layout, commits checks first",
+  async () => {
+    const db = store();
+    const note = (number, layout, changes = {}) => track("issue_comment", { ...botNote(
+      `<!-- kodi-review sha=${String(number).repeat(40)} -->\n### Ready to merge\nFine.\n\n`
+      + `<sub>Reviewed up to abc</sub>${layout ? `\n\n<!-- kodi-review layout=${layout} -->` : ""}`,
+      { number, pull_request: {} }), ...changes }, REPOS, db);
+    const query = async () => searched([5, 4, 3, 2, 1]);
+    const due = async () => (await sweepDue(db, query, "xbmc/xbmc")).summaries;
+    for (const number of [1, 2, 3, 4]) {
+      await note(number, "");
+      if (number < 4) db.sqlite.exec(`INSERT INTO checked VALUES ('xbmc/xbmc', ${number}, `
+        + `'commits', '${String(number).repeat(40)}', 1)`);
+    }
+    assert.deepEqual(await due(), []);
+    const from = `<!-- kodi-review sha=${"1".repeat(40)} -->\n### Ready to merge\nFine.`;
+    assert.equal(await note(1, 1, { action: "edited", changes: { body: { from } } }), true);
+    assert.deepEqual(await due(), [3, 2]);
+    await track("pull_request", { action: "closed", repository: { full_name: "xbmc/xbmc" },
+      pull_request: { number: 1, state: "closed" } }, REPOS, db);
+    db.sqlite.exec(`INSERT INTO checked VALUES ('xbmc/xbmc', 1, 'commits', '${"1".repeat(40)}', 1)`);
+    assert.deepEqual(await due(), [3, 2]);
+    await note(2, 2);
+    assert.deepEqual(await due(), [3, 1]);
+  });
+
+test("the daily cron refreshes old summaries once no commits check is due", async (t) => {
+  const db = store();
+  const head = (number) => String(number).repeat(40);
+  db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/xbmc', 1), ('xbmc/xbmc', 2)");
+  db.sqlite.exec(`INSERT INTO checked VALUES ('xbmc/xbmc', 1, 'commits', '${head(1)}', 1), `
+    + `('xbmc/xbmc', 2, 'commits', '${head(2)}', 1), ('xbmc/xbmc', 2, 'summary', '${head(2)}', 1)`);
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (String(url).endsWith("/graphql")) return Response.json({ data: searched([1, 2]) });
+    sent.push(JSON.parse(init.body).inputs);
+    return new Response(null, { status: 204 });
+  });
+  t.mock.method(console, "log", () => {});
+  await worker.scheduled({ cron: "17 4 * * *" }, { ...ENV, DB: db, SWEEP_REPOS: "xbmc/xbmc" });
+  assert.deepEqual(sent, [{ pr: "1", repo: "xbmc/xbmc", comment: "", source: "push",
+    mode: "refresh" }]);
+});
 
 test("the daily cron forces the due commits checks, up to its cap", async (t) => {
   const calls = [];

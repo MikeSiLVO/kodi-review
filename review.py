@@ -185,6 +185,8 @@ WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT,
 MERGED_WAIT = "PR {} is merged on master"
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
 AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next|Unavailable)\b", re.M)
+SIZE_LINE = re.compile(r"^- \*\*Size:\*\* .*\n", re.M)
+AFTER_TIER = re.compile(r"^- \*\*(?:Labels|Kodi 22|Next|Unavailable)\b", re.M)
 BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n(?:  - .*\n)*", re.M)
 FAILING_BUILDS = re.compile(r"^- \*\*Test builds:\*\* failing", re.M)
 NAMED_PATH = re.compile(r"\b((?:xbmc|cmake|tools|addons|system|lib)/[\w./+-]+\.\w+)")
@@ -215,6 +217,9 @@ MASTER_LINE = re.compile(r"^- \*\*Open on master:\*\* .*\n", re.M)
 AFTER_MASTER = re.compile(r"^- \*\*(?:Next|Description|Unavailable)\b", re.M)
 MASTERS_MARK = re.compile(r"\n\n<!-- kodi-review masters=[\d,]+ -->$")
 OWN_MARK = re.compile(r"\n\n<!-- kodi-review carried=(\d+) own=(\d+) -->")
+LAYOUT = 1  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
+LAYOUT_MARK = re.compile(r"\n\n<!-- kodi-review layout=\d+ -->")
+SUMMARY_FOOTER = re.compile(r"\n<sub>Reviewed up to .*?</sub>", re.S)
 ORIGINAL_STATE = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .* Original (?:\[PR \d+\]\([^)\s]*\)"
                             r"|PR \d+)) (?:merged|closed unmerged|not merged yet)(?=, )", re.M)
 NO_ORIGINAL = " Original master PR not found."
@@ -2314,9 +2319,10 @@ def cmd_prior():
 
 def cmd_last_review():
     """Write newest finished review's summary to last-review.md, less advice and backport facts."""
-    texts = [OWN_MARK.sub("", MASTERS_MARK.sub("", MARKER.sub("", c["body"]))).strip()
-             for c in summary_comments()]
-    finished = [text for text in texts if text.startswith("### ")]
+    texts = [c["body"] for c in summary_comments()]
+    for mark in (MARKER, MASTERS_MARK, OWN_MARK, LAYOUT_MARK):
+        texts = [mark.sub("", text) for text in texts]
+    finished = [text.strip() for text in texts if text.strip().startswith("### ")]
     if finished:
         text = KODI22_FACTS.sub(r"\1", finished[-1].replace(f" {OUTSIDE_ADVICE}", ""))
         (RUN_DIR / "last-review.md").write_text(text + "\n")
@@ -2494,6 +2500,12 @@ def with_own_mark(body, mark):
     masters = MASTERS_MARK.search(body)
     end = masters.start() if masters else len(body)
     return f"{body[:end]}\n\n{mark}{body[end:]}" if mark else body
+
+
+def with_layout(body):
+    """Return the summary with the current layout's hidden mark under its footer."""
+    return SUMMARY_FOOTER.sub(lambda m: f"{m[0]}\n\n<!-- kodi-review layout={LAYOUT} -->",
+                              LAYOUT_MARK.sub("", body), count=1)
 
 
 def kodi22_line(result, backport):
@@ -3219,7 +3231,7 @@ def post_summary(sha, text, final=True, earlier=None):
     if earlier is None:
         earlier = summary_comments(notes=True) if final else []
     request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
-            {"body": f"<!-- kodi-review sha={sha} -->\n{text}"})
+            {"body": f"<!-- kodi-review sha={sha} -->\n{with_layout(text)}"})
     if earlier:
         hide_summaries(earlier)
 
@@ -5243,14 +5255,20 @@ def refreshed_reviews(body, reviews):
 
 
 def refreshed_tier(body, pr, reviews, by_team=False):
-    """Return the summary with its Tier line and wait refreshed, or cut once no tier applies."""
+    """Return the summary, any size line cut, with its Tier line and wait refreshed or cut."""
     said = tiers.said_tier(body)
-    if not said:
-        return body
-    facts = tier_status(pr)
-    line, waits = (tiers.tier_line(*said, dict(facts, by_team=by_team), approval_count(reviews),
-                                   datetime.now(timezone.utc)) if facts else ("", False))
-    return with_waits(with_status_line(body, tiers.LINE, AFTER_LABELS, line), {TIER_WAIT: waits})
+    body = with_status_line(body, SIZE_LINE, AFTER_TIER, "")
+    given = REPO not in ADDON_REPOS and (
+        tiers.label_tier([label["name"] for label in pr["labels"]])
+        or tiers.proposed_tier(pr.get("body")))
+    facts = tier_status(pr) if said or given else None
+    now, approvals = datetime.now(timezone.utc), approval_count(reviews)
+    line, waits = "", False
+    if facts and said:
+        line, waits = tiers.tier_line(*said, dict(facts, by_team=by_team), approvals, now)
+    elif facts:
+        line, waits = tiers.given_line(facts, approvals, now)
+    return with_waits(with_status_line(body, tiers.LINE, AFTER_TIER, line), {TIER_WAIT: waits})
 
 
 def refreshed_builds(body, builds):
@@ -5371,6 +5389,7 @@ def cmd_refresh():
         if not FAILING_BUILDS.search(old):
             write_explain_inputs(pr["head"]["sha"], builds)
             write_unnamed(pr["head"]["sha"], builds)
+    body = with_layout(body)
     if body == old:
         print("The summary already fits the pull request.")
         return
