@@ -1679,10 +1679,10 @@ class SettledVerdictTests(unittest.TestCase):
             "builds": {"failing": [], "pending": []}}), "Ready to merge")
 
     def test_ready_waits_on_new_addon_errors(self):
-        """Ready to merge waits on new add-on check errors, which get a line pointing at it."""
+        """Ready to merge waits on new add-on check errors, counted in a line without a comment."""
         self.assertEqual(self.settle("Ready to merge", status={"addon": {"errors": 2}}),
                          "Ready to merge once the add-on check passes")
-        self.assertIn("**Add-on check:** 2 new errors, see the add-on check comment",
+        self.assertIn("**Add-on check:** 2 new errors",
                       review.status_lines({"addon": {"errors": 2}}, {}))
         for clean in ({"errors": 0}, {}):
             self.assertEqual(self.settle("Ready to merge", status={"addon": clean}),
@@ -2545,8 +2545,12 @@ class SettledMeanwhileTests(unittest.TestCase):
 
     def test_addon_verdict_stays(self):
         """An add-on's verdict stays, as it can rest on a team request; the settled line shows."""
-        _, body = self.post([self.thread("T1", self.ACCEPTED), self.thread("T2", self.WITHDRAWN)],
-                            repo="xbmc/repo-scripts")
+        check = {"id": 5, "user": {"type": "Bot"}, "body": f"<!-- kodi-review addon sha={'b' * 40}"
+                 "@omega kdk=1 style=a -->\n**Add-on check** · `script.a` 1.0\n\n1 new hint."}
+        with mock.patch.object(review, "pull_comments", return_value=[check]):
+            _, body = self.post([self.thread("T1", self.ACCEPTED),
+                                 self.thread("T2", self.WITHDRAWN)], repo="xbmc/repo-scripts")
+        self.assertIn("- **Add-on check:** [1 new hint](#issuecomment-5)\n", body)
         self.assertIn("### Needs more work\nTwo are left.", body)
         self.assertIn(review.SETTLED_LINE, body)
 
@@ -6133,7 +6137,7 @@ class RefreshTests(unittest.TestCase):
 
 
 class AddonReviewTests(unittest.TestCase):
-    """Automatic add-on reviews: what they wait for, and the feedback they answer."""
+    """Add-on reviews: what they wait for, the check lines they show, the feedback they answer."""
 
     MARK = "a" * 40 + "@omega"
 
@@ -6145,6 +6149,64 @@ class AddonReviewTests(unittest.TestCase):
     def check(self, mark=MARK):
         """Return a posted add-on check that found errors."""
         return {"body": f"<!-- kodi-review addon sha={mark} kdk=1 style=a -->\n2 errors."}
+
+    def posted(self, text, facts=None, sha="a" * 40):
+        """Return the add-on check's facts and lines once its comment with the text is read."""
+        found = review.posted_addon(facts or {}, "a" * 40, [{
+            "id": 5, "user": {"type": "Bot"},
+            "body": f"<!-- kodi-review addon sha={sha}@omega kdk=1 style=a -->\n"
+                    f"**Add-on check** · {text}\n\n<sub>kdk 3.5.0</sub>"}])
+        return found, review.addon_lines(found)
+
+    NOTED = ("`script.a` 2.0.0 against the version on Kodi 21 (Omega)\n\n1 new error and 2 new "
+             "hints. 4 fixed, 3 already there before 2.0.0: 3 warnings.\n\n<details open><summary>"
+             "ℹ️ <b>Before merging</b></summary>\n\n<dl><dd>\n\n- **New submitter:** a.\n"
+             "- **Marked broken:** b.\n\n</dd></dl>\n\n</details>")
+
+    def test_the_check_gets_linked_lines(self):
+        """The head's check gives linked counts and notes; an older or missing one gives none."""
+        link = "(#issuecomment-5)"
+        self.assertEqual(self.posted(self.NOTED)[1],
+                         [f"**Add-on check:** [1 new error and 2 new hints]{link}",
+                          f"**Before merging:** [new submitter, marked broken]{link}"])
+        self.assertEqual(self.posted("`script.a` 1.0, a new add-on\n\n2 warnings.")[1],
+                         [f"**Add-on check:** [2 warnings]{link}"])
+        self.assertEqual(self.posted("`script.a` 1.0\n\nNo new problems. 1 fixed.")[1],
+                         [f"**Add-on check:** [no new problems]{link}"])
+        self.assertEqual(self.posted(self.NOTED, sha="b" * 40), ({}, []))
+        for said in ([], None):
+            self.assertEqual(review.posted_addon({}, "a" * 40, said), {})
+
+    def test_a_check_that_did_not_run_keeps_the_reviews_errors(self):
+        """A posted check without counts is linked as not checked and leaves the errors alone."""
+        found, lines = self.posted("not checked: kdk crashed.", {"errors": 1})
+        self.assertEqual((found["errors"], lines),
+                         (1, ["**Add-on check:** [not checked](#issuecomment-5)"]))
+
+    def test_errors_shown_wrong_leave_the_line(self):
+        """Errors the review shows wrong come off the posted count."""
+        found = self.posted(self.NOTED, {"errors": 1, "rules": {"addon.x": 1}})[0]
+        left = review.standing_errors(found, [{"rules": ["addon.x"]}], {})
+        self.assertEqual(review.addon_lines(left)[0],
+                         "**Add-on check:** [2 new hints](#issuecomment-5)")
+
+    def test_a_moved_summary_gets_the_new_checks_lines(self):
+        """The lines and the wait follow the new head's check; wrong errors keep the old lines."""
+        old = (f"<!-- kodi-review sha={'a' * 40} -->\n### {review.ADDON_READY}\nx\n\n---\n\n"
+               "**Where it stands**\n- **Add-on check:** [1 new hint](#issuecomment-1)\n"
+               "- **Before merging:** [provider name](#issuecomment-1)\n- **Conflicts:** yes\n\n"
+               "<sub>Reviewed up to aaaaaaaaaaaa</sub>")
+        moved = review.refreshed_addon(old, self.posted(self.NOTED)[0])
+        self.assertIn("; merge once the add-on check passes\n", moved)
+        self.assertIn("stands**\n- **Add-on check:** [1 new error and 2 new hints](#issuecomment-5)"
+                      "\n- **Before merging:** [new submitter, marked broken](#issuecomment-5)\n"
+                      "- **Conflicts:** yes\n", moved)
+        clean = review.refreshed_addon(moved, self.posted("`script.a` 1.0\n\nNo new problems.")[0])
+        self.assertIn(f"### {review.ADDON_READY}\n", clean)
+        self.assertNotIn("Before merging", clean)
+        wrong = old.replace("- **Conflicts", "- **Wrong in the add-on check:** x\n- **Conflicts")
+        self.assertEqual(review.refreshed_addon(wrong, self.posted(self.NOTED)[0]), wrong)
+        self.assertEqual(review.refreshed_addon(old, {}), old)
 
     def entry(self, text="The ids are shared.", at="2026-12-14T10:00:00Z", **changes):
         """Return a feedback entry as the workflow logs one."""

@@ -93,6 +93,10 @@ SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
 SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
 ADDON_TITLE = re.compile(r"^\*\*Add-on check\*\* · `([^`]+)`", re.M)
+ADDON_COUNTS = re.compile(r"^\*\*Add-on check\*\* · .*\n\n((?:\d+|No) [^.\n]*)\.", re.M)
+ADDON_COUNT = re.compile(r"(\d+) ((?:new )?(?:error|warning|hint))s?\b")
+MERGE_FOLD = re.compile(r"<b>Before merging</b></summary>\n(.*?)</details>", re.S)
+MERGE_NOTE = re.compile(r"^- \*\*([^*:]+):\*\* ", re.M)
 ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins",
                "MikeSiLVO/repo-plugins")
 AUTO_REVIEW_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc", "xbmc/repo-scripts", "MikeSiLVO/repo-scripts",
@@ -196,6 +200,8 @@ AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Add-on check|Conf
 COMMITS_LINE = re.compile(r"^- \*\*(?:Formatting|Commits check):\*\* .*\n(?:(?:  .*)?\n)*", re.M)
 AFTER_COMMITS = re.compile(r"^- \*\*(?:Conflicts|Labels|Size|Tier|Kodi 22|Next|Unavailable)\b",
                            re.M)
+ADDON_LINES = re.compile(r"^- \*\*Add-on check:\*\* .*\n(?:- \*\*Before merging:\*\* .*\n)?", re.M)
+AFTER_ADDON = re.compile(r"^- \*\*(?:Feedback|Conflicts|Unavailable)\b", re.M)
 CONFLICTS_LINE = re.compile(r"^- \*\*Conflicts:\*\* .*\n", re.M)
 REVIEWS_LINE = re.compile(r"^- \*\*Reviews:\*\* .*\n", re.M)
 AFTER_REVIEWS = re.compile(r"^- \*\*(?:Test builds|Formatting|Commits check|Add-on check|Conflicts"
@@ -595,9 +601,19 @@ def paged(path):
         page += 1
 
 
-def summary_comments(notes=False):
+def pull_comments():
+    """Return everyone's comments in the pull request's conversation, oldest first."""
+    return list(paged(f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments"))
+
+
+def addon_pull_comments():
+    """Return everyone's comments on an add-on repo's pull request, None on another repo."""
+    return pull_comments() if REPO in ADDON_REPOS else None
+
+
+def summary_comments(notes=False, said=None):
     """Return the bot's summary comments, oldest first, with its notes on unrun reviews if asked."""
-    return [c for c in paged(f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments")
+    return [c for c in (pull_comments() if said is None else said)
             if c["user"]["type"] == "Bot" and (MARKER.match(c["body"]) or notes and c["body"]
                                                .startswith((LIMIT_MARKER, SIZE_MARKER,
                                                             QUEUED_MARKER, HELD_MARKER,
@@ -2569,9 +2585,7 @@ def status_lines(status, result):
     lines.append(builds_line(status.get("builds") or {}))
     lines.append(commits_status(status.get("format") or {}))
     addon = status.get("addon") or {}
-    if errors := addon.get("errors"):
-        lines.append(f"**Add-on check:** {plural(errors, 'new error')}, "
-                     "see the add-on check comment")
+    lines += addon_lines(addon)
     lines.append(listed("**Wrong in the add-on check:** {}", "**Wrong in the add-on check:**",
                         addon.get("wrong") or []))
     lines.append(listed("**Feedback:** {}", "**Feedback:**", status.get("claims") or []))
@@ -2585,6 +2599,20 @@ def status_lines(status, result):
     if status.get("unavailable"):
         lines.append("**Unavailable:** " + ", ".join(status["unavailable"]))
     return [line for line in lines if line]
+
+
+def addon_lines(facts):
+    """Format the add-on check's counts and merge notes, linked to its comment when posted."""
+    errors, posted = facts.get("errors"), facts.get("posted")
+    if not posted:
+        return [f"**Add-on check:** {plural(errors, 'new error')}"] if errors else []
+    if facts["counts"] is None:
+        return [f"**Add-on check:** [not checked]({posted})"]
+    left = {noun: errors if noun.endswith("error") else n for noun, n in facts["counts"].items()}
+    counts = joined([plural(n, noun) for noun, n in left.items() if n]) or "no new problems"
+    notes = ", ".join(facts["notes"])
+    return [f"**Add-on check:** [{counts}]({posted})",
+            *([f"**Before merging:** [{notes}]({posted})"] if notes else [])]
 
 
 def listed(one, many, items):
@@ -2857,6 +2885,32 @@ def posted_format(facts, head):
     posted = [c for c in format_comments()
               if (m := FORMAT_MARKER.match(c["body"])) and m[1] == head and m[2] == mark]
     return dict(facts, posted=comment_anchor(posted[-1])) if posted else facts
+
+
+def posted_addon(facts, head, said):
+    """Return the add-on check's facts, counts and notes from its newest comment of the head."""
+    posted = [c for c in addon_comments(said or [])
+              if (m := ADDON_MARKER.match(c["body"])) and m[2].split("@")[0] == head]
+    if not posted:
+        return facts
+    body, link = posted[-1]["body"], comment_anchor(posted[-1])
+    if not (found := ADDON_COUNTS.findall(body)):
+        return dict(facts, posted=link, counts=None)
+    counts = Counter()
+    for number, noun in ADDON_COUNT.findall("\n".join(found)):
+        counts[noun] += int(number)
+    return dict(facts, posted=link, counts=counts,
+                errors=sum(n for noun, n in counts.items() if noun.endswith("error")),
+                notes=[note.lower() for fold in MERGE_FOLD.findall(body)
+                       for note in MERGE_NOTE.findall(fold)])
+
+
+def refreshed_addon(body, facts):
+    """Return summary with add-on check lines and wait redone, as is if it lists wrong errors."""
+    if "posted" not in facts or "- **Wrong in the add-on check:**" in body:
+        return body
+    body = with_status_line(body, ADDON_LINES, AFTER_ADDON, "\n- ".join(addon_lines(facts)))
+    return with_waits(body, {ADDON_WAIT: facts["errors"]} if "errors" in facts else {})
 
 
 def push_format_due(facts, earlier):
@@ -3336,12 +3390,15 @@ def cmd_post():
     still_open += [{"severity": f["severity"]} for f in standing]
     result = refitted(result, meanwhile, result["findings"] + still_open)
     answers = claim_answers(result)
-    rulings = wrong_rulings(load_addon_check(), answers, result)
-    earlier = summary_comments(notes=True)
+    check = load_addon_check()
+    rulings = wrong_rulings(check, answers, result)
+    said = addon_pull_comments()
+    check = posted_addon(check, head, said)
+    earlier = summary_comments(notes=True, said=said)
     status = load_status()
     status = dict(status, reviews=writer_reviews(status.get("reviews")), picks=load_picks(),
                   format=posted_format(load_format(), head), claims=claim_lines(answers),
-                  addon=standing_errors(load_addon_check(), answers, result),
+                  addon=standing_errors(check, answers, result),
                   standing=standing_lines(standing), held=held_since(earlier),
                   meanwhile=[f"{line}, {f['status']}" for line, f in
                              zip(standing_lines(meanwhile), meanwhile, strict=True)],
@@ -3814,9 +3871,9 @@ def skin_build():
     return f"kdk={kdk} style={style}"
 
 
-def addon_comments():
+def addon_comments(said=None):
     """Return the bot's add-on check comments on the pull request, oldest first."""
-    return [c for c in paged(f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments")
+    return [c for c in (pull_comments() if said is None else said)
             if c["user"]["type"] == "Bot" and ADDON_MARKER.match(c["body"] or "")]
 
 
@@ -5533,7 +5590,8 @@ def known_conflicts(pr):
 
 def refresh_kept_code(reviewed, mark=None):
     """Move newest finished summary to a head with its code; refresh status, labels off add-ons."""
-    summary = finished_summary()
+    said = addon_pull_comments()
+    summary = finished_summary(said and summary_comments(said=said))
     marker = MARKER.match(summary["body"]) if summary else None
     if not summary or not marker or not marker[1]:
         return
@@ -5549,6 +5607,8 @@ def refresh_kept_code(reviewed, mark=None):
                                  labels_by_team(pr, problems, body))
         if (facts := moved_commits(pr, marker[1] != head)) is not None:
             body = refreshed_commits(body, facts)
+    else:
+        body = refreshed_addon(body, posted_addon({}, head, said))
     builds = build_status(pr)
     # a new head's builds can take a minute to report
     if (not builds["count"] and (line := BUILDS_LINE.search(body)) and NOT_STARTED not in line[0]
@@ -5857,7 +5917,7 @@ def standing_errors(check, answers, result):
     cleared = sum(count for rule, count in rules.items() if rule in answered or rule in wrong)
     if not cleared:
         return check
-    return dict(check, errors=check["errors"] - cleared,
+    return dict(check, errors=max(check["errors"] - cleared, 0),
                 wrong=[f"`{rule}`: {unlinked(item['reason'].strip())}"
                        for rule, item in wrong.items()])
 
