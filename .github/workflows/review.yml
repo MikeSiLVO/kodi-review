@@ -93,7 +93,6 @@ jobs:
     permissions:
       contents: read
       actions: write
-      issues: read
     outputs:
       reaction: ${{ steps.mark.outputs.id }}
       explain: ${{ steps.refresh.outputs.explain }}
@@ -139,7 +138,6 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || steps.issue_app.outputs.token }}
           RUN_TOKEN: ${{ github.token }}
-          ISSUE_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force && '1' || '' }}
         run: |
           status=0
@@ -860,11 +858,6 @@ jobs:
               if [ -f .kodi-review-run/new.diff ] || [ -z "$ADDON_FOLDER" ]; then
                 python3 "$BOT/review.py" last-review || echo "Last review unavailable"
               fi
-            # feedback on an already reviewed commit is answered without judging the code again
-            elif [ "$prev" = "$HEAD_SHA" ] && [ "$SOURCE" = push ] \
-                && [ -f .kodi-review-run/feedback.md ]; then
-              : > .kodi-review-run/new.diff
-              python3 "$BOT/review.py" last-review || echo "Last review unavailable"
             fi
           elif [ -z "$ADDON_FOLDER" ]; then
             gh api -H "Accept: application/vnd.github.diff" \

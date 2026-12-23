@@ -4,6 +4,7 @@ import bz2
 import gzip
 import http.client
 import io
+import itertools
 import json
 import lzma
 import os
@@ -1498,12 +1499,12 @@ class KnowledgeTests(unittest.TestCase):
         self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff<br>"
                                       "Kodi context: video/library, threads</sub>"))
 
-    def test_footer_names_the_command_where_a_reply_gets_no_answer(self):
-        """Add-on repos and a finding in the summary itself get the feedback command."""
+    def test_footer_says_where_to_reply(self):
+        """Every repo gets the same footer; one more sentence covers a finding with no thread."""
         result = dict(RESULT, findings=[{"severity": "Minor"}])
         for repo, loose, footer in (("xbmc/xbmc", [], review.REPLY_FOOTER),
-                                    ("xbmc/xbmc", ["`a.cpp:3`\nText."], review.FEEDBACK_FOOTER),
-                                    ("xbmc/repo-plugins", [], review.FEEDBACK_FOOTER)):
+                                    ("xbmc/xbmc", ["`a.cpp:3`\nText."], review.LOOSE_FOOTER),
+                                    ("xbmc/repo-plugins", [], review.REPLY_FOOTER)):
             with mock.patch.object(review, "REPO", repo):
                 text = review.summary_text(result, {}, "f" * 40, loose, "")
             self.assertTrue(text.endswith(f"<br>{footer}</sub>"), (repo, loose))
@@ -5199,26 +5200,19 @@ class FeedbackTests(unittest.TestCase):
         answered = [{"in_reply_to_id": 5, "user": {"login": "dev"}}]
         asked = [{"in_reply_to_id": 5, "user": {"login": review.BOT_LOGIN},
                   "body": f"{review.STANDS_MARKER}\nI've reopened this once."}]
-        commanded = [{"in_reply_to_id": 5, "user": {"login": review.BOT_LOGIN},
-                      "body": "<!-- kodi-review feedback 5 -->\nAsked."}]
         withdrawn = "**Withdrawn:** Freed.\n\n**Minor: Leak**\n\nDetail."
         for (calls, _), note in ((self.run_feedback(body=withdrawn), "already withdrawn"),
                                  (self.run_feedback(thread=answered), "already replied"),
-                                 (self.run_feedback(thread=asked), "already asked why"),
-                                 (self.run_feedback(thread=commanded, repo="xbmc/repo-plugins"),
-                                  "already asked why")):
+                                 (self.run_feedback(thread=asked), "already asked why")):
             self.assertEqual(len(calls), 5)
             self.assertIn(note, calls[-1][0][2]["body"])
 
-    def test_an_addon_repo_finding_asks_for_the_feedback_command(self):
-        """A finding in an add-on repo gets an ask that points at the feedback command."""
+    def test_an_addon_repo_finding_asks_for_a_plain_reply(self):
+        """A 👎 on a finding in an add-on repo gets the same ask as anywhere else."""
         calls, code = self.run_feedback(repo="xbmc/repo-plugins", access="read", author="dev")
         self.assertIsNone(code)
-        self.assertIn("asked them in the thread to reply with the feedback command",
-                      calls[4][0][2]["body"])
         self.assertEqual(calls[5], (("POST", "/repos/xbmc/repo-plugins/pulls/7/comments/5/replies",
-                                     {"body": "<!-- kodi-review feedback 5 -->\n"
-                                              + review.COMMAND_ASK.format("dev")}), None))
+                                     {"body": review.FINDING_ASK.format("dev")}), None))
 
     def test_thumbs_down_on_a_commits_check_quotes_it_and_asks_by_command(self):
         """A 👎 on a check opens an issue quoting it and asks by command; a non-check is skipped."""
@@ -5282,8 +5276,9 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(len(calls), 5)
         self.assertIn("already asked why", calls[-1][0][2]["body"])
         calls, _ = self.run_feedback(body=summary, kind="check", repo="xbmc/repo-plugins")
-        self.assertIn("in [this review]", calls[-1][0][2]["body"])
-        self.assertIn("`@kodi-review feedback`", calls[-1][0][2]["body"])
+        self.assertIn(review.SUMMARY_ASK.format("dev", link.replace("xbmc/xbmc",
+                                                                    "xbmc/repo-plugins")),
+                      calls[-1][0][2]["body"])
 
     def test_the_feedback_command_adds_to_the_askers_issue_or_opens_one(self):
         """The text after the command goes to the asker's newest issue for the PR, pings broken."""
@@ -5328,23 +5323,22 @@ class FeedbackTests(unittest.TestCase):
         self.assertTrue(posted[2]["body"].startswith("<!-- feedback xbmc/xbmc#9 -->\n"))
 
     def test_the_feedback_command_links_its_issue(self):
-        """Outside add-on repos an open finding invites a reply; a conversation names the asker."""
+        """In every repo an open finding invites a reply, and feedback starts no review."""
         link = "https://github.com/MikeSiLVO/kodi-review/issues/12"
         opened = {"id": 9, "body": "**Minor: Leak**\n\nDetail."}
         fixed = dict(opened, body="**Fixed in `abc`.**\n\n**Minor: Leak**")
         plain, thread = review.LOGGED_THREAD, "pulls/7/comments/5/replies"
-        for finding, asker, repo, text, where in (
-                (opened, "review/5", "xbmc/xbmc", review.LOGGED_FINDING, thread),
-                (fixed, "review/5", "xbmc/xbmc", plain, thread),
-                (opened, "review/5", "xbmc/repo-plugins", plain, thread),
-                (None, "review/5", "xbmc/xbmc", plain, thread),
-                (None, "issue/5", "xbmc/xbmc", "@dev, " + review.LOGGED_LOOSE[5:],
-                 "issues/7/comments")):
+        cases = ((opened, "review/5", review.LOGGED_FINDING, thread),
+                 (fixed, "review/5", plain, thread), (None, "review/5", plain, thread),
+                 (None, "issue/5", "@dev, " + review.LOGGED_LOOSE[5:], "issues/7/comments"))
+        for repo, (finding, asker, text, where) in itertools.product(
+                ("xbmc/xbmc", "xbmc/repo-plugins"), cases):
             with mock.patch.object(review, "answered_finding", return_value=finding), \
-                    mock.patch.object(review, "cmd_start"):
+                    mock.patch.object(review, "cmd_start") as start:
                 calls, code = self.run_feedback(kind="feedback", comment=asker, repo=repo,
                                                 body="@kodi-review feedback is it still wrong?")
             self.assertIsNone(code)
+            start.assert_not_called()
             self.assertIn((("POST", f"/repos/{repo}/{where}",
                             {"body": f"<!-- kodi-review logged 12 -->\n{text.format(12, link)}"}),
                            None), calls)
@@ -6175,7 +6169,6 @@ class AddonReviewTests(unittest.TestCase):
                     mock.patch.object(review, "request", return_value=self.pr()), \
                     mock.patch.object(review, "summary_comments", return_value=[]), \
                     mock.patch.object(review, "addon_comments", return_value=[self.check()]), \
-                    mock.patch.object(review, "open_claims", return_value=[]), \
                     mock.patch.object(review, "other_reviews", return_value=others), \
                     mock.patch.object(review, "change_refusal", return_value=""), \
                     mock.patch.object(review, "skip_run", side_effect=SystemExit), \
@@ -6206,8 +6199,8 @@ class AddonReviewTests(unittest.TestCase):
                  {"ref": "main", "inputs": {"pr": "7", "repo": review.REPO, "mode": "review",
                                             "source": "push"}}, "run")] if starts else [])
 
-    def test_open_feedback_lists_explained_claims_and_when_they_were_answered(self):
-        """Only the workflow's explained entries for the PR count; one after the answer waits."""
+    def test_open_feedback_lists_explained_claims_and_their_answer(self):
+        """Only the workflow's explained entries for the PR count, with the bot's answer."""
         self.assertEqual(self.claims([self.entry(body="<!-- feedback-by xbmc/repo-scripts#8 dev -->"
                                                  )]), [])
         thumb = self.entry(body="<!-- feedback-by xbmc/repo-scripts#7 dev -->\ndev gave 👎 to x.")
@@ -6215,10 +6208,9 @@ class AddonReviewTests(unittest.TestCase):
         self.assertEqual(self.claims([self.entry(user={"login": "stranger"})]), [])
         [claim] = self.claims([self.entry()])
         self.assertEqual((claim["issue"], claim["claims"][0]["login"], claim["claims"][0]["text"],
-                          claim["unanswered"]), (18, "dev", "> The ids are shared.", True))
-        for at, waiting in (("2026-12-15T00:00:00Z", False), ("2026-12-13T00:00:00Z", True)):
-            [claim] = self.claims([self.entry()], [self.answer(at)])
-            self.assertEqual((claim["unanswered"], claim["answer"]["id"]), (waiting, 90))
+                          claim["answer"]), (18, "dev", "> The ids are shared.", None))
+        [claim] = self.claims([self.entry()], [self.answer("2026-12-15T00:00:00Z")])
+        self.assertEqual(claim["answer"]["id"], 90)
 
     def test_feedback_answers_reach_the_summary_and_their_issue(self):
         """A listed issue's answer is posted once and edited later; unknown issues are dropped."""

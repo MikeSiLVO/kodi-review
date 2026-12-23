@@ -10,13 +10,13 @@ Start a comment with one of these:
   [More](https://github.com/MikeSiLVO/kodi-review#skin-check)
 - `@kodi-review` and a question: an answer from the code. Needs write access.
   [More](https://github.com/MikeSiLVO/kodi-review#asking-questions)
-- `@kodi-review feedback` and why: when one of my findings or checks looks wrong, log it for
-  review. For the team and the pull request's author.
+- `@kodi-review feedback` and why: when one of my checks looks wrong, or to help improve my
+  reviews. It is logged and starts no review. For the team and the pull request's author.
   [More](https://github.com/MikeSiLVO/kodi-review#feedback)
 - `@kodi-review status`: whether a review is running, waiting or done. Anyone can ask.
   [More](https://github.com/MikeSiLVO/kodi-review#status)
 - `@kodi-review help`: this list. Anyone can ask.
 
-A reply under one of my findings needs no mention. The team and the pull request's author get an answer there.
+To dispute one of my findings or ask about it, reply in its thread, no mention needed. The team and the pull request's author get an answer there.
 After a review, each push that changes the code gets a recheck.
 Once a pull request has my skin check, each push gets a new one.

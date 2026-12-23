@@ -404,10 +404,9 @@ SUMMARY_ASK = ("@{} if you can share what doesn't look right in [this review]({}
                "`@kodi-review` in your reply and I'll look into it.")
 SUMMARY_ASK_AUTHOR = ("@{} if you can share what doesn't look right in [this review]({}), reply "
                       "here and I'll read it at the next review.")
-COMMAND_ASK = ("@{}, what doesn't look right? Reply with `@kodi-review feedback` and why, and "
-               "I'll add it to the issue.")
-COMMAND_ASK_LINKED = ("@{}, what doesn't look right in [this {}]({})? Reply with "
-                      "`@kodi-review feedback` and why, and I'll add it to the issue.")
+COMMAND_ASK_LINKED = ("@{}, what doesn't look right in [this {}]({})? Start a comment with "
+                      "`@kodi-review feedback`, then say which problem and why, and I'll add it to "
+                      "the issue.")
 FEEDBACK_ASKED = "<!-- kodi-review feedback {} -->"
 LOGGED_MARK = "<!-- kodi-review logged "
 LOGGED_FINDING = ("Thanks, logged in [issue {}]({}) to improve my reviews. To ask about this "
@@ -438,13 +437,15 @@ OUTSIDE_TITLE = "Outside this pull request"
 OUTSIDE_ADVICE = "Worth fixing in a pull request of its own."
 OUTSIDE_OPEN = "Open #{} looks like it fixes this."
 OPEN_PRS_LIST = "open-prs.txt"
-REPLY_FOOTER = ("Think a finding is wrong, or have a question about it? Reply in that finding's "
-                "thread.<br>Only want to leave feedback for future reviews? Start a comment with "
-                "`@kodi-review feedback` and your reason, or react to a finding with 👎.")
-FEEDBACK_FOOTER = ("Disagree with a finding? Give it a 👎, or reply with `@kodi-review feedback` "
-                   "and why.")
-CHECK_FEEDBACK_FOOTER = ("Disagree with one of these? Give this comment a 👎, or reply with "
-                         "`@kodi-review feedback` and which one.")
+REPLY_LINE = ("Think a finding is wrong, or have a question about it? Reply in that finding's "
+              "thread.")
+NO_THREAD = " For a finding without a thread, comment here and I'll read it at the next review."
+FEEDBACK_LINE = ("<br>Only want to leave feedback for future reviews? Start a comment with "
+                 "`@kodi-review feedback` and your reason, or react to a finding with 👎.")
+REPLY_FOOTER = REPLY_LINE + FEEDBACK_LINE
+LOOSE_FOOTER = REPLY_LINE + NO_THREAD + FEEDBACK_LINE
+CHECK_FEEDBACK_FOOTER = ("Think one of these is wrong? Start a comment with "
+                         "`@kodi-review feedback`, then say which one and why.")
 FEEDBACK_QUOTE_LIMIT = 60_000
 FEEDBACK_LABEL = "feedback"
 ISSUE_LOGIN = "github-actions[bot]"
@@ -3047,7 +3048,7 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     if status.get("knowledge"):
         footer.append(f"Kodi context: {', '.join(status['knowledge'])}")
     if counted["findings"]:
-        footer.append(FEEDBACK_FOOTER if loose or REPO in ADDON_REPOS else REPLY_FOOTER)
+        footer.append(LOOSE_FOOTER if loose else REPLY_FOOTER)
     parts.append(f"<sub>{'<br>'.join(footer)}</sub>")
     parts += filter(None, (status.get("own"), masters_mark(status.get("backport"))))
     return "\n\n".join(parts)
@@ -3523,17 +3524,16 @@ def limit_place(others):
 def check_recheck():
     """Check an automatic review may run; kept code moves the summary, limit and size get a note."""
     summaries = summary_comments()
-    pr, checks, claims = None, [], []
+    pr, checks = None, []
     if check_starts_review():
         pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
         checks = addon_comments()
         if reason := addon_wait(pr, checks):
             skip_run(reason)
-        claims = open_claims(pr["number"])
     if (summaries and REPO not in AUTO_REVIEW_REPOS
             and not any(f["status"] == "open" for f in earlier_findings(review_threads()))):
         skip_run("No open findings on this pull request, so a push needs no recheck.")
-    if summaries and not any(claim["unanswered"] for claim in claims):
+    if summaries:
         skip_kept_code(summaries)
     if hold := daily_hold(summaries, pr, checks):
         say_once(hold[0], hold[1])
@@ -5588,7 +5588,7 @@ def finding_title(headline):
 
 
 def log_finding_feedback(login, number, pr):
-    """Log a 👎 on a finding; ask why once in its thread, by feedback command in add-on repos."""
+    """Log a 👎 on a finding; ask why in its thread unless it is settled, answered or asked."""
     try:
         body = request("GET", f"/repos/{REPO}/pulls/comments/{number}")["body"]
     except urllib.error.HTTPError:
@@ -5597,8 +5597,7 @@ def log_finding_feedback(login, number, pr):
     thread = [c for c in paged(f"/repos/{REPO}/pulls/{pr}/comments")
               if c.get("in_reply_to_id") == number]
     replied = any((c.get("user") or {}).get("login") == login for c in thread)
-    markers = (STANDS_MARKER, FEEDBACK_ASKED.format(number))
-    asked = any(bot_said(c, markers) for c in thread)
+    asked = any(bot_said(c, STANDS_MARKER) for c in thread)
     headline = finding_headline(body)
     link = f"https://redirect.github.com/{REPO}/pull/{pr}#discussion_r{number}"
     note = finding_note(settled, replied, asked)
@@ -5607,11 +5606,8 @@ def log_finding_feedback(login, number, pr):
                  f"{REPO}#{number}", login, pr)
     if settled or replied or asked:
         return
-    if REPO in ADDON_REPOS:
-        ask = f"{FEEDBACK_ASKED.format(number)}\n{COMMAND_ASK.format(login)}"
-    else:
-        ask = FINDING_ASK.format(login)
-    request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies", {"body": ask})
+    request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{number}/replies",
+            {"body": FINDING_ASK.format(login)})
 
 
 def finding_note(settled, replied, asked):
@@ -5622,8 +5618,6 @@ def finding_note(settled, replied, asked):
         return "They had already replied in the thread."
     if asked:
         return "I had already asked why in the thread."
-    if REPO in ADDON_REPOS:
-        return "I asked them in the thread to reply with the feedback command."
     return "I asked them why in the thread."
 
 
@@ -5658,10 +5652,10 @@ def log_comment_feedback(login, number, thread, team):
                  f"{REPO}#{'summary' if marker is MARKER else 'check'}{number}", login, pr)
     if asked:
         return
-    if marker is MARKER and REPO not in ADDON_REPOS:
+    if marker is MARKER:
         ask = (SUMMARY_ASK if team else SUMMARY_ASK_AUTHOR).format(login, link)
     else:
-        ask = COMMAND_ASK_LINKED.format(login, "review" if marker is MARKER else name.lower(), link)
+        ask = COMMAND_ASK_LINKED.format(login, name.lower(), link)
     request("POST", f"/repos/{REPO}/issues/{pr}/comments",
             {"body": f"{FEEDBACK_ASKED.format(number)}\n{ask}"})
 
@@ -5674,7 +5668,7 @@ def command_text(body):
 
 
 def log_command_feedback():
-    """Log a feedback command on its finding's or asker's issue and link it; may start a review."""
+    """Log a feedback command on its finding's or asker's issue and reply with the link."""
     kind, number = asking_comment()
     path = f"/repos/{REPO}/{'issues' if kind == 'issue' else 'pulls'}/comments/{number}"
     comment = fetch_comment(path)
@@ -5703,7 +5697,6 @@ def log_command_feedback():
     react({"kind": kind, "comment": number})
     top = kind == "review" and (comment.get("in_reply_to_id") or int(number))
     tell_logged(logged, login, pr, top, finding, talk)
-    cmd_start()
 
 
 def tell_logged(issue, login, pr, top, finding, talk):
@@ -5716,7 +5709,7 @@ def tell_logged(issue, login, pr, top, finding, talk):
     link = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/issues/{issue}"
     if not top:
         text = LOGGED_LOOSE.format(login, issue, link)
-    elif finding and REPO not in ADDON_REPOS and not SETTLED.match(finding["body"]):
+    elif finding and not SETTLED.match(finding["body"]):
         text = LOGGED_FINDING.format(issue, link)
     else:
         text = LOGGED_THREAD.format(issue, link)
@@ -5775,8 +5768,7 @@ def open_claims(pr):
         answer = next((p for p in posts if (p.get("body") or "").startswith(ANSWER_MARKER)), None)
         if claims:
             found.append({"issue": issue["number"], "claims": claims,
-                          "answer": answer and {"id": answer["id"], "text": answer["body"]},
-                          "unanswered": not answer or claims[-1]["at"] > answer["updated_at"]})
+                          "answer": answer and {"id": answer["id"], "text": answer["body"]}})
     return found
 
 

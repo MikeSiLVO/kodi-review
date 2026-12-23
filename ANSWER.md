@@ -72,8 +72,9 @@ input through the code at head again before you answer.
   - A finding may come from a full review, so one about code quality or a `Minor` one is judged like
     any other, not withdrawn for being outside what the add-on review looks for.
   - For a question about an error in `checks.md`, say what the code shows. When the code proves the
-    error wrong, add that a comment starting with `@kodi-review feedback` and the reason gets it
-    settled: your answer here changes neither the check nor the verdict.
+    error wrong, add that a comment that starts with `@kodi-review feedback` and gives the reason
+    logs the wrong error so the check can be fixed: your answer here changes neither the check nor
+    the verdict. In `reply`, put `@kodi-review feedback` in backticks.
 - A comment that asks nothing needs no answer: one that only agrees, thanks you, says a fix is
   coming, says how an already settled finding was fixed or names you in passing. Set `acknowledge`
   to true and leave `reply` empty; when it thanks or praises you, set `praise` to true as well. A
