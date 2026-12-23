@@ -636,7 +636,10 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   includes change with compiler and standard library upgrades, and a Kodi header that names a
   class only by pointer, reference or smart pointer may switch to a forward declaration.
 - A new string in addons/resource.language.en_gb/resources/strings.po needs an id no other entry
-  in that file uses.
+  in that file uses. An entry there that nothing in the tree uses any more is no problem, because
+  skins and add-ons outside the tree use these strings too: never report such an entry or suggest
+  deleting it. When a source reference above an entry is wrong, the fix corrects only that
+  reference, or deletes the reference line when nothing in the tree uses the string.
 - Database: a schema change raises that database's GetSchemaVersion() and adds the matching
   `version < N` step to its UpdateTables(); a query run inside a loop over m_pDS results uses
   m_pDS2; SQL must work on SQLite and MySQL/MariaDB; an UpdateTables() step lets a failed query
