@@ -624,6 +624,36 @@ class PrepTests(unittest.TestCase):
         self.assertIn("- xbmc.python 3.0.1", text)
         self.assertIn("Left out of full.diff (1):\n- script.test/icon.png", text)
 
+    def test_skin_submissions(self):
+        """Open repo-skins pull requests are listed for named skins only; none named, no lookup."""
+        def pull(number, title, draft=False):
+            return {"number": number, "title": title, "draft": draft, "base": {"ref": "omega"}}
+
+        pulls = mock.Mock(return_value=[pull(516, "[skin.madnox] 21.40.07"),
+                                        pull(510, "[skin.keepsake] 0.9.18"),
+                                        pull(520, "[skin.aeon.nox] v2.0", draft=True),
+                                        pull(521, "Fix skin.madnox")])
+        with mock.patch.object(addon, "paged", pulls), mock.patch("builtins.print"):
+            self.assertEqual(addon.skin_submissions("A script for some skins."), [])
+            pulls.assert_not_called()
+            self.assertEqual(addon.skin_submissions("[script.skin.madnox] 1.0\nand skin.aeon.nox."),
+                             ["skin.aeon.nox 2.0 to omega, xbmc/repo-skins#520, a draft",
+                              "skin.madnox 21.40.07 to omega, xbmc/repo-skins#516"])
+            pulls.assert_called_once_with("/repos/xbmc/repo-skins/pulls?state=open")
+            self.assertEqual(addon.skin_submissions("resource.images.skin.other/x"), ["none open"])
+            pulls.side_effect = addon.urllib.error.URLError("no")
+            self.assertEqual(addon.skin_submissions("skin.madnox"), ["not looked up"])
+
+    def test_facts_list_skin_submissions(self):
+        """The facts carry the skin lines under their own heading, and no heading without any."""
+        result = {**ADDON, "folder": "script.test", "bundled": [], "base_facts": None}
+        head = "Open xbmc/repo-skins pull requests for skins this pull request names:"
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = [addon.addon_facts_text(result, "omega", Path(tmp), [], {}, skins)
+                     for skins in (["none open"], [])]
+        self.assertIn(f"{head}\n- none open\n", facts[0])
+        self.assertNotIn(head, facts[1])
+
     def test_full_review_facts(self):
         """The code quality facts join the rest only for a full review, and none go missing."""
         with mock.patch.dict(addon.os.environ, {"FULL_ADDON": ""}):

@@ -64,6 +64,8 @@ CHALLENGE_HEADERS = ("cf-mitigated", "x-vercel-mitigated")
 BROWSER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
                  "Chrome/130.0 Safari/537.36")
 RELEASE_TITLE = re.compile(r"\[([^\]\s@]+)(?:@([a-z]+))?\] v?(\S+)")
+SKINS_REPO = "xbmc/repo-skins"
+SKIN_ID = re.compile(r"\bskin\.[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*")
 PULL_CHECK = "Pull request"
 LINK_CHECK = "Links"
 PYTHONS = {"matrix": "3.8", "nexus": "3.8", "omega": "3.8",
@@ -765,8 +767,37 @@ def copy_line(result, branch):
     return f"- Update of version {version} on {branch}"
 
 
-def addon_facts_text(result, branch, head_tree, dropped, copies):
-    """Format addon.md: the add-on's facts and what full.diff leaves out."""
+def skin_submissions(text):
+    """List open repo-skins pull requests for named skins, or why none; empty if no skin named."""
+    named = set(SKIN_ID.findall(text))
+    if not named:
+        return []
+    try:
+        pulls = list(paged(f"/repos/{SKINS_REPO}/pulls?state=open"))
+    except urllib.error.URLError as err:
+        print(f"No open skin submissions looked up: {err!r}")
+        return ["not looked up"]
+    found = []
+    for pull in pulls:
+        title = RELEASE_TITLE.fullmatch((pull["title"] or "").strip())
+        if title and title[1] in named:
+            draft = ", a draft" if pull.get("draft") else ""
+            found.append(f"{title[1]} {title[3]} to {pull['base']['ref']}, "
+                         f"{SKINS_REPO}#{pull['number']}{draft}")
+    return sorted(found) or ["none open"]
+
+
+def pull_words():
+    """Return the pull request's title and description, or empty when they were not prepared."""
+    try:
+        facts = json.loads((RUN_DIR / "pr.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return ""
+    return f"{facts.get('title') or ''}\n{facts.get('body') or ''}"
+
+
+def addon_facts_text(result, branch, head_tree, dropped, copies, skins=()):
+    """Format addon.md: the add-on's facts, open skin submissions and what full.diff leaves out."""
     folder = result["folder"]
     info = manifest(head_tree / folder / "addon.xml") or {"name": "", "points": [], "imports": []}
     target = f"{branch}, {RELEASES.get(branch, branch)}, Python {PYTHONS.get(branch, '?')}"
@@ -783,6 +814,9 @@ def addon_facts_text(result, branch, head_tree, dropped, copies):
     lines += ["", "Imports:"]
     lines += [f"- {name} {version}" + (" (optional)" if optional else "")
               for name, version, optional in info["imports"]]
+    if skins:
+        lines += ["", f"Open {SKINS_REPO} pull requests for skins this pull request names:"]
+        lines += [f"- {skin}" for skin in skins]
     if result.get("bundled"):
         lines += ["", "Bundled third-party code, left out of full.diff:"]
         lines += [f"- {folder}/{root}" for root in result["bundled"]]
@@ -853,7 +887,9 @@ def cmd_prep():
     diff, dropped = review_diff(raw.read_text(errors="replace"), folder, result["bundled"])
     raw.unlink()
     (RUN_DIR / "full.diff").write_text(diff)
-    (RUN_DIR / "addon.md").write_text(addon_facts_text(result, branch, head_tree, dropped, copies))
+    skins = skin_submissions(f"{pull_words()}\n{diff}")
+    (RUN_DIR / "addon.md").write_text(
+        addon_facts_text(result, branch, head_tree, dropped, copies, skins))
 
 
 COMMANDS = {"check": cmd_check, "render": cmd_render, "post": cmd_post, "prep": cmd_prep}
