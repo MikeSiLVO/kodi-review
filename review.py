@@ -5113,13 +5113,13 @@ def cmd_recall():
 
 
 def cmd_libs():
-    """Fetch into lib/ source of the libraries the diff calls or whose Kodi files it touches."""
+    """Fetch into lib/ source of libraries the diff calls or whose Kodi or build file it touches."""
     try:
         diff = (RUN_DIR / "full.diff").read_text(errors="replace")
     except OSError:
         return
     for calls, version_file, folders in PINNED_LIBS:
-        if calls.search(diff):
+        if calls.search(diff) or f"diff --git a/{Path(version_file).parent.as_posix()}/" in diff:
             fetch_pinned(version_file, folders)
     if DRM_CALLS.search(diff):
         fetch_linux()
