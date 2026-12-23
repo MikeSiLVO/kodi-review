@@ -485,8 +485,13 @@ Exits:
 A candidate passes this step unless one of the bullets below applies with its proof, also when the
 faulty code is on lines this change does not touch. That the code is old, or that it behaved this
 way before, drops nothing without that proof. A line the diff adds or changes belongs to this
-change: a fault in that line's own text is a finding even when the base had the same fault. A line
-the diff only moves to another place, with no change beyond indentation, is untouched code instead.
+change, also when the base had the same fault, with two exceptions that are untouched code instead:
+- a line the diff only moves to another place, with no change beyond indentation;
+- for one input, a changed line of code that does with that input exactly what the base's line it
+  replaces did, such as a call that passes the same value under another name. The proof traces the
+  input through both lines. A comment or a text for users on a changed line never falls under this:
+  a wrong statement there is a finding.
+
 Untouched code never counts as predating the change when the change breaks it, makes it newly
 reachable, or relies on it so that something the change adds or alters now gives a wrong result
 the base does not give for the same input. Judge against the merge base: a problem the base does
@@ -499,14 +504,15 @@ only when you have traced the same input through the base's code: the `-` and co
   `original.diff`.
 - A candidate with one of these two relations to this change, proven, goes to `set_aside` when
   the rules for `set_aside` under "The rest of the result" list it, and otherwise to `dropped` as
-  `predates`, with `proof` naming the unchanged `file:line` at head, or for one made smaller what
-  is left:
+  `predates`, with `proof` naming the `file:line` at head of the untouched code, or for one made
+  smaller what is left:
   - It predates this change. All four hold: the faulty code is on no line that belongs to this
-    change; the base has the same code; the same input reaches it on the base and gets the same
-    wrong result there, because the change alters no value that leads to the failure and adds no
-    call or branch to it (a rewritten one that passes the same input as the base's is not added);
-    and the title, the description, the commit messages and the English texts for users that the
-    change adds or alters promise no other result for that input. A promise covers every input its words can cover, unless another sentence there limits it. A
+    change; the base has the same code, or the line a changed one replaces; the same input reaches
+    it on the base and gets the same wrong result there, because the change alters no value that
+    leads to the failure and adds no call or branch to it (a rewritten one that passes the same
+    input as the base's is not added); and the title, the description, the commit messages and the
+    English texts for users that the change adds or alters promise no other result for that input.
+    A promise covers every input its words can cover, unless another sentence there limits it. A
     sentence in the description that says which line, function or case is fixed limits a broader
     pull request title or commit subject. Such a sentence in a commit body limits that commit's
     subject, and the pull request title only when no other commit works toward the title's promise.
@@ -765,8 +771,11 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   happens with and its relation to this change. The input includes each condition the problem
   needs, such as the menu or window playback starts from, a setting or an earlier action, when the
   problem does not happen without it. The relation names, for one that predates this change, the
-  `file:line` at head, unchanged from the base, that has it, and for one made smaller what is
-  left. List only problems a reviewer reading the code could raise.
+  `file:line` at head of the untouched code that has it, and for one made smaller what is
+  left. List only problems a reviewer reading the code could raise. Leave out a problem of any
+  severity that the description already names, with the input it happens with, as one this change
+  does not fix, unless the code shows that the description is wrong about it: then the severity
+  rules above decide whether to list it, and `why` says what is wrong.
   Never style, wording or what you checked and found fine. On a re-review with `new.diff`, list
   only problems its changes bring into view and the candidates "Re-reviews" counts outside it.
   Empty is the usual case.
