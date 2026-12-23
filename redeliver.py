@@ -19,7 +19,7 @@ NEXT_PAGE = re.compile(r'<([^>]+)>;\s*rel="next"')
 RERUN_WAIT = timedelta(minutes=10)
 SETUP_STEP = re.compile(
     r"Set up job$|(Check out|Find the commits|Get|Install|Look up|Prepare|Wait for) ")
-MODEL_STEPS = {"Review", "Find the cause in the logs", "Explain the failure"}
+MODEL_STEPS = {"Review", "Find the cause in the logs", "Explain the failure", "Pick the labels"}
 
 
 def part(data):

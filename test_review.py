@@ -500,7 +500,7 @@ class RenderTests(unittest.TestCase):
             "**Reviews:** approved by a; changes requested by b, author pushed since",
             "**Test builds:** failing ([Jenkins](https://jenkins.kodi.tv/job/1/))",
             "**Conflicts:** yes, needs a rebase onto master",
-            "**Labels:** no milestone",
+            "**Labels:** missing milestone",
             "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug. Backport: none yet."])
         text = review.summary_text(RESULT, status, "f" * 40, [], "")
         self.assertTrue(text.startswith("### Ready to merge once the test builds pass, the "
@@ -578,42 +578,33 @@ class RenderTests(unittest.TestCase):
                 "JSON-RPC clients: version 14.2.0 to 15.0.0, a new major version"])
 
     def test_label_suggestions(self):
-        """Rule problems, then area labels, then the summary's within the choices, not repeated."""
-        status = {"label_problems": ["no milestone"],
-                  "label_choices": ["Component: Video", "Wiki: Needed"]}
-        result = dict(RESULT, labels=["Wiki: Needed", "Component: Made up", "Wiki: Needed"])
-        self.assertEqual(review.status_lines(status, result)[0],
-                         "**Labels:** no milestone; suggest `Wiki: Needed`")
-        status = {"area_labels": ["Component: Video"], "label_choices": ["Wiki: Needed"]}
-        self.assertEqual(review.status_lines(status, dict(RESULT, labels=["Wiki: Needed"]))[0],
-                         "**Labels:** suggest `Component: Video`, `Wiki: Needed`")
+        """Picked labels, then the review's within the choices once each, then what is missing."""
+        def line(labels=(), problems=(), **status):
+            status |= {"label_problems": problems, "label_choices": ["Wiki: Needed", breaking]}
+            return review.labels_line(status, dict(RESULT, labels=labels))
+        fix, video, breaking = "Type: Fix", "Component: Video", "Type: Breaking change"
+        gone = [review.NO_MILESTONE, review.NO_VERSION]
+        self.assertEqual(line(["Wiki: Needed", "Component: Made up", "Wiki: Needed"], gone[:1]),
+                         "**Labels:** suggest `Wiki: Needed`; missing milestone")
+        picks = {"type": [fix], "areas": [video]}
+        self.assertEqual(line(["Wiki: Needed"], [*gone, review.NO_AREA, "[RFC] in title"],
+                              picks=picks),
+                         "**Labels:** suggest `Type: Fix`, `Component: Video`, `Wiki: Needed`; "
+                         "missing milestone and version; [RFC] in title")
+        self.assertEqual(line((), [*gone, review.NO_AREA], picks={"type": [fix], "areas": []}),
+                         "**Labels:** suggest `Type: Fix`; "
+                         "missing component, milestone and version")
+        self.assertEqual(line([breaking], picks=picks), "**Labels:** suggest `Type: Fix`, "
+                         "`Component: Video`, `Type: Breaking change`")
+        self.assertEqual(line(), "")
 
-    def test_area_labels(self):
-        """A label on two-thirds of labeled merges is suggested; a merge seen twice counts once."""
-        def merge(number, *names, merged=True):
-            labels = {"nodes": [{"name": name} for name in names]}
-            return {"associatedPullRequests": {"nodes": [
-                {"number": number, "merged": merged, "labels": labels}]}}
-        video, linux, audio = "Component: Video", "Platform: Linux", "Component: Audio"
-        top = [merge(1, video, linux), merge(2, video), merge(5, "Type: Fix"),
-               merge(6, "Component: PVR", merged=False)]
-        rest = [merge(1, video, linux), merge(3, video, audio), merge(4, audio)]
-        files = [{"filename": "b.cpp", "status": "modified", "additions": 4, "deletions": 1},
-                 {"filename": "new.cpp", "status": "added", "additions": 500, "deletions": 0},
-                 {"filename": "a.cpp", "status": "modified", "additions": 90, "deletions": 10}]
-        pr = {"labels": [], "base": {"ref": "master"}}
-        for found, expected in (({"p0": {"nodes": top}, "p1": {"nodes": rest}}, [video]),
-                                ({"p0": {"nodes": top}, "p1": {"nodes": []}}, [])):
-            with mock.patch.object(review, "changed_files", return_value=files), \
-                    mock.patch.object(review, "graphql", return_value={
-                        "repository": {"object": found}}) as query:
-                self.assertEqual(review.area_labels(pr), expected)
-            asked = query.call_args.kwargs
-            self.assertEqual([asked["ref"], asked["p0"], asked["p1"], "p2" in asked],
-                             ["master", "a.cpp", "b.cpp", False])
-        with mock.patch.object(review, "graphql") as query:
-            self.assertEqual(review.area_labels({"labels": [{"name": linux}]}), [])
-        query.assert_not_called()
+    def test_a_backport_is_suggested_its_label(self):
+        """A backport of a found master pull request lacks its label until either one is set."""
+        for original, have, expected in (
+                (30866, ["Type: Fix"], "**Labels:** suggest `Type: Backport`"),
+                (30866, ["Type: Partial backport"], ""), (None, ["Type: Fix"], "")):
+            status = {"backport": {"original": original}, "labels": have}
+            self.assertEqual(review.labels_line(status, RESULT), expected)
 
     def test_size_line(self):
         """The size line names the class and lines, and lines left out only when there are."""
@@ -5317,13 +5308,17 @@ class RefreshTests(unittest.TestCase):
         kept = review.refreshed_summary(body, [], ["v22 Piers"])
         self.assertIn("- **Labels:** suggest `Wiki: Needed`\n", kept)
 
-    def test_an_area_label_settles_other_area_suggestions(self):
-        """An area label the team sets drops the area labels the review suggested."""
-        body = self.summary("### Ready to merge",
-                            "- **Labels:** suggest `Component: Players`, `Wiki: Needed`\n")
-        settled = review.refreshed_summary(body, [], ["v22 Piers", "Component: Video"])
-        self.assertIn("- **Labels:** suggest `Wiki: Needed`\n", settled)
-        self.assertNotIn("Component: Players", settled)
+    def test_a_set_label_settles_other_suggestions_of_its_kind(self):
+        """A label the team sets drops the suggested ones of its kind and leaves the others."""
+        names = ["Type: Fix", "Type: Backport", "Component: Players", "Type: Breaking change"]
+
+        def line(left):
+            return f"- **Labels:** suggest {', '.join(f'`{name}`' for name in left)}\n"
+        body = self.summary("### Ready to merge", line(names))
+        for label, gone in (("Component: Video", 2), ("Type: Improvement", 0),
+                            ("Type: Partial backport", 1), ("Type: Breaking change", 3)):
+            settled = review.refreshed_summary(body, [], ["v22 Piers", label])
+            self.assertIn(line(names[:gone] + names[gone + 1:]), settled)
 
     def test_masters_refresh_their_line_waits_and_original(self):
         """A backport's master line, waits, original state and hidden list follow the master PRs."""
@@ -5443,16 +5438,16 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(review.refreshed_summary(body, ["no version label"], []),
                          self.summary("### Ready to merge once the pull request rules are met and "
                                       f"{link} is merged on master",
-                                      "- **Labels:** no version label\n"))
+                                      "- **Labels:** missing version\n"))
         area = review.refreshed_summary(self.summary("### Ready to merge", ""), [review.NO_AREA],
                                         [])
         self.assertTrue(area.startswith("<!-- kodi-review sha= -->\n### Ready to merge\n"))
-        self.assertIn(f"- **Labels:** {review.NO_AREA}\n- **Size:**", area)
+        self.assertIn("- **Labels:** missing component\n- **Size:**", area)
 
     def test_only_a_changed_finished_summary_is_edited(self):
         """The newest finished summary is patched, and only when the refresh changes it."""
         body = self.summary("### Needs more work · 1 problem (Minor)",
-                            "- **Labels:** no milestone\n")
+                            "- **Labels:** missing milestone\n")
         unfinished = "<!-- kodi-review sha= -->\nReviewing."
         comments = [{"id": 1, "body": body, "user": {"type": "Bot"}},
                     {"id": 2, "body": unfinished, "user": {"type": "Bot"}}]

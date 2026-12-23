@@ -149,6 +149,9 @@ ADDON_HELP_FILE = Path(__file__).resolve().parent / "HELP_ADDONS.md"
 KNOWLEDGE_LIMIT = 120_000
 KNOWLEDGE_HEADER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 AREA_LABEL = re.compile(r"^(Component|Platform):")
+# the team sets these three beside the type that says what a change is
+TYPE_LABEL = re.compile(r"^Type: (?!(Backport|Partial backport|Breaking change)$)")
+BACKPORT_LABEL = re.compile(r"^Type: (Backport|Partial backport)$")
 VERSION_TAG = re.compile(r"^- [a-z]+ \[(\d+)(\+?)\]:")
 VERSION_MAJOR = re.compile(r"^VERSION_MAJOR (\d+)", re.M)
 TESTS_LIMIT = 30
@@ -156,6 +159,9 @@ DISCUSSION_LIMIT = 25_000
 REQUIRED = ("summary", "verdict", "kodi22", "kodi22_reason", "next_step", "findings")
 BLOCKING_LABEL = re.compile(r"^(Don't merge|On hold|Jenkins: Ignore|RFC|WIP)$", re.I)
 NO_AREA = "no Component or Platform label"
+NO_MILESTONE = "no milestone"
+NO_VERSION = "no version label"
+MISSING_LABELS = {NO_AREA: "component", NO_MILESTONE: "milestone", NO_VERSION: "version"}
 FORMAT_WAIT = "formatted"  # deprecated
 COMMITS_WAIT = "the commits check passes"
 ADDON_WAIT = "the add-on check passes"
@@ -240,16 +246,6 @@ COMPAT_MARKS = {
         (JSONRPC_VERSION, 1, "JSON-RPC clients: version {old} to {new}, a new major version"),),
 }
 SUGGESTED_LABEL = re.compile(r"^API change: |^(Wiki: Needed|Type: Breaking change)$")
-AREA_PATHS = 10
-AREA_LEAST = 3
-AREA_SHARE = 2 / 3
-AREA_SINCE = timedelta(days=3 * 365)
-AREA_FIELD = ("p%d: history(path: $p%d, first: 30, since: $since) { nodes { "
-              "associatedPullRequests(first: 1) { nodes { number merged labels(first: 30) { nodes "
-              "{ name } } } } } }")
-AREA_QUERY = ("query($owner: String!, $name: String!, $ref: String!, $since: GitTimestamp!, %s) { "
-              "repository(owner: $owner, name: $name) { object(expression: $ref) { ... on Commit "
-              "{ %s } } } }")
 METAINFO = "tools/Linux/kodi.metainfo.xml.in"
 BACKPORT_OF = re.compile(r"backports?(?:\s+\S*?|\s+of\s(?:(?!\.\s).)*?)(?:#|/pull/)(\d+)", re.I)
 LONE_REF = re.compile(r"^\s*(?:https://github\.com/xbmc/xbmc/pull/|#)(\d+)\s*$", re.M)
@@ -1637,11 +1633,11 @@ def label_problems(title, labels, milestone, files=()):
     """List where Kodi's pull request rules fail, and a missing area label."""
     problems = []
     if not milestone:
-        problems.append("no milestone")
+        problems.append(NO_MILESTONE)
     elif re.search("Abandoned", milestone, re.I):
         problems.append("milestone Abandoned")
     if not any(re.search(r"^v|Infrastructure", name, re.I) for name in labels):
-        problems.append("no version label")
+        problems.append(NO_VERSION)
     if not any(AREA_LABEL.match(name) for name in labels):
         problems.append(NO_AREA)
     problems += [f"blocked by `{name}`" for name in labels if BLOCKING_LABEL.match(name)]
@@ -1659,32 +1655,6 @@ def label_choices(pr):
     have = {label["name"] for label in pr["labels"]}
     return [label["name"] for label in paged(f"/repos/{UPSTREAM}/labels")
             if SUGGESTED_LABEL.match(label["name"]) and label["name"] not in have]
-
-
-def area_labels(pr):
-    """Suggest area labels on two-thirds of 3+ labeled merges of its top files, if it has none."""
-    if any(AREA_LABEL.match(label["name"]) for label in pr["labels"]):
-        return []
-    files = sorted((f for f in changed_files() if f["status"] != "added"),
-                   key=lambda f: -(f["additions"] + f["deletions"]))
-    paths = [f.get("previous_filename") or f["filename"] for f in files[:AREA_PATHS]]
-    if not paths:
-        return []
-    owner, name = UPSTREAM.split("/")
-    query = AREA_QUERY % (", ".join(f"$p{i}: String!" for i in range(len(paths))),
-                          " ".join(AREA_FIELD % (i, i) for i in range(len(paths))))
-    since = (datetime.now(timezone.utc) - AREA_SINCE).strftime("%Y-%m-%dT%H:%M:%SZ")
-    commit = graphql(query, owner=owner, name=name, ref=pr["base"]["ref"], since=since,
-                     **{f"p{i}": path for i, path in enumerate(paths)})["repository"]["object"]
-    areas = {past["number"]: {label["name"] for label in past["labels"]["nodes"]
-                              if AREA_LABEL.match(label["name"])}
-             for history in commit.values() for node in history["nodes"]
-             for past in node["associatedPullRequests"]["nodes"] if past["merged"]}
-    labeled = [names for names in areas.values() if names]
-    if len(labeled) < AREA_LEAST:
-        return []
-    tally = Counter(name for names in labeled for name in names)
-    return [name for name, count in tally.most_common() if count >= AREA_SHARE * len(labeled)]
 
 
 def rule_problems(pr):
@@ -1964,7 +1934,7 @@ def cmd_status():
                   "conflicts": pr["mergeable_state"] == "dirty", "labels": labels,
                   "milestone": milestone}
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
-                          ("area_labels", area_labels), ("size", size_status),
+                          ("size", size_status),
                           ("reviews", team_reviews), ("builds", review_builds),
                           ("backport", backport_status), ("references", references),
                           ("compat", compat_status)):
@@ -2496,11 +2466,29 @@ def builds_blocking(builds):
 
 
 def labels_text(problems, suggested):
-    """Format the Labels line's text, rule problems then suggested labels; empty when neither."""
-    parts = [", ".join(problems)] if problems else []
-    if suggested:
-        parts.append("suggest " + ", ".join(f"`{name}`" for name in suggested))
-    return "; ".join(parts)
+    """Format the Labels line's text: suggested labels, missing kinds not among them, the rest."""
+    covered = {NO_AREA} if any(map(AREA_LABEL.match, suggested)) else set()
+    missing = [kind for problem, kind in MISSING_LABELS.items()
+               if problem in problems and problem not in covered]
+    others = [problem for problem in problems if problem not in MISSING_LABELS]
+    parts = ["suggest " + ", ".join(f"`{name}`" for name in suggested) if suggested else "",
+             "missing " + joined(missing) if missing else "", ", ".join(others)]
+    return "; ".join(filter(None, parts))
+
+
+def suggested_labels(body):
+    """Return the labels a summary's Labels line suggests."""
+    line = LABELS_LINE.search(body)
+    return [name for part in (line[1].split("; ") if line else []) if part.startswith("suggest ")
+            for name in re.findall(r"`([^`]+)`", part)]
+
+
+def load_picks():
+    """Load the type and component picked for the pull request, or an empty dict when none were."""
+    try:
+        return json.loads((RUN_DIR / "labels.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
 
 
 def status_lines(status, result):
@@ -2551,10 +2539,13 @@ def commits_status(facts):
 
 
 def labels_line(status, result):
-    """Format the Labels line: label problems, past merges' area labels, then summary choices."""
-    choices = status.get("label_choices") or []
-    suggested = (status.get("area_labels") or []) + [
-        name for name in dict.fromkeys(result.get("labels") or []) if name in choices]
+    """Format the Labels line: picked type, backport, components, review's choices, problems."""
+    choices, picks = status.get("label_choices") or [], status.get("picks") or {}
+    chosen = [name for name in dict.fromkeys(result.get("labels") or []) if name in choices]
+    backport = (status.get("backport") or {}).get("original") and not any(
+        map(BACKPORT_LABEL.match, status.get("labels") or []))
+    suggested = ((picks.get("type") or []) + (["Type: Backport"] if backport else [])
+                 + (picks.get("areas") or []) + chosen)
     labels = labels_text(status.get("label_problems") or [], suggested)
     return "**Labels:** " + labels if labels else ""
 
@@ -3277,7 +3268,7 @@ def cmd_post():
     rulings = wrong_rulings(load_addon_check(), answers, result)
     earlier = summary_comments(notes=True)
     status = load_status()
-    status = dict(status, reviews=writer_reviews(status.get("reviews")),
+    status = dict(status, reviews=writer_reviews(status.get("reviews")), picks=load_picks(),
                   format=posted_format(load_format(), head), claims=claim_lines(answers),
                   addon=standing_errors(load_addon_check(), answers, result),
                   standing=standing_lines(standing), held=held_since(earlier),
@@ -4669,7 +4660,7 @@ def cmd_render():
     """Render a result's summary comment without posting, or the withheld or unfinished note."""
     status_file, result_file = Path(sys.argv[2]), Path(sys.argv[3])
     status = json.loads(status_file.read_text()) if status_file.exists() else {}
-    status["format"] = load_format()
+    status |= {"format": load_format(), "picks": load_picks()}
     try:
         result = json.loads(result_file.read_text())
     except (OSError, json.JSONDecodeError):
@@ -5057,13 +5048,11 @@ def cmd_thinking():
 
 
 def refreshed_summary(body, problems, labels):
-    """Return summary, Labels and rules wait refreshed; applied or area-settled suggestions cut."""
-    line = LABELS_LINE.search(body)
-    area_set = any(AREA_LABEL.match(name) for name in labels)
-    suggested = [name for part in (line[1].split("; ") if line else [])
-                 if part.startswith("suggest ")
-                 for name in re.findall(r"`([^`]+)`", part)
-                 if name not in labels and not (area_set and AREA_LABEL.match(name))]
+    """Return summary, Labels and rules wait refreshed; suggestions the labels settle are cut."""
+    settled = [kind for kind in (AREA_LABEL, TYPE_LABEL, BACKPORT_LABEL)
+               if any(map(kind.match, labels))]
+    suggested = [name for name in suggested_labels(body)
+                 if name not in labels and not any(kind.match(name) for kind in settled)]
     text = labels_text(problems, suggested)
     body = with_status_line(body, LABELS_LINE, AFTER_LABELS, text and f"**Labels:** {text}")
     return with_waits(body, {RULES_WAIT: bool(rule_blockers(problems))})
