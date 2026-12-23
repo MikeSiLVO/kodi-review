@@ -163,6 +163,7 @@ NO_AREA = "no Component or Platform label"
 NO_MILESTONE = "no milestone"
 NO_VERSION = "no version label"
 NO_TIER_LABEL = "no tier label"
+TIER_LABELS = "more than one tier label"
 MISSING_LABELS = {NO_AREA: "component", NO_MILESTONE: "milestone", NO_VERSION: "version",
                   NO_TIER_LABEL: "tier"}
 FORMAT_WAIT = "formatted"  # deprecated
@@ -172,10 +173,11 @@ BUILDS_WAIT = "the test builds pass"
 NOT_STARTED = "not started"
 CONFLICTS_WAIT = "the conflicts are resolved"
 RULES_WAIT = "the pull request rules are met"
+TIER_LABEL_WAIT = "a tier label is set"
 TIER_WAIT = "the review its tier needs is done"
 MASTER_WAITS = ("the finding open on master is settled", "the findings open on master are settled")
-WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT, TIER_WAIT,
-              *MASTER_WAITS)
+WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT, TIER_LABEL_WAIT,
+              TIER_WAIT, *MASTER_WAITS)
 MERGED_WAIT = "PR {} is merged on master"
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
 AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next|Unavailable)\b", re.M)
@@ -1668,9 +1670,9 @@ def rule_problems(pr):
     """Check the pull request and the files it changes against Kodi's pull request rules."""
     labels, files = [label["name"] for label in pr["labels"]], changed_files()
     problems = label_problems(pr["title"], labels, (pr["milestone"] or {}).get("title"), files)
-    if (tiers.tiered(pr["base"]["ref"], labels, [f["filename"] for f in files])
-            and not tiers.label_tier(labels)):
-        problems.append(NO_TIER_LABEL)
+    count = sum(bool(tiers.LABEL.fullmatch(name)) for name in labels)
+    if count != 1 and tiers.tiered(pr["base"]["ref"], labels, [f["filename"] for f in files]):
+        problems.append(TIER_LABELS if count else NO_TIER_LABEL)
     return problems
 
 
@@ -1943,7 +1945,7 @@ def cmd_status():
         milestone = (pr["milestone"] or {}).get("title")
         status = {"state": pr_state(pr), "base": pr["base"]["ref"], "head": pr["head"]["sha"],
                   "conflicts": pr["mergeable_state"] == "dirty", "labels": labels,
-                  "milestone": milestone}
+                  "milestone": milestone, "labels_by_team": lacks_write(thread_author(pr))}
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
                           ("tier", tier_status),
                           ("reviews", team_reviews), ("builds", review_builds),
@@ -1980,10 +1982,19 @@ def claim_text(body):
     return re.sub(r"\n{3,}", "\n\n", body).strip()[:CLAIM_LIMIT]
 
 
+def team_file():
+    """Return where the team job's list of people with write access goes."""
+    return Path(os.environ.get("TEAM_FILE") or "team.json")
+
+
 def team_people():
     """Return the people the team job found can write to the repo; none when it left no file."""
-    found = Path(os.environ.get("TEAM_FILE") or "team.json")
-    return set(json.loads(found.read_text())) if found.is_file() else set()
+    return set(json.loads(team_file().read_text())) if team_file().is_file() else set()
+
+
+def lacks_write(login):
+    """Whether the team job found no write access for a person; False when it left no file."""
+    return team_file().is_file() and login not in team_people()
 
 
 def cmd_team():
@@ -2469,6 +2480,7 @@ def tier_line(result, status):
     recommended, facts = recommended_tier(result), status.get("tier")
     if not recommended or not facts:
         return "", False
+    facts = dict(facts, by_team=status.get("labels_by_team"))
     return tiers.tier_line(*recommended, facts, approval_count(status.get("reviews")),
                            datetime.now(timezone.utc))
 
@@ -2491,15 +2503,18 @@ def builds_blocking(builds):
     return bool(builds.get("failing") or builds.get("pending") or builds.get("unstarted"))
 
 
-def labels_text(problems, suggested):
-    """Format the Labels line's text: suggested labels, missing kinds not among them, the rest."""
+def labels_text(problems, suggested, by_team=False):
+    """Format Labels line's text: other problems, suggested labels, missing kinds, who sets them."""
     covered = {NO_AREA} if any(map(AREA_LABEL.match, suggested)) else set()
     missing = [kind for problem, kind in MISSING_LABELS.items()
                if problem in problems and problem not in covered]
     others = [problem for problem in problems if problem not in MISSING_LABELS]
-    parts = ["suggest " + ", ".join(f"`{name}`" for name in suggested) if suggested else "",
-             "missing " + joined(missing) if missing else "", ", ".join(others)]
-    return "; ".join(filter(None, parts))
+    parts = [", ".join(others),
+             "suggest " + ", ".join(f"`{name}`" for name in suggested) if suggested else "",
+             "missing " + joined(missing) if missing else ""]
+    wanted = len(suggested) + len(missing)
+    ending = f". A team member sets {'these' if wanted > 1 else 'this'}." if by_team else ""
+    return "; ".join(filter(None, parts)) + (ending if wanted else "")
 
 
 def suggested_labels(body):
@@ -2571,7 +2586,8 @@ def labels_line(status, result):
         map(BACKPORT_LABEL.match, status.get("labels") or []))
     suggested = ((picks.get("type") or []) + (["Type: Backport"] if backport else [])
                  + (picks.get("areas") or []) + chosen)
-    labels = labels_text(status.get("label_problems") or [], suggested)
+    labels = labels_text(status.get("label_problems") or [], suggested,
+                         status.get("labels_by_team"))
     return "**Labels:** " + labels if labels else ""
 
 
@@ -2866,9 +2882,11 @@ def plural(count, word):
     return f"{count} {word}{'s' if count != 1 else ''}"
 
 
-def rule_blockers(problems):
-    """Return the rule problems a ready pull request waits on, no missing area or tier label."""
-    return [p for p in problems if p not in (NO_AREA, NO_TIER_LABEL)]
+def rule_waits(problems):
+    """Say which waits the rule problems give; a missing area label gives none."""
+    blockers = [p for p in problems if p != NO_AREA]
+    lone = blockers == [NO_TIER_LABEL]
+    return {RULES_WAIT: bool(blockers) and not lone, TIER_LABEL_WAIT: lone}
 
 
 def settled_verdict(result, status):
@@ -2889,7 +2907,7 @@ def settled_verdict(result, status):
                   (ADDON_WAIT, (status.get("addon") or {}).get("errors")),
                   (BUILDS_WAIT, builds_blocking(builds)),
                   (CONFLICTS_WAIT, status.get("conflicts")),
-                  (RULES_WAIT, rule_blockers(status.get("label_problems") or [])),
+                  *rule_waits(status.get("label_problems") or []).items(),
                   (TIER_WAIT, tier_line(result, status)[1]),
                   (MASTER_WAITS[found > 1], found),
                   (MERGED_WAIT.format(backport.get("original")),
@@ -5076,15 +5094,21 @@ def cmd_thinking():
             print(f"\n##### {path.name}\n{path.read_text(errors='replace')}")
 
 
-def refreshed_summary(body, problems, labels):
-    """Return summary, Labels and rules wait refreshed; suggestions the labels settle are cut."""
+def labels_by_team(pr, problems, body):
+    """Whether rule problems or label suggestions stand and the author has no write access."""
+    wanted = problems or suggested_labels(body)
+    return bool(wanted) and repo_access(thread_author(pr)) not in CAN_ASK
+
+
+def refreshed_summary(body, problems, labels, by_team=False):
+    """Return summary, Labels and rule waits refreshed; suggestions the labels settle are cut."""
     settled = [kind for kind in (AREA_LABEL, TYPE_LABEL, BACKPORT_LABEL)
                if any(map(kind.match, labels))]
     suggested = [name for name in suggested_labels(body)
                  if name not in labels and not any(kind.match(name) for kind in settled)]
-    text = labels_text(problems, suggested)
+    text = labels_text(problems, suggested, by_team)
     body = with_status_line(body, LABELS_LINE, AFTER_LABELS, text and f"**Labels:** {text}")
-    return with_waits(body, {RULES_WAIT: bool(rule_blockers(problems))})
+    return with_waits(body, rule_waits(problems))
 
 
 def refreshed_reviews(body, reviews):
@@ -5092,13 +5116,13 @@ def refreshed_reviews(body, reviews):
     return with_status_line(body, REVIEWS_LINE, AFTER_REVIEWS, reviews_line(reviews))
 
 
-def refreshed_tier(body, pr, reviews):
+def refreshed_tier(body, pr, reviews, by_team=False):
     """Return the summary with its Tier line and wait refreshed, or cut once no tier applies."""
     said = tiers.said_tier(body)
     if not said:
         return body
     facts = tier_status(pr)
-    line, waits = (tiers.tier_line(*said, facts, approval_count(reviews),
+    line, waits = (tiers.tier_line(*said, dict(facts, by_team=by_team), approval_count(reviews),
                                    datetime.now(timezone.utc)) if facts else ("", False))
     return with_waits(with_status_line(body, tiers.LINE, AFTER_LABELS, line), {TIER_WAIT: waits})
 
@@ -5199,10 +5223,14 @@ def cmd_refresh():
         print("No finished review to update.")
         return
     labels = [label["name"] for label in pr["labels"]]
-    old = summary["body"]
-    body = old if REPO in ADDON_REPOS else refreshed_summary(old, rule_problems(pr), labels)
+    body = old = summary["body"]
+    by_team = False
+    if REPO not in ADDON_REPOS:
+        problems = rule_problems(pr)
+        by_team = labels_by_team(pr, problems, old)
+        body = refreshed_summary(old, problems, labels, by_team)
     reviews = writer_reviews(review_status(pr))
-    body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews)
+    body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews, by_team)
     if pr["base"]["ref"] == "Piers":
         try:
             body = refreshed_backport(body, pr)
@@ -5459,7 +5487,9 @@ def refresh_kept_code(reviewed, mark=None):
     old = summary["body"]
     body = moved_summary(old, head, mark)
     if REPO not in ADDON_REPOS:
-        body = refreshed_summary(body, rule_problems(pr), [label["name"] for label in pr["labels"]])
+        problems = rule_problems(pr)
+        body = refreshed_summary(body, problems, [label["name"] for label in pr["labels"]],
+                                 labels_by_team(pr, problems, body))
         if (facts := moved_commits(pr, marker[1] != head)) is not None:
             body = refreshed_commits(body, facts)
     builds = build_status(pr)

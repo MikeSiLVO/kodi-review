@@ -590,14 +590,38 @@ class RenderTests(unittest.TestCase):
         picks = {"type": [fix], "areas": [video]}
         self.assertEqual(line(["Wiki: Needed"], [*gone, review.NO_AREA, "[RFC] in title"],
                               picks=picks),
-                         "**Labels:** suggest `Type: Fix`, `Component: Video`, `Wiki: Needed`; "
-                         "missing milestone and version; [RFC] in title")
+                         "**Labels:** [RFC] in title; suggest `Type: Fix`, `Component: Video`, "
+                         "`Wiki: Needed`; missing milestone and version")
         self.assertEqual(line((), [*gone, review.NO_AREA], picks={"type": [fix], "areas": []}),
                          "**Labels:** suggest `Type: Fix`; "
                          "missing component, milestone and version")
         self.assertEqual(line([breaking], picks=picks), "**Labels:** suggest `Type: Fix`, "
                          "`Component: Video`, `Type: Breaking change`")
         self.assertEqual(line(), "")
+
+    def test_the_labels_line_says_who_sets_them(self):
+        """An author who can't set labels reads that a team member does, not about a blocker."""
+        rfc, tier = "[RFC] in title", review.NO_TIER_LABEL
+        for problems, suggested, expected in (
+                ([review.NO_MILESTONE, tier], [], "missing milestone and tier. A team member sets "
+                                                  "these."),
+                ([], ["Type: Fix"], "suggest `Type: Fix`. A team member sets this."),
+                ([rfc, tier], ["Type: Fix"], "[RFC] in title; suggest `Type: Fix`; missing tier. "
+                                             "A team member sets these."),
+                ([rfc], [], rfc), ([], [], "")):
+            self.assertEqual(review.labels_text(problems, suggested, True), expected)
+        status = {"label_problems": [tier], "labels_by_team": True}
+        self.assertEqual(review.labels_line(status, RESULT),
+                         "**Labels:** missing tier. A team member sets this.")
+
+    def test_write_access_comes_from_the_team_file(self):
+        """Someone the team job left out of its file lacks access; with no file nobody does."""
+        with tempfile.TemporaryDirectory() as folder:
+            found = Path(folder, "team.json")
+            with mock.patch.dict(os.environ, {"TEAM_FILE": str(found)}):
+                self.assertFalse(review.lacks_write("fan"))
+                found.write_text('["lead"]')
+                self.assertEqual([review.lacks_write(p) for p in ("lead", "fan")], [False, True])
 
     def test_a_backport_is_suggested_its_label(self):
         """A backport of a found master pull request lacks its label until either one is set."""
@@ -644,10 +668,11 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(review.tier_status(dict(pr, base={"ref": base})), expected)
 
     def test_a_missing_tier_label(self):
-        """A change to master with no tier label is told so on the Labels line."""
+        """A change to master needs exactly one tier label; other branches need none."""
         files = [{"filename": "xbmc/a.cpp", "status": "modified"}]
         for base, tier, expected in (("master", [], [review.NO_TIER_LABEL]), ("Piers", [], []),
-                                     ("master", ["Tier: B"], [])):
+                                     ("master", ["Tier: B"], []),
+                                     ("master", ["Tier: B", "Tier: C"], [review.TIER_LABELS])):
             pr = {"title": "Fix", "base": {"ref": base}, "milestone": {"title": "Q* 23.0"},
                   "labels": [{"name": n} for n in ["v23 Q*", "Component: Video", *tier]]}
             with mock.patch.object(review, "changed_files", return_value=files):
@@ -1654,12 +1679,18 @@ class SettledVerdictTests(unittest.TestCase):
             self.assertEqual(review.status_lines({"addon": clean}, {}), [])
 
     def test_ready_waits_on_rules(self):
-        """Ready to merge waits on a broken rule, named after builds, not on area or tier labels."""
+        """Ready to merge waits on broken rules or a lone missing tier label, not an area label."""
         self.assertEqual(self.settle("Ready to merge", status={
             "builds": {"pending": ["Jenkins"]}, "label_problems": ["no milestone"]}),
             "Ready to merge once the test builds pass and the pull request rules are met")
+        rules, tier = "the pull request rules are met", "a tier label is set"
+        for problems, wait in (([], tier), ([review.NO_MILESTONE], rules),
+                               ([review.TIER_LABELS], rules)):
+            problems = [review.NO_AREA, *(problems or [review.NO_TIER_LABEL])]
+            self.assertEqual(self.settle("Ready to merge", status={"label_problems": problems}),
+                             f"Ready to merge once {wait}")
         self.assertEqual(self.settle("Ready to merge", status={
-            "label_problems": [review.NO_AREA, review.NO_TIER_LABEL]}), "Ready to merge")
+            "label_problems": [review.NO_AREA]}), "Ready to merge")
 
     def test_ready_waits_on_the_tier(self):
         """Ready to merge waits on what the tier needs, a set tier ahead of the recommended one."""
@@ -5295,10 +5326,13 @@ class RefreshTests(unittest.TestCase):
     """Fitting a posted summary to the pull request as it stands now."""
 
     def setUp(self):
-        """Give each refresh no standing reviews unless the test sets some."""
+        """Give each refresh no standing reviews and an author who can write unless a test does."""
         reviews = mock.patch.object(review, "review_status", return_value=[])
         self.reviews = reviews.start()
         self.addCleanup(reviews.stop)
+        access = mock.patch.object(review, "repo_access", return_value="write")
+        self.access = access.start()
+        self.addCleanup(access.stop)
 
     def summary(self, heading, labels_line):
         """Return a finished summary shaped like the bot posts it."""
@@ -5342,6 +5376,34 @@ class RefreshTests(unittest.TestCase):
             edited = next(c.args[2]["body"] for c in request.call_args_list
                           if c.args[0] == "PATCH")
             self.assertIn("- **Reviews:** approved by dev; approved by lead\n", edited, repo)
+
+    def test_a_refresh_says_who_sets_the_labels(self):
+        """An author without write access is told the team sets labels, and asked for a tier."""
+        tier = ("- **Tier:** C recommended. It changes playback.\n"
+                "  - Has the approval and time it needs.\n")
+        ready = "### Ready to merge once the test builds pass and {}"
+        labels = "- **Labels:** missing milestone and tier\n"
+        pr = {"title": "Fix", "labels": [{"name": "v23 Q"}, {"name": "Component: Video"}],
+              "milestone": {"title": "Q 23.0"}, "head": {"sha": "a" * 40}, "body": "",
+              "base": {"ref": "master"}, "user": {"login": "fan"}}
+        self.reviews.return_value = [{"login": "lead", "state": "APPROVED", "team": True}]
+        for access, line in (("write", labels), ("read", labels), ("read", "")):
+            ending, row = ((". A team member sets this.", f"  - {review.tiers.PROPOSE}\n")
+                           if access == "read" else ("", ""))
+            old = self.summary(ready.format("the pull request rules are met"), tier + line)
+            self.access.side_effect = {"fan": access, "lead": "write"}.get
+            with mock.patch.object(review, "finished_summary",
+                                   return_value={"id": 1, "body": old}), \
+                    mock.patch.object(review, "rule_problems",
+                                      return_value=[review.NO_TIER_LABEL]), \
+                    mock.patch.object(review, "tier_status", return_value=OPENED), \
+                    mock.patch.object(review, "build_status", return_value={"pending": ["x"]}), \
+                    mock.patch.object(review, "request", return_value=pr) as request, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.cmd_refresh()
+            edited = request.call_args.args[2]["body"]
+            self.assertIn(ready.format("a tier label is set") + "\n", edited)
+            self.assertIn(f"{tier}{row}- **Labels:** missing tier{ending}\n- **Size:**", edited)
 
     def test_tier_line_follows_labels_and_approvals(self):
         """A label or approval rewrites the Tier line and its wait; a summary without one stays."""

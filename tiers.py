@@ -13,6 +13,7 @@ LINE = re.compile(r"^- \*\*Tier:\*\* (.*)\n(?:  - .*\n)*", re.M)
 SAID = re.compile(r"(?:[A-D] (?:set|proposed), )?([A-D])(?: recommended)?\. (.+)")
 DESIGNS = "docs/design/"
 KNOWS = "from someone who knows the area"
+PROPOSE = "Add a proposed tier (A, B, C or D) to the description."
 
 
 def tiered(base, labels, paths):
@@ -122,6 +123,8 @@ def tier_line(letter, reason, facts, approvals, now):
         if not facts["label"]:
             other = needs_row(letter, tier_needs(letter, facts, approvals, now)[0])
             needs = f"{needs}\n  - {other}"
+    if not given and facts.get("by_team"):
+        needs = f"{needs}\n  - {PROPOSE}"
     reason = " ".join(reason.split()).rstrip(".")
     return f"**Tier:** {said}. {reason}.\n  - {needs}", waits
 

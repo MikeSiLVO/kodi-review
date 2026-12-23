@@ -173,6 +173,16 @@ class LineTests(unittest.TestCase):
             self.assertEqual(text.split("\n  - ")[1:], rows)
             self.assertEqual(tiers.LINE.sub("", f"- {text}\n- **Next:** y\n"), "- **Next:** y\n")
 
+    def test_an_author_without_access_is_asked_for_a_tier(self):
+        """The ask gets the last row until a tier is proposed or set; others don't get it."""
+        facts = {"opened": "2026-12-20T12:00:00Z", "label": None, "proposed": None, "owner": False}
+        for given, asked in (({"by_team": True}, True), ({}, False),
+                             ({"by_team": True, "proposed": "B"}, False),
+                             ({"by_team": True, "label": "C"}, False)):
+            text = tiers.tier_line("C", "Why.", facts | given, 0, day(12, 21))[0]
+            self.assertIs(text.endswith(f"\n  - {tiers.PROPOSE}"), asked, given)
+            self.assertEqual(tiers.LINE.sub("", f"- {text}\n- **Next:** y\n"), "- **Next:** y\n")
+
     def test_the_wait_follows_the_tier_in_force(self):
         """An approval ends the wait of a proposed tier B, though the review recommends C."""
         facts = {"opened": "2026-12-20T12:00:00Z", "label": None, "proposed": "B", "owner": False}
