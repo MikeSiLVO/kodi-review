@@ -1,11 +1,12 @@
 ---
 paths: xbmc/interfaces/json-rpc/VideoLibrary* xbmc/interfaces/json-rpc/AudioLibrary* xbmc/interfaces/json-rpc/JSONUtils*
-content: CJSONRPCUtils|AnnounceUpdate|AnnounceRemove|ParameterNotNull
-summary: JSON-RPC library setters - lastplayed, ratings, resume, update messages, announcements, music fields.
+content: CJSONRPCUtils|AnnounceUpdate|AnnounceRemove|ParameterNotNull|BuildLimitClause
+summary: JSON-RPC library setters and list limits - lastplayed, ratings, resume, update messages, announcements, music fields.
 ---
 - trap: `lastplayed` must be exactly `YYYY-MM-DD HH:MM:SS`; any other non-empty string keeps the old value and returns OK, while "" resets it on an item left unwatched (watched items: the [22] and [23+] entries below). | check: writers send the full form; parser changes affect every client | at: `xbmc/interfaces/json-rpc/JSONUtils.cpp:CJSONUtils::SetFromDBDateTime`
 - trap [22]: Video Set*Details with lastplayed "" on an item left watched answer OK, but SetPlayCount sets lastplayed to the current time instead. | check: a fix clearing lastplayed also clears playcount | at: `xbmc/video/VideoDatabase.cpp:CVideoDatabase::SetPlayCount`
 - convention [23+]: Video Set*Details refuse lastplayed "" with InvalidParams when the item stays watched (a show: any watched episode unless playcount is given). | check: a new video setter runs ClearsLastPlayed before writing | at: `xbmc/interfaces/json-rpc/VideoLibrary.cpp:ClearsLastPlayed`
+- trap: JSON-RPC `limits` with only `start` leaves `end` at -1, and a list with no `sort` turns that into `LIMIT 10,-1` in SQL. SQLite reads a negative count as no limit; the MySQL and MariaDB grammar takes no minus sign there, so the query fails and the client gets no items. | check: a limit clause with a start and no end gives MySQL and MariaDB a very large count, never a negative one; a negative count is fine on SQLite | at: `xbmc/utils/DatabaseUtils.cpp:DatabaseUtils::BuildLimitClauseOnly`, `xbmc/interfaces/json-rpc/JSONUtils.h:CJSONUtils::ParseLimits`
 - trap: The schema types Set*Details `userrating` as integer, so 8.0 is rejected. | check: rating writes validate before the database | at: `xbmc/video/VideoDatabase.cpp:CVideoDatabase::UpdateDetailsForMovie`
 - trap: `resume.position` 0 clears the resume point. With total 0 or omitted, stream duration is used only if no resume point exists, else 0 is stored as the total. | check: UpdateResumePoint changes and callers sending only position | at: `xbmc/interfaces/json-rpc/VideoLibrary.cpp:CVideoLibrary::UpdateResumePoint`
 - convention: Video setter `ratings` updates only the named sources; a source set to null is removed. Legacy `rating` and `votes` touch the default rating only. | check: partial updates keep other sources and null still deletes | at: `xbmc/interfaces/json-rpc/VideoLibrary.cpp:CVideoLibrary::UpdateVideoTag`
