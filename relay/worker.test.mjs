@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import worker, { actionsClaims, changedMasters, finishedBuilds, followUp, newReactions,
-  resumeWaiting, routed, sweepDue, track, trigger, verify } from "./worker.mjs";
+  resumeWaiting, routed, sweepDue, tierDay, track, trigger, verify } from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
 const ENV = { WEBHOOK_SECRET: "s3cret", DISPATCH_TOKEN: "t", BOT_REPO: "MikeSiLVO/kodi-review",
@@ -1220,11 +1220,56 @@ test("the sweep wants each reviewed summary below the newest layout, commits che
     assert.deepEqual(await due(), [3, 2]);
     await track("pull_request", { action: "closed", repository: { full_name: "xbmc/xbmc" },
       pull_request: { number: 1, state: "closed" } }, REPOS, db);
-    db.sqlite.exec(`INSERT INTO checked VALUES ('xbmc/xbmc', 1, 'commits', '${"1".repeat(40)}', 1)`);
+    db.sqlite.exec("INSERT INTO checked VALUES ('xbmc/xbmc', 1, 'commits', "
+      + `'${"1".repeat(40)}', 1)`);
     assert.deepEqual(await due(), [3, 2]);
     await note(2, 2);
     assert.deepEqual(await due(), [3, 1]);
   });
+
+test("a tier names its first day, read in the nearest year, from its needs only", () => {
+  const line = (needs, said = "C. It changes playback.") =>
+    `### Ready to merge\n\n- **Tier:** ${said}\n${needs}- **Labels:** missing tier by May 1\n`;
+  const now = Date.parse("2026-12-24T04:17:00Z");
+  for (const [body, day] of [
+    [line("  - Approved. Stays open until December 29.\n"), "2026-12-29"],
+    [line("  - Needs 1 approval. Stays open until December 30, or until January 6 without an "
+      + "approval.\n"), "2026-12-30"],
+    [line("  - B: needs 1 approval, or no objection by January 2.\n  - C: approved, stays open "
+      + "until December 31.\n"), "2026-12-31"],
+    [line("  - Approved, needs no wait.\n", "B set, C recommended. Unused since March 3."), null],
+    [line(""), null], ["### Ready to merge\n", null], [undefined, null]]) {
+    assert.equal(tierDay(body, now), day, body);
+  }
+  assert.equal(tierDay(line("  - Stays open until December 29.\n"),
+    Date.parse("2027-01-03T04:17:00Z")), "2026-12-29");
+});
+
+test("the sweep refreshes a summary the day after the day its tier names", async () => {
+  const db = store();
+  const now = Date.now();
+  const named = (days) => new Date(now + days * 86400000).toLocaleDateString("en-US",
+    { month: "long", day: "numeric", timeZone: "UTC" });
+  const summary = (day) => `<!-- kodi-review sha=${"1".repeat(40)} -->\n### Ready to merge\n\n`
+    + (day ? `- **Tier:** C. It changes playback.\n  - Stays open until ${day}.\n` : "");
+  const edit = (from, body) => track("issue_comment", { ...botNote(body), action: "edited",
+    changes: { body: { from } } }, REPOS, db);
+  const number = botNote("").issue.number;
+  db.sqlite.exec(`INSERT INTO checked VALUES ('xbmc/xbmc', ${number}, 'commits', `
+    + `'${String(number % 10).repeat(40)}', 1)`);
+  const due = async (days) => (await sweepDue(db, async () => searched([number]), "xbmc/xbmc",
+    now + days * 86400000)).summaries;
+  await track("issue_comment", botNote(summary(named(2))), REPOS, db);
+  assert.deepEqual([await due(2), await due(3)], [[], [number]]);
+  assert.equal(await edit(summary(named(2)), summary(named(5))), true);
+  assert.deepEqual([await due(5), await due(6)], [[], [number]]);
+  assert.equal(await edit(summary(named(5)), `${summary(named(5))}Again.`), false);
+  assert.equal(await edit(summary(named(5)), summary("")), true);
+  assert.deepEqual(await due(6), []);
+  await track("issue_comment", botNote(summary(named(2))), REPOS, db);
+  await track("issue_comment", botNote(summary("")), REPOS, db);
+  assert.deepEqual(await due(6), []);
+});
 
 test("the daily cron refreshes old summaries once no commits check is due", async (t) => {
   const db = store();

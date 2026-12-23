@@ -32,6 +32,9 @@ const CHECK_COMMENT = /^<!-- kodi-review (?:format sha=|skin |addon )/;
 const FINISHED_SUMMARY = /^<!-- kodi-review sha=(\S*) -->\n### /;
 const MASTERS = /<!-- kodi-review masters=([\d,]+) -->$/;
 const LAYOUT = /<!-- kodi-review layout=(\d+) -->/;
+const TIER_NEEDS = /^- \*\*Tier:\*\* .*\n((?: {2}- .*\n)*)/m;
+const NAMED_DAY = new RegExp("\\b(?:January|February|March|April|May|June|July|August|September"
+  + "|October|November|December) \\d{1,2}\\b", "g");
 const PENDING_BUILDS = /^- \*\*Test builds:\*\* (?:pending|not started)/m;
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
 const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$/;
@@ -368,7 +371,28 @@ function layoutRows(payload, repo, db, sha) {
     + "VALUES (?, ?, 'summary', ?, ?)").bind(repo, payload.issue.number, sha, Number(layout))];
 }
 
-/** Store a summary, its layout, pending builds and masters; end its wait, mark backports due. */
+/** Return the earliest day a summary's tier needs name, in the nearest year, or null. */
+export function tierDay(body, now = Date.now()) {
+  const needs = TIER_NEEDS.exec(body || "")?.[1] || "";
+  const year = new Date(now).getUTCFullYear();
+  const days = [...needs.matchAll(NAMED_DAY)].map(([day]) => [year - 1, year, year + 1]
+    .map((y) => Date.parse(`${day} ${y} UTC`))
+    .sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0]);
+  return days.length ? new Date(Math.min(...days)).toISOString().slice(0, 10) : null;
+}
+
+/** Return the statement that stores or drops a summary's tier day when it is new or changed. */
+function tierRows(payload, repo, db) {
+  const day = tierDay(payload.comment.body);
+  if (payload.action !== "created" && day === tierDay(payload.changes?.body?.from)) return [];
+  const { number } = payload.issue;
+  return [day
+    ? db.prepare("INSERT OR REPLACE INTO tiers (repo, pr, day) VALUES (?, ?, ?)")
+      .bind(repo, number, day)
+    : db.prepare("DELETE FROM tiers WHERE repo = ? AND pr = ?").bind(repo, number)];
+}
+
+/** Store a summary, its masters, layout, tier day and builds; end wait, mark its backports due. */
 async function trackSummary(payload, repo, db, sha) {
   const { comment, issue: { number } } = payload;
   const from = payload.changes?.body?.from || "";
@@ -380,10 +404,11 @@ async function trackSummary(payload, repo, db, sha) {
     ...listed.split(",").filter(Boolean).map((master) => db.prepare(
       "INSERT OR IGNORE INTO backports (repo, pr, master) VALUES (?, ?, ?)")
       .bind(repo, number, Number(master)))] : [];
-  const lists = [...masters, ...layoutRows(payload, repo, db, sha)];
+  const facts = [...masters, ...layoutRows(payload, repo, db, sha),
+    ...tierRows(payload, repo, db)];
   if (!created && !moved) {
-    if (lists.length) await db.batch(lists);
-    return lists.length > 0;
+    if (facts.length) await db.batch(facts);
+    return facts.length > 0;
   }
   await db.batch([
     db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)").bind(repo, number),
@@ -395,7 +420,7 @@ async function trackSummary(payload, repo, db, sha) {
       : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number),
-    ...lists]);
+    ...facts]);
   return true;
 }
 
@@ -546,7 +571,7 @@ export async function finishedBuilds(db, query, send) {
   }
 }
 
-/** Return active PRs with a missing or stale commits check, and others with an old summary. */
+/** Return active PRs with a commits check due, and others with a passed tier day or old layout. */
 export async function sweepDue(db, query, repo, now = Date.now()) {
   const since = new Date(now - SWEEP_DAYS * 86400000).toISOString().slice(0, 10);
   const q = `repo:${repo} is:pr is:open draft:false updated:>=${since} sort:updated-desc`;
@@ -567,11 +592,21 @@ export async function sweepDue(db, query, repo, now = Date.now()) {
     const row = rows.get(number);
     return !row || row.head !== headRefOid || row.rules < rules;
   }).map(({ number }) => number);
-  const old = await oldLayouts(db, repo);
   // a commits check edits the summary too, two runs at once would undo each other's edit
-  const summaries = open.map(({ number }) => number)
-    .filter((number) => old.has(number) && !commits.includes(number));
+  const rest = open.map(({ number }) => number).filter((number) => !commits.includes(number));
+  const passed = await passedTiers(db, repo, now);
+  const old = await oldLayouts(db, repo);
+  const summaries = [...rest.filter((number) => passed.has(number)),
+    ...rest.filter((number) => old.has(number) && !passed.has(number))];
   return { commits, summaries };
+}
+
+/** Return the PRs whose summary names a tier day that is over. */
+async function passedTiers(db, repo, now) {
+  const today = new Date(now).toISOString().slice(0, 10);
+  const { results } = await db.prepare("SELECT pr FROM tiers WHERE repo = ? AND day < ?")
+    .bind(repo, today).all();
+  return new Set(results.map((row) => row.pr));
 }
 
 /** Return the reviewed PRs whose summary has an older layout than the newest one stored. */
