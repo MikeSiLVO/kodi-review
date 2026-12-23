@@ -23,6 +23,7 @@ NESTED_CONFIG = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 ADDON_SCHEMA_DROPS = ("kodi22", "kodi22_reason", "tier", "tier_reason", "breaks", "stands",
                       "withdrawn", "open_questions")
 ADDON_ASIDE_DROPS = ("open_pr",)
+ADDON_FINDING_DROPS = ("old_code",)
 FINDING_SEVERITIES = ["Serious", "Moderate"]
 ASIDE_SEVERITIES = ["Serious", "Moderate", "Minor"]
 REVIEW_TIMEOUT = 3600
@@ -66,11 +67,13 @@ def addon_schema():
         schema["properties"].pop(name, None)
     schema["required"] = [r for r in schema["required"] if r not in ADDON_SCHEMA_DROPS]
     fields = schema["properties"]
-    fields["findings"]["items"]["properties"]["severity"]["enum"] = FINDING_SEVERITIES
+    finding = fields["findings"]["items"]["properties"]
+    finding["severity"]["enum"] = FINDING_SEVERITIES
     aside = fields["set_aside"]["items"]["properties"]
     aside["severity"]["enum"] = ASIDE_SEVERITIES
-    for name in ADDON_ASIDE_DROPS:
-        aside.pop(name, None)
+    for part, names in ((finding, ADDON_FINDING_DROPS), (aside, ADDON_ASIDE_DROPS)):
+        for name in names:
+            part.pop(name, None)
     return schema
 
 

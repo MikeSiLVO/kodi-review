@@ -444,6 +444,7 @@ QUESTION_LINE = re.compile(r"^\d\. \*\*.+$", re.M)
 QUESTION_ANSWER = re.compile(r"@kodi-review[\s,:.!]*feedback\b|\bquestion\s*#?\d", re.I)
 QUESTIONS_THEN = "Questions in the review summary at that time:"
 OUTSIDE_TITLE = "Outside this pull request"
+OLD_CODE = "*This code was here before your pull request. It counts because {}.*"
 OUTSIDE_ADVICE = "Worth fixing in a pull request of its own."
 OUTSIDE_OPEN = "Open #{} looks like it fixes this."
 OPEN_PRS_LIST = "open-prs.txt"
@@ -2381,9 +2382,11 @@ def unlinked(text):
 
 
 def finding_text(finding):
-    """Format a finding as comment markdown, bold title above detail; message findings marked."""
+    """Format a finding as comment markdown: title, why older code counts, detail, fix, mark."""
     mark = f"\n\n{MESSAGE_MARK}" if finding.get("message") else ""
-    return (f"**{finding['severity']}: {finding['title']}**\n\n{finding['problem']}\n\n"
+    reason = (finding.get("old_code") or "").strip().rstrip(".")
+    older = f"{OLD_CODE.format(reason)}\n\n" if reason and not mark else ""
+    return (f"**{finding['severity']}: {finding['title']}**\n\n{older}{finding['problem']}\n\n"
             f"**Fix:** {finding['fix']}{mark}")
 
 

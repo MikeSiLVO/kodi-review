@@ -15,13 +15,15 @@ class WorkflowTests(unittest.TestCase):
         text = (preflight.BOT / ".github" / "workflows" / "review.yml").read_text()
         deleted = re.search(r"del\((\.properties\.kodi22[^)]*)\)", text)
         assert deleted
-        aside = ".properties.set_aside.items.properties."
+        parts = {"set_aside": preflight.ADDON_ASIDE_DROPS,
+                 "findings": preflight.ADDON_FINDING_DROPS}
         self.assertEqual({path.strip() for path in deleted[1].split(",")},
                          {f".properties.{name}" for name in preflight.ADDON_SCHEMA_DROPS}
-                         | {aside + name for name in preflight.ADDON_ASIDE_DROPS})
+                         | {f".properties.{part}.items.properties.{name}"
+                            for part, names in parts.items() for name in names})
         schema = preflight.addon_schema()
-        self.assertFalse(set(preflight.ADDON_ASIDE_DROPS)
-                         & set(schema["properties"]["set_aside"]["items"]["properties"]))
+        for part, names in parts.items():
+            self.assertFalse(set(names) & set(schema["properties"][part]["items"]["properties"]))
         self.assertFalse(set(preflight.ADDON_SCHEMA_DROPS) & set(schema["properties"]))
         dropped = re.search(r"\.required -= (\[\"kodi22\"[^\]]*\])", text)
         assert dropped

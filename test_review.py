@@ -2037,6 +2037,21 @@ class UnlinkedTests(unittest.TestCase):
         self.assertEqual(review.finding_text(finding),
                          "**Moderate: 3D output breaks**\n\nBoth eyes.\n\n**Fix:** Skip the cache.")
 
+    def test_a_finding_in_older_code_says_why_it_counts(self):
+        """The reason ends a line under the title, with one full stop; an empty one adds no line."""
+        finding = {"severity": "Minor", "title": "Back leaves the window", "problem": "It exits.",
+                   "fix": "Stop there."}
+        plain = review.finding_text(finding)
+        self.assertEqual(review.finding_text(dict(finding, old_code=" ")), plain)
+        told = review.finding_text(dict(finding, old_code="your description promises it. "))
+        self.assertEqual(told, plain.replace(
+            "\n\nIt exits.", "\n\n*This code was here before your pull request. It counts because "
+                             "your description promises it.*\n\nIt exits."))
+        self.assertTrue(review.PRIOR_SEVERITY.match(told))
+        message = dict(finding, message=True)
+        self.assertEqual(review.finding_text(dict(message, old_code="x")),
+                         review.finding_text(message))
+
 
 class DiscussionTests(unittest.TestCase):
     """The upstream conversation written for the reviewer."""

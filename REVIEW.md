@@ -312,8 +312,8 @@ An exit needs the proof it asks for. A candidate is a finding, at the severity "
 gives, when it passes every step, and also when you cannot give any exit the proof it asks for.
 How small the wrong result is, how rarely the input arrives, who else raised the problem or did
 not, and that an earlier review left it out never open an exit: a small wrong result you proved
-and no exit takes is a `Minor` finding. A point raised in `discussion.md` that leaves at a `dropped` exit may go in
-`summary` instead, under the rules for `summary`.
+and no exit takes is a `Minor` finding. A point raised in `discussion.md` that leaves at a
+`dropped` exit may go in `summary` instead, under the rules for `summary`.
 
 ### 1. Already reported
 
@@ -697,6 +697,15 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   `reason` of a `stands` entry or a thread reply.
 - `message`: true when the problem is in a commit message or the pull request title rather than
   the code; leave it out otherwise. A code problem a commit message misdescribes is a code finding.
+- `old_code`: only when every line `problem` names as wrong is one this change does not add or
+  alter; a line it only moves counts as not altered. It says what in this pull request makes that
+  code count, in at most 160 characters, and is posted under `title` as "This code was here before
+  your pull request. It counts because <old_code>." Write a clause that fits there, addressed to
+  the author, such as "your description says Back returns to the previous window" or "the button
+  you add opens this dialog a second time", and do not repeat it in `problem`. Leave `old_code` out
+  for every other finding: when the wrong line is one this change adds, alters or removes, even if
+  the failure shows in older code, for carried code, which another pull request adds, and when
+  `message` is true.
 
 One finding per root cause: report it once, name in `problem` each other place and input you traced
 to that cause, and make `fix` close all of them. That includes an input you met only while checking

@@ -105,7 +105,8 @@
           "title": {"type": "string", "maxLength": 80},
           "problem": {"type": "string"},
           "fix": {"type": "string"},
-          "message": {"type": "boolean"}
+          "message": {"type": "boolean"},
+          "old_code": {"type": "string", "maxLength": 160}
         }
       }
     }

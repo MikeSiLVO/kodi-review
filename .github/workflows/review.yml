@@ -384,7 +384,8 @@ jobs:
         id: schema
         run: |
           schema=$(jq -c '{type, additionalProperties, required: ["findings"],
-            properties: {findings: .properties.findings}}' schema.json)
+            properties: {findings: (.properties.findings
+              | del(.items.properties.old_code))}}' schema.json)
           echo "schema=$schema" >> "$GITHUB_OUTPUT"
 
       - name: Explain the failure
@@ -875,6 +876,7 @@ jobs:
               .properties.kodi22_reason, .properties.tier, .properties.tier_reason,
               .properties.breaks, .properties.stands,
               .properties.withdrawn, .properties.open_questions,
+              .properties.findings.items.properties.old_code,
               .properties.set_aside.items.properties.open_pr)
               | .required -= ["kodi22", "kodi22_reason", "tier", "tier_reason"]
               | if $full == "" then
