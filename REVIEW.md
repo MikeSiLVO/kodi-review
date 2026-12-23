@@ -445,8 +445,8 @@ Exits:
   "Each finding" gives the severity. When they rule it out, leave at `disproved` with the line or
   fact that shows it. When they show neither, leave here with `proof` quoting the claim. A number
   in an answer is the question's number in the list `discussion.md` prints under that answer;
-  `last-review.md` can number them differently. While the step is not shown, these doubts are never
-  findings: whether an SDK or a library outside `lib/` has a symbol, whether a patch applies, what
+  `last-review.md` can number them differently, and a question asked alone has no number. While the
+  step is not shown, these doubts are never findings: whether an SDK or a library outside `lib/` has a symbol, whether a patch applies, what
   a library outside `lib/` returns from a call, how often or how fast a device or server sends. A race is
   never such a step once the tree or `lib/` shows which thread runs each access: when one thread
   writes shared state that another reads without the ordering "Where to look" asks for, the code shows the race, and what the race does

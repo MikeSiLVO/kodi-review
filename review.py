@@ -442,10 +442,14 @@ QUESTIONS_NOTE = ("I couldn't settle these from the code. Each one may be a real
                   "nothing, so they don't affect the verdict. If you know an answer, comment with "
                   "its number and what shows it, like `@kodi-review feedback question 1: <answer, "
                   "with a link or file>`, and I'll log it.")
+QUESTION_NOTE = ("I couldn't settle this from the code. It may be a real problem or nothing, so it "
+                 "doesn't affect the verdict. If you know the answer, comment with it and what "
+                 "shows it, like `@kodi-review feedback <answer, with a link or file>`, and I'll "
+                 "log it.")
 QUESTIONS_LIMIT = 3
 QUESTIONS_FOLD = re.compile(rf"<details><summary>{QUESTIONS_TITLE} \(\d\)</summary>.*?</details>",
                             re.S)
-QUESTION_LINE = re.compile(r"^\d\. \*\*.+$", re.M)
+QUESTION_LINE = re.compile(r"^(?:\d\. )?\*\*.+$", re.M)
 QUESTION_ANSWER = re.compile(r"@kodi-review[\s,:.!]*feedback\b|\bquestion\s*#?\d", re.I)
 QUESTIONS_THEN = "Questions in the review summary at that time:"
 OUTSIDE_LEAD = ("**Outside this pull request:** not caused by this change, and no reason to hold "
@@ -3048,16 +3052,18 @@ def closed_fold(title, body):
 
 
 def questions_fold(result):
-    """Format the fold of doubts only a person can settle, the first few; empty with none."""
+    """Format the fold of doubts only a person can settle, numbered if several; empty with none."""
     listed = (result.get("open_questions") or [])[:QUESTIONS_LIMIT]
-    items = "\n".join(" ".join(f"{n}. **{q['question']}** {q['effect']} {q['settle']}".split())
-                      for n, q in enumerate(listed, 1))
-    return [closed_fold(f"{QUESTIONS_TITLE} ({len(listed)})",
-                        f"{QUESTIONS_NOTE}\n\n{items}")] if listed else []
+    items = [" ".join(f"**{q['question']}** {q['effect']} {q['settle']}".split()) for q in listed]
+    note = QUESTION_NOTE
+    if len(items) > 1:
+        items, note = [f"{n}. {item}" for n, item in enumerate(items, 1)], QUESTIONS_NOTE
+    return [closed_fold(f"{QUESTIONS_TITLE} ({len(items)})",
+                        "\n".join([f"{note}\n", *items]))] if items else []
 
 
 def questions_at(comments, when):
-    """Return the numbered questions of the bot's newest summary at that time, under a lead."""
+    """Return the questions of the bot's newest summary at that time, under a lead."""
     summaries = [c for c in comments if (c.get("user") or {}).get("type") == "Bot"
                  and MARKER.match(c.get("body") or "") and c["created_at"] <= when]
     newest = max(summaries, key=lambda c: c["created_at"], default={"body": ""})
