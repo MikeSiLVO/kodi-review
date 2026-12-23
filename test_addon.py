@@ -655,14 +655,14 @@ class PrepTests(unittest.TestCase):
         self.assertNotIn(head, facts[1])
 
     def test_full_review_facts(self):
-        """The code quality facts join the rest only for a full review, and none go missing."""
-        with mock.patch.dict(addon.os.environ, {"FULL_ADDON": ""}):
+        """The code quality facts join the rest only for a full review or an answer, all of them."""
+        with mock.patch.dict(addon.os.environ, {"FULL_ADDON": "", "MODE": "review"}):
             short = addon.review_facts()
-        with mock.patch.dict(addon.os.environ, {"FULL_ADDON": "1"}):
-            full = addon.review_facts()
         extra = addon.FULL_FACTS_FILE.read_text()
         self.assertEqual(short, addon.FACTS_FILE.read_text())
-        self.assertEqual(full, short + "\n" + extra)
+        for env in ({"FULL_ADDON": "1", "MODE": "review"}, {"FULL_ADDON": "", "MODE": "answer"}):
+            with mock.patch.dict(addon.os.environ, env):
+                self.assertEqual(addon.review_facts(), short + "\n" + extra)
         self.assertNotIn("## Weather add-ons", short)
 
     def test_copy_line(self):

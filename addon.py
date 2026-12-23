@@ -846,9 +846,9 @@ def checks_text(result):
 
 
 def review_facts():
-    """Return the add-on facts a review reads; a full review gets the code quality ones too."""
+    """Return the add-on facts a run reads; full reviews and answers get the code quality ones."""
     text = FACTS_FILE.read_text()
-    if os.environ.get("FULL_ADDON"):
+    if os.environ.get("FULL_ADDON") or os.environ.get("MODE") == "answer":
         text += "\n" + FULL_FACTS_FILE.read_text()
     return text
 

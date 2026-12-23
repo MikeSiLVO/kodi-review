@@ -17,7 +17,8 @@ export function spoken(body) {
 const STRANGERS = new Set(["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]);
 const OPEN_MODES = new Set(["format", "skin", "addon", "help", "status", "feedback"]);
 const SKIN_REPO_MODES = new Set(["skin", "help", "feedback"]);
-const ADDON_REPO_MODES = new Set(["review", "full", "addon", "help", "status", "feedback"]);
+const ADDON_REPO_MODES = new Set(["review", "answer", "full", "addon", "help", "status",
+  "feedback"]);
 const CHECK_ACTIONS = new Set(["opened", "reopened", "synchronize"]);
 const AUTO_ACTIONS = new Set(["opened", "reopened", "ready_for_review"]);
 const WEBLATE = "weblate";
@@ -326,14 +327,13 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   const repo = payload.repository?.full_name;
   const pr = payload.pull_request;
   if (!allowed.includes(repo) || !pr || pr.state !== "open") return null;
-  const addonRepo = addonRepos.includes(repo);
   if (event === "pull_request") {
     const autoRepo = autoRepos.includes(repo);
-    return addonRepo ? addonRuns(payload, get, autoRepo)
+    return addonRepos.includes(repo) ? addonRuns(payload, get, autoRepo)
       : prRuns(payload, get, skinRepos.includes(repo), autoRepo, db);
   }
   if (event === "pull_request_review") return verdictRuns(payload, skinRepos.includes(repo), db);
-  return addonRepo ? null : replyRuns(event, payload, get);
+  return replyRuns(event, payload, get);
 }
 
 /** Store the bot's findings and stands replies; any reply of its marks the PR's backports due. */

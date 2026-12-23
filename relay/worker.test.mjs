@@ -379,7 +379,7 @@ test("a skin repo pull request gets a skin check when opened, pushed or retarget
     repos), null);
 });
 
-test("a script repo pull request asks for an add-on check, and takes reviews, addon and help",
+test("a script repo pull request asks for an add-on check, and takes questions and replies",
   async () => {
     const repos = ["xbmc/repo-scripts"];
     const payload = (action) => ({ action, repository: { full_name: "xbmc/repo-scripts" },
@@ -416,8 +416,8 @@ test("a script repo pull request asks for an add-on check, and takes reviews, ad
     const reply = threadReply({ repository: { full_name: "xbmc/repo-scripts" } });
     const finding = lookup({ "/repos/xbmc/repo-scripts/pulls/comments/4":
       { user: { login: "kodi-review[bot]" }, body: "**Moderate** Leaks." } });
-    assert.equal(await followUp("pull_request_review_comment", reply, repos, finding, [], repos),
-      null);
+    assert.deepEqual((await followUp("pull_request_review_comment", reply, repos, finding, [],
+      repos)).map((r) => [r.repo, r.mode, r.source]), [[repos[0], "answer", "reply"]]);
     const ask = (body, association = "MEMBER", repo = "xbmc/repo-scripts") => trigger(
       "issue_comment", issueComment({ repository: { full_name: repo },
         comment: { id: 5, body, author_association: association, user: { type: "User" } } }),
@@ -430,9 +430,12 @@ test("a script repo pull request asks for an add-on check, and takes reviews, ad
     assert.equal(ask("@kodi-review"), "review");
     assert.equal(ask("@kodi-review review"), "review");
     assert.equal(ask("@kodi-review", "NONE"), "refuse");
-    for (const body of ["@kodi-review skin", "@kodi-review commits",
-      "what does this do @kodi-review", "@kodi-review what does this do?"]) {
+    for (const body of ["@kodi-review skin", "@kodi-review commits"]) {
       assert.equal(ask(body), "refuse", body);
+    }
+    for (const body of ["what does this do @kodi-review", "@kodi-review what does this do?"]) {
+      assert.equal(ask(body), "answer", body);
+      assert.equal(ask(body, "NONE"), "refuse", body);
     }
     assert.equal(ask("@kodi-review addon", "MEMBER", "xbmc/xbmc"), "refuse");
     assert.equal(ask("@kodi-review full", "NONE"), "refuse");

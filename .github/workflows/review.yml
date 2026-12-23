@@ -819,7 +819,7 @@ jobs:
             read -r prev prev_own <<< "$last"
             python3 "$BOT/review.py" prior || echo "Earlier findings unavailable"
             python3 "$BOT/review.py" discussion || echo "Discussion unavailable"
-            if [ -n "$ADDON_FOLDER" ]; then
+            if [ -n "$ADDON_FOLDER" ] && [ "$MODE" = review ]; then
               python3 "$BOT/review.py" claims || echo "Feedback unavailable"
             fi
             # a push that only rewords commits under an open message finding gets a small check
@@ -874,6 +874,8 @@ jobs:
             git fetch -q --no-tags --depth=1 --filter=blob:none origin "$BASE_SHA"
             git diff "$BASE_SHA" "$HEAD_SHA" "${limit[@]}" > .kodi-review-run/raw.diff
             python3 "$BOT/addon.py" prep
+          fi
+          if [ -n "$ADDON_FOLDER" ] && [ "$MODE" = review ]; then
             cat "$BOT/ADDON.md" ${FULL_ADDON:+"$BOT/ADDON_FULL.md"} > "$RUNNER_TEMP/instructions.md"
             # without a full review: findings are rule breaches or serious, the rest folded
             schema=$(jq -c --arg full "$FULL_ADDON" 'del(.properties.kodi22,
@@ -888,9 +890,11 @@ jobs:
                 else del(.properties.set_aside) end' "$BOT/schema.json")
             if [ -f .kodi-review-run/feedback.md ]; then
               schema=$(jq -c --slurpfile feedback "$BOT/feedback.json" \
-                --slurpfile whole "$BOT/schema.json" '.properties.feedback = $feedback[0]
-                | .properties.withdrawn = $whole[0].properties.withdrawn
-                | .required += ["feedback"]' <<<"$schema")
+                '.properties.feedback = $feedback[0] | .required += ["feedback"]' <<<"$schema")
+            fi
+            if jq -e 'any(.[]; .status == "open")' .kodi-review-run/prior.json > /dev/null 2>&1; then
+              schema=$(jq -c --slurpfile whole "$BOT/schema.json" \
+                '.properties.withdrawn = $whole[0].properties.withdrawn' <<<"$schema")
             fi
             if jq -e '.errors > 0' .kodi-review-run/addon-check.json > /dev/null 2>&1; then
               schema=$(jq -c --slurpfile checks "$BOT/checks.json" \
@@ -914,8 +918,10 @@ jobs:
             python3 "$BOT/review.py" knowledge || echo "Knowledge unavailable"
             python3 "$BOT/review.py" libs || echo "Library sources unavailable"
           fi
-          if [ -z "$ADDON_FOLDER" ] && [ "$MODE" = answer ]; then
-            cat "$BOT/ANSWER.md" "$BOT/REVIEW.md" > "$RUNNER_TEMP/instructions.md"
+          if [ "$MODE" = answer ]; then
+            rules=REVIEW.md
+            if [ -n "$ADDON_FOLDER" ]; then rules=ADDON.md; fi
+            cat "$BOT/ANSWER.md" "$BOT/$rules" > "$RUNNER_TEMP/instructions.md"
             echo "schema=$(jq -c . "$BOT/answer.json")" >> "$GITHUB_OUTPUT"
             echo "task=Answer the question in question.md about" >> "$GITHUB_OUTPUT"
           elif [ -z "$ADDON_FOLDER" ]; then

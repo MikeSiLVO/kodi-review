@@ -3914,16 +3914,9 @@ def refuse_thread():
 
 def refuse_repo(asked):
     """Refuse a command the repository doesn't run."""
-    if REPO in ADDON_REPOS and asked == "answer":
-        refuse("script-question", "I don't reply to questions or comments on this repository. "
-               "Anyone with write access can ask me for a review with `@kodi-review` on its "
-               "own, or a full code review with `@kodi-review full`, and anyone can ask for the "
-               "add-on check with `@kodi-review addon`.")
-    if REPO in ADDON_REPOS and asked not in ("review", "full", "addon", "help", "status",
-                                             "feedback"):
-        refuse("script-repo", "Only `@kodi-review` on its own, `@kodi-review full`, "
-               "`@kodi-review addon`, `@kodi-review status`, `@kodi-review feedback` and "
-               "`@kodi-review help` run on this repository.")
+    if REPO in ADDON_REPOS and asked in ("format", "skin"):
+        refuse("script-repo", "The commits check and the skin check don't run on this "
+               "repository. `@kodi-review help` lists what does.")
     if asked == "addon" and REPO not in ADDON_REPOS:
         refuse("addon-repo",
                "The add-on check runs on repo-scripts and repo-plugins pull requests.")

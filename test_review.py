@@ -3055,22 +3055,21 @@ class TriggerTests(unittest.TestCase):
             for body, mode in (("@kodi-review skin", "skin"), ("@kodi-review help", "help")):
                 self.assertIsNone(self.run_trigger(self.comment(body=body), mode=mode)[1], body)
 
-    def test_script_repos_take_only_reviews_the_addon_check_and_help(self):
-        """On repo-scripts, questions, commits, skin and non-writers' review asks are refused."""
+    def test_script_repos_refuse_the_commits_and_skin_checks(self):
+        """Repo-scripts refuses commits and skin asks, and a non-writer's review or question."""
         with mock.patch.object(review, "REPO", "xbmc/repo-scripts"):
-            for body, mode, said in (
-                    ("@kodi-review what does this do?", "answer", "I don't reply to questions"),
-                    ("@kodi-review commits", "format", "Only `@kodi-review` on its own,"),
-                    ("@kodi-review skin", "skin", "Only `@kodi-review` on its own,")):
+            for body, mode in (("@kodi-review commits", "format"), ("@kodi-review skin", "skin")):
                 calls, code = self.run_trigger(self.comment(body=body), mode=mode)
-                self.assertIn(said, str(code))
+                self.assertIn("don't run on this repository", str(code))
                 self.assertEqual(calls[-1], ("POST", "/repos/xbmc/repo-scripts/issues/7/comments"))
             for body, mode in (("@kodi-review", "review"), ("@kodi-review addon", "addon"),
+                               ("@kodi-review what does this do?", "answer"),
                                ("@kodi-review help", "help")):
                 self.assertIsNone(self.run_trigger(self.comment(body=body), mode=mode)[1], body)
-            code = self.run_trigger(self.comment(body="@kodi-review"), access="read",
-                                    mode="review")[1]
-            self.assertIn("Reviews need write access", str(code))
+            for body, mode, said in (("@kodi-review", "review", "Reviews need write access"),
+                                     ("@kodi-review why?", "answer", "Questions need write")):
+                code = self.run_trigger(self.comment(body=body), access="read", mode=mode)[1]
+                self.assertIn(said, str(code))
 
     def test_anyone_may_ask_for_the_addon_check_once_per_head(self):
         """Addon ask needs no write access, stops at a checked head and base; again needs write."""
@@ -3114,7 +3113,7 @@ class TriggerTests(unittest.TestCase):
     def test_addon_repos_get_their_own_command_list(self):
         """On the add-on repos help lists only what runs there, the addon ask linked."""
         body = review.ADDON_HELP_FILE.read_text().strip()
-        self.assertNotIn("skin", body)
+        self.assertNotIn("`@kodi-review skin", body)
         self.assertIn("#add-on-check)", body)
         for repo in ("xbmc/repo-scripts", "xbmc/repo-plugins"):
             with mock.patch.object(review, "REPO", repo), \
