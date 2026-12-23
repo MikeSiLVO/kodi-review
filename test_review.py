@@ -2421,13 +2421,13 @@ class PriorTests(unittest.TestCase):
                 self.assertEqual(moved.called, not runs)
                 self.assertEqual(threads.called, changed and not unread)
 
-    def test_a_message_check_names_its_scope_and_effort(self):
-        """A summary from a message check says it covered the messages, at the check's effort."""
+    def test_a_message_check_names_no_model(self):
+        """A message check's footer says it covered the messages; a re-review's names the model."""
         with mock.patch.dict(os.environ, {"MODEL": "claude-opus-5-5", "EFFORT": "xhigh"}):
             text = review.summary_text(RESULT, {}, "f" * 40, [], review.MESSAGES_SCOPE)
             full = review.summary_text(RESULT, {}, "f" * 40, [], review.CHANGES_SCOPE)
-        self.assertIn("Reviewed up to ffffffffffff, commit messages only since the last review "
-                      "· Claude Opus 5.5 at low effort<", text)
+        self.assertIn("Reviewed up to ffffffffffff, commit messages only since the last review<",
+                      text)
         self.assertIn(", changes since the last review only · Claude Opus 5.5 at xhigh effort<",
                       full)
 

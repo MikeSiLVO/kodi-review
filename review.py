@@ -2944,9 +2944,9 @@ def verdict_line(result, status):
     return f"{verdict} · {len(findings)} problem{plural} ({detail})"
 
 
-def reviewer_model(effort=""):
+def reviewer_model():
     """Return the model and effort the review ran with, as the footer names them, or nothing."""
-    model, effort = os.environ.get("MODEL"), effort or os.environ.get("EFFORT")
+    model, effort = os.environ.get("MODEL"), os.environ.get("EFFORT")
     if not (model and effort):
         return ""
     name = " ".join(part.capitalize() for part in model.split("-")[:2])
@@ -3029,8 +3029,8 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     earlier = earlier_lines(fixed, withdrawn, len(still_open))
     if lines := earlier + status_lines(status, result):
         parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
-    effort = MESSAGES_EFFORT if scope == MESSAGES_SCOPE else ""
-    footer = [f"Reviewed up to {head[:12]}{scope}{reviewer_model(effort)}"]
+    model = "" if scope == MESSAGES_SCOPE else reviewer_model()
+    footer = [f"Reviewed up to {head[:12]}{scope}{model}"]
     if held := status.get("held"):
         footer.append(f"Held by the daily review limit from {held:%H:%M} UTC "
                       f"on {held:%B} {held.day}")
