@@ -33,6 +33,7 @@ const PENDING_BUILDS = /^- \*\*Test builds:\*\* (?:pending|not started)/m;
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
 const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$/;
 const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestoned"]);
+const TIER_LINE = /proposed tier([^\n]*)/i;
 const VERDICT_STATES = new Set(["approved", "changes_requested"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
@@ -226,7 +227,7 @@ async function reviewed(db, repo, number) {
   return results.length > 0;
 }
 
-/** Return runs a PR opening, push, base change, leaving draft or rule change starts, or null. */
+/** Return runs a PR opening, push, retarget, leaving draft, rule or tier change starts, or null. */
 async function prRuns(payload, get, skinRepo, autoRepo, db) {
   const repo = payload.repository.full_name;
   const pr = payload.pull_request;
@@ -236,7 +237,7 @@ async function prRuns(payload, get, skinRepo, autoRepo, db) {
   const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
   if (skinRepo) return checked ? [run("skin")] : null;
   const runs = checkRuns(payload, checked);
-  const ruled = RULE_ACTIONS.has(payload.action) || retitled;
+  const ruled = RULE_ACTIONS.has(payload.action) || retitled || retiered(payload);
   if (ruled && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
   const automatic = autoRepo && !pr.draft && pr.user?.login !== WEBLATE;
   const unreviewed = automatic && retargeted && db && !await reviewed(db, repo, pr.number);
@@ -248,9 +249,16 @@ async function prRuns(payload, get, skinRepo, autoRepo, db) {
   return runs.length ? runs.map(run) : null;
 }
 
-/** Whether the event edits that part of the pull request, its base or title. */
+/** Whether the event edits that part of the pull request: its base, title or description. */
 function edited(payload, field) {
   return payload.action === "edited" && Boolean(payload.changes?.[field]);
+}
+
+/** Whether the event edits the description's proposed tier. */
+function retiered(payload) {
+  const proposed = (body) => TIER_LINE.exec(body || "")?.[1].trim();
+  return edited(payload, "body")
+    && proposed(payload.changes.body.from) !== proposed(payload.pull_request.body);
 }
 
 /** Return a function giving the inputs a pull request event dispatches each mode with. */

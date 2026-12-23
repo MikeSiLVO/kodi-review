@@ -630,6 +630,23 @@ test("a label, milestone or title change on a reviewed pull request refreshes it
     assert.equal(await followUp("pull_request", event("labeled"), REPOS, none), null);
   });
 
+test("a description edit refreshes a reviewed summary only when it changes the proposed tier",
+  async () => {
+    const db = store();
+    db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/xbmc', 8)");
+    const edit = (from, body) => followUp("pull_request", { action: "edited",
+      changes: { body: { from } }, repository: { full_name: "xbmc/xbmc" },
+      pull_request: { number: 8, state: "open", body } }, REPOS, lookup({}), [], [], [], db);
+    const tier = (letter) => `Text\r\n\r\n**Proposed tier:** ${letter}\r\n`;
+    for (const [from, body] of [[tier("B"), tier("C")], [null, tier("C")], [tier("C"), ""]]) {
+      assert.deepEqual(await edit(from, body), [pushRun("refresh")]);
+    }
+    for (const [from, body] of [[tier("C"), `${tier("C")}More text`], ["Text", "Other text"],
+      ["**Proposed tier:** C", "**Proposed tier:** C\r\n"]]) {
+      assert.equal(await edit(from, body), null);
+    }
+  });
+
 test("an approval, change request or dismissal on a reviewed pull request refreshes its summary",
   async () => {
     const db = store();
