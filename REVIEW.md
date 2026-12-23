@@ -48,7 +48,7 @@ These files in `.kodi-review-run/` were prepared for you:
 - `open-prs.txt`: the files that the other open pull requests for this branch or master change,
   one line per file: `#<number> <path> | <title>`. It covers pull requests updated in the last 30
   days and the first 100 files of each. It is long: search it, never read it whole. It serves only
-  the `open_pr` field of `set_aside`.
+  the `open_pr` field of `set_aside` and the new ids, flags and enum values a `fix` names.
 - `touches.txt`: what the change reaches outside its own lines. First the state the changed lines
   read or write (members, assigned fields, GUI_MSG and TMSG message ids, CSettings::SETTING_
   constants and property keys), each with every C and C++ line in the tree that writes, reads,
@@ -300,8 +300,7 @@ reporting where they meet: when this change and another pull request both add th
 must be unique (a strings.po id, setting id, GUI_MSG or TMSG id, or explicitly numbered enum
 value), only one of the two reports it. `related.md` marks a draft, and `pr.json` says whether
 this change is one. If only the other is a draft, leave the shared id out. If only this change is
-a draft, report it. Otherwise report it only when the other has a lower number. That finding's
-fix names an id unused in the tree and by any pull request in `related.md`. Never review the
+a draft, report it. Otherwise report it only when the other has a lower number. Never review the
 other pull requests themselves.
 
 ## Deciding each candidate
@@ -319,7 +318,11 @@ never open an exit. A point raised in `discussion.md` that leaves at a `dropped`
 The same problem, whatever line it now sits on, is already one of these; it goes to `dropped` as
 `covered`, with `proof` naming which. A different problem at the same spot is new.
 - a `prior.json` finding, whatever its `status`, except a `fixed` one whose problem `new.diff`
-  brings back, which is new;
+  brings back, which is new. When the candidate is another input or place of a finding that is
+  still open or in `stands`, and that finding does not name it, take it through "2. Prove each one"
+  first. If it holds and the `wanted` exit in step 3 does not apply, it goes to `summary` instead of
+  `dropped`, in one sentence with the input and its wrong result, on each review while the finding
+  is open: the author fixes only the cases the posted text names;
 - one of your findings; another place or input with the same root cause, or another fault in the
   same text, goes in that finding's `problem` instead, under "Each finding";
 - a finding `backport.masters` lists as open in the backport's files;
@@ -367,7 +370,19 @@ only when the code proves it.
   it, follow each input and place the finding names through the code as the fix leaves it, and
   the other forms such an input takes, such as an `smb://` path inside a `zip://` or
   `bluray://` one. When one still goes wrong, change the fix; a fix you replace in a later review
-  costs the author another round.
+  costs the author another round. Three kinds of fix need one more check each:
+  - A fix that adds a lock or moves code under one: follow everything that runs while the lock is
+    held, such as messages sent at once, callbacks, waits on another thread and the destructors of
+    what is freed there. When one of these takes another lock, look for a thread that takes the
+    two in the other order. When one waits on another thread, that thread must be able to finish
+    without the held lock.
+  - A fix that posts, queues or delays work: follow it with what is already queued or running when
+    that work runs.
+  - A fix that names a new id, flag or enum value: the value is unused in the tree and in every
+    `related/` diff. Search `open-prs.txt` for the path of the file that defines such values too.
+    When another open pull request changes that file, and `related/<number>.diff` does not exist or
+    cuts or leaves out that file, `fix` also names that pull request by number and says the value
+    must differ from any that pull request adds.
 - The unconfirmed input: keep the candidate when all three hold: you traced one specific input
   through this change's code to a wrong result; the only thing you cannot show is that a device,
   the operating system, a server or an add-on sends that input; and one of two sources covers the
@@ -655,7 +670,9 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
 One finding per root cause: report it once, name in `problem` each other place and input you traced
 to that cause, and make `fix` close all of them. When the cause loses a whole object or set (a
 CFileItem rebuilt from its path alone loses what GetProperty(), GetMimeType() and ContentLookup()
-returned), name each lost part that later code reads, not only the one you followed.
+returned), name each lost part that later code reads, not only the one you followed. A number you
+give in `problem` or `summary`, such as "two cases", counts every case you know of, and each one is
+named there.
 
 A text is the exception: all the faults in one string, help text, comment or commit message that
 pass "Deciding each candidate" are one finding, whatever their causes, at the severity of the worst
@@ -685,14 +702,15 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   problems: the reader is left to guess which problems do not block. Add a sentence only when it
   settles something still open: a point in the discussion that the code disproves or now settles,
   or that is a preference and no defect, with the reason, a part you skipped that the verdict
-  depends on, a break that "Summary only" sends here, a wrong statement in an earlier finding that
-  "Re-reviews" has you correct, or with `carried` one sentence naming
-  `carried.pr` as reviewed on its own. A problem you proved, whoever raised the
-  problem, goes where "Deciding each candidate" sends it, never in `summary` alone, such as with
-  the note that the problem is real but does not block. Never recap what the pull
-  request does or list what you checked; "The callers and the tests already handle the new value"
-  is such a list and does not belong. A problem in `set_aside` or behind an `open_questions`
-  entry stays out of `summary` and `next_step` and does not change `verdict` or `kodi22`.
+  depends on, a break that "Summary only" sends here, another input or place of an open finding that
+  "Already reported" sends here, a wrong statement in an earlier finding that "Re-reviews" has you
+  correct, or with `carried` one sentence naming `carried.pr` as reviewed on its own. A problem you
+  proved, whoever raised the problem, goes where "Deciding each candidate" sends it. Outside the
+  sentences listed here it is never in `summary` alone, such as with the note that the problem is
+  real but does not block. Never recap what the pull request does or list what you checked; "The
+  callers and the tests already handle the new value" is such a list and does not belong. A problem
+  in `set_aside` or behind an `open_questions` entry stays out of `summary` and `next_step` and does
+  not change `verdict` or `kodi22`.
 - `set_aside`: the real problems, traced with a concrete input, that "On this change's code"
   sends here. Never search the tree for problems the change does not lead you to. Which ones to
   list goes by the severity the problem would have as a finding, never by how likely
