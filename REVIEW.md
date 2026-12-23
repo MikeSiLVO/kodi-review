@@ -225,8 +225,8 @@ commit messages and the English texts for users that the change adds or alters (
 and help, a dialog) promise, trace at least two concrete inputs (a size, a value, a user action, a
 setting) through the changed code to what the user sees: the case the text has in mind, and one
 it does not mention (another mode, layout, setting, profile, platform, caller or item type). A
-promise the code does not keep for either input is a finding. Clearing one input does not clear
-the promise. The first relation under "On this change's code" says which sentences limit a promise.
+promise the code breaks for any input you traced is a finding, even when it holds for the
+others. The first relation under "On this change's code" says which sentences limit a promise.
 
 When the description shows the failure only on an older release, such as a Kodi 21 build, check
 that the bug is still on the target branch: trace the failing input from where it enters Kodi (the
@@ -308,30 +308,41 @@ other pull requests themselves.
 
 Take every candidate through these steps in order. A candidate leaves at the first exit that
 applies, and the exit says where it goes: `dropped` with the reason the exit names, `set_aside`, or `summary`.
-An exit needs the proof it asks for. A candidate that passes every step is a finding, at the
-severity "Each finding" gives, and so is one no exit fits with a checkable proof. How rarely the
-input arrives, who else raised the problem or did not, and that an earlier review left it out
-never open an exit. A point raised in `discussion.md` that leaves at a `dropped` exit may go in
+An exit needs the proof it asks for. A candidate is a finding, at the severity "Each finding"
+gives, when it passes every step, and also when you cannot give any exit the proof it asks for.
+How small the wrong result is, how rarely the input arrives, who else raised the problem or did
+not, and that an earlier review left it out never open an exit: a small wrong result you proved
+and no exit takes is a `Minor` finding. A point raised in `discussion.md` that leaves at a `dropped` exit may go in
 `summary` instead, under the rules for `summary`.
 
 ### 1. Already reported
 
 The same problem, whatever line it now sits on, is already one of these; it goes to `dropped` as
 `covered`, with `proof` naming which. A different problem at the same spot is new.
-- a `prior.json` finding, whatever its `status`, except a `fixed` one whose problem `new.diff`
-  brings back, or whose problem the code at head still has for some input or place. Such a
-  candidate is new: take it through the next steps, and when it becomes a finding, its `problem`
-  names only what still goes wrong. When the candidate is another input or place of a finding that is
-  still open or in `stands`, and that finding does not name it, take it through "2. Prove each one"
-  first. If it holds and the `wanted` exit in step 3 does not apply, it goes to `summary` instead of
-  `dropped`, in one sentence with the input and its wrong result, on each review while the finding
-  is open: the author fixes only the cases the posted text names;
+- a `prior.json` finding whose text names this candidate's input and wrong result in this same
+  code, whatever its `status`, except a `fixed` one whose problem `new.diff` brings back or the
+  code at head still has: that candidate is new. `proof` gives the finding's `id` and quotes its
+  words for the input;
 - one of your findings; another place or input with the same root cause, or another fault in the
   same text, goes in that finding's `problem` instead, under "Each finding";
 - a finding `backport.masters` lists as open in the backport's files;
 - a shared id that the id rule under "Other open pull requests" leaves to the other pull request;
 - something missing here that another of the author's open pull requests already does, unless
   this pull request's title, description or commits promise it.
+
+Another input or place of a `prior.json` finding, one its text does not name, is not covered by
+that finding just because the cause is the same. The finding's `status` decides, as this review
+leaves it: a `recheck` one counts as `open` when you list it in `stands`, and as `resolved` when
+you list it in none of `fixed`, `withdrawn` and `stands`.
+- `fixed` or `withdrawn`: the candidate is new. When it becomes a finding, its `problem` names only
+  what still goes wrong;
+- `open`: take the candidate through "2. Prove each one" first. If it holds and the `wanted` exit
+  in step 3 does not apply, it goes to `summary`, in one sentence with the input and its wrong
+  result, on each review until the finding is settled: the author fixes only the cases the posted
+  text names;
+- `accepted` or `resolved`: a person closed this cause, so the candidate goes to `dropped` as
+  `covered`, with `proof` giving the finding's `id`. When its own severity would be higher than the
+  finding's, it is new instead.
 
 ### 2. Prove each one
 
@@ -413,18 +424,22 @@ Exits:
 - The code does not do what the candidate says: to `dropped` as `disproved`, with `proof` naming
   the `file:line` that shows it.
 - No real caller, input or user action reaches the wrong result: to `dropped` as `unreachable`,
-  with `proof` naming the check that stops it by `file:line`, or the search that found no caller,
-  sender or write.
+  with `proof` naming the check that stops it by `file:line`, or, when every caller, sender or
+  write has to be in the tree, the search that found none. Skins, add-ons, JSON-RPC clients,
+  keymaps and media files from outside the tree reach Kodi too: for input they can supply, the
+  proof is the code or document in the tree that stops or forbids it, never a search that finds
+  no example, such as one of Estuary.
 - One step rests on something the tree, `lib/` and `knowledge.md` do not show,
   and the unconfirmed input rule does not keep it: to `dropped` as `unproven`, with
-  `proof` naming that step and what would settle it. An answer in `discussion.md` to a question an
-  earlier review posted under "Couldn't confirm" is a claim, whoever gave it, marked `(team)` or
-  not, even when it describes a test or quotes a source: look for what it says in the tree, `lib/`
-  and `knowledge.md`. When they show that the wrong result happens, go on to the next step; the
-  input is no longer an unconfirmed one, so "Each finding" gives the severity. When they rule it
-  out, leave at `disproved` with the line or fact that shows it. When they show neither, leave here
-  with `proof` quoting the claim. A number in
-  an answer is the question's number in the list `discussion.md` prints under that answer;
+  `proof` naming that step, what the user gets for each answer to it, and what would settle it.
+  When the result is wrong for every answer, the step is not open: go on to the next step. An
+  answer in `discussion.md` to a question an earlier review posted under "Couldn't confirm" is a
+  claim, whoever gave it, marked `(team)` or not, even when it describes a test or quotes a
+  source: look for what it says in the tree, `lib/` and `knowledge.md`. When they show that the
+  wrong result happens, go on to the next step; the input is no longer an unconfirmed one, so
+  "Each finding" gives the severity. When they rule it out, leave at `disproved` with the line or
+  fact that shows it. When they show neither, leave here with `proof` quoting the claim. A number
+  in an answer is the question's number in the list `discussion.md` prints under that answer;
   `last-review.md` can number them differently. While the step is not shown, these doubts are never
   findings: whether an SDK or a library outside `lib/` has a symbol, whether a patch applies, what
   a library outside `lib/` returns from a call, how often or how fast a device or server sends. A race is
@@ -439,12 +454,14 @@ Exits:
 
 ### 3. Never report
 
-- Behavior that the description or a code comment at head states is wanted for that exact input:
-  to `dropped` as `wanted`, with `proof` quoting it. A general rule stated there does not cover
-  inputs it does not name, and a statement that a lock, bounds check or error handling is not
-  needed (such as "one process, so nothing to lock") is a claim to check against the code, never
-  wanted behavior. Intent excuses a design choice, never a crash, data loss, security hole, build
-  break or failure to start, and never a problem that would be `Serious`. When the stated result
+- Behavior that the description, or a code comment this change adds or edits, states is wanted for
+  that exact input: to `dropped` as `wanted`, with `proof` quoting it. A code comment this change
+  leaves alone says how the older code was meant to work: it never makes a result `wanted`, so
+  take the candidate through the remaining exits without it. A general rule in the description or
+  the comment does not cover inputs it does not name, and a statement that a lock, bounds check or
+  error handling is not needed (such as "one process, so nothing to lock") is a claim to check
+  against the code, never wanted behavior. Intent excuses a design choice, never a crash, data loss, security hole,
+  build break or failure to start, and never a problem that would be `Serious`. When the stated result
   leaves users worse off than the merge base does for that input, such as a wait that now freezes
   Kodi where it went on before, and is a side effect rather than what the change is for, the
   candidate goes to `summary` instead of `dropped`, in one sentence with the input and what users
@@ -465,16 +482,17 @@ Exits:
 
 ### 4. On this change's code
 
-Only problems on lines that belong to this change, and problems the change introduces or makes
-reachable elsewhere, can be findings. A line the diff adds or changes belongs to this change: a
-fault in that line's own text is a finding even when the base had the same fault. A line the diff
-only moves to another place, with no change beyond indentation, is untouched code instead. Code
-the change does not touch is out, unless the change breaks it, makes it newly reachable, or relies
-on it in a way that makes something the change adds or alters show or do the wrong thing. Judge
-against the merge base: a problem the base does not have is new, even when an older Kodi had it.
-A reason that the base does the same is proven only when you have traced the same input through
-the base's code: the `-` and context lines of `full.diff` for what the change edits, the tree for
-the rest.
+A candidate passes this step unless one of the bullets below applies with its proof, also when the
+faulty code is on lines this change does not touch. That the code is old, or that it behaved this
+way before, drops nothing without that proof. A line the diff adds or changes belongs to this
+change: a fault in that line's own text is a finding even when the base had the same fault. A line
+the diff only moves to another place, with no change beyond indentation, is untouched code instead.
+Untouched code never counts as predating the change when the change breaks it, makes it newly
+reachable, or relies on it so that something the change adds or alters now gives a wrong result
+the base does not give for the same input. Judge against the merge base: a problem the base does
+not have is new, even when an older Kodi had it. A reason that the base does the same is proven
+only when you have traced the same input through the base's code: the `-` and context lines of
+`full.diff` for what the change edits, the tree for the rest.
 
 - A candidate on a backport line carried over unchanged from `original.diff`, which "Backports"
   leaves unreviewed, goes to `dropped` as `predates`, with `proof` naming that line in
@@ -484,11 +502,11 @@ the rest.
   `predates`, with `proof` naming the unchanged `file:line` at head, or for one made smaller what
   is left:
   - It predates this change. All four hold: the faulty code is on no line that belongs to this
-    change; the base has the same code; the same input
-    reaches it on the base, because the change adds no call or branch that reaches the failure and
-    changes no value that leads to it; and the title, the description, the commit messages and the
-    English texts for users that the change adds or alters promise no other result for that input.
-    A promise covers every input its words can cover, unless another sentence there limits it. A
+    change; the base has the same code; the same input reaches it on the base and gets the same
+    wrong result there, because the change alters no value that leads to the failure and adds no
+    call or branch to it (a rewritten one that passes the same input as the base's is not added);
+    and the title, the description, the commit messages and the English texts for users that the
+    change adds or alters promise no other result for that input. A promise covers every input its words can cover, unless another sentence there limits it. A
     sentence in the description that says which line, function or case is fixed limits a broader
     pull request title or commit subject. Such a sentence in a commit body limits that commit's
     subject, and the pull request title only when no other commit works toward the title's promise.
@@ -842,8 +860,8 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   finding is not fixed: leave its `id` out. While that finding is open or in `stands`, count it in
   `verdict` and name in `summary` the input that still fails.
 - `withdrawn`: each `prior.json` finding, open or with `recheck` true, that is not Serious and
-  whose exact case the description or a code comment at head states as wanted, or, for a `Minor`
-  finding with `optional` true, says stays as it is: its `id`, and
+  whose exact case the description, or a code comment this pull request adds or edits, states as
+  wanted, or, for a `Minor` finding with `optional` true, says stays as it is: its `id`, and
   `reason`, one sentence naming the description or the comment's file and what the text says. A
   general statement that does not name the finding's case does not count; leave the finding out
   when unsure. A withdrawn finding is settled: never also list it in `fixed` or

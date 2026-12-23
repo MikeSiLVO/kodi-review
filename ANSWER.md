@@ -36,8 +36,8 @@ input through the code at head again before you answer.
     This replaces the grounds above when the asker is the author without write access, whose
     statements in the thread never settle a finding by themselves. Withdraw only when the code,
     `lib/` or `knowledge.md` shows the finding was wrong, or when the finding is not `Serious` and
-    the description or a code comment at head says its exact case is wanted. For a `Minor` finding
-    whose `**Fix:**` starts with "Optional.", text there saying its exact case stays as it is counts too.
+    the description, or a code comment this pull request adds or edits, says its exact case is
+    wanted. For a `Minor` finding whose `**Fix:**` starts with "Optional.", text there saying its exact case stays as it is counts too.
   - Accept it when an asker with write access says the team will merge with the problem anyway: a
     decision, not a reason the finding is wrong. Set `accept` to the decision in one sentence and
     leave `reply` empty, even when the comment asks something else.

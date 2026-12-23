@@ -296,8 +296,18 @@ CODE_LINE = re.compile(r"[\w.+-]+:\d+")
 ROW_QUOTE = re.compile(r'"([^"]+)"|“([^”]+)”')
 QUOTE_CUT = re.compile(r"\.{3}|…")
 LEFT_OPEN = "The last review left this open."
-LIST_ASK = ('Settle these as "The candidate list" says, then return the whole result again. '
-            "This is asked once.")
+SKIN_FOLDER = re.compile(r"addons/skin\.[\w.-]+")
+NO_ROWS = "The list has no rows. When you had a candidate, add its rows; otherwise leave it so."
+OLD_COMMENT = ("The quote matches neither the description nor a line this pull request adds. When "
+               "its sentence is in the description or in a comment this pull request adds or "
+               "edits, quote it again word for word. Otherwise the comment is an older one, which "
+               'never makes a result wanted: take the candidate through "Deciding each candidate" '
+               "again without it.")
+ONE_SKIN = ("Other skins write the same XML, so one skin without the case does not rule it out. "
+            "Name the code or document in the tree that stops or forbids it, or decide the "
+            "candidate again.")
+LIST_ASK = ("Add a new settling row for each number named here, also when its state stays the "
+            "same, then return the whole result again. This is asked once.")
 LEDGER_CIPHER = ("openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000",
                  "-pass", "env:LEDGER_KEY")
 LIB_DIR = RUN_DIR / "lib"
@@ -4918,19 +4928,29 @@ def quotes_own_words(row, own):
     return False
 
 
+def searched_one_skin(row):
+    """Whether a row calls a case outside a skin unreachable from a search of that skin alone."""
+    skin = SKIN_FOLDER.match(row["at"])
+    return bool(row["state"] == "unreachable" and skin and not row["place"].startswith(skin[0])
+                and not CODE_LINE.search(f"{row['at']} {row['why']}"))
+
+
 def unsettled(listed, recalled, own):
     """Say which candidates lack a settling row or its proof, and when the list is empty."""
-    groups = {
-        "Still open": [number for number, row in listed.items()
-                       if row["state"] not in SHOWN_STATES + DROP_STATES],
-        "No row for": [entry["id"] for entry in recalled if entry["id"] not in listed],
-        "No code named for": [number for number, row in listed.items()
-                              if row["state"] in PROVEN_STATES and not names_code(row)],
-        "No quote of this pull request for": [
+    groups = (
+        ("Still open", "", [number for number, row in listed.items()
+                            if row["state"] not in SHOWN_STATES + DROP_STATES]),
+        ("No row for", "", [entry["id"] for entry in recalled if entry["id"] not in listed]),
+        ("No code named for", "", [number for number, row in listed.items()
+                                   if row["state"] in PROVEN_STATES and not names_code(row)]),
+        ("Wanted without its words", OLD_COMMENT, [
             number for number, row in listed.items()
-            if own is not None and row["state"] == "wanted" and not quotes_own_words(row, own)]}
-    said = [f"{label}: {', '.join(numbers)}." for label, numbers in groups.items() if numbers]
-    return " ".join(said if listed else ["The list has no rows.", *said])
+            if own is not None and row["state"] == "wanted" and not quotes_own_words(row, own)]),
+        ("Unreachable from one skin", ONE_SKIN, [number for number, row in listed.items()
+                                                 if searched_one_skin(row)]))
+    said = [f"{label}: {', '.join(numbers)}. {advice}".strip()
+            for label, advice, numbers in groups if numbers]
+    return " ".join(said if listed else [NO_ROWS, *said])
 
 
 def cmd_list_check():

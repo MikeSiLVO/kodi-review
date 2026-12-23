@@ -17,7 +17,7 @@ For a plugin source (`xbmc.python.pluginsource`), also report:
 - one HTTP request per item while a listing is built, where the add-on's own code shows one request for the page would serve: it already makes that request, or already parses a page reply that carries the same data
 - module globals the code expects to keep between calls; and, with `reuselanguageinvoker` true, interpreter state it changes without restoring (`knowledge.md` says when the interpreter is reused)
 
-Test what the pull request says it does. For each behavior the description or the news promises, trace at least two concrete inputs (a setting, a user action, an API reply, a library item) through the code to what the user sees: the case the author has in mind, and one they do not mention. A promise the code does not keep for either input is a finding.
+Test what the pull request says it does. For each behavior the description or the news promises, trace at least two concrete inputs (a setting, a user action, an API reply, a library item) through the code to what the user sees: the case the author has in mind, and one they do not mention. A promise the code breaks for any input you traced is a finding, even when it holds for the others.
 
 Test the edges of every condition the change adds or alters, with more than one input each: inputs just outside the case it targets, a setting switched while the add-on runs, an empty or failed API reply, a first run with no saved state and a later run with state an older version left behind.
 

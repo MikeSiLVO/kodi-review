@@ -4375,7 +4375,20 @@ class LedgerTests(unittest.TestCase):
         (run / "full.diff").write_text("+++ b/a.cpp\n-// so that we can move back\n"
                                        "+  // keeps the old\n+  // folder\n")
         said = self.list_check(run) or ""
-        self.assertIn(" No quote of this pull request for: 1, 5, 6. ", said)
+        self.assertIn(f" Wanted without its words: 1, 5, 6. {review.OLD_COMMENT} ", said)
+        self.assertIsNone(self.list_check(run))
+
+    def test_unreachable_needs_more_than_a_search_of_one_skin(self):
+        """A search of one skin is asked about; a code line or a case inside that skin passes."""
+        rows = [f"{n}\topen\ta.cpp:{n}\tq" for n in range(1, 5)]
+        run = self.list_run([*rows, "5\topen\taddons/skin.estuary/xml/Home.xml:7\tq",
+                             "1\tunreachable\taddons/skin.estuary/xml\tno `<group` that wide",
+                             "2\tunreachable\taddons/skin.estuary/xml\tb.cpp:9 clamps the width",
+                             "3\tunreachable\t.\tno `Reset(` caller",
+                             "4\tunreachable\tb.cpp:4\tclamped there",
+                             "5\tunreachable\taddons/skin.estuary\tno other include"])
+        said = self.list_check(run) or ""
+        self.assertIn(f" Unreachable from one skin: 1. {review.ONE_SKIN} ", said)
         self.assertIsNone(self.list_check(run))
 
     def test_settled_list_and_a_run_without_one_pass(self):
@@ -4388,7 +4401,7 @@ class LedgerTests(unittest.TestCase):
     def test_empty_list_is_asked_about(self):
         """A list without rows is asked about once."""
         run = self.list_run([])
-        self.assertIn("The list has no rows.", self.list_check(run) or "")
+        self.assertIn(review.NO_ROWS, self.list_check(run) or "")
         self.assertIsNone(self.list_check(run))
 
     def test_list_states_match_the_schema_and_the_instructions(self):
