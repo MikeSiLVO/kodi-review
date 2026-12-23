@@ -1,5 +1,5 @@
 ---
-paths: xbmc/URL.* xbmc/PasswordManager.* xbmc/filesystem/Curl* xbmc/filesystem/DAV* xbmc/filesystem/HTTPDirectory.* xbmc/filesystem/NFS* xbmc/filesystem/FTP* xbmc/platform/posix/filesystem/SMB* xbmc/platform/win32/filesystem/Win32SMB* xbmc/network/DNSNameCache.* xbmc/network/Network.* xbmc/network/NetworkFileItemClassify.* xbmc/test/TestURL.cpp xbmc/test/TestPasswordManager.cpp
+paths: xbmc/URL.* xbmc/PasswordManager.* xbmc/filesystem/Curl* xbmc/filesystem/DAV* xbmc/filesystem/HTTPDirectory.* xbmc/filesystem/NFS* xbmc/filesystem/FTP* xbmc/platform/posix/filesystem/SMB* xbmc/platform/win32/filesystem/Win32SMB* xbmc/network/DNSNameCache.* xbmc/network/Network.* xbmc/network/NetworkFileItemClassify.* xbmc/test/TestURL*.cpp xbmc/test/TestPasswordManager.cpp
 content: CURL::GetRedacted|GetWithoutUserDetails|CPasswordManager|CCurlFile|CNfsConnection|CDNSNameCache|AddFileToFolderMatchingEncoding|HasEncodedFilename|IsInternetStream|IsStreamedFilesystem
 summary: Network URLs and credentials, HTTP and NFS URL inputs, name resolution, protocol classification, curl errors.
 ---
