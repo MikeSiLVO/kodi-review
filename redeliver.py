@@ -91,15 +91,25 @@ def failed_once(runs, now):
             and run["run_attempt"] == 1 and run["updated_at"] <= ended]
 
 
+def used_model(job):
+    """Whether a job got as far as its model step."""
+    return any(step["name"] in MODEL_STEPS and step["conclusion"] in ("success", "failure")
+               for step in job["steps"])
+
+
 def failed_in_setup(jobs):
     """Whether every failed job stopped in its setup, with no model work or post to repeat."""
     failed = [job for job in jobs if job["conclusion"] == "failure"]
+    if not failed:
+        return False
     for job in failed:
-        ran = [step for step in job["steps"] if step["conclusion"] in ("success", "failure")]
-        broke = next((step["name"] for step in ran if step["conclusion"] == "failure"), "")
-        if not SETUP_STEP.match(broke) or MODEL_STEPS & {step["name"] for step in ran}:
+        broke = next((step["name"] for step in job["steps"] if step["conclusion"] == "failure"), "")
+        if not SETUP_STEP.match(broke) or used_model(job):
             return False
-    return bool(failed)
+    # a rerun repeats the jobs that follow a failed one, finished ones included
+    ended = min(job["completed_at"] for job in failed)
+    return not any(job["conclusion"] == "success" and job["started_at"] >= ended
+                   and (used_model(job) or job["name"].endswith("post")) for job in jobs)
 
 
 def rerun(now):

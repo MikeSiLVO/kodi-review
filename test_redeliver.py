@@ -82,10 +82,11 @@ def review_run(number, minutes_ago, title="xbmc/xbmc#8 review", **fields):
             "created_at": at, "updated_at": at, "html_url": f"runs/{number}", **fields}
 
 
-def job(*steps, conclusion="failure"):
-    """Return a job as a run's job list gives it, its steps as name and conclusion pairs."""
-    return {"conclusion": conclusion,
-            "steps": [{"name": name, "conclusion": end} for name, end in steps]}
+def job(*steps, conclusion="failure", name="review", minute=0):
+    """Return a job as a run's job list gives it, lasting one minute."""
+    return {"name": name, "conclusion": conclusion, "started_at": f"2026-11-16T17:{minute:02}:00Z",
+            "completed_at": f"2026-11-16T17:{minute + 1:02}:00Z",
+            "steps": [{"name": step, "conclusion": end} for step, end in steps]}
 
 
 class FailedRunTests(unittest.TestCase):
@@ -123,6 +124,20 @@ class FailedRunTests(unittest.TestCase):
                            ([kept], False), ([posted], False), ([asked, waited], False),
                            ([fine], False), ([job()], False)):
             self.assertIs(redeliver.failed_in_setup(jobs), safe, jobs)
+
+    def test_work_done_after_a_failure_is_not_repeated(self):
+        """A review or post run after a failed job rules a rerun out, one before it doesn't."""
+        def ran(name, step, minute):
+            return job((step, "success"), conclusion="success", name=name, minute=minute)
+        team = job(("Look up who can write to the repository", "failure"), name="team")
+        record = job(("Check out the review bot", "failure"), name="record", minute=8)
+        whole = job(("Check out the pull request code", "failure"), name="whole / run", minute=8)
+        for jobs, safe in (([team, ran("review", "Review", 2)], False),
+                           ([team, ran("post", "Get an App token", 4)], False),
+                           ([team, ran("unmark", "Remove the under review mark", 4)], True),
+                           ([ran("post", "Get an App token", 4), record], True),
+                           ([ran("part (1) / run", "Review", 2), whole], True)):
+            self.assertIs(redeliver.failed_in_setup(jobs), safe, [j["name"] for j in jobs])
 
     def test_the_workflows_keep_setup_before_posts(self):
         """In the workflows each model step is known and no setup step follows a post."""
