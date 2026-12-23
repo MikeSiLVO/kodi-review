@@ -466,12 +466,19 @@ Exits:
   the comment does not cover inputs it does not name, and a statement that a lock, bounds check or
   error handling is not needed (such as "one process, so nothing to lock") is a claim to check
   against the code, never wanted behavior. Intent excuses a design choice, never a crash, data loss, security hole,
-  build break or failure to start, and never a problem that would be `Serious`. When the stated result
-  leaves users worse off than the merge base does for that input, such as a wait that now freezes
-  Kodi where it went on before, and is a side effect rather than what the change is for, the
-  candidate goes to `summary` instead of `dropped`, in one sentence with the input and what users
-  now see: whoever merges should know the cost. That sentence changes neither `verdict` nor
-  `kodi22`.
+  build break or failure to start, and never a problem that would be `Serious`. When the result leaves
+  anyone worse off than the merge base does for that input, the same text also has to name what they
+  lose, in the quoted sentence or in another one that you quote too:
+  - it does not, such as "a refresh reads the nfo again" when that refresh also replaces another
+    movie's details: the author may not know of the loss, so the result is not `wanted`. Take the
+    candidate through the remaining exits without the quote.
+  - it does, and the loss is what the change is for, such as an option it removes: to `dropped` as
+    `wanted`.
+  - it does, and the loss is a side effect, such as a wait that now freezes Kodi where it went on
+    before: to `summary` instead of `dropped`, in one sentence that gives the input, what users now
+    see and why that looks wrong. State it and ask nothing: the author has already said it is
+    wanted, and whoever merges should know the cost. That sentence changes neither `verdict` nor
+    `kodi22`.
 - To `dropped` as `preference`:
   - a choice with no wrong result; a late stop that "Where to look" makes a finding is a wrong result
   - style other than the comment check under Kodi checks, formatting, line length, a missing
@@ -759,10 +766,10 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
 ## The rest of the result
 
 - `summary`: one or two sentences giving the reason for the verdict. With no findings, no
-  `prior.json` finding still open and nothing in `stands`, open with exactly "No problems found in
-  this change."; it can be the whole summary. Otherwise say what the problem is, or the worst ones
-  when there are several. Never write that there are no blocking problems or no other blocking
-  problems: the reader is left to guess which problems do not block. Add a sentence only when it
+  `prior.json` finding still open, nothing in `stands` and no stated side effect to name, open
+  with exactly "No problems found in this change."; it can be the whole summary.
+  Otherwise say what the problem is, or the worst ones when there are several. Never write that
+  there are no blocking problems or no other blocking problems: the reader is left to guess which problems do not block. Add a sentence only when it
   settles something still open: a point in the discussion that the code disproves or now settles,
   or that is a preference and no defect, with the reason, a part you skipped that the verdict
   depends on, a break that "Summary only" sends here, another input or place of an open finding that

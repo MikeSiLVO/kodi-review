@@ -40,7 +40,9 @@ has four fields with one tab between them. An invented example:
     tree, and the text names the pattern.
   - `unproven`: the text says what the user gets for each answer to the open step.
   - `wanted`: the text quotes, word for word in double quotes, the sentence of the description or
-    of a comment this pull request adds or edits that states this result for this input.
+    of a comment this pull request adds or edits that states this result for this input. When the
+    result leaves anyone worse off than the merge base does, quote the words that name what they
+    lose too.
 - A `dropped.json` entry has no `open` row: its settling row has its `id`, such as `d1`, as the
   number.
 
