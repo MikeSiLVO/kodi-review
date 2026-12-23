@@ -25,6 +25,7 @@ import review
 RESULT = {"summary": "Fixes the crash.", "verdict": "Ready to merge", "kodi22": "Yes, for 22.0",
           "kodi22_reason": "Piers has the same bug.", "next_step": "A team member merges it.",
           "findings": []}
+OPENED = {"opened": "2026-01-05T12:00:00Z", "label": None, "proposed": None, "owner": False}
 PATCH = ("diff --git a/a.cpp b/a.cpp\nindex 1..2 100644\n--- a/a.cpp\n+++ b/a.cpp\n"
          "@@ -1 +1,4 @@\n-int   g( int x ){return x;}\n+int g(int x)\n+{\n+  return x;\n+}\n")
 
@@ -606,22 +607,41 @@ class RenderTests(unittest.TestCase):
             status = {"backport": {"original": original}, "labels": have}
             self.assertEqual(review.labels_line(status, RESULT), expected)
 
-    def test_size_line(self):
-        """The size line names the class and lines, and lines left out only when there are."""
-        large = {"class": "large", "lines": 3412, "left_out": 9800}
-        self.assertEqual(review.size_text(large), "**Size:** large, 3,412 lines plus 9,800 of "
-                         "docs and translations")
-        small = {"class": "small", "lines": 4, "left_out": 0}
-        self.assertEqual(review.size_text(small), "**Size:** small, 4 lines")
+    def test_tier_line(self):
+        """The Tier line comes before Labels with what the tier needs; no tier gives no line."""
+        result = dict(RESULT, tier="C", tier_reason="It changes playback.")
+        approved = [{"login": "a", "state": "APPROVED"}, {"login": "b", "state": "APPROVED"}]
+        status = {"tier": OPENED, "label_problems": ["no milestone"], "reviews": approved}
+        text = review.summary_text(result, status, "f" * 40, [], "")
+        self.assertIn("- **Tier:** C recommended. It changes playback.\n"
+                      "  - Has the approval and time it needs.\n"
+                      "- **Labels:** missing milestone\n- **Kodi 22 (Piers):**", text)
+        for without in (dict(result, tier="none", tier_reason=""), RESULT):
+            self.assertEqual(review.tier_line(without, status), ("", False))
+        self.assertEqual(review.tier_line(result, {"tier": None}), ("", False))
 
-    def test_size_status(self):
-        """Counted lines pick the class from fixed bands; docs count only as left out."""
-        for lines, kind in ((49, "small"), (50, "medium"), (499, "medium"), (500, "large")):
-            files = [{"filename": "a.cpp", "additions": lines, "deletions": 0},
-                     {"filename": "docs/a.md", "additions": 7, "deletions": 0}]
-            with mock.patch.object(review, "changed_files", return_value=files):
-                self.assertEqual(review.size_status({}),
-                                 {"lines": lines, "left_out": 7, "class": kind})
+    def test_a_break_makes_it_the_top_tier(self):
+        """A break the review lists or labels outranks the tier it picked, with its own reason."""
+        picked = dict(RESULT, tier="B", tier_reason="It is small.")
+        self.assertEqual(review.recommended_tier(picked), ("B", "It is small."))
+        for found in ({"breaks": ["Skins: x removed"]}, {"labels": [review.BREAKING_LABEL]}):
+            self.assertEqual(review.recommended_tier(picked | found),
+                             ("D", review.BREAKING_REASON))
+        design = picked | {"tier": "D", "breaks": ["x"]}
+        self.assertEqual(review.recommended_tier(design), ("D", "It is small."))
+
+    def test_tier_status(self):
+        """Tiers apply to master changes beyond design documents, with the author's ownership."""
+        pr = {"base": {"ref": "master"}, "labels": [{"name": "Tier: C"}], "user": {"login": "Dev"},
+              "body": "**Proposed tier:** B", "created_at": OPENED["opened"]}
+        design = [{"filename": "docs/design/plan.md"}]
+        code = design + [{"filename": "xbmc/pvr/a.cpp"}]
+        for files, base, expected in (
+                (code, "master", dict(OPENED, label="C", proposed="B", owner=True)),
+                (code, "Piers", None), (design, "master", None)):
+            with mock.patch.object(review, "changed_files", return_value=files), \
+                    mock.patch.object(review, "request", return_value=b"/xbmc/pvr/ @dev"):
+                self.assertEqual(review.tier_status(dict(pr, base={"ref": base})), expected)
 
     def test_label_choices(self):
         """Only suggestable labels the pull request lacks are offered."""
@@ -1628,6 +1648,16 @@ class SettledVerdictTests(unittest.TestCase):
             "Ready to merge once the test builds pass and the pull request rules are met")
         self.assertEqual(self.settle("Ready to merge", status={
             "label_problems": ["no Component or Platform label"]}), "Ready to merge")
+
+    def test_ready_waits_on_the_tier(self):
+        """Ready to merge waits on what the tier needs, a set tier ahead of the recommended one."""
+        result = dict(RESULT, tier="C", tier_reason="It changes playback.")
+        waiting = "Ready to merge once the pull request rules are met and the review its tier " \
+                  "needs is done"
+        status = {"tier": OPENED, "label_problems": ["no milestone"]}
+        self.assertEqual(review.settled_verdict(result, status), waiting)
+        routine = {"tier": dict(OPENED, label="A")}
+        self.assertEqual(review.settled_verdict(result, routine), "Ready to merge")
 
     def test_backport_waits_on_original(self):
         """Ready to merge waits on a Piers backport's master original being merged."""
@@ -4956,14 +4986,17 @@ class FollowUpTests(unittest.TestCase):
                 self.assertEqual([c.args for c in req.call_args_list],
                                  [("POST", path, {"content": content})])
 
-    def test_earlier_kodi22_comes_from_the_last_summary(self):
-        """A re-review gets the last summary's Kodi 22 line, either label; a first review none."""
-        for label in ("Kodi 22", "Kodi 22 (Piers)"):
-            body = f"### Ready\n\n- **{label}:** No. Lacks PR 1.\n- **Next:** x"
+    def test_earlier_answers_come_from_the_last_summary(self):
+        """A re-review gets the last summary's Kodi 22 line, either label, and recommended tier."""
+        tier = "- **Tier:** B proposed, C recommended. It changes playback.\n  - Needs x.\n"
+        before = {"tier_before": "C. It changes playback."}
+        for label, line, found in (("Kodi 22", "", {}), ("Kodi 22 (Piers)", tier, before)):
+            body = f"### Ready\n\n{line}- **{label}:** No. Lacks PR 1.\n- **Next:** x"
             with mock.patch.object(review, "summary_comment", return_value={"body": body}):
-                self.assertEqual(review.earlier_kodi22(), "No. Lacks PR 1.")
+                self.assertEqual(review.earlier_answers(),
+                                 {"kodi22_before": "No. Lacks PR 1."} | found)
         with mock.patch.object(review, "summary_comment", return_value=None):
-            self.assertIsNone(review.earlier_kodi22())
+            self.assertEqual(review.earlier_answers(), {})
 
 
 class RequestRetryTests(unittest.TestCase):
@@ -5297,6 +5330,27 @@ class RefreshTests(unittest.TestCase):
             edited = next(c.args[2]["body"] for c in request.call_args_list
                           if c.args[0] == "PATCH")
             self.assertIn("- **Reviews:** approved by dev; approved by lead\n", edited, repo)
+
+    def test_tier_line_follows_labels_and_approvals(self):
+        """A label or approval rewrites the Tier line and its wait; a summary without one stays."""
+        ready = "### Ready to merge once {}"
+        tier = "- **Tier:** {}. It changes playback.\n  - {}\n"
+        builds, wait = "the test builds pass", review.TIER_WAIT
+        old = self.summary(ready.format(f"{builds} and {wait}"), tier.format(
+            "C recommended", "Needs 1 approval from someone who knows the area."))
+        approved = [{"login": "a", "state": "APPROVED"}]
+        done = "Has the approval and time it needs."
+        for facts, reviews, heading, line in (
+                (OPENED, approved, builds, tier.format("C recommended", done)),
+                (dict(OPENED, label="D"), [], f"{builds} and {wait}", tier.format(
+                    "D set, C recommended", "Needs an agreed design and 2 approvals, one from "
+                                            "someone who knows the area.")),
+                (None, [], builds, "")):
+            with mock.patch.object(review, "tier_status", return_value=facts):
+                self.assertEqual(review.refreshed_tier(old, {}, reviews),
+                                 self.summary(ready.format(heading), line))
+        before = self.summary(ready.format(builds), "")
+        self.assertEqual(review.refreshed_tier(before, {}, approved), before)
 
     def test_met_rules_drop_the_line_wait_and_applied_suggestions(self):
         """Labels that meet the rules clear their wait and the suggestions now applied."""

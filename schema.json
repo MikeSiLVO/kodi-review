@@ -1,8 +1,8 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["summary", "verdict", "kodi22", "kodi22_reason", "next_step", "findings", "fixed",
-               "dropped"],
+  "required": ["summary", "verdict", "tier", "tier_reason", "kodi22", "kodi22_reason", "next_step",
+               "findings", "fixed", "dropped"],
   "properties": {
     "summary": {"type": "string"},
     "verdict": {
@@ -10,6 +10,8 @@
       "enum": ["Ready to merge", "Merge after small fixes", "Needs more work",
                "Needs a maintainer decision", "Needs a team decision", "Likely to be closed"]
     },
+    "tier": {"type": "string", "enum": ["A", "B", "C", "D", "none"]},
+    "tier_reason": {"type": "string"},
     "kodi22": {
       "type": "string",
       "enum": ["Yes, for 22.0", "Later, for 22.x", "No", "Backport already open"]

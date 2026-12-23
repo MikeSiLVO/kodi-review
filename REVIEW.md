@@ -79,7 +79,8 @@ These files in `.kodi-review-run/` were prepared for you:
   loaded facts; read one when the change calls into that area's code or changes data that code
   reads.
 - `status.json`: where it stands on GitHub: reviews, test builds, conflicts, labels, milestone, backports,
-  `label_choices`, the labels you may suggest, `size`, `references`, the merged pull
+  `label_choices`, the labels you may suggest, `tier`, the review tier a label sets
+  (`label`) and the one the description proposes (`proposed`), `references`, the merged pull
   requests the title or description names with whether Kodi 21 and 22 have each, and `compat`,
   the version markers the diff raises (the xbmc.gui version or compatibility version, the
   xbmc.python compatibility version, a binary add-on minimum, the JSON-RPC major version).
@@ -774,8 +775,8 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   otherwise; `place`, the `file:line` at head; `problem`, the input and the wrong result in one
   sentence; `reason`, the one its exit names; and `proof`, one sentence a reader of the code can
   check, as that exit asks.
-- `verdict`: judged on the code, its description and `status.json`, never on the `size` field in
-  `status.json`. "Ready to merge" only when you read the whole change. If part of it was too
+- `verdict`: judged on the code, its description and `status.json`, never on the pull request's
+  size or its tier. "Ready to merge" only when you read the whole change. If part of it was too
   large or generated to check, say what you skipped in `summary` and do not use "Ready to
   merge". `Merge after small fixes` when every finding is Minor; `Needs more work` when any is
   Moderate or Serious. When the code is sound but the pull request waits on an open choice:
@@ -786,6 +787,31 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   why in `summary`. A Piers pull request in the cases under Backports also gets `Needs a team
   decision`. `Likely to be closed` when `status.json` or the discussion shows it superseded or
   abandoned.
+- `tier`: the review tier you recommend under Kodi's merge policy, or `none` when `tier` in
+  `status.json` is null or missing. Judge who the change affects, what could break and how hard it
+  is to undo, never the number of lines, the tier a label sets or the description proposes, or
+  your findings.
+  - `A`: every changed line is a typo fix, a code comment, a translation or routine documentation.
+  - `B`: a small, isolated, low-risk change outside the sensitive areas listed below.
+  - `D`: a breaking change (`Type: Breaking change` fits under the `labels` rule, or
+    `status.json` has that label), a major feature, a significant change to a public API or to the
+    architecture, or a replaced library or part of Kodi that loses something users rely on.
+    Being hard to remove later does not make a small feature `D`, and reaching several areas
+    does not make a cleanup of internal code `D`.
+  - `C`: every other change, and the answer when you are unsure. That includes any change in a
+    sensitive area that is not `A` or `D`, even of one line, and a move or cleanup that does not
+    fit `B`, however large, that keeps the behavior and the architecture.
+
+  The sensitive areas: playback; networking, filesystems, UPnP and security; threads, startup and
+  shutdown; databases; settings; skins; the interfaces that skins, add-ons and JSON-RPC clients
+  use; the build and CI; and platform code when the description names no test on that platform.
+  On a re-review, `tier_before` in `status.json` is your earlier answer and reason. With
+  `new.diff`, keep it unless those changes, the description or the labels alter the fact it rests
+  on; without `new.diff` or `tier_before`, judge it afresh.
+- `tier_reason`: one sentence of at most 25 words naming the fact that decided `tier`: for a
+  sensitive area, the area and what changes there, such as "It changes how the video player picks
+  the audio stream, and playback is a sensitive area." Leave out the approvals and the time a tier
+  needs: the posted review adds them. Empty when `tier` is `none`.
 - `kodi22`: decided by the code, never by how the author says it was tested. `Yes, for 22.0`
   for a fix to a bug the `piers/` copy also has that is small and changes only the bug's own
   path; `Later, for 22.x` for a worthwhile fix that also changes code other features rely on, so
@@ -801,10 +827,14 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   pull request: `Yes, for 22.0` or `Later, for 22.x` by the same size and path test, or `No`;
   never `Backport already open`.
 - `kodi22_reason`: one sentence naming the fact that decided it.
-- `next_step`: one sentence on who does what next. When `kodi22` is `Yes, for 22.0` or `Later,
-  for 22.x` on a master pull request that also carries unrelated changes, ask for the fix as its
-  own first commit, so Kodi 22 can take the fix alone, unless the commit messages in `pr.json` show
-  the fix already in a commit of its own.
+- `next_step`: one sentence on who does what next. When the verdict is `Ready to merge`, no named
+  person's comments are awaited and `tier` is `B`, `C` or `D`, that is a person's review, such as
+  "A video maintainer reviews this.", or, when `status.json` shows an approval with `team` true,
+  the merge once the tier allows it, such as "A video maintainer merges this once its tier allows
+  it."; never write then that someone can merge it now. When `kodi22` is `Yes, for 22.0` or
+  `Later, for 22.x` on a master pull request that also carries unrelated changes, ask for the fix
+  as its own first commit, so Kodi 22 can take the fix alone, unless the commit messages in
+  `pr.json` show the fix already in a commit of its own.
 - `fixed`: the `id` of each `prior.json` finding, open or with `recheck` true, that the code at
   head no longer has. Check each one in the code; leave it out when unsure. When head still has
   the problem for one of the finding's inputs and only something outside the tree decides whether
@@ -858,10 +888,11 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
 
 Readers see the `status.json` facts under your review. Use them for `verdict` and `next_step`,
 but do not restate them. The posted review already shows test builds, conflicts, the pull request
-rules (labels and the milestone), formatting, merge and fixup commits and commit subjects, your
-findings open in a backport's files on the master pull requests it carries, and makes `Ready to
-merge` wait on them. Leave them out of `next_step`, also as a condition such as "once the
-build passes", and choose `verdict` as if they were all in order and those master findings
+rules (labels and the milestone), formatting, merge and fixup commits and commit subjects, the
+approvals and time the review tier needs, your findings open in a backport's files on the master
+pull requests it carries, and makes `Ready to merge` wait on them. Leave them out of `next_step`,
+also as a condition such as "once the build passes", except for the review or the "once its tier
+allows it" that the `next_step` rule asks for, and choose `verdict` as if they were all in order and those master findings
 settled (the other `status.json` facts still count); a build break you prove from the code is still a finding.
 
 ## Writing

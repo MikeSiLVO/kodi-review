@@ -23,7 +23,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(set(preflight.ADDON_ASIDE_DROPS)
                          & set(schema["properties"]["set_aside"]["items"]["properties"]))
         self.assertFalse(set(preflight.ADDON_SCHEMA_DROPS) & set(schema["properties"]))
-        self.assertFalse({"kodi22", "kodi22_reason"} & set(schema["required"]))
+        dropped = re.search(r"\.required -= (\[\"kodi22\"[^\]]*\])", text)
+        assert dropped
+        self.assertEqual(set(schema["required"]), set(json.loads(
+            (preflight.BOT / "schema.json").read_text())["required"]) - set(json.loads(dropped[1])))
         self.assertNotIn("reason.enum +=", text)
         reasons = schema["properties"]["dropped"]["items"]["properties"]["reason"]["enum"]
         self.assertEqual(len(reasons), len(set(reasons)))

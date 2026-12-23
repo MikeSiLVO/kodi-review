@@ -27,6 +27,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, NoReturn
 
+import tiers
 from builds import RERUN, around, code_span, failure_causes, with_names
 
 API =os.environ.get("GITHUB_API_URL", "https://api.github.com")
@@ -169,8 +170,10 @@ BUILDS_WAIT = "the test builds pass"
 NOT_STARTED = "not started"
 CONFLICTS_WAIT = "the conflicts are resolved"
 RULES_WAIT = "the pull request rules are met"
+TIER_WAIT = "the review its tier needs is done"
 MASTER_WAITS = ("the finding open on master is settled", "the findings open on master are settled")
-WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT, *MASTER_WAITS)
+WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT, TIER_WAIT,
+              *MASTER_WAITS)
 MERGED_WAIT = "PR {} is merged on master"
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
 AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next|Unavailable)\b", re.M)
@@ -185,14 +188,15 @@ CAUSE_LINE = re.compile(rf"  - ({LINKED_SPOT}(?:, {LINKED_SPOT})*)(?:: (.+))?")
 UNNAMED_LIMIT = 4
 LOG_FENCE = "`" * 8
 AFTER_BUILDS = re.compile(r"^- \*\*(?:Formatting|Commits check|Add-on check|Conflicts|Labels|Size"
-                          r"|Kodi 22|Next|Unavailable)\b", re.M)
+                          r"|Tier|Kodi 22|Next|Unavailable)\b", re.M)
 COMMITS_LINE = re.compile(r"^- \*\*(?:Formatting|Commits check):\*\* .*\n(?:(?:  .*)?\n)*", re.M)
-AFTER_COMMITS = re.compile(r"^- \*\*(?:Conflicts|Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_COMMITS = re.compile(r"^- \*\*(?:Conflicts|Labels|Size|Tier|Kodi 22|Next|Unavailable)\b",
+                           re.M)
 CONFLICTS_LINE = re.compile(r"^- \*\*Conflicts:\*\* .*\n", re.M)
 REVIEWS_LINE = re.compile(r"^- \*\*Reviews:\*\* .*\n", re.M)
 AFTER_REVIEWS = re.compile(r"^- \*\*(?:Test builds|Formatting|Commits check|Add-on check|Conflicts"
-                           r"|Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
-AFTER_CONFLICTS = re.compile(r"^- \*\*(?:Labels|Size|Kodi 22|Next|Unavailable)\b", re.M)
+                           r"|Labels|Size|Tier|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_CONFLICTS = re.compile(r"^- \*\*(?:Labels|Size|Tier|Kodi 22|Next|Unavailable)\b", re.M)
 DESCRIPTION_LINE = re.compile(r"^- \*\*Description:\*\* .*\n", re.M)
 AFTER_DESCRIPTION = re.compile(r"^- \*\*Unavailable\b", re.M)
 DESCRIPTION_TEXT = ("**Description:** edited while this review ran, so points about it may be out "
@@ -245,7 +249,9 @@ COMPAT_MARKS = {
     "xbmc/interfaces/json-rpc/schema/version.txt": (
         (JSONRPC_VERSION, 1, "JSON-RPC clients: version {old} to {new}, a new major version"),),
 }
-SUGGESTED_LABEL = re.compile(r"^API change: |^(Wiki: Needed|Type: Breaking change)$")
+BREAKING_LABEL = "Type: Breaking change"
+BREAKING_REASON = "It is a breaking change"
+SUGGESTED_LABEL = re.compile(rf"^API change: |^(Wiki: Needed|{BREAKING_LABEL})$")
 METAINFO = "tools/Linux/kodi.metainfo.xml.in"
 BACKPORT_OF = re.compile(r"backports?(?:\s+\S*?|\s+of\s(?:(?!\.\s).)*?)(?:#|/pull/)(\d+)", re.I)
 LONE_REF = re.compile(r"^\s*(?:https://github\.com/xbmc/xbmc/pull/|#)(\d+)\s*$", re.M)
@@ -469,7 +475,6 @@ COPIED_NOTE = ("No review yet. {count} of the {total} commits here {copies} on {
 RESUME_STEP = timedelta(minutes=1)  # the relay's cron that starts waiting reviews
 SIZE_LIMIT = 20_000
 NOT_COUNTED = re.compile(r"(^|/)docs/|\.(md|po|pot)$")
-SIZE_CLASSES = (("small", 50), ("medium", 500))
 SKIP_EXIT = 3
 KODI22_LINE = re.compile(r"^- \*\*Kodi 22(?: \(Piers\))?:\*\* (.+)$", re.M)
 INNER_DETAILS = re.compile(r"<details>(?:(?!<details>).)*?</details>", re.S)
@@ -1912,11 +1917,12 @@ def backported(number, title, branch):
                for item in found)
 
 
-def earlier_kodi22():
-    """Return the Kodi 22 answer and reason from the bot's last summary, or None."""
-    comment = summary_comment()
-    match = KODI22_LINE.search(comment["body"]) if comment else None
-    return match.group(1) if match else None
+def earlier_answers():
+    """Return the Kodi 22 answer and the tier, each with its reason, from the last summary."""
+    body = (summary_comment() or {"body": ""})["body"]
+    kodi22, tier = KODI22_LINE.search(body), tiers.said_tier(body)
+    return ({"kodi22_before": kodi22[1]} if kodi22 else {}) | (
+        {"tier_before": ". ".join(tier)} if tier else {})
 
 
 def cmd_status():
@@ -1934,7 +1940,7 @@ def cmd_status():
                   "conflicts": pr["mergeable_state"] == "dirty", "labels": labels,
                   "milestone": milestone}
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
-                          ("size", size_status),
+                          ("tier", tier_status),
                           ("reviews", team_reviews), ("builds", review_builds),
                           ("backport", backport_status), ("references", references),
                           ("compat", compat_status)):
@@ -1943,12 +1949,9 @@ def cmd_status():
             except Exception:
                 unavailable.append(key)
     try:
-        before = earlier_kodi22()
+        status |= earlier_answers()
     except Exception:
-        before = None
         unavailable.append("earlier summary")
-    if before:
-        status["kodi22_before"] = before
     status["unavailable"] = unavailable
     RUN_DIR.mkdir(exist_ok=True)
     (RUN_DIR / "status.json").write_text(json.dumps(status, indent=1) + "\n")
@@ -2441,10 +2444,28 @@ def kodi22_line(result, backport):
     return f"**Kodi 22 (Piers):** {BACKPORT_OPEN}: {prs}."
 
 
-def size_text(size):
-    """Format the size line: class, counted lines and, when there are any, the lines left out."""
-    left_out = f" plus {size['left_out']:,} of docs and translations" if size["left_out"] else ""
-    return f"**Size:** {size['class']}, {size['lines']:,} lines{left_out}"
+def approval_count(reviews):
+    """Count the standing approvals, 0 when the lookup failed."""
+    return sum(r["state"] == "APPROVED" for r in reviews or [])
+
+
+def recommended_tier(result):
+    """Return the tier the review recommends and why, D for any break; None when it gives none."""
+    letter = result.get("tier") or tiers.NO_TIER
+    if letter == tiers.NO_TIER:
+        return None
+    if letter != "D" and (result.get("breaks") or BREAKING_LABEL in (result.get("labels") or [])):
+        return "D", BREAKING_REASON
+    return letter, result["tier_reason"]
+
+
+def tier_line(result, status):
+    """Return the Tier line and whether its tier waits on people; empty where no tier applies."""
+    recommended, facts = recommended_tier(result), status.get("tier")
+    if not recommended or not facts:
+        return "", False
+    return tiers.tier_line(*recommended, facts, approval_count(status.get("reviews")),
+                           datetime.now(timezone.utc))
 
 
 def builds_line(builds):
@@ -2509,9 +2530,8 @@ def status_lines(status, result):
     lines.append(listed("**Feedback:** {}", "**Feedback:**", status.get("claims") or []))
     if status.get("conflicts"):
         lines.append(CONFLICTS_TEXT.format(status["base"]))
+    lines.append(tier_line(result, status)[0])
     lines.append(labels_line(status, result))
-    if size := status.get("size"):
-        lines.append(size_text(size))
     if "kodi22" in result:
         lines.append(kodi22_line(result, status.get("backport")))
     lines.append(master_line(status.get("backport")))
@@ -2847,7 +2867,7 @@ def rule_blockers(problems):
 
 
 def settled_verdict(result, status):
-    """Return verdict fit to findings; ready waits on checks, builds, conflicts, rules, master."""
+    """Verdict fit to findings; ready waits on checks, builds, conflicts, rules, tier, master."""
     verdict, findings = result["verdict"], result["findings"]
     minor = all(f["severity"] == "Minor" for f in findings)
     # a Minor still open from an older full review holds up no add-on
@@ -2865,6 +2885,7 @@ def settled_verdict(result, status):
                   (BUILDS_WAIT, builds_blocking(builds)),
                   (CONFLICTS_WAIT, status.get("conflicts")),
                   (RULES_WAIT, rule_blockers(status.get("label_problems") or [])),
+                  (TIER_WAIT, tier_line(result, status)[1]),
                   (MASTER_WAITS[found > 1], found),
                   (MERGED_WAIT.format(backport.get("original")),
                    backport.get("state") in ("open", "draft"))) if blocked]
@@ -3579,13 +3600,16 @@ def cmd_copied():
     (say_once if os.environ.get("SOURCE") == "push" else tell)(key, text)
 
 
-def size_status(pr):
-    """Return the counted lines, the lines left out and the size class the count falls in."""
-    files = changed_files()
-    lines = counted(files)
-    kind = next((name for name, top in SIZE_CLASSES if lines < top), "large")
-    return {"lines": lines, "left_out": sum(f["additions"] + f["deletions"] for f in files) - lines,
-            "class": kind}
+def tier_status(pr):
+    """Return what a pull request's tier rests on; None off master and for design documents."""
+    paths = [f["filename"] for f in changed_files()]
+    if pr["base"]["ref"] != "master" or all(path.startswith(tiers.DESIGNS) for path in paths):
+        return None
+    rules = tiers.owner_rules(request("GET", f"/repos/{UPSTREAM}/contents/.github/CODEOWNERS"
+                                             "?ref=master", raw=True).decode())
+    return {"label": tiers.label_tier([label["name"] for label in pr["labels"]]),
+            "proposed": tiers.proposed_tier(pr["body"]), "opened": pr["created_at"],
+            "owner": tiers.owns_change(pr["user"]["login"], paths, rules)}
 
 
 def raised_values(patch, pattern, depth):
@@ -5063,6 +5087,17 @@ def refreshed_reviews(body, reviews):
     return with_status_line(body, REVIEWS_LINE, AFTER_REVIEWS, reviews_line(reviews))
 
 
+def refreshed_tier(body, pr, reviews):
+    """Return the summary with its Tier line and wait refreshed, or cut once no tier applies."""
+    said = tiers.said_tier(body)
+    if not said:
+        return body
+    facts = tier_status(pr)
+    line, waits = (tiers.tier_line(*said, facts, approval_count(reviews),
+                                   datetime.now(timezone.utc)) if facts else ("", False))
+    return with_waits(with_status_line(body, tiers.LINE, AFTER_LABELS, line), {TIER_WAIT: waits})
+
+
 def refreshed_builds(body, builds):
     """Return the summary with its Test builds line and builds wait refreshed."""
     body = with_status_line(body, BUILDS_LINE, AFTER_BUILDS, builds_line(builds))
@@ -5161,7 +5196,8 @@ def cmd_refresh():
     labels = [label["name"] for label in pr["labels"]]
     old = summary["body"]
     body = old if REPO in ADDON_REPOS else refreshed_summary(old, rule_problems(pr), labels)
-    body = refreshed_reviews(body, writer_reviews(review_status(pr)))
+    reviews = writer_reviews(review_status(pr))
+    body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews)
     if pr["base"]["ref"] == "Piers":
         try:
             body = refreshed_backport(body, pr)

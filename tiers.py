@@ -1,0 +1,115 @@
+"""Review tiers of Kodi's merge policy: the tier a pull request is in and what it still needs."""
+
+import re
+from datetime import datetime, timedelta
+
+NO_TIER = "none"
+LABEL = re.compile(r"Tier: ([A-D])")
+PROPOSED = re.compile(r"^[^\w\n]*(?i:proposed tier)[^\w\n]*(?:(?i:tier) )?([A-D])\b(?! */)", re.M)
+HIDDEN = re.compile(r"<!--.*?-->", re.S)
+LINE = re.compile(r"^- \*\*Tier:\*\* (.*)\n(?:  - .*\n)*", re.M)
+SAID = re.compile(r"(?:[A-D] (?:set|proposed), )?([A-D])(?: recommended)?\. (.+)")
+DESIGNS = "docs/design/"
+KNOWS = "from someone who knows the area"
+
+
+def proposed_tier(body):
+    """Return the tier the description proposes, or None."""
+    found = PROPOSED.search(HIDDEN.sub("", body or ""))
+    return found[1] if found else None
+
+
+def label_tier(labels):
+    """Return the highest tier the labels set, or None."""
+    return max((found[1] for name in labels if (found := LABEL.fullmatch(name))), default=None)
+
+
+def owner_rules(text):
+    """Parse CODEOWNERS text into a pattern and its owners' logins per rule, in file order."""
+    rules = []
+    for line in text.splitlines():
+        pattern, *owners = line.split("#", 1)[0].split() or [""]
+        if pattern:
+            glob = re.escape(pattern.lstrip("/")).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+            start = "" if "/" in pattern.rstrip("/") else "(?:.*/)?"
+            end = "" if pattern.endswith("/") else "(?:/|$)"
+            rules.append((re.compile(start + glob + end), {o.lstrip("@").lower() for o in owners}))
+    return rules
+
+
+def path_owners(path, rules):
+    """Return the logins that own a path; the last matching rule wins."""
+    return next((owners for pattern, owners in reversed(rules) if pattern.match(path)), set())
+
+
+def owns_change(login, paths, rules):
+    """Whether a person owns a changed file, with no other changed file only others own."""
+    owned = [owners for path in paths if (owners := path_owners(path, rules))]
+    return bool(owned) and all(login.lower() in owners for owners in owned)
+
+
+def day_after(opened, days, now):
+    """Return the day a review time ends, or empty once it is over."""
+    ends = opened + timedelta(days=days)
+    return f"{ends:%B} {ends.day}" if ends > now else ""
+
+
+def needs_small(approvals, owner, opened, now):
+    """Say what tier B still needs, and whether it needs anything."""
+    if approvals:
+        return "Approved, needs no wait.", False
+    if until := day_after(opened, 2 if owner else 7, now):
+        return f"Needs 1 approval, or no objection by {until}.", True
+    return "Open long enough to need no approval.", False
+
+
+def needs_usual(approvals, owner, opened, now):
+    """Say what tier C still needs, and whether it needs anything."""
+    until, alone = day_after(opened, 7, now), day_after(opened, 14, now)
+    if approvals:
+        return (f"Approved. Stays open until {until}." if until
+                else "Has the approval and time it needs."), bool(until)
+    if owner and not alone:
+        return "Open long enough for its code owner to merge without an approval.", False
+    stays = f" Stays open until {until}" if until else ""
+    if owner:
+        stays = (f"{stays}, or until {alone} without an approval" if until
+                 else f" Its code owner can merge without one from {alone}")
+    return f"Needs 1 approval {KNOWS}.{stays}{'.' if stays else ''}", True
+
+
+def needs_design(approvals, opened, now):
+    """Say what tier D still needs; nothing here can tell that its design is agreed."""
+    asks = {0: f" and 2 approvals, one {KNOWS}", 1: " and 1 more approval"}.get(approvals, "")
+    until = day_after(opened, 14, now)
+    return f"Needs an agreed design{asks}." + (f" Stays open until {until}." if until else "")
+
+
+def tier_needs(tier, facts, approvals, now):
+    """Say what a tier still needs from people, and whether it needs anything."""
+    opened, owner = datetime.fromisoformat(facts["opened"]), facts["owner"]
+    if tier == "A":
+        return "Needs no approval or wait.", False
+    if tier == "B":
+        return needs_small(approvals, owner, opened, now)
+    if tier == "C":
+        return needs_usual(approvals, owner, opened, now)
+    return needs_design(approvals, opened, now), True
+
+
+def tier_line(letter, reason, facts, approvals, now):
+    """Format the Tier line, a differing set or proposed tier first, and say if it waits."""
+    given = facts["label"] or facts["proposed"]
+    said = f"{letter} recommended" if given != letter else letter
+    if given not in (None, letter):
+        said = f"{given} {'set' if facts['label'] else 'proposed'}, {said}"
+    needs, waits = tier_needs(given or letter, facts, approvals, now)
+    reason = " ".join(reason.split()).rstrip(".")
+    return f"**Tier:** {said}. {reason}.\n  - {needs}", waits
+
+
+def said_tier(body):
+    """Return the recommended tier and its reason from a summary's Tier line, or None."""
+    line = LINE.search(body)
+    said = SAID.fullmatch(line[1]) if line else None
+    return (said[1], said[2]) if said else None
