@@ -362,6 +362,11 @@ STANDING_ONE = ("**Resolved, still standing:** {}. The code still has it; a main
                 "it by replying in its thread that the team is merging with it.")
 STANDING_MANY = ("**Resolved, still standing:** the code still has these; a maintainer can accept "
                  "one by replying in its thread that the team is merging with it.")
+SETTLED_LINE = "**Settled while this review ran:**"
+SETTLED_SUMMARY = "Everything my earlier reviews left open was settled while this one ran."
+SETTLED_NEXT = "A maintainer can review and merge this."
+SETTLED_FOLD = "What I wrote before that"
+FIX_VERDICTS = ("Merge after small fixes", "Needs more work")
 BOT_ACTOR = "kodi-review"
 RELEASES_QUERY = """query($sha: String!) { repository(owner: "xbmc", name: "xbmc") {
   kodi21: ref(qualifiedName: "refs/heads/Omega") { compare(headRef: $sha) { status } }
@@ -2292,6 +2297,35 @@ def load_prior():
     return prior if isinstance(prior, list) else []
 
 
+def settled_meanwhile(prior):
+    """Return earlier findings, any an answer settled since prep updated, and the updated ones."""
+    waiting = {f.get("id") for f in prior if f.get("status", "open") == "open" or f.get("recheck")}
+    if not waiting:
+        return prior, []
+    try:
+        threads = pr_threads(REPO, int(os.environ["FORK_PR"]))
+    except (urllib.error.URLError, RuntimeError) as err:
+        print(f"Could not check for findings settled meanwhile: {err}")
+        return prior, []
+    now = {t["id"]: found[0] for t in threads if (found := thread_finding(t))}
+    current = [dict(f, status=now[f["id"]], recheck=False)
+               if f.get("id") in waiting and now.get(f["id"]) in ("accepted", "withdrawn") else f
+               for f in prior]
+    return current, [f for f, was in zip(current, prior, strict=True) if f is not was]
+
+
+def refitted(result, meanwhile, left) -> dict:
+    """Refit a core verdict to the findings still left, and its summary and Next when none are."""
+    if not meanwhile or REPO in ADDON_REPOS or result["verdict"] not in FIX_VERDICTS:
+        return result
+    if left:
+        return result | {"verdict": FIX_VERDICTS[0]}
+    # a bold Next here would take the later edits of the real Next line
+    before = f"{result['summary']}\n\nNext: {result['next_step']}"
+    return result | {"verdict": "Ready to merge", "next_step": SETTLED_NEXT,
+                     "summary": f"{SETTLED_SUMMARY}\n\n{closed_fold(SETTLED_FOLD, before)}"}
+
+
 def finding_spots(prior, fixed, statuses=("open",)):
     """Map each unfixed earlier finding's file and line to its severity, open ones by default."""
     spots = {}
@@ -2472,7 +2506,8 @@ def labels_text(problems, suggested):
 def status_lines(status, result):
     """Format the Where it stands lines, skipping any with nothing to say."""
     compat = list(dict.fromkeys((status.get("compat") or []) + (result.get("breaks") or [])))
-    lines = [listed("**Compatibility:** {}", "**Compatibility:**", compat),
+    lines = [listed(SETTLED_LINE + " {}", SETTLED_LINE, status.get("meanwhile") or []),
+             listed("**Compatibility:** {}", "**Compatibility:**", compat),
              listed(STANDING_ONE, STANDING_MANY, status.get("standing") or [])]
     lines.append(reviews_line(status.get("reviews")))
     lines.append(builds_line(status.get("builds") or {}))
@@ -3172,7 +3207,7 @@ def post_standing_reply(finding, body):
 
 
 def standing_lines(standing):
-    """Link each standing finding by its title, for the summary."""
+    """Link each given finding by its title, for the summary."""
     lines = []
     for finding in standing:
         title = REDIRECTED.sub(r"\1", finding["finding"].split("\n", 1)[0]).strip("*")
@@ -3221,7 +3256,7 @@ def cmd_post():
     result = load_result()
     if posted_no_review(result) or result is None:
         return
-    prior = load_prior()
+    prior, meanwhile = settled_meanwhile(load_prior())
     listed = {f.get("id") for f in prior if f.get("status", "open") == "open" or f.get("recheck")}
     fixed = [tid for tid in dict.fromkeys(result.get("fixed") or []) if tid in listed]
     withdrawn = withdrawn_findings(prior, result, listed, fixed)
@@ -3237,6 +3272,7 @@ def cmd_post():
              else CHANGES_SCOPE if (RUN_DIR / "new.diff").exists() else "")
     still_open = [{"severity": severity} for severity in finding_spots(prior, settled).values()]
     still_open += [{"severity": f["severity"]} for f in standing]
+    result = refitted(result, meanwhile, result["findings"] + still_open)
     answers = claim_answers(result)
     rulings = wrong_rulings(load_addon_check(), answers, result)
     earlier = summary_comments(notes=True)
@@ -3245,6 +3281,8 @@ def cmd_post():
                   format=posted_format(load_format(), head), claims=claim_lines(answers),
                   addon=standing_errors(load_addon_check(), answers, result),
                   standing=standing_lines(standing), held=held_since(earlier),
+                  meanwhile=[f"{line}, {f['status']}" for line, f in
+                             zip(standing_lines(meanwhile), meanwhile, strict=True)],
                   own=own_mark(load_facts()))
     summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open,
                                     len(withdrawn)))

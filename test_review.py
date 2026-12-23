@@ -2235,6 +2235,7 @@ class PriorTests(unittest.TestCase):
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "summary_comments", return_value=[]), \
                 mock.patch.object(review, "changed_files", return_value=[]), \
+                mock.patch.object(review, "pr_threads", return_value=[]), \
                 mock.patch.object(review, "load_prior", return_value=[
                     {"id": "T1", "comment": 11, "finding": "**Minor: A**"},
                     {"id": "T2", "comment": 12, "finding": "**Moderate:** B"}]), \
@@ -2262,6 +2263,7 @@ class PriorTests(unittest.TestCase):
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "summary_comments", return_value=[]), \
                 mock.patch.object(review, "changed_files", return_value=[]), \
+                mock.patch.object(review, "pr_threads", return_value=[]), \
                 mock.patch.object(review, "load_prior", return_value=[
                     {"id": "T1", "comment": 11, "finding": "**Minor: A**"},
                     {"id": "T2", "comment": 12, "finding": "**Serious: B**"}]), \
@@ -2378,6 +2380,7 @@ class MarkFixedTests(unittest.TestCase):
         result = dict(RESULT, fixed=["T1"])
         with mock.patch.object(review, "summary_comments", return_value=[]), \
                 mock.patch.object(review, "changed_files", return_value=[]), \
+                mock.patch.object(review, "pr_threads", return_value=[]), \
                 mock.patch.object(review, "load_prior", return_value=[
                     {"id": "T1", "comment": 11, "finding": "**Minor: A**"}]), \
                 mock.patch.object(review, "request", side_effect=refuse) as request, \
@@ -2386,6 +2389,76 @@ class MarkFixedTests(unittest.TestCase):
                 mock.patch("builtins.print"):
             review.cmd_post()
         self.assertNotIn("1 fixed", request.call_args.args[2]["body"])
+
+
+class SettledMeanwhileTests(unittest.TestCase):
+    """Earlier findings an answer settles between a review's start and its post."""
+
+    PRIOR = [{"id": "T1", "comment": 11, "path": "a.cpp", "line": 2, "status": "open",
+              "finding": "**Moderate: Leak**\n\nWhy."},
+             {"id": "T2", "comment": 12, "path": "a.cpp", "line": 9, "status": "open",
+              "finding": "**Minor: Typo**\n\nWhy."}]
+    ACCEPTED = "**Accepted by dev:** Rare enough.\n\n**Moderate: Leak**\n\nWhy."
+    WITHDRAWN = "**Withdrawn:** It is wanted.\n\n**Minor: Typo**"
+
+    def thread(self, tid, body):
+        """Build a review thread the bot's finding opens."""
+        return {"id": tid, "isResolved": True, "comments": {"nodes": [
+            {"author": {"login": "kodi-review", "__typename": "Bot"}, "body": body}]}}
+
+    def post(self, threads, repo="xbmc/xbmc", **changes):
+        """Post a review whose threads look as given by then; return its requests and summary."""
+        result = dict(RESULT, verdict="Needs more work", summary="Two are left.",
+                      next_step="The author fixes both.", **changes)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "REPO", repo), \
+                mock.patch.object(review, "summary_comments", return_value=[]), \
+                mock.patch.object(review, "changed_files", return_value=[]), \
+                mock.patch.object(review, "load_prior", return_value=self.PRIOR), \
+                mock.patch.object(review, "pr_threads", side_effect=[threads]), \
+                mock.patch.object(review, "request",
+                                  return_value={"body": "**Minor: Typo**"}) as request, \
+                mock.patch("builtins.print"), \
+                mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
+                                             "RESULT": json.dumps(result)}):
+            review.cmd_post()
+        return [c.args for c in request.call_args_list], request.call_args.args[2]["body"]
+
+    def test_all_settled_makes_it_ready(self):
+        """With nothing left the verdict turns ready and the written summary moves into a fold."""
+        calls, body = self.post([self.thread("T1", self.ACCEPTED),
+                                 self.thread("T2", self.WITHDRAWN)], fixed=["T2"])
+        self.assertFalse([c for c in calls if c[0] == "PATCH"])
+        self.assertIn(f"### Ready to merge\n{review.SETTLED_SUMMARY}\n\n<details><summary>"
+                      f"{review.SETTLED_FOLD}</summary>\n\nTwo are left.\n\nNext: The author "
+                      "fixes both.\n\n</details>", body)
+        self.assertIn(f"**Next:** {review.SETTLED_NEXT}", body)
+        link = "https://redirect.github.com/xbmc/xbmc/pull/7#discussion_r1"
+        self.assertIn(f"- {review.SETTLED_LINE}\n  - [Moderate: Leak]({link}1), accepted\n"
+                      f"  - [Minor: Typo]({link}2), withdrawn\n", body)
+        self.assertNotIn("Earlier findings", body)
+
+    def test_one_left_sets_the_verdict(self):
+        """The verdict and counts fit the finding left, under the summary as written."""
+        _, body = self.post([self.thread("T1", self.ACCEPTED)])
+        self.assertIn("### Merge after small fixes · 1 problem (Minor)\nTwo are left.", body)
+        self.assertIn("- **Earlier findings:** 1 still open\n", body)
+        self.assertIn(f"- {review.SETTLED_LINE} [Moderate: Leak]", body)
+
+    def test_failed_lookup_and_a_resolve_leave_the_counts(self):
+        """A lookup GitHub refuses, or a thread only resolved, settles nothing."""
+        for threads in (RuntimeError("no"), [self.thread("T1", "**Moderate: Leak**")]):
+            _, body = self.post(threads)
+            self.assertIn("### Needs more work · 2 problems (1 Moderate, 1 Minor)", body)
+            self.assertNotIn(review.SETTLED_LINE, body)
+
+    def test_addon_verdict_stays(self):
+        """An add-on's verdict stays, as it can rest on a team request; the settled line shows."""
+        _, body = self.post([self.thread("T1", self.ACCEPTED), self.thread("T2", self.WITHDRAWN)],
+                            repo="xbmc/repo-scripts")
+        self.assertIn("### Needs more work\nTwo are left.", body)
+        self.assertIn(review.SETTLED_LINE, body)
 
 
 class RepeatTests(unittest.TestCase):
@@ -2403,6 +2476,7 @@ class RepeatTests(unittest.TestCase):
         with mock.patch.object(review, "summary_comments", return_value=[]), \
                 mock.patch.object(review, "changed_files", return_value=files), \
                 mock.patch.object(review, "load_prior", return_value=prior), \
+                mock.patch.object(review, "pr_threads", return_value=[]), \
                 mock.patch.object(review, "request") as request, \
                 mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
                                              "RESULT": json.dumps(result)}):
@@ -2427,6 +2501,7 @@ class RepeatTests(unittest.TestCase):
         with mock.patch.object(review, "summary_comments", return_value=[]), \
                 mock.patch.object(review, "changed_files", return_value=files), \
                 mock.patch.object(review, "load_prior", return_value=prior), \
+                mock.patch.object(review, "pr_threads", return_value=[]), \
                 mock.patch.object(review, "request") as request, \
                 mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
                                              "RESULT": json.dumps(result)}):
@@ -2447,6 +2522,7 @@ class RepeatTests(unittest.TestCase):
         with mock.patch.object(review, "summary_comments", return_value=[]), \
                 mock.patch.object(review, "changed_files", return_value=files), \
                 mock.patch.object(review, "load_prior", return_value=prior), \
+                mock.patch.object(review, "pr_threads", return_value=[]), \
                 mock.patch.object(review, "request") as request, \
                 mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
                                              "RESULT": json.dumps(result)}):
@@ -6194,6 +6270,7 @@ class StandingTests(unittest.TestCase):
                 mock.patch.object(review, "summary_comments", return_value=[]), \
                 mock.patch.object(review, "changed_files", return_value=[]), \
                 mock.patch.object(review, "load_prior", return_value=prior), \
+                mock.patch.object(review, "pr_threads", return_value=[]), \
                 mock.patch.object(review, "request", return_value={}) as request, \
                 mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
                                              "CAN_RESOLVE": "true",
