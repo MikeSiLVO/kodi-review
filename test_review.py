@@ -1524,14 +1524,15 @@ class KnowledgeTests(unittest.TestCase):
         self.assertNotIn("Earlier findings", review.summary_text(result, {}, "f" * 40, [], ""))
 
     def test_set_aside(self):
-        """Set-aside problems fold under Next with reasons, five at most; none adds no fold."""
+        """Moderate set-asides fold under Next with reasons, five at most; none adds no fold."""
         aside = [{"title": f"Problem {n}.", "severity": "Moderate", "why": f"Reason {n}."}
                  for n in range(1, 7)]
         text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
-        self.assertIn("**Next:** A team member merges it.\n\n<details><summary>Also seen, not "
-                      "blocking (5)</summary>\n\n- **Problem 1.** Reason 1.\n- **Problem 2.** "
-                      "Reason 2.\n- **Problem 3.** Reason 3.\n- **Problem 4.** Reason 4.\n- "
-                      "**Problem 5.** Reason 5.\n\n</details>\n\n---\n\n", text)
+        self.assertIn(f"**Next:** A team member merges it.\n\n{review.OUTSIDE_LEAD}\n\n<details>"
+                      "<summary>5 moderate</summary>\n\n- **Problem 1.** Reason 1.\n- "
+                      "**Problem 2.** Reason 2.\n- **Problem 3.** Reason 3.\n- "
+                      "**Problem 4.** Reason 4.\n- **Problem 5.** Reason 5.\n\n</details>\n\n---"
+                      "\n\n", text)
         self.assertNotIn("Problem 6", text)
         self.assertNotIn("<details>", review.summary_text(dict(RESULT, set_aside=[]), {},
                                                           "f" * 40, [], ""))
@@ -1573,32 +1574,41 @@ class KnowledgeTests(unittest.TestCase):
                       "already in the repo's copy: Key in the log.** client.py:9.\n- **Glitch 1.** "
                       "a.py:1.\n", text)
         self.assertNotIn("Glitch 5", text)
-        self.assertNotIn(review.OUTSIDE_TITLE, text)
+        self.assertNotIn(review.OUTSIDE_LEAD, text)
         self.assertTrue(text.startswith("### No new rule breaches or serious problems found\n"))
 
     def test_serious_set_aside(self):
-        """Serious set-asides show unfolded with advice, uncapped; the fold counts the rest."""
-        aside = [{"title": f"Crash {n}.", "severity": "Serious", "why": f"Base a.cpp:{n}."}
-                 for n in range(1, 7)] + [{"title": "Glitch", "severity": "Moderate",
-                                           "why": "Base b.cpp:9."}]
+        """Serious set-asides come first and uncapped, each a fold titled with its problem."""
+        aside = [{"title": "Glitch", "severity": "Moderate", "why": "Base b.cpp:9."}] + [
+            {"title": f"Crash {n}.", "severity": "Serious", "why": f"Base a.cpp:{n}."}
+            for n in range(1, 7)]
         text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
-        self.assertIn("**Next:** A team member merges it.\n\n**Outside this pull request:** "
-                      "Crash 1. Base a.cpp:1. Worth fixing in a pull request of its own.\n\n", text)
-        self.assertIn("**Outside this pull request:** Crash 6. Base a.cpp:6. Worth fixing in a "
-                      "pull request of its own.\n\n<details><summary>Also seen, not blocking (1)"
-                      "</summary>\n\n- **Glitch.** Base b.cpp:9.\n\n</details>", text)
+        self.assertIn(f"**Next:** A team member merges it.\n\n{review.OUTSIDE_LEAD}\n\n<details>"
+                      "<summary><b>Serious:</b> Crash 1.</summary>\n\nBase a.cpp:1.\n\n</details>"
+                      "\n\n<details><summary><b>Serious:</b> Crash 2.</summary>", text)
+        self.assertIn("Crash 6.</summary>\n\nBase a.cpp:6.\n\n</details>\n\n<details><summary>1 "
+                      "moderate</summary>\n\n- **Glitch.** Base b.cpp:9.\n\n</details>\n\n", text)
         self.assertTrue(text.startswith("### Ready to merge\n"))
 
+    def test_a_serious_title_is_plain(self):
+        """A serious title has no code marks, links or pings, in the posted text either."""
+        fold = review.serious_fold({"title": "`a<b>` from #31308 stops @someone",
+                                    "why": "See #7000."})
+        line = "<summary><b>Serious:</b> a&lt;b> from PR 31308 stops @\u200bsomeone.</summary>"
+        self.assertIn(line, fold)
+        self.assertIn(line, review.unlinked(fold))
+        self.assertIn("See [PR 7000](https://redirect.github.com/", review.unlinked(fold))
+
     def test_a_set_aside_with_an_open_fix_names_it(self):
-        """A set-aside problem an open PR looks to fix names it, a serious one with no advice."""
+        """A set-aside problem an open PR looks to fix names it, whatever its severity."""
         aside = [{"title": "Crash", "severity": "Serious", "why": "Base a.cpp:1.",
                   "open_pr": 31308},
                  {"title": "Glitch", "severity": "Moderate", "why": "Base b.cpp:9.",
                   "open_pr": 29920}]
         text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
-        self.assertIn("Crash. Base a.cpp:1. Open #31308 looks like it fixes this.\n\n", text)
+        self.assertIn("Crash.</summary>\n\nBase a.cpp:1. Open #31308 looks like it fixes this.\n",
+                      text)
         self.assertIn("- **Glitch.** Base b.cpp:9. Open #29920 looks like it fixes this.\n", text)
-        self.assertNotIn(review.OUTSIDE_ADVICE, text)
         self.assertIn("Open [PR 31308](https://redirect.github.com/xbmc/xbmc/pull/31308) looks",
                       review.unlinked(text))
 
@@ -4964,7 +4974,7 @@ class FollowUpTests(unittest.TestCase):
                               ("Same fix.", " Original master PR not found."),
                               ("The Backport already open is enough.", "")):
             own = "- **Kodi 22 (Piers):** Yes, for 22.0. " + reason
-            aside = f"**{review.OUTSIDE_TITLE}:** Crash. Base a.cpp:1."
+            aside = "**Outside this pull request:** Crash. Base a.cpp:1."
             body = (f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\n{aside} "
                     f"{review.OUTSIDE_ADVICE}\n\n{own}{facts}\n- **Labels:** none")
             with tempfile.TemporaryDirectory() as tmp, \

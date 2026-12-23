@@ -279,8 +279,8 @@ UNBUILT = re.compile(r"(?:.*/)?(?:\.clang-format|\.gitignore|README\.md)"
                      r"|(?:\.github|addons|docs|system/shaders)/.*|system/.*\.xml")
 FAILED = {"failure", "error", "timed_out", "action_required", "startup_failure"}
 SEVERITIES = ("Serious", "Moderate", "Minor")
-KEPT = re.compile(r"(```.*?```|`[^`\n]*`|\[[^\]\n]*\]\(https://redirect\.github\.com/[^)\s]*\))",
-                  re.S)
+KEPT = re.compile(r"(```.*?```|`[^`\n]*`|\[[^\]\n]*\]\(https://redirect\.github\.com/[^)\s]*\)"
+                  r"|<summary><b>Serious:</b>[^\n]*</summary>)", re.S)
 REDIRECTED = re.compile(r"\[([^\]\n]*)\]\(https://redirect\.github\.com/[^)\s]*\)")
 REF = re.compile(r"(?<![\w.-])(?:https?://)?(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(pull|issues)/"
                  r"(\d+)(?:/[\w/-]*)?(?:[?#][\w=&-]*)?"
@@ -429,7 +429,6 @@ LOGGED_FINDING = ("Thanks, logged in [issue {}]({}) to improve my reviews. To as
                   "finding or dispute it, just reply here, no command needed.")
 LOGGED_THREAD = "Thanks, logged in [issue {}]({})."
 LOGGED_LOOSE = "@{}, thanks, your feedback is logged in [issue {}]({})."
-SET_ASIDE_TITLE = "Also seen, not blocking"
 ADDON_ASIDE_TITLE = "Also noticed"
 ADDON_ASIDE_NOTE = ("Spotted along the way. This review checks the add-on rules and looks for "
                     "crashes, hangs, data loss and security problems; it doesn't review the code "
@@ -449,7 +448,8 @@ QUESTIONS_FOLD = re.compile(rf"<details><summary>{QUESTIONS_TITLE} \(\d\)</summa
 QUESTION_LINE = re.compile(r"^\d\. \*\*.+$", re.M)
 QUESTION_ANSWER = re.compile(r"@kodi-review[\s,:.!]*feedback\b|\bquestion\s*#?\d", re.I)
 QUESTIONS_THEN = "Questions in the review summary at that time:"
-OUTSIDE_TITLE = "Outside this pull request"
+OUTSIDE_LEAD = ("**Outside this pull request:** not caused by this change, and no reason to hold "
+                "it up.")
 OLD_CODE = "*This code was here before your pull request. It counts because {}.*"
 OUTSIDE_ADVICE = "Worth fixing in a pull request of its own."
 OUTSIDE_OPEN = "Open #{} looks like it fixes this."
@@ -3075,14 +3075,21 @@ def open_fix(aside):
     return OUTSIDE_OPEN.format(aside["open_pr"]) if aside.get("open_pr") else ""
 
 
+def serious_fold(aside):
+    """Format a serious set-aside as a fold titled with the problem."""
+    # GitHub renders no Markdown in a fold's title
+    title = unlinked(aside["title"].replace("`", "").replace("<", "&lt;"))
+    title = LINKED.sub(r"\1", title).rstrip(".")
+    return closed_fold(f"<b>Serious:</b> {title}.", f"{aside['why']} {open_fix(aside)}".rstrip())
+
+
 def aside_parts(aside):
-    """Format a core review's set-asides: serious unfolded with open fix or advice, rest folded."""
-    parts = [f"**{OUTSIDE_TITLE}:** {a['title'].rstrip('.')}. {a['why']} "
-             f"{open_fix(a) or OUTSIDE_ADVICE}" for a in aside if a.get("severity") == "Serious"]
+    """Format a core review's set-asides: a fold per serious one, then one for the rest, capped."""
+    parts = [serious_fold(a) for a in aside if a.get("severity") == "Serious"]
     if rest := [a for a in aside if a.get("severity") != "Serious"][:SET_ASIDE_LIMIT]:
-        parts.append(closed_fold(f"{SET_ASIDE_TITLE} ({len(rest)})", "\n".join(
+        parts.append(closed_fold(f"{len(rest)} moderate", "\n".join(
             f"{aside_item(a)} {open_fix(a)}".rstrip() for a in rest)))
-    return parts
+    return [OUTSIDE_LEAD, *parts] if parts else []
 
 
 def addon_aside_fold(aside):
