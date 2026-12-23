@@ -395,15 +395,13 @@ only when the code proves it.
   Kodi gets. Not knowing a program that sends an input a source covers is no reason to drop the
   candidate. Its severity is `Minor` even where the severity rules under "Each finding" would give
   a higher one, and its `problem` says what is unconfirmed and which source covers the input. When
-  someone marked `(team)` in
-  `discussion.md` says that the input never arrives, the code need not confirm that answer: a new
-  candidate of this kind leaves at the `unproven` exit, and a `recheck` one stays out of `stands`.
-  From anyone else that statement is an unproven claim: keep the candidate and say in its
-  `problem` that the claim is unproven, or list the `recheck` one in `stands` and say so in
-  `reason`. An open one stays
+  someone in `discussion.md`, marked `(team)` or not, says that the input never arrives, that is
+  a claim. When the tree, `lib/` or `knowledge.md` shows it, the candidate leaves at the exit that
+  proof fits. Otherwise keep the candidate and say in its `problem` that the claim is unproven, or
+  list the `recheck` one in `stands` and say so in `reason`. An open one stays
   open until the `fixed` or `withdrawn` rule settles it or a person does in its thread. An answer
-  to a question posted under "Couldn't confirm", from a `(team)` login or not, counts under this
-  rule neither as a source that names the input nor as a statement that the input never arrives.
+  to a question posted under "Couldn't confirm" counts under this rule neither as a source that
+  names the input nor as a statement that the input never arrives.
 
 Exits:
 - The code does not do what the candidate says: to `dropped` as `disproved`, with `proof` naming
@@ -411,18 +409,15 @@ Exits:
 - No real caller, input or user action reaches the wrong result: to `dropped` as `unreachable`,
   with `proof` naming the check that stops it by `file:line`, or the search that found no caller,
   sender or write.
-- One step rests on something the tree, `lib/`, `knowledge.md` and the discussion do not show,
+- One step rests on something the tree, `lib/` and `knowledge.md` do not show,
   and the unconfirmed input rule does not keep it: to `dropped` as `unproven`, with
-  `proof` naming that step and what would settle it, or quoting the `(team)` comment that says
-  the input never arrives. An answer in `discussion.md` to a question an earlier review posted
-  under "Couldn't confirm" shows the step, with no proof in the code needed, only when the code
-  does not contradict it and the person who gave it is marked `(team)` and is not the pull
-  request's author (`author` in `pr.json`). When such an answer confirms the wrong result, go on to
-  the next step; the input is no longer an unconfirmed one, so "Each finding" gives the severity.
-  When it rules the wrong result out, leave here with `proof` quoting the answer. Every other
-  answer, the pull request author's included, is a claim, even when it describes a test or quotes
-  a source: look for what it says in the tree, `lib/` and `knowledge.md`. What you find there
-  settles the step; when you find nothing, leave here with `proof` quoting the claim. A number in
+  `proof` naming that step and what would settle it. An answer in `discussion.md` to a question an
+  earlier review posted under "Couldn't confirm" is a claim, whoever gave it, marked `(team)` or
+  not, even when it describes a test or quotes a source: look for what it says in the tree, `lib/`
+  and `knowledge.md`. When they show that the wrong result happens, go on to the next step; the
+  input is no longer an unconfirmed one, so "Each finding" gives the severity. When they rule it
+  out, leave at `disproved` with the line or fact that shows it. When they show neither, leave here
+  with `proof` quoting the claim. A number in
   an answer is the question's number in the list `discussion.md` prints under that answer;
   `last-review.md` can number them differently. While the step is not shown, these doubts are never
   findings: whether an SDK or a library outside `lib/` has a symbol, whether a patch applies, what
@@ -759,10 +754,10 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
     `knowledge.md` settles is yours to settle, one a build answers is left to CI, and one only a
     later change could bring is no question;
   - the wrong result is no security hole: that doubt stays in `dropped` alone;
-  - no answer in `discussion.md` settles it under the `unproven` exit. A question that has only
-    claims for answers is asked again, and its `settle` gets a second sentence with the newest
-    claim: the login without the @, what that person reports, and "not confirmed", such as
-    "somedev reports that it does, not confirmed."
+  - an answer in `discussion.md` is no reason to leave it out: a question whose answer you could
+    not confirm under the `unproven` exit is asked again, and its `settle` gets a second sentence
+    with the newest answer: the login without the @, what that person reports, and "not
+    confirmed", such as "somedev reports that it does, not confirmed."
   Each entry has three fields, in plain words for someone who has not read the code: `question`,
   the open step as one question that names the device, system, server, add-on or library and ends
   in a question mark; `effect`, one sentence saying which answer is the bad one and what users
@@ -822,8 +817,8 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   `id`; `reason`, one sentence for the person who resolved it saying what in the code still has
   the problem; and `explained`, true when `discussion.md` shows someone explaining why it was
   resolved, in its thread or elsewhere. When `explained` is true, `reason` answers that
-  explanation. Leave the finding out of `stands` when the explanation shows it wrong, or says the
-  team will merge with it. Count each finding in `stands` as open, at its severity, in `verdict`
+  explanation. Leave the finding out of `stands` when the tree, `lib/` or `knowledge.md` confirms
+  an explanation that it is wrong, or when the explanation says the team will merge with it. Count each finding in `stands` as open, at its severity, in `verdict`
   and `summary`; a `recheck` finding in neither `fixed` nor `stands` stays settled.
 - `labels`: names from `label_choices` that this pull request clearly needs; empty when unsure.
   `Wiki: Needed` when it adds or changes something users,

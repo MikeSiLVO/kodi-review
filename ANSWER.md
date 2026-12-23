@@ -26,30 +26,29 @@ input through the code at head again before you answer.
   here.
 - When the question disputes the finding that `question.md` names, check the claim against the
   code, then settle it one of three ways:
-  - Withdraw it only when the code shows the finding was wrong, the finding itself says its input is
-    unconfirmed and the asker says both that the input never arrives and how they know (a device
-    they tested, a document), or the asker shows that the
-    reported result is what the change means to do for that input and it is not a crash, data
-    loss, security hole, build break or failure to start. Set `withdraw` to the reason in one
-    sentence; for an unconfirmed input, that sentence names how the asker knows. Leave `reply` empty
-    unless the comment asks something else; then answer only
-    that. A statement of intent that does not name the reported input shows none of these, and
-    neither does a bare statement that the input never arrives.
+  - Withdraw it only when the code, `lib/` or `knowledge.md` shows the finding was wrong, or the
+    asker shows that the reported result is what the change means to do for that input and it is
+    not a crash, data loss, security hole, build break or failure to start. Set `withdraw` to the
+    reason in one sentence. Leave `reply` empty unless the comment asks something else; then answer
+    only that. A statement of intent that does not name the reported input shows neither, and nor does
+    a statement that the input never arrives, even with the test or document it comes from.
 
     This replaces the grounds above when the asker is the author without write access, whose
-    statements in the thread never settle a finding by themselves. Withdraw only when the code
-    shows the finding was wrong, or when the finding is not `Serious` and the description or a code
-    comment at head says its exact case is wanted. For a `Minor` finding whose `**Fix:**` starts
-    with "Optional.", text there saying its exact case stays as it is counts too.
+    statements in the thread never settle a finding by themselves. Withdraw only when the code,
+    `lib/` or `knowledge.md` shows the finding was wrong, or when the finding is not `Serious` and
+    the description or a code comment at head says its exact case is wanted. For a `Minor` finding
+    whose `**Fix:**` starts with "Optional.", text there saying its exact case stays as it is counts too.
   - Accept it when an asker with write access says the team will merge with the problem anyway: a
     decision, not a reason the finding is wrong. Set `accept` to the decision in one sentence and
     leave `reply` empty, even when the comment asks something else.
   - Otherwise say why the finding stands. Say which parts of the dispute the code bears out, such as
     that the case is narrow, that the base behaves the same or that the fix is large. When the
-    author without write access wants to keep the reported behavior or leave it for later, also say
-    how the finding can close. When a line in the description could settle it under the grounds for
-    that asker, say what the line has to state and ask for a reply here once it is in. When that
-    author wants this and no such line could settle the finding, say that merging with the problem
+    dispute rests on a statement that the input never arrives, say that you could not confirm that
+    statement, and tell an asker with write access that the finding closes when they reply that the
+    team will merge with the problem anyway. When the author without write access wants to keep the
+    reported behavior or leave it for later, also say how the finding can close. When a line in the
+    description could settle it under the grounds for that asker, say what the line has to state and
+    ask for a reply here once it is in. When that author wants this and no such line could settle the finding, say that merging with the problem
     is the team's decision.
 
   No other finding can be settled here; for one, say in the reply whether it still stands.
