@@ -2957,13 +2957,31 @@ class TriggerTests(unittest.TestCase):
             self.assertIsNone(self.run_trigger(self.comment(body=body), mode=mode)[1], body)
 
     def test_feedback_reads_as_the_relay_reads_it(self):
-        """Feedback opening a comment is the command, on one line or two; words before it ask."""
+        """Feedback opening a line is the command below no other one; mid-line it asks."""
         for body, asked in (("@kodi-review feedback the keys are public", "feedback"),
                             ("@kodi-review feedback\nthe keys are public", "feedback"),
+                            ("Fixed.\r\n\r\n@kodi-review feedback question 1: no", "feedback"),
+                            ("Thanks @kodi-review.\n@kodi-review: feedback wrong", "feedback"),
+                            ("Fixed.\n\n@kodi-review commits", "answer"),
+                            ("Fixed.\n\n@kodi-review", "answer"),
+                            ("@kodi-review thanks!\n@kodi-review feedback wrong", "feedback"),
+                            ("@kodi-review review\n@kodi-review feedback wrong", "review"),
+                            ("Why?\n> @kodi-review feedback x\n`@kodi-review feedback` "
+                             "@kodi-review", "answer"),
                             ("About this, @kodi-review feedback wrong", "answer")):
             said = review.spoken(body)
             self.assertEqual(review.asked_command(said, review.BOT_MENTION.search(said)), asked,
                              body)
+
+    def test_feedback_text_starts_at_the_command_the_asker_wrote(self):
+        """A command in code, a quote or an HTML comment above the asker's own is passed over."""
+        old = "@kodi-review feedback old"
+        for above in (f"```\n{old}\n```\n", f"> {old}\n\n", f"<!--\n{old}\n-->\n",
+                      f"<!-- {old} --> ", f"See `{old}`.\r\n\r\n", "Fixed.\n"):
+            body = f"{above}@kodi-review feedback: question 1: no.\n\n```\nlog\n```\n"
+            self.assertEqual(review.command_text(body), "question 1: no.\n\n```\nlog\n```", above)
+        self.assertEqual(review.command_text("@kodi-review feedback\n> Is it?\nNo"), "> Is it?\nNo")
+        self.assertEqual(review.command_text("@kodi-review feedback."), "")
 
     def test_anyone_may_ask_for_help_and_gets_no_reaction(self):
         """Help alone after the mention asks for the command list, from anyone, with no 👀."""
@@ -5364,6 +5382,10 @@ class FeedbackTests(unittest.TestCase):
                          "xbmc/xbmc/pull/7#issuecomment-5")
         self.assertEqual(posted[1][0][1:], ("/repos/xbmc/xbmc/issues/comments/5/reactions",
                                             {"content": "+1"}))
+        later = "Fixed `@kodi-review feedback` too.\r\n\r\n@kodi-review feedback question 1: no"
+        calls, _ = self.run_feedback(kind="feedback", comment="issue/5", body=later)
+        self.assertIn("\n\n> question 1: no\n\n",
+                      next(c for c in calls if c[0][0] == "POST")[0][2]["body"])
         calls, _ = self.run_feedback(kind="feedback", comment="review/5", body=said)
         posted = [c for c in calls if c[0][0] == "POST"]
         self.assertEqual(posted[0][0][2]["title"], "Feedback from dev on xbmc/xbmc PR 7")

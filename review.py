@@ -531,7 +531,7 @@ SKIN_ASK = re.compile(r"[\s,:.!]*skin\b", re.I)
 ADDON_ASK = re.compile(r"[\s,:.!]*addon\b", re.I)
 FULL_ASK = re.compile(r"[\s,:.!]*full\b", re.I)
 FEEDBACK_ASK = re.compile(r"[\s,:.!]*feedback\b", re.I)
-FEEDBACK_WORDS = re.compile(r"(?<![\w-])@kodi-review[\s,:.!]*feedback\b[\s,:.!]*", re.I)
+FEEDBACK_LATER = re.compile(r"^[ \t]*@kodi-review[\s,:.!]*feedback\b", re.I | re.M)
 LEADING_QUOTES = re.compile(r"(?:[ \t]*(?:>[^\n]*)?\n)*")
 AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
@@ -3972,15 +3972,14 @@ def check_asks_here(comment, kind, mention, reply):
 
 
 def asked_command(body, mention):
-    """Return the command a mention opens the comment with, else "answer" for a question."""
-    if not mention or body[:mention.start()].strip():
-        return "answer"
+    """Return the command opening the comment, else feedback if it opens a line, else "answer"."""
+    opens = mention and not body[:mention.start()].strip()
     for asked, pattern in (("format", FORMAT_ASK), ("help", HELP_ASK), ("status", STATUS_ASK),
                            ("skin", SKIN_ASK), ("addon", ADDON_ASK), ("full", FULL_ASK),
                            ("feedback", FEEDBACK_ASK), ("review", REVIEW_ASK)):
-        if pattern.match(body, mention.end()):
+        if opens and pattern.match(body, mention.end()):
             return asked
-    return "answer"
+    return "feedback" if FEEDBACK_LATER.search(body) else "answer"
 
 
 def refuse_thread():
@@ -5754,10 +5753,11 @@ def log_comment_feedback(login, number, thread, team):
 
 
 def command_text(body):
-    """Return the words after a feedback command, the quoted lines above it dropped."""
-    rest = LEADING_QUOTES.sub("", body, count=1)
-    words = FEEDBACK_WORDS.search(rest)
-    return rest[words.end():].strip() if words else ""
+    """Return the words after the feedback command, one in a quote or code passed over."""
+    # blanks keep every offset as it is in the comment
+    said = QUOTED.sub(lambda part: re.sub(r"[^\n]", " ", part[0]), body)
+    words = FEEDBACK_LATER.search(said)
+    return body[words.end():].lstrip(" \t\r\n,:.!").rstrip() if words else ""
 
 
 def log_command_feedback():

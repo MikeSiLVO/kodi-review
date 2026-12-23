@@ -958,10 +958,17 @@ test("feedback opening a comment is a command for anyone, closed threads and ski
     }
   });
 
-test("feedback reads as review.py reads it, on one line or two; words before it ask", () => {
+test("feedback reads as review.py reads it, opening a line below no other command", () => {
   const base = issueComment();
   for (const [body, mode] of [["@kodi-review feedback the keys are public", "feedback"],
     ["@kodi-review feedback\nthe keys are public", "feedback"],
+    ["Fixed.\r\n\r\n@kodi-review feedback question 1: no", "feedback"],
+    ["Thanks @kodi-review.\n@kodi-review: feedback wrong", "feedback"],
+    ["Fixed.\n\n@kodi-review commits", "answer"],
+    ["Fixed.\n\n@kodi-review", "answer"],
+    ["@kodi-review thanks!\n@kodi-review feedback wrong", "feedback"],
+    ["@kodi-review review\n@kodi-review feedback wrong", "review"],
+    ["Why?\n> @kodi-review feedback x\n`@kodi-review feedback` @kodi-review", "answer"],
     ["About this, @kodi-review feedback wrong", "answer"]]) {
     const payload = issueComment({ comment: { ...base.comment, body } });
     assert.equal(trigger("issue_comment", payload, REPOS).mode, mode, body);

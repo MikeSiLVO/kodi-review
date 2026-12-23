@@ -7,6 +7,7 @@ const SKIN_ASK = /^[\s,:.!]*skin\b/i;
 const ADDON_ASK = /^[\s,:.!]*addon\b/i;
 const FULL_ASK = /^[\s,:.!]*full\b/i;
 const FEEDBACK_ASK = /^[\s,:.!]*feedback\b/i;
+const FEEDBACK_LATER = /^[ \t]*@kodi-review[\s,:.!]*feedback\b/im;
 const AGAIN = /\bagain\b/i;
 const QUOTED = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`|<!--[\s\S]*?-->|^[ \t]*>[^\n]*/gm;
 
@@ -158,13 +159,15 @@ function repoRefuses(mode, onIssue, skinRepo, addonRepo) {
   return repoRule || ((onIssue || skinRepo) && (!SKIN_REPO_MODES.has(mode) || !skinRepo));
 }
 
-/** Return what a comment asks for and the text after its mention, or null without a mention. */
+/** Return what a comment asks for and the text after its first mention, or null without one. */
 function askIn(body) {
   const words = spoken(body || "");
   const at = MENTION.exec(words)?.index;
   if (at === undefined) return null;
   const after = words.slice(at + "@kodi-review".length);
-  return { mode: words.slice(0, at).trim() ? "answer" : askedCommand(after), after };
+  const opening = words.slice(0, at).trim() ? "answer" : askedCommand(after);
+  const later = opening === "answer" && FEEDBACK_LATER.test(words);
+  return { mode: later ? "feedback" : opening, after };
 }
 
 /** Whether the event brings an ask: a new comment, or its writer's edit to ask something else. */
