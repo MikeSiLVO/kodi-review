@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "List the deliveries to replay without replaying them"
+        description: "List the deliveries to replay and the runs to rerun without starting them"
         type: boolean
         default: false
 
@@ -29,4 +29,22 @@ jobs:
           APP_CLIENT_ID: ${{ vars.KODI_REVIEW_CLIENT_ID }}
           APP_KEY: ${{ secrets.KODI_REVIEW_APP_KEY }}
           DRY_RUN: ${{ inputs.dry_run }}
-        run: python3 redeliver.py
+        run: python3 redeliver.py deliveries
+
+  rerun:
+    if: github.repository == 'MikeSiLVO/kodi-review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rerun the recent review runs that failed in setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: python3 redeliver.py runs

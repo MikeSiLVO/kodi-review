@@ -134,14 +134,14 @@ Each add-on check rule whose errors a review shows wrong gets one issue in this 
 | `test_preflight.py` | Offline tests: `python3 -m unittest test_preflight` |
 | `commits.py` | Posts the commits check, updates the summary's Commits check line and tells the relay which head it checked |
 | `test_commits.py` | Offline tests: `python3 -m unittest test_commits` |
-| `redeliver.py` | Replays the App's webhook deliveries from the last two hours that never got through, run by `redeliver.yml`, which the relay starts every 10 minutes |
+| `redeliver.py` | Replays the App's webhook deliveries from the last two hours that never got through, and reruns once the failed jobs of a review run from that time that stopped in its setup, before the model or a post, unless a later run took over. Run by `redeliver.yml`, which the relay starts every 10 minutes |
 | `test_redeliver.py` | Offline tests: `python3 -m unittest test_redeliver` |
 | `kdkcheck.py` | Tries a kdk build on pinned real skins through the skin check and diffs it with the last run: `python3 kdkcheck.py` |
 | `relay/worker.mjs` | The Cloudflare Worker that turns mentions, replies, openings, pushes, label changes, approvals and change requests into runs, refreshes a summary when its test builds finish or a backport's master pull requests change, starts waiting reviews when they are due, starts the redelivery job every 10 minutes, rechecks the commits of recent pull requests once a day and starts `feedback.yml` for each new 👎 on a finding, its still-standing reply, a check or a summary, and for each feedback command |
 | `relay/wrangler.toml` | The Worker's address and settings |
 | `relay/schema.sql` | The Worker's D1 tables |
 | `relay/worker.test.mjs` | Worker tests: `node --test relay/worker.test.mjs` |
-| `.github/workflows/` | `review.yml` runs every review, check and answer, `feedback.yml` handles a 👎 or a feedback command, `ruling.yml` logs a wrong add-on check result by hand, `redeliver.yml` replays missed deliveries, `tests.yml` runs the tests and `packages.yml` compares the pinned packages with Ubuntu's and the clang-format and lxml pins with PyPI's each week |
+| `.github/workflows/` | `review.yml` runs every review, check and answer, `feedback.yml` handles a 👎 or a feedback command, `ruling.yml` logs a wrong add-on check result by hand, `redeliver.yml` replays missed deliveries and reruns runs that failed in setup, `tests.yml` runs the tests and `packages.yml` compares the pinned packages with Ubuntu's and the clang-format and lxml pins with PyPI's each week |
 | `vendor/` | bubblewrap and socat for Ubuntu 24.04 and the kdk and lxml wheels, all checked against `SHA256SUMS` before install, and the hash pins for the clang-format and git-clang-format wheels |
 
 ## Security
@@ -156,5 +156,5 @@ The reviewer reads code and text written by strangers, so it gets as little as p
 - A summary of the model's thinking, with its replies, tool calls and how much of its usage limits was used, is kept for 90 days with each review and answer, to find out why it missed something. It is an artifact of the run, encrypted so only the maintainer can read it.
 - A skin check reads strangers' files, so the job that fetches and checks them holds no App token; a separate job posts the result. A download must be https to a public address, under 200 MB, and unpack to under 600 MB and 30,000 files with no links or paths outside its folder.
 - kdk runs in bubblewrap with no network, no environment, a read-only skin and one writable folder for its report, and ignores config files in the skin. If the sandbox cannot start, nothing is checked. Text from the skin is posted inside code spans.
-- The redelivery job holds the App's key, runs only this repo's own code on a schedule, and reads nothing but the App's list of deliveries: ids, events and status codes, no pull request content.
+- The redelivery job holds the App's key, runs only this repo's own code on a schedule, and reads nothing but the App's list of deliveries: ids, events and status codes, no pull request content. The rerun job beside it holds no App key: its token can only read this repo and manage its Actions runs, and it reads run titles, step names and results.
 - The job that tells the relay a head's commits are checked holds only a GitHub OIDC token for the relay and no App token. The relay accepts the token only from `review.yml` on this repo's main branch, and the report can only mark a head of a listed repo as checked.

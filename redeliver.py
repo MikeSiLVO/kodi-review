@@ -1,4 +1,4 @@
-"""Redeliver: replay the App's recent webhook deliveries that no attempt got through."""
+"""Redeliver: replay the App's missed webhook deliveries and rerun runs that failed in setup."""
 
 import base64
 import json
@@ -16,6 +16,10 @@ WINDOW = timedelta(hours=2)
 # each below its 10, 10, 20 or 40 minute gap, runs don't start exactly 10 minutes apart
 WAITS = tuple(timedelta(minutes=wait) for wait in (0, 5, 15, 35))
 NEXT_PAGE = re.compile(r'<([^>]+)>;\s*rel="next"')
+RERUN_WAIT = timedelta(minutes=10)
+SETUP_STEP = re.compile(
+    r"Set up job$|(Check out|Find the commits|Get|Install|Look up|Prepare|Wait for) ")
+MODEL_STEPS = {"Review", "Find the cause in the logs", "Explain the failure"}
 
 
 def part(data):
@@ -36,7 +40,7 @@ def app_jwt(client_id, key, now):
 
 
 def call(method, url, token):
-    """Call the App API as the App; return the decoded JSON and the next page's URL or None."""
+    """Call the GitHub API; return the decoded JSON and the next page's URL or None."""
     req = urllib.request.Request(
         url if url.startswith("http") else API + url, method=method,
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -79,9 +83,48 @@ def undelivered(attempts, now):
     return owed
 
 
-def main():
+def failed_once(runs, now):
+    """Return first tries that failed a wait ago, unless a later run has the same title."""
+    ended = f"{now - RERUN_WAIT:%Y-%m-%dT%H:%M:%SZ}"
+    latest = {run["display_title"]: run for run in sorted(runs, key=lambda run: run["created_at"])}
+    return [run for run in latest.values() if run["conclusion"] == "failure"
+            and run["run_attempt"] == 1 and run["updated_at"] <= ended]
+
+
+def failed_in_setup(jobs):
+    """Whether every failed job stopped in its setup, with no model work or post to repeat."""
+    failed = [job for job in jobs if job["conclusion"] == "failure"]
+    for job in failed:
+        ran = [step for step in job["steps"] if step["conclusion"] in ("success", "failure")]
+        broke = next((step["name"] for step in ran if step["conclusion"] == "failure"), "")
+        if not SETUP_STEP.match(broke) or MODEL_STEPS & {step["name"] for step in ran}:
+            return False
+    return bool(failed)
+
+
+def rerun(now):
+    """Rerun the failed jobs of recent runs that failed in setup, or list the runs on a dry run."""
+    token, actions = os.environ["GH_TOKEN"], f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions"
+    since = f"{now - WINDOW:%Y-%m-%dT%H:%M:%SZ}"
+    listed, _ = call("GET", f"{actions}/workflows/review.yml/runs?branch=main&per_page=100"
+                     f"&created=%3E%3D{since}", token)
+    runs = (listed or {}).get("workflow_runs", [])
+    failed = failed_once(runs, now)
+    print(f"{len(runs)} runs since {since}, {len(failed)} failed once")
+    for run in failed:
+        listed, _ = call("GET", f"{actions}/runs/{run['id']}/jobs?per_page=100", token)
+        what = f"{run['display_title']}: {run['html_url']}"
+        if not failed_in_setup((listed or {}).get("jobs", [])):
+            print(f"left alone {what}")
+        elif os.environ.get("DRY_RUN") == "true":
+            print(f"would rerun {what}")
+        else:
+            call("POST", f"{actions}/runs/{run['id']}/rerun-failed-jobs", token)
+            print(f"rerun {what}")
+
+
+def replay(now):
     """Replay recent events owed a retry, or list them on a dry run; exit 1 if a replay fails."""
-    now = datetime.now(timezone.utc)
     token = app_jwt(os.environ["APP_CLIENT_ID"], os.environ["APP_KEY"], int(now.timestamp()))
     since = now - WINDOW
     attempts = recent(token, since)
@@ -106,4 +149,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    {"deliveries": replay, "runs": rerun}[sys.argv[1]](datetime.now(timezone.utc))

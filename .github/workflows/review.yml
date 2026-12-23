@@ -1,4 +1,5 @@
 name: kodi-review
+run-name: ${{ inputs.repo }}#${{ inputs.pr }} ${{ inputs.mode || 'review' }}
 
 on:
   workflow_dispatch:
