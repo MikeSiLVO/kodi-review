@@ -439,7 +439,12 @@ Exits:
   inputs it does not name, and a statement that a lock, bounds check or error handling is not
   needed (such as "one process, so nothing to lock") is a claim to check against the code, never
   wanted behavior. Intent excuses a design choice, never a crash, data loss, security hole, build
-  break or failure to start, and never a problem that would be `Serious`.
+  break or failure to start, and never a problem that would be `Serious`. When the stated result
+  leaves users worse off than the merge base does for that input, such as a wait that now freezes
+  Kodi where it went on before, and is a side effect rather than what the change is for, the
+  candidate goes to `summary` instead of `dropped`, in one sentence with the input and what users
+  now see: whoever merges should know the cost. That sentence changes neither `verdict` nor
+  `kodi22`.
 - To `dropped` as `preference`:
   - a choice with no wrong result; a late stop that "Where to look" makes a finding is a wrong result
   - style other than the comment check under Kodi checks, formatting, line length, a missing
@@ -544,6 +549,9 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   in every other branch or caller that produces the finding's wrong result. When the fix guards
   only one order of a check that runs either way (A matched against B, or B against A), trace the
   other order with the finding's input.
+- Before you write the `problem` of a finding, compare the code at fault with the `fix` of every
+  `prior.json` finding, whatever its `status`. When that code does what one of them asked for,
+  "Each finding" says which sentence `problem` ends with.
 - When you notice that a `prior.json` finding, whatever its `status`, says something about the code
   that is wrong, such as naming an input that never had the problem, correct it in `summary` in one
   sentence that gives the wrong statement and what the code does: the author or another reviewer
@@ -668,11 +676,12 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   the code; leave it out otherwise. A code problem a commit message misdescribes is a code finding.
 
 One finding per root cause: report it once, name in `problem` each other place and input you traced
-to that cause, and make `fix` close all of them. When the cause loses a whole object or set (a
-CFileItem rebuilt from its path alone loses what GetProperty(), GetMimeType() and ContentLookup()
-returned), name each lost part that later code reads, not only the one you followed. A number you
-give in `problem` or `summary`, such as "two cases", counts every case you know of, and each one is
-named there.
+to that cause, and make `fix` close all of them. That includes an input you met only while checking
+that `fix` holds: the author may choose another fix, which closes only the inputs `problem` names.
+When the cause loses a whole object or set (a CFileItem rebuilt from its path alone loses what
+GetProperty(), GetMimeType() and ContentLookup() returned), name each lost part that later code
+reads, not only the one you followed. A number you give in `problem` or `summary`, such as "two
+cases", counts every case you know of, and each one is named there.
 
 A text is the exception: all the faults in one string, help text, comment or commit message that
 pass "Deciding each candidate" are one finding, whatever their causes, at the severity of the worst
@@ -703,11 +712,12 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   settles something still open: a point in the discussion that the code disproves or now settles,
   or that is a preference and no defect, with the reason, a part you skipped that the verdict
   depends on, a break that "Summary only" sends here, another input or place of an open finding that
-  "Already reported" sends here, a wrong statement in an earlier finding that "Re-reviews" has you
-  correct, or with `carried` one sentence naming `carried.pr` as reviewed on its own. A problem you
-  proved, whoever raised the problem, goes where "Deciding each candidate" sends it. Outside the
-  sentences listed here it is never in `summary` alone, such as with the note that the problem is
-  real but does not block. Never recap what the pull request does or list what you checked; "The
+  "Already reported" sends here, a stated side effect that "Never report" sends here, a wrong
+  statement in an earlier finding that "Re-reviews" has you correct, or with `carried` one
+  sentence naming `carried.pr` as reviewed on its own. A problem you proved, whoever raised the
+  problem, goes where "Deciding each candidate" sends it. Outside the sentences listed here it is
+  never in `summary` alone, such as with the note that the problem is real but does not block.
+  Never recap what the pull request does or list what you checked; "The
   callers and the tests already handle the new value" is such a list and does not belong. A problem
   in `set_aside` or behind an `open_questions` entry stays out of `summary` and `next_step` and does
   not change `verdict` or `kodi22`.
