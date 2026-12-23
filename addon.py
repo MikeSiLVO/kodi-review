@@ -798,7 +798,7 @@ def checks_text(result):
     """Format checks.md: every finding the add-on check reports on the head, new or not."""
     rows = [r for r in result["rows"] if r["status"] == "new"] + result.get("there", [])
     lines = ["# What the add-on check reports", "",
-             "Posted in its own comment. Never report these again, or anything of their kinds.", ""]
+             "Posted in its own comment. Never report these again.", ""]
     for row in sorted(rows, key=lambda r: (list(SEVERITY_WORDS).index(r["severity"])
                                            if r["severity"] in SEVERITY_WORDS else 9,
                                            r["file"], r["line"])):
