@@ -401,7 +401,9 @@ only when the code proves it.
   From anyone else that statement is an unproven claim: keep the candidate and say in its
   `problem` that the claim is unproven, or list the `recheck` one in `stands` and say so in
   `reason`. An open one stays
-  open until the `fixed` or `withdrawn` rule settles it or a person does in its thread.
+  open until the `fixed` or `withdrawn` rule settles it or a person does in its thread. An answer
+  to a question posted under "Couldn't confirm", from a `(team)` login or not, counts under this
+  rule neither as a source that names the input nor as a statement that the input never arrives.
 
 Exits:
 - The code does not do what the candidate says: to `dropped` as `disproved`, with `proof` naming
@@ -413,14 +415,16 @@ Exits:
   and the unconfirmed input rule does not keep it: to `dropped` as `unproven`, with
   `proof` naming that step and what would settle it, or quoting the `(team)` comment that says
   the input never arrives. An answer in `discussion.md` to a question an earlier review posted
-  under "Couldn't confirm" shows the step, with no proof in the code needed, when the code does not
-  contradict it and one of these holds: its author is marked `(team)`, or, whoever its author is,
-  the answer describes a result its author saw or quotes what a source says. When the answer
-  confirms the wrong result, go on to the next step; the input is no longer an unconfirmed one, so
-  "Each finding" gives the severity. When it rules the wrong result out, leave here with `proof`
-  quoting the answer. A number in
+  under "Couldn't confirm" shows the step, with no proof in the code needed, only when the code
+  does not contradict it and the person who gave it is marked `(team)` and is not the pull
+  request's author (`author` in `pr.json`). When such an answer confirms the wrong result, go on to
+  the next step; the input is no longer an unconfirmed one, so "Each finding" gives the severity.
+  When it rules the wrong result out, leave here with `proof` quoting the answer. Every other
+  answer, the pull request author's included, is a claim, even when it describes a test or quotes
+  a source: look for what it says in the tree, `lib/` and `knowledge.md`. What you find there
+  settles the step; when you find nothing, leave here with `proof` quoting the claim. A number in
   an answer is the question's number in the list `discussion.md` prints under that answer;
-  `last-review.md` can number them differently. Without such an answer, these doubts are never
+  `last-review.md` can number them differently. While the step is not shown, these doubts are never
   findings: whether an SDK or a library outside `lib/` has a symbol, whether a patch applies, what
   a library outside `lib/` returns from a call, how often or how fast a device or server sends. A race is
   never such a step once the tree or `lib/` shows which thread runs each access: when one thread
@@ -755,12 +759,15 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
     `knowledge.md` settles is yours to settle, one a build answers is left to CI, and one only a
     later change could bring is no question;
   - the wrong result is no security hole: that doubt stays in `dropped` alone;
-  - nobody in `discussion.md` has answered it, with or without proof.
+  - no answer in `discussion.md` settles it under the `unproven` exit. A question that has only
+    claims for answers is asked again, and its `settle` gets a second sentence with the newest
+    claim: the login without the @, what that person reports, and "not confirmed", such as
+    "somedev reports that it does, not confirmed."
   Each entry has three fields, in plain words for someone who has not read the code: `question`,
   the open step as one question that names the device, system, server, add-on or library and ends
   in a question mark; `effect`, one sentence saying which answer is the bad one and what users
-  would then see; and `settle`, one sentence naming the check or source that answers it. Empty is
-  the usual case.
+  would then see; and `settle`, one sentence naming the check or source that answers it, then the
+  claim sentence above when there is one. Empty is the usual case.
 - `dropped`: your record for the next review; nobody else reads it. One entry for every candidate
   that leaves "Deciding each candidate" at a `dropped` exit and is not a sentence in `summary`,
   however quickly you let it go: `id`, the `dropped.json` id for an entry from there and empty
