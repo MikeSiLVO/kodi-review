@@ -21,7 +21,7 @@ The last review's result, changed only where a fixed finding changes it:
 - `summary`: the last summary without what it says about a fixed finding. When that leaves nothing, or only a sentence saying there are no blocking problems: write "No problems found in this change." if every finding whose `status` is `open` is in `fixed` and the last summary lists no finding as resolved but still standing; otherwise say in one sentence what the worst finding still open or standing is, from its `finding` text in `prior.json`.
 - `next_step`: the text after **Next:**, without any sentence asking the author to apply the formatting patch, rebase out merge commits or squash fixup commits, and without the steps a fixed finding asked for. When that leaves nothing: "A maintainer reviews this."
 - `kodi22`: the answer that opens the Kodi 22 (Piers) line: `Yes, for 22.0`, `Later, for 22.x`, `No` or `Backport already open`; `kodi22_reason`: the rest of that line.
-- `tier`: in the Tier line, the letter before "recommended", or the only letter when that word is not there; `tier_reason`: the sentence in that line that says why the review recommends that tier, without the row under it about approvals and time. With no Tier line: `none` and an empty reason.
+- `tier`: in the Tier line, the letter before "recommended", or the only letter when that word is not there; `tier_reason`: the sentence in that line that says why the review recommends that tier, without the rows under it about approvals and time. With no Tier line: `none` and an empty reason.
 - `labels`: the label names after "suggest" in the Labels line, else none.
 - `breaks`: the items of the Compatibility line, else none.
 - `set_aside`: the problems set aside, each with its title and why.

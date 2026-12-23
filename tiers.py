@@ -97,13 +97,23 @@ def tier_needs(tier, facts, approvals, now):
     return needs_design(approvals, opened, now), True
 
 
+def needs_row(tier, needs):
+    """Row of needs opening with their tier's letter, the sentences joined into one."""
+    parts = needs.rstrip(".").split(". ")
+    return f"{tier}: {', '.join(part[0].lower() + part[1:] for part in parts)}."
+
+
 def tier_line(letter, reason, facts, approvals, now):
     """Format the Tier line, a differing set or proposed tier first, and say if it waits."""
     given = facts["label"] or facts["proposed"]
     said = f"{letter} recommended" if given != letter else letter
+    needs, waits = tier_needs(given or letter, facts, approvals, now)
     if given not in (None, letter):
         said = f"{given} {'set' if facts['label'] else 'proposed'}, {said}"
-    needs, waits = tier_needs(given or letter, facts, approvals, now)
+        needs = needs_row(given, needs)
+        if not facts["label"]:
+            other = needs_row(letter, tier_needs(letter, facts, approvals, now)[0])
+            needs = f"{needs}\n  - {other}"
     reason = " ".join(reason.split()).rstrip(".")
     return f"**Tier:** {said}. {reason}.\n  - {needs}", waits
 

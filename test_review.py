@@ -5343,7 +5343,7 @@ class RefreshTests(unittest.TestCase):
         for facts, reviews, heading, line in (
                 (OPENED, approved, builds, tier.format("C recommended", done)),
                 (dict(OPENED, label="D"), [], f"{builds} and {wait}", tier.format(
-                    "D set, C recommended", "Needs an agreed design and 2 approvals, one from "
+                    "D set, C recommended", "D: needs an agreed design and 2 approvals, one from "
                                             "someone who knows the area.")),
                 (None, [], builds, "")):
             with mock.patch.object(review, "tier_status", return_value=facts):

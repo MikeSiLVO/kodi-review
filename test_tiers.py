@@ -128,11 +128,11 @@ class NeedsTests(unittest.TestCase):
 class LineTests(unittest.TestCase):
     """The summary's Tier line and what a refresh reads back from it."""
 
-    def line(self, letter, label=None, proposed=None):
-        """Return the Tier line for a recommended tier, its needs row included."""
+    def line(self, letter, approvals=0, /, label=None, proposed=None):
+        """Return the Tier line for a recommended tier, its needs rows included."""
         facts = {"opened": "2026-12-20T12:00:00Z", "label": label, "proposed": proposed,
                  "owner": False}
-        return tiers.tier_line(letter, "It changes\nplayback.", facts, 0, day(12, 21))[0]
+        return tiers.tier_line(letter, "It changes\nplayback.", facts, approvals, day(12, 21))[0]
 
     def test_the_tier_in_force_opens_the_line(self):
         """A label comes before the description's tier; one the review agrees with stands alone."""
@@ -145,7 +145,25 @@ class LineTests(unittest.TestCase):
             self.assertEqual(tiers.said_tier(f"x\n- {text}\n- **Next:** y\n"),
                              ("C", "It changes playback."))
 
-    def test_the_needs_follow_the_tier_in_force(self):
-        """What the pull request needs goes by the tier it is in, not the one recommended."""
-        self.assertIn("\n  - Needs 1 approval, or no objection by", self.line("C", proposed="B"))
+    def test_a_differing_proposal_lists_the_needs_of_both(self):
+        """Each tier's needs get a row until a label settles it; an agreed tier's has no letter."""
+        small = "B: needs 1 approval, or no objection by December 27."
+        usual = "needs 1 approval from someone who knows the area"
+        for given, approvals, rows in (
+                ({"proposed": "B"}, 0, [small, f"C: {usual}, stays open until December 27."]),
+                ({"proposed": "B"}, 1, ["B: approved, needs no wait.",
+                                        "C: approved, stays open until December 27."]),
+                ({"proposed": "D", "label": "B"}, 0, [small]),
+                ({"proposed": "C"}, 0, ["Needs 1 approval from someone who knows the area. Stays "
+                                        "open until December 27."])):
+            text = self.line("C", approvals, **given)
+            self.assertEqual(text.split("\n  - ")[1:], rows)
+            self.assertEqual(tiers.LINE.sub("", f"- {text}\n- **Next:** y\n"), "- **Next:** y\n")
+
+    def test_the_wait_follows_the_tier_in_force(self):
+        """An approval ends the wait of a proposed tier B, though the review recommends C."""
+        facts = {"opened": "2026-12-20T12:00:00Z", "label": None, "proposed": "B", "owner": False}
+        for label, waits in ((None, False), ("C", True)):
+            line = tiers.tier_line("C", "Why.", dict(facts, label=label), 1, day(12, 21))
+            self.assertIs(line[1], waits)
         self.assertIsNone(tiers.said_tier("- **Size:** small, 3 lines\n"))
