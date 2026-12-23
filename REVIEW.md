@@ -318,7 +318,9 @@ never open an exit. A point raised in `discussion.md` that leaves at a `dropped`
 The same problem, whatever line it now sits on, is already one of these; it goes to `dropped` as
 `covered`, with `proof` naming which. A different problem at the same spot is new.
 - a `prior.json` finding, whatever its `status`, except a `fixed` one whose problem `new.diff`
-  brings back, which is new. When the candidate is another input or place of a finding that is
+  brings back, or whose problem the code at head still has for some input or place. Such a
+  candidate is new: take it through the next steps, and when it becomes a finding, its `problem`
+  names only what still goes wrong. When the candidate is another input or place of a finding that is
   still open or in `stands`, and that finding does not name it, take it through "2. Prove each one"
   first. If it holds and the `wanted` exit in step 3 does not apply, it goes to `summary` instead of
   `dropped`, in one sentence with the input and its wrong result, on each review while the finding
@@ -370,7 +372,10 @@ only when the code proves it.
   it, follow each input and place the finding names through the code as the fix leaves it, and
   the other forms such an input takes, such as an `smb://` path inside a `zip://` or
   `bluray://` one. When one still goes wrong, change the fix; a fix you replace in a later review
-  costs the author another round. Three kinds of fix need one more check each:
+  costs the author another round. When you have all your findings, read each fix against the other
+  findings of this review and the `prior.json` findings still open or in `stands`: change a fix
+  that does what one of them reports as wrong, such as reading a list on a thread that another
+  finding says must not touch it. Three kinds of fix need one more check each:
   - A fix that adds a lock or moves code under one: follow everything that runs while the lock is
     held, such as messages sent at once, callbacks, waits on another thread and the destructors of
     what is freed there. When one of these takes another lock, look for a thread that takes the
