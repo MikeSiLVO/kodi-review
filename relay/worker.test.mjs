@@ -638,11 +638,14 @@ test("a description edit refreshes a reviewed summary only when it changes the p
       changes: { body: { from } }, repository: { full_name: "xbmc/xbmc" },
       pull_request: { number: 8, state: "open", body } }, REPOS, lookup({}), [], [], [], db);
     const tier = (letter) => `Text\r\n\r\n**Proposed tier:** ${letter}\r\n`;
-    for (const [from, body] of [[tier("B"), tier("C")], [null, tier("C")], [tier("C"), ""]]) {
+    const heading = (answer) => `## Proposed tier\r\n${answer}\r\n\r\n## Checklist:\r\n`;
+    for (const [from, body] of [[tier("B"), tier("C")], [null, tier("C")], [tier("C"), ""],
+      [heading("<!--- A: typos -->"), heading("B. Small")], [heading("B"), heading("C")]]) {
       assert.deepEqual(await edit(from, body), [pushRun("refresh")]);
     }
     for (const [from, body] of [[tier("C"), `${tier("C")}More text`], ["Text", "Other text"],
-      ["**Proposed tier:** C", "**Proposed tier:** C\r\n"]]) {
+      ["**Proposed tier:** C", "**Proposed tier:** C\r\n"],
+      [heading("<!--- A: typos -->"), `${heading("")}More text`]]) {
       assert.equal(await edit(from, body), null);
     }
   });

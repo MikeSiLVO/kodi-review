@@ -643,6 +643,18 @@ class RenderTests(unittest.TestCase):
                     mock.patch.object(review, "request", return_value=b"/xbmc/pvr/ @dev"):
                 self.assertEqual(review.tier_status(dict(pr, base={"ref": base})), expected)
 
+    def test_a_missing_tier_label(self):
+        """A change to master with no tier label is told so on the Labels line."""
+        files = [{"filename": "xbmc/a.cpp", "status": "modified"}]
+        for base, tier, expected in (("master", [], [review.NO_TIER_LABEL]), ("Piers", [], []),
+                                     ("master", ["Tier: B"], [])):
+            pr = {"title": "Fix", "base": {"ref": base}, "milestone": {"title": "Q* 23.0"},
+                  "labels": [{"name": n} for n in ["v23 Q*", "Component: Video", *tier]]}
+            with mock.patch.object(review, "changed_files", return_value=files):
+                self.assertEqual(review.rule_problems(pr), expected)
+        self.assertEqual(review.labels_text([review.NO_MILESTONE, review.NO_TIER_LABEL], []),
+                         "missing milestone and tier")
+
     def test_label_choices(self):
         """Only suggestable labels the pull request lacks are offered."""
         names = ["Component: Video", "Component: PVR", "Wiki: Needed", "v23 Q", "Type: Fix"]
@@ -1642,12 +1654,12 @@ class SettledVerdictTests(unittest.TestCase):
             self.assertEqual(review.status_lines({"addon": clean}, {}), [])
 
     def test_ready_waits_on_rules(self):
-        """Ready to merge waits on a broken rule, named after builds; an area label isn't one."""
+        """Ready to merge waits on a broken rule, named after builds, not on area or tier labels."""
         self.assertEqual(self.settle("Ready to merge", status={
             "builds": {"pending": ["Jenkins"]}, "label_problems": ["no milestone"]}),
             "Ready to merge once the test builds pass and the pull request rules are met")
         self.assertEqual(self.settle("Ready to merge", status={
-            "label_problems": ["no Component or Platform label"]}), "Ready to merge")
+            "label_problems": [review.NO_AREA, review.NO_TIER_LABEL]}), "Ready to merge")
 
     def test_ready_waits_on_the_tier(self):
         """Ready to merge waits on what the tier needs, a set tier ahead of the recommended one."""

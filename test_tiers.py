@@ -29,16 +29,29 @@ class ProposalTests(unittest.TestCase):
     """The tier the author or a label names."""
 
     def test_a_filled_in_line_proposes_its_tier(self):
-        """The template's line counts once filled in, in the forms people write it."""
+        """The template's section counts once filled in, in the forms people write it."""
         for line in ("**Proposed tier:** C", "**Proposed tier**: `C`", "Proposed tier: Tier C",
-                     "- **Proposed Tier:** C, playback is sensitive"):
+                     "- **Proposed Tier:** C, playback is sensitive", "## Proposed tier\nC",
+                     "## Proposed tier\r\n<!--- A: typos -->\r\n\r\n**C** because of playback"):
             self.assertEqual(tiers.proposed_tier(f"Text\n\n{line}\n\nMore"), "C", line)
+        self.assertEqual(tiers.proposed_tier("## Proposed tier\nA, only a typo"), "A")
 
     def test_no_proposal(self):
         """The untouched template, a comment, a release tier and an empty body propose nothing."""
         for body in (TEMPLATE, "<!-- Proposed tier: C -->", "**Proposed tier:** Release", None,
-                     "**Proposed tier:**\n\nA fix for the player."):
+                     "**Proposed tier:**\n\nA fix for the player.",
+                     "## Proposed tier\n<!--- A: typos -->\n\n## Checklist:\n- [X] Done"):
             self.assertIsNone(tiers.proposed_tier(body), body)
+
+    def test_what_needs_a_tier(self):
+        """Release branches and design documents need none; a Design label covers all of docs/."""
+        design, guide, code = "docs/design/plan.md", "docs/README.md", "xbmc/a.cpp"
+        for base, labels, paths, needed in (
+                ("master", [], [design, code], True), ("Piers", [], [code], False),
+                ("master", [], [design], False), ("master", [], [design, guide], True),
+                ("master", ["Design"], [design, guide], False),
+                ("master", ["Design"], [design, code], True)):
+            self.assertIs(tiers.tiered(base, labels, paths), needed, (base, labels, paths))
 
     def test_the_highest_label_wins(self):
         """Two tier labels hold the pull request to the stricter one; other labels don't count."""

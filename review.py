@@ -162,7 +162,9 @@ BLOCKING_LABEL = re.compile(r"^(Don't merge|On hold|Jenkins: Ignore|RFC|WIP)$", 
 NO_AREA = "no Component or Platform label"
 NO_MILESTONE = "no milestone"
 NO_VERSION = "no version label"
-MISSING_LABELS = {NO_AREA: "component", NO_MILESTONE: "milestone", NO_VERSION: "version"}
+NO_TIER_LABEL = "no tier label"
+MISSING_LABELS = {NO_AREA: "component", NO_MILESTONE: "milestone", NO_VERSION: "version",
+                  NO_TIER_LABEL: "tier"}
 FORMAT_WAIT = "formatted"  # deprecated
 COMMITS_WAIT = "the commits check passes"
 ADDON_WAIT = "the add-on check passes"
@@ -1664,9 +1666,12 @@ def label_choices(pr):
 
 def rule_problems(pr):
     """Check the pull request and the files it changes against Kodi's pull request rules."""
-    labels = [label["name"] for label in pr["labels"]]
-    milestone = (pr["milestone"] or {}).get("title")
-    return label_problems(pr["title"], labels, milestone, changed_files())
+    labels, files = [label["name"] for label in pr["labels"]], changed_files()
+    problems = label_problems(pr["title"], labels, (pr["milestone"] or {}).get("title"), files)
+    if (tiers.tiered(pr["base"]["ref"], labels, [f["filename"] for f in files])
+            and not tiers.label_tier(labels)):
+        problems.append(NO_TIER_LABEL)
+    return problems
 
 
 def author_activity(pr):
@@ -2862,8 +2867,8 @@ def plural(count, word):
 
 
 def rule_blockers(problems):
-    """Return the rule problems a ready pull request waits on; a missing area label is not one."""
-    return [p for p in problems if p != NO_AREA]
+    """Return the rule problems a ready pull request waits on, no missing area or tier label."""
+    return [p for p in problems if p not in (NO_AREA, NO_TIER_LABEL)]
 
 
 def settled_verdict(result, status):
@@ -3601,13 +3606,13 @@ def cmd_copied():
 
 
 def tier_status(pr):
-    """Return what a pull request's tier rests on; None off master and for design documents."""
-    paths = [f["filename"] for f in changed_files()]
-    if pr["base"]["ref"] != "master" or all(path.startswith(tiers.DESIGNS) for path in paths):
+    """Return what a pull request's tier rests on; None where no tier applies."""
+    paths, labels = [f["filename"] for f in changed_files()], [x["name"] for x in pr["labels"]]
+    if not tiers.tiered(pr["base"]["ref"], labels, paths):
         return None
     rules = tiers.owner_rules(request("GET", f"/repos/{UPSTREAM}/contents/.github/CODEOWNERS"
                                              "?ref=master", raw=True).decode())
-    return {"label": tiers.label_tier([label["name"] for label in pr["labels"]]),
+    return {"label": tiers.label_tier(labels),
             "proposed": tiers.proposed_tier(pr["body"]), "opened": pr["created_at"],
             "owner": tiers.owns_change(pr["user"]["login"], paths, rules)}
 

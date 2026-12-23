@@ -33,7 +33,8 @@ const PENDING_BUILDS = /^- \*\*Test builds:\*\* (?:pending|not started)/m;
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
 const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$/;
 const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestoned"]);
-const TIER_LINE = /proposed tier([^\n]*)/i;
+const HIDDEN = /<!--[\s\S]*?-->/g;
+const TIER_ANSWER = /proposed tier\W*([^\n]*)/i;
 const VERDICT_STATES = new Set(["approved", "changes_requested"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
@@ -256,7 +257,7 @@ function edited(payload, field) {
 
 /** Whether the event edits the description's proposed tier. */
 function retiered(payload) {
-  const proposed = (body) => TIER_LINE.exec(body || "")?.[1].trim();
+  const proposed = (body) => TIER_ANSWER.exec((body || "").replace(HIDDEN, ""))?.[1].trim();
   return edited(payload, "body")
     && proposed(payload.changes.body.from) !== proposed(payload.pull_request.body);
 }

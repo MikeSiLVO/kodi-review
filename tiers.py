@@ -5,12 +5,20 @@ from datetime import datetime, timedelta
 
 NO_TIER = "none"
 LABEL = re.compile(r"Tier: ([A-D])")
-PROPOSED = re.compile(r"^[^\w\n]*(?i:proposed tier)[^\w\n]*(?:(?i:tier) )?([A-D])\b(?! */)", re.M)
+# the answer is on the same line or below the template's heading; "A" there may open a sentence
+PROPOSED = re.compile(r"^[^\w\n]*(?i:proposed tier)\W*(?:(?i:tier) )?(A(?! [a-z])|[B-D])\b(?! */)",
+                      re.M)
 HIDDEN = re.compile(r"<!--.*?-->", re.S)
 LINE = re.compile(r"^- \*\*Tier:\*\* (.*)\n(?:  - .*\n)*", re.M)
 SAID = re.compile(r"(?:[A-D] (?:set|proposed), )?([A-D])(?: recommended)?\. (.+)")
 DESIGNS = "docs/design/"
 KNOWS = "from someone who knows the area"
+
+
+def tiered(base, labels, paths):
+    """Whether a change needs a tier: to master, beyond design documents or Design-labeled docs."""
+    folder = "docs/" if "Design" in labels else DESIGNS
+    return base == "master" and not all(path.startswith(folder) for path in paths)
 
 
 def proposed_tier(body):
