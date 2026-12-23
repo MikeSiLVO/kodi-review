@@ -413,8 +413,8 @@ SET_ASIDE_LIMIT = 5
 QUESTIONS_TITLE = "Couldn't confirm"
 QUESTIONS_NOTE = ("I couldn't settle these from the code. Each one may be a real problem or "
                   "nothing, so they don't affect the verdict. If you know an answer, comment with "
-                  "its number, like `@kodi-review feedback question 1: yes, it does`, and I'll "
-                  "log it.")
+                  "its number and what shows it, like `@kodi-review feedback question 1: <answer, "
+                  "with a link or file>`, and I'll log it.")
 QUESTIONS_LIMIT = 3
 QUESTIONS_FOLD = re.compile(rf"<details><summary>{QUESTIONS_TITLE} \(\d\)</summary>.*?</details>",
                             re.S)
