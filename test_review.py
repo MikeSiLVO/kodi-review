@@ -1498,6 +1498,16 @@ class KnowledgeTests(unittest.TestCase):
         self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff<br>"
                                       "Kodi context: video/library, threads</sub>"))
 
+    def test_footer_names_the_command_where_a_reply_gets_no_answer(self):
+        """Add-on repos and a finding in the summary itself get the feedback command."""
+        result = dict(RESULT, findings=[{"severity": "Minor"}])
+        for repo, loose, footer in (("xbmc/xbmc", [], review.REPLY_FOOTER),
+                                    ("xbmc/xbmc", ["`a.cpp:3`\nText."], review.FEEDBACK_FOOTER),
+                                    ("xbmc/repo-plugins", [], review.FEEDBACK_FOOTER)):
+            with mock.patch.object(review, "REPO", repo):
+                text = review.summary_text(result, {}, "f" * 40, loose, "")
+            self.assertTrue(text.endswith(f"<br>{footer}</sub>"), (repo, loose))
+
     def test_earlier_findings_line(self):
         """Earlier findings open Where it stands, stay out of the footer and survive a refresh."""
         result = {k: v for k, v in RESULT.items() if not k.startswith("kodi22")}
@@ -1505,7 +1515,7 @@ class KnowledgeTests(unittest.TestCase):
                                    still_open=[{"severity": "Minor"}])
         line = "- **Earlier findings:** 2 fixed, 1 withdrawn, 1 still open\n"
         self.assertIn(f"\n\n---\n\n**Where it stands**\n{line}\n<sub>Reviewed up to "
-                      f"ffffffffffff<br>{review.FEEDBACK_FOOTER}</sub>", text)
+                      f"ffffffffffff<br>{review.REPLY_FOOTER}</sub>", text)
         approved = review.refreshed_reviews(text, [{"login": "a", "state": "APPROVED",
                                                     "team": True}])
         self.assertIn(f"**Where it stands**\n{line}- **Reviews:** approved by a\n\n<sub>", approved)
@@ -1599,7 +1609,7 @@ class KnowledgeTests(unittest.TestCase):
         self.assertNotIn("Where it stands", text)
         self.assertNotIn("---", text)
         self.assertTrue(text.endswith("**Next:** A team member merges it.\n\n<sub>Reviewed up to "
-                                      f"ffffffffffff<br>{review.FEEDBACK_FOOTER}</sub>"))
+                                      f"ffffffffffff<br>{review.REPLY_FOOTER}</sub>"))
         approved = review.refreshed_reviews(text, [{"login": "a", "state": "APPROVED",
                                                     "team": True}])
         self.assertIn("merges it.\n\n---\n\n**Where it stands**\n- **Reviews:** approved by a\n\n"

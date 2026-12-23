@@ -438,6 +438,9 @@ OUTSIDE_TITLE = "Outside this pull request"
 OUTSIDE_ADVICE = "Worth fixing in a pull request of its own."
 OUTSIDE_OPEN = "Open #{} looks like it fixes this."
 OPEN_PRS_LIST = "open-prs.txt"
+REPLY_FOOTER = ("Think a finding is wrong, or have a question about it? Reply in that finding's "
+                "thread.<br>Only want to leave feedback for future reviews? Start a comment with "
+                "`@kodi-review feedback` and your reason, or react to a finding with 👎.")
 FEEDBACK_FOOTER = ("Disagree with a finding? Give it a 👎, or reply with `@kodi-review feedback` "
                    "and why.")
 CHECK_FEEDBACK_FOOTER = ("Disagree with one of these? Give this comment a 👎, or reply with "
@@ -3044,7 +3047,7 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     if status.get("knowledge"):
         footer.append(f"Kodi context: {', '.join(status['knowledge'])}")
     if counted["findings"]:
-        footer.append(FEEDBACK_FOOTER)
+        footer.append(FEEDBACK_FOOTER if loose or REPO in ADDON_REPOS else REPLY_FOOTER)
     parts.append(f"<sub>{'<br>'.join(footer)}</sub>")
     parts += filter(None, (status.get("own"), masters_mark(status.get("backport"))))
     return "\n\n".join(parts)
