@@ -409,6 +409,11 @@ COMMAND_ASK = ("@{}, what doesn't look right? Reply with `@kodi-review feedback`
 COMMAND_ASK_LINKED = ("@{}, what doesn't look right in [this {}]({})? Reply with "
                       "`@kodi-review feedback` and why, and I'll add it to the issue.")
 FEEDBACK_ASKED = "<!-- kodi-review feedback {} -->"
+LOGGED_MARK = "<!-- kodi-review logged "
+LOGGED_FINDING = ("Thanks, logged in [issue {}]({}) to improve my reviews. To ask about this "
+                  "finding or dispute it, just reply here, no command needed.")
+LOGGED_THREAD = "Thanks, logged in [issue {}]({})."
+LOGGED_LOOSE = "@{}, thanks, your feedback is logged in [issue {}]({})."
 SET_ASIDE_TITLE = "Also seen, not blocking"
 ADDON_ASIDE_TITLE = "Also noticed"
 ADDON_ASIDE_NOTE = ("Spotted along the way. This review checks the add-on rules and looks for "
@@ -3769,7 +3774,8 @@ def author_may_reply(comment):
         return False
     said = {c["id"]: c for c in paged(f"{path}/comments")
             if parent in (c["id"], c.get("in_reply_to_id"))
-            and (c.get("user") or {}).get("login") == BOT_LOGIN}
+            and (c.get("user") or {}).get("login") == BOT_LOGIN
+            and not (c.get("body") or "").startswith(LOGGED_MARK)}
     is_open = parent in said and PRIOR_SEVERITY.match(said[parent]["body"])
     return bool(is_open) and len(said) <= AUTHOR_ANSWERS
 
@@ -5596,8 +5602,7 @@ def log_finding_feedback(login, number, pr):
               if c.get("in_reply_to_id") == number]
     replied = any((c.get("user") or {}).get("login") == login for c in thread)
     markers = (STANDS_MARKER, FEEDBACK_ASKED.format(number))
-    asked = any((c.get("user") or {}).get("login") == BOT_LOGIN
-                and (c.get("body") or "").startswith(markers) for c in thread)
+    asked = any(bot_said(c, markers) for c in thread)
     headline = finding_headline(body)
     link = f"https://redirect.github.com/{REPO}/pull/{pr}#discussion_r{number}"
     note = finding_note(settled, replied, asked)
@@ -5646,8 +5651,7 @@ def log_comment_feedback(login, number, thread, team):
     marker, name = found
     pr, noun = thread["number"], thread_noun(thread)
     link = thread_link(thread, f"issuecomment-{number}")
-    asked = any((c.get("user") or {}).get("login") == BOT_LOGIN
-                and (c.get("body") or "").startswith(FEEDBACK_ASKED.format(number))
+    asked = any(bot_said(c, FEEDBACK_ASKED.format(number))
                 for c in paged(f"/repos/{REPO}/issues/{pr}/comments"))
     note = ("I had already asked why in the conversation." if asked
             else "I asked them why in the conversation.")
@@ -5674,7 +5678,7 @@ def command_text(body):
 
 
 def log_command_feedback():
-    """Log a feedback command on its finding's issue, else the asker's; may start the review."""
+    """Log a feedback command on its finding's or asker's issue and link it; may start a review."""
     kind, number = asking_comment()
     path = f"/repos/{REPO}/{'issues' if kind == 'issue' else 'pulls'}/comments/{number}"
     comment = fetch_comment(path)
@@ -5689,17 +5693,47 @@ def log_command_feedback():
         skip_confused(path, "The feedback command has no text.")
     anchor = f"issuecomment-{number}" if kind == "issue" else f"discussion_r{number}"
     quote = "\n".join(f"> {line}" for line in unlinked(text)[:FEEDBACK_QUOTE_LIMIT].splitlines())
-    asked = questions_at(summary_comments(), comment["created_at"])
+    talk = list(paged(f"/repos/{REPO}/issues/{pr}/comments"))
+    asked = questions_at(talk, comment["created_at"])
     if finding := answered_finding(comment) if kind == "review" else None:
         title = finding_title(finding_headline(finding["body"]))
         about, key, issue = f"{noun} {pr}: {title}", f"{REPO}#{finding['id']}", None
     else:
         about, key, issue = f"{noun} {pr}", f"{REPO}#{pr}/{login}", feedback_issue(login, pr)
-    log_feedback(f"Feedback from {login} on {REPO} {about}",
-                 f"{login} sent feedback on {REPO} {about}.\n\n{quote}\n\n"
-                 f"{thread_link(thread, anchor)}\n\n{asked}".strip(), key, login, pr, issue)
+    logged = log_feedback(f"Feedback from {login} on {REPO} {about}",
+                          f"{login} sent feedback on {REPO} {about}.\n\n{quote}\n\n"
+                          f"{thread_link(thread, anchor)}\n\n{asked}".strip(),
+                          key, login, pr, issue)
     react({"kind": kind, "comment": number})
+    top = kind == "review" and (comment.get("in_reply_to_id") or int(number))
+    tell_logged(logged, login, pr, top, finding, talk)
     cmd_start()
+
+
+def tell_logged(issue, login, pr, top, finding, talk):
+    """Tell the sender which issue has the feedback, once per issue in a thread or conversation."""
+    path = f"/repos/{REPO}/{'pulls' if top else 'issues'}/{pr}/comments"
+    said = [c for c in paged(path) if c.get("in_reply_to_id") == top] if top else talk
+    mark = f"{LOGGED_MARK}{issue} -->"
+    if any(bot_said(c, mark) for c in said):
+        return
+    link = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/issues/{issue}"
+    if not top:
+        text = LOGGED_LOOSE.format(login, issue, link)
+    elif finding and REPO not in ADDON_REPOS and not SETTLED.match(finding["body"]):
+        text = LOGGED_FINDING.format(issue, link)
+    else:
+        text = LOGGED_THREAD.format(issue, link)
+    try:
+        request("POST", f"{path}/{top}/replies" if top else path, {"body": f"{mark}\n{text}"})
+    except urllib.error.URLError as err:
+        print(f"Could not say where the feedback is logged: {err}")
+
+
+def bot_said(comment, marks):
+    """Whether the bot wrote the comment and it starts with one of the marks."""
+    return ((comment.get("user") or {}).get("login") == BOT_LOGIN
+            and (comment.get("body") or "").startswith(marks))
 
 
 def skip_confused(path, text) -> NoReturn:
@@ -5922,7 +5956,7 @@ def post_claim_answers(answers, head):
 
 
 def log_feedback(title, body, key, login, pr, issue=None):
-    """Log feedback in the bot's own repository: on the given or keyed open issue, or a new one."""
+    """Log feedback on a given, keyed or new issue in the bot's repository; return its number."""
     repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["ISSUE_TOKEN"]
     marker = f"<!-- feedback {key} -->"
     entry = f"{feedback_by(pr, login)}\n{body}"
@@ -5933,9 +5967,10 @@ def log_feedback(title, body, key, login, pr, issue=None):
         request("POST", f"/repos/{repo}/issues/{issue['number']}/comments", {"body": entry},
                 token=token)
     else:
-        request("POST", f"/repos/{repo}/issues",
-                {"title": title[:200], "labels": [FEEDBACK_LABEL],
-                 "body": f"{marker}\n{entry}"}, token=token)
+        issue = request("POST", f"/repos/{repo}/issues",
+                        {"title": title[:200], "labels": [FEEDBACK_LABEL],
+                         "body": f"{marker}\n{entry}"}, token=token)
+    return issue["number"]
 
 
 COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,

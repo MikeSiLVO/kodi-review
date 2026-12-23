@@ -3174,9 +3174,10 @@ class TriggerTests(unittest.TestCase):
         fixed = dict(finding, body="**Fixed in `abc`.**\n\n**Minor: A**")
         said = [{"id": n, "in_reply_to_id": 4, "user": bot, "body": "It stands."}
                 for n in range(10, 10 + review.AUTHOR_ANSWERS)]
+        logged = dict(said[0], id=20, body=f"{review.LOGGED_MARK}12 -->\nThanks.")
         head, older = ([(sha * 40, "2026-12-17T14:55:00Z")] for sha in "ab")
         for login, summaries, inline, runs in (("me", head, [finding], True),
-                                               ("me", head, [finding, *said[1:]], True),
+                                               ("me", head, [finding, *said[1:], logged], True),
                                                ("me", head, [finding, *said], False),
                                                ("me", older, [finding], False),
                                                ("me", head, [fixed], False),
@@ -5133,6 +5134,8 @@ class FeedbackTests(unittest.TestCase):
                 return list(issues)
             if path.endswith("/comments?per_page=100"):
                 return list(comments)
+            if (method, path) == ("POST", "/repos/MikeSiLVO/kodi-review/issues"):
+                return {"number": 12}
             return {"body": body, "user": {"login": "dev"}, "created_at": "2026-01-02T00:00:00Z"}
 
         env = {"REACTOR": "dev", "FINDING": comment, "COMMENT": comment, "FORK_PR": "7",
@@ -5314,6 +5317,40 @@ class FeedbackTests(unittest.TestCase):
             self.assertEqual(review.CLAIM.findall(posted[2]["body"]),
                              [("dev", "> it predates this")])
         self.assertTrue(posted[2]["body"].startswith("<!-- feedback xbmc/xbmc#9 -->\n"))
+
+    def test_the_feedback_command_links_its_issue(self):
+        """Outside add-on repos an open finding invites a reply; a conversation names the asker."""
+        link = "https://github.com/MikeSiLVO/kodi-review/issues/12"
+        opened = {"id": 9, "body": "**Minor: Leak**\n\nDetail."}
+        fixed = dict(opened, body="**Fixed in `abc`.**\n\n**Minor: Leak**")
+        plain, thread = review.LOGGED_THREAD, "pulls/7/comments/5/replies"
+        for finding, asker, repo, text, where in (
+                (opened, "review/5", "xbmc/xbmc", review.LOGGED_FINDING, thread),
+                (fixed, "review/5", "xbmc/xbmc", plain, thread),
+                (opened, "review/5", "xbmc/repo-plugins", plain, thread),
+                (None, "review/5", "xbmc/xbmc", plain, thread),
+                (None, "issue/5", "xbmc/xbmc", "@dev, " + review.LOGGED_LOOSE[5:],
+                 "issues/7/comments")):
+            with mock.patch.object(review, "answered_finding", return_value=finding), \
+                    mock.patch.object(review, "cmd_start"):
+                calls, code = self.run_feedback(kind="feedback", comment=asker, repo=repo,
+                                                body="@kodi-review feedback is it still wrong?")
+            self.assertIsNone(code)
+            self.assertIn((("POST", f"/repos/{repo}/{where}",
+                            {"body": f"<!-- kodi-review logged 12 -->\n{text.format(12, link)}"}),
+                           None), calls)
+
+    def test_the_feedback_command_links_an_issue_once_in_a_place(self):
+        """A second command on one issue gets only a 👍; another thread's link doesn't count."""
+        told = {"user": {"login": review.BOT_LOGIN}, "created_at": "2026-01-01T00:00:00Z",
+                "body": "<!-- kodi-review logged 12 -->\nThanks."}
+        for asker, said, replies in (("issue/5", told, 0),
+                                     ("review/5", dict(told, in_reply_to_id=5), 0),
+                                     ("review/5", dict(told, in_reply_to_id=6), 1)):
+            calls, _ = self.run_feedback(kind="feedback", comment=asker, thread=[said],
+                                         body="@kodi-review feedback and this")
+            bodies = [c[0][2]["body"] for c in calls if c[0][0] == "POST" and "body" in c[0][2]]
+            self.assertEqual(sum(b.startswith(review.LOGGED_MARK) for b in bodies), replies)
 
     def test_the_feedback_command_logs_the_questions_it_was_sent_under(self):
         """The issue lists the questions of the summary up at the time, not a later one's."""
