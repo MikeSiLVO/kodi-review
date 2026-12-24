@@ -5186,8 +5186,8 @@ class FollowUpTests(unittest.TestCase):
                 else:
                     review.cmd_trigger()
 
-    def test_reply_needs_a_finding_above_it_and_gets_no_reaction(self):
-        """A writer's reply to the bot's finding, settled or not, starts a run; others do not."""
+    def test_reply_needs_a_finding_above_it_and_is_acknowledged(self):
+        """A writer's reply to the bot's finding, settled or not, starts a run and gets 👀."""
         reply = {"body": "Agreed.", "in_reply_to_id": 4, "user": {"login": "dev"},
                  "pull_request_url": "https://api.github.com/repos/o/r/pulls/7"}
         env = {"COMMENT": "review/6", "FORK_PR": "7", "MODE": "answer", "SOURCE": "reply"}
@@ -5199,7 +5199,8 @@ class FollowUpTests(unittest.TestCase):
 
             def fake(method, path, body=None, raw=False, parent=parent, calls=calls):
                 """Reply like GitHub for the reply, its parent and the writer's access."""
-                calls.append(method)
+                if method == "POST":
+                    calls.append((path, body))
                 if path.endswith("/permission"):
                     return {"permission": "write"}
                 if "/pulls/7/files" in path:
@@ -5209,9 +5210,10 @@ class FollowUpTests(unittest.TestCase):
                     mock.patch.dict(os.environ, env):
                 if starts:
                     review.cmd_trigger()
-                    self.assertNotIn("POST", calls)
                 else:
                     self.assertRaises(SystemExit, review.cmd_trigger)
+            eyes = (f"/repos/{review.REPO}/pulls/comments/6/reactions", {"content": "eyes"})
+            self.assertEqual(calls, [eyes] if starts else [], (login, body))
 
     def test_a_fix_reply_waits_for_the_review_of_its_push(self):
         """A bare fix claim under an open finding starts no run while pushed code is unreviewed."""
@@ -5546,13 +5548,14 @@ class FeedbackTests(unittest.TestCase):
         self.assertTrue(posted[2]["body"].startswith("<!-- feedback xbmc/xbmc#9 -->\n"))
 
     def test_the_feedback_command_links_its_issue(self):
-        """In every repo an open finding invites a reply, and feedback starts no review."""
+        """An open finding invites a reply, a settled one needs none; feedback starts no review."""
         link = "https://github.com/MikeSiLVO/kodi-review/issues/12"
         opened = {"id": 9, "body": "**Minor: Leak**\n\nDetail."}
         fixed = dict(opened, body="**Fixed in `abc`.**\n\n**Minor: Leak**")
         plain, thread = review.LOGGED_THREAD, "pulls/7/comments/5/replies"
         cases = ((opened, "review/5", review.LOGGED_FINDING, thread),
-                 (fixed, "review/5", plain, thread), (None, "review/5", plain, thread),
+                 (fixed, "review/5", review.LOGGED_SETTLED, thread),
+                 (None, "review/5", plain, thread),
                  (None, "issue/5", "@dev, " + review.LOGGED_LOOSE[5:], "issues/7/comments"))
         for repo, (finding, asker, text, where) in itertools.product(
                 ("xbmc/xbmc", "xbmc/repo-plugins"), cases):

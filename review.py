@@ -436,6 +436,8 @@ FEEDBACK_ASKED = "<!-- kodi-review feedback {} -->"
 LOGGED_MARK = "<!-- kodi-review logged "
 LOGGED_FINDING = ("Thanks, logged in [issue {}]({}) to improve my reviews. To ask about this "
                   "finding or dispute it, just reply here, no command needed.")
+LOGGED_SETTLED = ("Thanks, logged in [issue {}]({}) to improve my reviews. This finding is already "
+                  "settled, so there's nothing left to do here.")
 LOGGED_THREAD = "Thanks, logged in [issue {}]({})."
 LOGGED_LOOSE = "@{}, thanks, your feedback is logged in [issue {}]({})."
 ADDON_ASIDE_TITLE = "Also noticed"
@@ -4164,7 +4166,7 @@ def refuse_unneeded(comment, asked, reply):
 
 
 def cmd_trigger():
-    """Exit unless allowed; tell refused asks why, 0 if relay; react bar help, status, replies."""
+    """Exit unless allowed; tell refused asks why, 0 if relay; react bar help, status, pushes."""
     if os.environ.get("SOURCE") == "push":
         check_push()
         return
@@ -4191,7 +4193,7 @@ def cmd_trigger():
         refuse_reviewed(comment)
     if mode in ("review", "answer"):
         check_limits(asked)
-    if reply or asked in ("help", "status"):
+    if asked in ("help", "status"):
         return
     try:
         request("POST", f"{path}/reactions", {"content": "eyes"})
@@ -5963,10 +5965,12 @@ def tell_logged(issue, login, pr, top, finding, talk):
     link = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/issues/{issue}"
     if not top:
         text = LOGGED_LOOSE.format(login, issue, link)
-    elif finding and not SETTLED.match(finding["body"]):
-        text = LOGGED_FINDING.format(issue, link)
-    else:
+    elif not finding:
         text = LOGGED_THREAD.format(issue, link)
+    elif SETTLED.match(finding["body"]):
+        text = LOGGED_SETTLED.format(issue, link)
+    else:
+        text = LOGGED_FINDING.format(issue, link)
     try:
         request("POST", f"{path}/{top}/replies" if top else path, {"body": f"{mark}\n{text}"})
     except urllib.error.URLError as err:
