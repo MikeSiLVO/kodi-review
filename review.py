@@ -3631,7 +3631,7 @@ def limit_place(others):
 
 
 def check_recheck():
-    """Check an automatic review may run; kept code moves the summary, limit and size get a note."""
+    """Check automatic review may run now; kept code moves summary, limit or size posts a note."""
     summaries = summary_comments()
     pr, checks = None, []
     if check_starts_review():
@@ -3650,6 +3650,8 @@ def check_recheck():
     if refusal := change_refusal():
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
+    if os.environ.get("WAIT"):
+        skip_run("The review starts once the pushes settle.")
 
 
 def daily_hold(summaries, pr=None, checks=()):

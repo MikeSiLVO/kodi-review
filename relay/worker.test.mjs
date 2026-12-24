@@ -893,6 +893,99 @@ test("due reviews start one a minute, and one out of usage holds the rest to its
       "2 2026-12-04T18:37:00Z 0", "3 2026-12-04T18:37:00Z 0", "4 2026-12-05T09:00:00Z 0"]);
   });
 
+/** Return a clock mocked at the time, the store, its waits as text and a push by a person. */
+function settling(t, time) {
+  t.mock.method(console, "log", () => {});
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(`2026-12-24T${time}:00Z`) });
+  const db = store();
+  const path = "/repos/xbmc/xbmc/issues/8/comments?per_page=100&page=1";
+  const push = (head, { said = [summary("Ready to merge")], ...pr } = {}) => followUp("pull_request",
+    { action: "synchronize", repository: { full_name: "xbmc/xbmc" }, pull_request: { number: 8,
+      state: "open", user: { type: "User" }, created_at: "2026-12-20T00:00:00Z",
+      head: { sha: head.repeat(40) }, ...pr } }, REPOS, lookup({ [path]: said }), [], [], REPOS, db);
+  return { db, push, clock: (next) => t.mock.timers.setTime(Date.parse(`2026-12-24T${next}:00Z`)),
+    waits: () => db.sqlite.prepare("SELECT due, latest, starts, head FROM waiting").all()
+      .map((r) => `${r.due.slice(11, 16)} ${r.latest?.slice(11, 16)} ${r.starts} ${r.head?.[0]}`) };
+}
+
+test("a re-review waits two hours after the last push, six after the first at most", async (t) => {
+  const { db, push, clock, waits } = settling(t, "08:00");
+  const held = [pushRun("format"), { ...pushRun("review"), wait: "true" }];
+  assert.deepEqual(await push("a"), held);
+  assert.deepEqual(waits(), ["10:00 14:00 0 a"]);
+  for (const [time, head, wait] of [["09:30", "b", "11:30"], ["11:20", "c", "13:20"],
+    ["13:10", "d", "14:00"]]) {
+    clock(time);
+    await push(head);
+    assert.deepEqual(waits(), [`${wait} 14:00 0 ${head}`], time);
+  }
+  const sent = [];
+  const send = async (inputs) => ({ ok: Boolean(sent.push(inputs)) });
+  await resumeWaiting(db, send, Date.parse("2026-12-24T13:59:00Z"));
+  await resumeWaiting(db, send, Date.parse("2026-12-24T14:00:00Z"));
+  await resumeWaiting(db, send, Date.parse("2026-12-24T15:40:00Z"));
+  assert.deepEqual([sent, waits()], [[pushRun("review")], []]);
+});
+
+test("a first review starts at once, and a push while it runs waits", async (t) => {
+  const { push, waits } = settling(t, "08:00");
+  assert.deepEqual(await push("a", { said: [] }), [pushRun("format"), pushRun("review")]);
+  assert.deepEqual(waits(), []);
+  await push("a", { said: [], created_at: "2026-12-24T07:30:00Z" });
+  assert.deepEqual(waits(), ["10:00 14:00 0 a"]);
+});
+
+test("a review ends the wait of the commit it read, not a newer push's", async (t) => {
+  const { db, push, waits } = settling(t, "08:00");
+  const posted = (sha, text = "### Ready to merge\nFine.") => track("issue_comment",
+    botNote(`<!-- kodi-review sha=${sha.repeat(40)} -->\n${text}`), REPOS, db);
+  for (const text of [undefined, "It did not finish."]) {
+    await push("b");
+    await posted("a", text);
+    assert.deepEqual(waits(), ["10:00 14:00 0 b"]);
+    await posted("b", text);
+    assert.deepEqual(waits(), []);
+  }
+});
+
+test("a push during a limit's wait keeps its time, and one after its start waits anew",
+  async (t) => {
+    const { db, push, clock, waits } = settling(t, "08:00");
+    const note = "<!-- kodi-review refused limit until=2026-12-24T12:00:00Z -->\nWaits.";
+    await track("issue_comment", botNote(note), REPOS, db);
+    await push("b");
+    assert.deepEqual(waits(), ["12:00 undefined 0 b"]);
+    await resumeWaiting(db, async () => ({ ok: true }), Date.parse("2026-12-24T12:00:00Z"));
+    assert.deepEqual(waits(), ["13:30 undefined 1 b"]);
+    clock("12:10");
+    await push("c");
+    assert.deepEqual(waits(), ["14:10 18:10 0 c"]);
+  });
+
+test("an approval starts a waiting re-review, a draft drops it, and a limit's wait stays",
+  async (t) => {
+    const { db, push, clock, waits } = settling(t, "08:00");
+    const event = (changes) => ({ repository: { full_name: "xbmc/xbmc" },
+      pull_request: { number: 8, state: "open" }, ...changes });
+    const verdict = (state, type = "User") => track("pull_request_review", event({
+      action: "submitted", review: { state, user: { type } } }), REPOS, db);
+    const draft = () => track("pull_request", event({ action: "converted_to_draft" }), REPOS, db);
+    await push("a");
+    clock("08:20");
+    await verdict("changes_requested");
+    await verdict("approved", "Bot");
+    assert.deepEqual(waits(), ["10:00 14:00 0 a"]);
+    await verdict("approved");
+    assert.deepEqual(waits(), ["08:20 14:00 0 a"]);
+    await draft();
+    assert.deepEqual(waits(), []);
+    const note = "<!-- kodi-review refused limit until=2026-12-24T12:00:00Z -->\nWaits.";
+    await track("issue_comment", botNote(note), REPOS, db);
+    await verdict("approved");
+    await draft();
+    assert.deepEqual(waits(), ["12:00 undefined 0 undefined"]);
+  });
+
 test("the bot's commits checks are stored, and their reactions name the check", async () => {
   const db = store();
   const check = (body, issue) => ({ ...botNote(body, issue),

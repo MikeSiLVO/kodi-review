@@ -55,6 +55,11 @@ on:
         description: "Set by the relay: mention, reply (in a finding's thread), push (a push, or a pull request opening, leaving draft, retargeting or a label, milestone or title change), or issue (a skin or help ask on an issue)"
         required: false
         type: string
+      wait:
+        description: "Set by the relay on a push it starts the re-review of later: only move the summary when no code changed, or post the limit or size note"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: >-
@@ -139,6 +144,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token || steps.issue_app.outputs.token }}
           RUN_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force && '1' || '' }}
+          WAIT: ${{ inputs.wait && '1' || '' }}
         run: |
           status=0
           python3 bot/review.py trigger || status=$?

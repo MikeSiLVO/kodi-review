@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS waiting (
   pr INTEGER NOT NULL,
   due TEXT NOT NULL,
   starts INTEGER NOT NULL DEFAULT 0,
+  latest TEXT,
+  head TEXT,
   PRIMARY KEY (repo, pr)
 );
 CREATE TABLE IF NOT EXISTS seen (

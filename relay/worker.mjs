@@ -27,7 +27,7 @@ const BOT = "kodi-review[bot]";
 const FINDING = /^\*\*(Serious|Moderate|Minor)\b/;
 const SETTLED = /^\*\*(Fixed in|Withdrawn:|Accepted by)[^\n]*\n\n\*\*(Serious|Moderate|Minor)\b/;
 const STANDS = /^<!-- kodi-review stands -->/;
-const SUMMARY = /^<!-- kodi-review sha=/;
+const SUMMARY = /^<!-- kodi-review sha=(\S*)/;
 const CHECK_COMMENT = /^<!-- kodi-review (?:format sha=|skin |addon )/;
 const FINISHED_SUMMARY = /^<!-- kodi-review sha=(\S*) -->\n### /;
 const MASTERS = /<!-- kodi-review masters=([\d,]+) -->$/;
@@ -48,6 +48,9 @@ const LIMIT_NOTE = /^<!-- kodi-review refused (limit|queued) until=(\S+) -->/;
 const WAITING_STARTS = 3;
 // time for a review in parts to finish
 const REPORT_TIME = 90 * 60000;
+const HOUR = 3600000;
+// hours without a push before a re-review starts, and the most after the first push it waits for
+const SETTLE = { wait: 2, most: 6 };
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
 const SWEEP_CRON = "17 4 * * *";
@@ -236,7 +239,7 @@ async function reviewed(db, repo, number) {
   return results.length > 0;
 }
 
-/** Return runs a PR opening, push, retarget, leaving draft, rule or tier change starts, or null. */
+/** Return the runs a pull request event starts, or null; store the wait of a push's re-review. */
 async function prRuns(payload, get, skinRepo, autoRepo, db) {
   const repo = payload.repository.full_name;
   const pr = payload.pull_request;
@@ -254,7 +257,9 @@ async function prRuns(payload, get, skinRepo, autoRepo, db) {
       && pr.user?.type !== "Bot") {
     runs.push("review");
   }
-  if (payload.action === "synchronize") runs.push(...await pushRuns(repo, pr, automatic, get));
+  if (payload.action === "synchronize") {
+    runs.push(...await pushRuns(repo, pr, automatic, get, automatic ? db : null));
+  }
   return runs.length ? runs.map(run) : null;
 }
 
@@ -273,7 +278,8 @@ function retiered(payload) {
 /** Return a function giving the inputs a pull request event dispatches each mode with. */
 function pushRun(payload) {
   return (mode) => ({ pr: String(payload.pull_request.number), repo: payload.repository.full_name,
-    comment: "", mode, source: "push" });
+    comment: "", mode: mode === "wait" ? "review" : mode, source: "push",
+    ...(mode === "wait" ? { wait: "true" } : {}) });
 }
 
 /** Return runs an add-on PR event starts, or null; on auto repos the check starts the review. */
@@ -293,14 +299,30 @@ function checkRuns(payload, checked) {
   return ready ? ["format"] : [];
 }
 
-/** Return the review and skin modes a push starts, going by the bot's latest checks on the PR. */
-async function pushRuns(repo, pr, automatic, get) {
+/** Return the modes a push starts by the bot's latest checks; with a store, hold a re-review. */
+async function pushRuns(repo, pr, automatic, get, db = null) {
   const { summary, skin } = await latestChecks(repo, pr.number, get);
   const modes = [];
   const auto = automatic && (summary || pr.user?.type !== "Bot");
-  if (auto || summary && OPEN_PROBLEMS.test(summary.body)) modes.push("review");
+  if (auto || summary && OPEN_PROBLEMS.test(summary.body)) {
+    // a pull request this new still has its first review running
+    const again = summary || Date.now() - Date.parse(pr.created_at) < HOUR;
+    if (db && again) await holdPush(db, repo, pr);
+    modes.push(db && again ? "wait" : "review");
+  }
   if (skin) modes.push("skin");
   return modes;
+}
+
+/** Hold a push's re-review until pushes settle; a note's unstarted wait keeps its time. */
+async function holdPush(db, repo, pr, now = Date.now()) {
+  await db.prepare("INSERT INTO waiting (repo, pr, due, latest, head) VALUES (?, ?, ?, ?, ?) "
+    + "ON CONFLICT (repo, pr) DO UPDATE SET head = excluded.head, starts = 0, "
+    + "due = CASE WHEN starts > 0 THEN excluded.due WHEN latest IS NULL THEN due "
+    + "ELSE min(excluded.due, latest) END, "
+    + "latest = CASE WHEN starts > 0 THEN excluded.latest ELSE latest END")
+    .bind(repo, pr.number, noteTime(now + SETTLE.wait * HOUR), noteTime(now + SETTLE.most * HOUR),
+      pr.head.sha).run();
 }
 
 /** Return the answer run for a non-stranger's or the author's reply to a bot finding, else null. */
@@ -418,10 +440,16 @@ async function trackSummary(payload, repo, db, sha) {
       ? db.prepare("INSERT OR REPLACE INTO builds (repo, pr, sha) VALUES (?, ?, ?)")
         .bind(repo, number, sha)
       : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
-    db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number),
+    endWait(db, repo, number, sha),
     db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number),
     ...facts]);
   return true;
+}
+
+/** Return the statement that ends a wait a review of that commit answers; a newer push waits on. */
+function endWait(db, repo, number, sha) {
+  return db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? "
+    + "AND (head IS NULL OR head = ?)").bind(repo, number, sha);
 }
 
 /** Return a time in the form the bot's limit and queued notes carry, which sorts as text. */
@@ -443,9 +471,9 @@ async function trackIssueComment(payload, repo, db) {
   if (!payload.issue.pull_request) return false;
   const reviewedSha = FINISHED_SUMMARY.exec(comment.body || "")?.[1];
   if (reviewedSha !== undefined) return trackSummary(payload, repo, db, reviewedSha);
-  if (created && SUMMARY.test(comment.body || "")) {
-    const { meta } = await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?")
-      .bind(repo, number).run();
+  const [, unfinishedSha] = SUMMARY.exec(comment.body || "") || [];
+  if (created && unfinishedSha !== undefined) {
+    const { meta } = await endWait(db, repo, number, unfinishedSha).run();
     return meta.changes > 0;
   }
   const [, kind, due] = LIMIT_NOTE.exec(comment.body || "") || [];
@@ -460,8 +488,23 @@ async function trackIssueComment(payload, repo, db) {
   return true;
 }
 
-/** Drop builds on a push; close or reopen: mark findings, drop PR rows, mark its backports due. */
+/** Track a person's approval: a push's waiting re-review is due now, a note's own wait stays. */
+async function trackVerdict(payload, repo, db) {
+  if (payload.action !== "submitted" || payload.review?.state !== "approved"
+      || payload.review.user?.type === "Bot") return false;
+  const { meta } = await db.prepare("UPDATE waiting SET due = min(due, ?) "
+    + "WHERE repo = ? AND pr = ? AND latest IS NOT NULL")
+    .bind(noteTime(Date.now()), repo, payload.pull_request.number).run();
+  return meta.changes > 0;
+}
+
+/** Drop builds on push, its wait on draft; close or reopen: mark findings, backports, drop rows. */
 async function trackThread(event, payload, repo, db) {
+  if (event === "pull_request" && payload.action === "converted_to_draft") {
+    const { meta } = await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? "
+      + "AND latest IS NOT NULL").bind(repo, payload.pull_request.number).run();
+    return meta.changes > 0;
+  }
   if (event === "pull_request" && payload.action === "synchronize") {
     await db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?")
       .bind(repo, payload.pull_request.number).run();
@@ -482,17 +525,18 @@ async function trackThread(event, payload, repo, db) {
   return true;
 }
 
-/** Store bot notes, checks and summaries; mark findings on a close or reopen; drop stale builds. */
+/** Track bot comments, pushes, closes, reopens, drafts and approvals in the store. */
 export async function track(event, payload, allowed, db) {
   const repo = payload.repository?.full_name;
   if (!allowed.includes(repo)) return false;
   if (event === "pull_request_review_comment") return trackReviewComment(payload, repo, db);
   if (event === "issue_comment") return trackIssueComment(payload, repo, db);
   if (event === "pull_request" || event === "issues") return trackThread(event, payload, repo, db);
+  if (event === "pull_request_review") return trackVerdict(payload, repo, db);
   return false;
 }
 
-/** Resume the longest due review and move its time on; drop due ones started three times. */
+/** Resume longest due review; end a push's wait, move a note's on; drop due ones at 3 starts. */
 export async function resumeWaiting(db, send, now = Date.now()) {
   const { results: spent } = await db.prepare(
     "DELETE FROM waiting WHERE starts >= ? AND due <= ? RETURNING repo, pr")
@@ -501,11 +545,16 @@ export async function resumeWaiting(db, send, now = Date.now()) {
     console.log(`${row.repo}#${row.pr}: waiting review dropped, ${WAITING_STARTS} starts`);
   }
   const { results: [row] } = await db.prepare(
-    "SELECT repo, pr FROM waiting WHERE due <= ? ORDER BY due LIMIT 1").bind(noteTime(now)).all();
+    "SELECT repo, pr, due, latest FROM waiting WHERE due <= ? ORDER BY due LIMIT 1")
+    .bind(noteTime(now)).all();
   if (!row) return;
   const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "", mode: "review",
     source: "push" });
-  if (reply.ok) {
+  if (reply.ok && row.latest) {
+    // a push since the read has moved due on and keeps its row
+    await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? AND due = ?")
+      .bind(row.repo, row.pr, row.due).run();
+  } else if (reply.ok) {
     await db.prepare("UPDATE waiting SET due = ?, starts = starts + 1 WHERE repo = ? AND pr = ?")
       .bind(noteTime(now + REPORT_TIME), row.repo, row.pr).run();
   } else {

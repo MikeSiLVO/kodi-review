@@ -4924,9 +4924,9 @@ class FollowUpTests(unittest.TestCase):
                       f"{room:%H:%M} UTC on {room:%B} {room.day}.", text)
 
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
-        """An auto review repo rechecks new code after a review; kept code refreshes the summary."""
+        """New code after a review gets a recheck, but not yet on a wait; kept code a refresh."""
         once = [{"created_at": datetime.now(timezone.utc).isoformat(), "body": ""}]
-        for unchanged in (False, True):
+        for unchanged, wait in ((False, ""), (True, ""), (False, "1"), (True, "1")):
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
                     mock.patch.object(review, "review_threads", return_value=[]), \
                     mock.patch.object(review, "summary_comments", return_value=once), \
@@ -4934,8 +4934,8 @@ class FollowUpTests(unittest.TestCase):
                     mock.patch.object(review, "code_unchanged", return_value=unchanged), \
                     mock.patch.object(review, "change_refusal", return_value=""), \
                     mock.patch.object(review, "refresh_kept_code") as refresh, \
-                    mock.patch.dict(os.environ, {"SOURCE": "push"}):
-                if unchanged:
+                    mock.patch.dict(os.environ, {"SOURCE": "push", "WAIT": wait}):
+                if unchanged or wait:
                     self.assert_skips_push()
                 else:
                     review.cmd_trigger()
