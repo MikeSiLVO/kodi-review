@@ -4294,7 +4294,7 @@ def cmd_trigger():
         check_limits(comment, asked)
     if asked in ("help", "status"):
         return
-    try_react({"kind": kind, "comment": number}, "eyes")
+    mark_read({"kind": kind, "comment": number})
 
 
 def thread_text(comments):
@@ -4425,18 +4425,28 @@ def settle_finding(asked, how, reason):
 
 
 def react(asked, content="+1"):
-    """React to the asking comment, with a thumbs-up by default."""
+    """React to the asking comment, with a thumbs-up by default; return the reaction's path."""
     kind = "pulls" if asked["kind"] == "review" else "issues"
-    request("POST", f"/repos/{REPO}/{kind}/comments/{asked['comment']}/reactions",
-            {"content": content})
+    path = f"{kind}/comments/{asked['comment']}/reactions"
+    made = request("POST", f"/repos/{REPO}/{path}", {"content": content}) or {}
+    return f"{path}/{made.get('id')}"
 
 
 def try_react(asked, content="+1"):
-    """Try to react to the asking comment, printing a failure instead of raising it."""
+    """Try to react to the asking comment; return the reaction's path, None when it failed."""
     try:
-        react(asked, content)
+        return react(asked, content)
     except urllib.error.URLError as err:
         print(f"Could not react to comment {asked['comment']}: {err}")
+        return None
+
+
+def mark_read(asked):
+    """Mark the asking comment with eyes, writing their path to the job's output for removal."""
+    eyes = try_react(asked, "eyes")
+    if eyes and (output := os.environ.get("GITHUB_OUTPUT")):
+        with open(output, "a") as file:
+            file.write(f"eyes={eyes}\n")
 
 
 def acknowledge(asked, praise):

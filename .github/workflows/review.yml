@@ -98,7 +98,8 @@ jobs:
       contents: read
       actions: write
     outputs:
-      reaction: ${{ steps.mark.outputs.id }}
+      reaction: ${{ steps.mark.outputs.path }}
+      eyes: ${{ steps.asked.outputs.eyes }}
       explain: ${{ steps.refresh.outputs.explain }}
       unnamed: ${{ steps.refresh.outputs.unnamed }}
     steps:
@@ -139,6 +140,7 @@ jobs:
           permission-issues: write
 
       - name: Check that this run was asked for
+        id: asked
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || steps.issue_app.outputs.token }}
           RUN_TOKEN: ${{ github.token }}
@@ -162,8 +164,9 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           [[ "$UPSTREAM_PR" =~ ^[0-9]+$ ]] || exit 1
-          id=$(gh api "repos/$UPSTREAM/issues/$UPSTREAM_PR/reactions" -f content=eyes --jq .id)
-          echo "id=$id" >> "$GITHUB_OUTPUT"
+          path="issues/$UPSTREAM_PR/reactions"
+          id=$(gh api "repos/$UPSTREAM/$path" -f content=eyes --jq .id)
+          echo "path=$path/$id" >> "$GITHUB_OUTPUT"
 
       - name: Post the list of commands
         if: inputs.mode == 'help'
@@ -1364,8 +1367,10 @@ jobs:
         run: python3 bot/commits.py record
 
   unmark:
-    needs: [trigger, review, post]
-    if: ${{ always() && needs.trigger.outputs.reaction != '' }}
+    needs: [trigger, review, post, check, check-post]
+    if: >-
+      ${{ always()
+      && (needs.trigger.outputs.reaction != '' || needs.trigger.outputs.eyes != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -1384,20 +1389,24 @@ jobs:
           private-key: ${{ secrets.KODI_REVIEW_APP_KEY }}
           owner: ${{ steps.target.outputs.owner }}
           repositories: ${{ steps.target.outputs.name }}
-          permission-pull-requests: write
+          permission-pull-requests: ${{ inputs.source != 'issue' && 'write' || '' }}
+          permission-issues: ${{ inputs.source == 'issue' && 'write' || '' }}
 
-      - name: Remove the under review mark
+      - name: Remove the eyes
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          REACTION: ${{ needs.trigger.outputs.reaction }}
+          MARKS: ${{ needs.trigger.outputs.reaction }} ${{ needs.trigger.outputs.eyes }}
         run: |
-          [[ "$UPSTREAM_PR" =~ ^[0-9]+$ && "$REACTION" =~ ^[0-9]+$ ]] || exit 1
-          # a re-run finds the mark already gone
-          if ! out=$(gh api --method DELETE \
-              "repos/$UPSTREAM/issues/$UPSTREAM_PR/reactions/$REACTION" 2>&1); then
-            echo "$out"
-            grep -q "HTTP 404" <<< "$out" || exit 1
-          fi
+          status=0
+          for mark in $MARKS; do
+            [[ "$mark" =~ ^(issues|pulls)/(comments/)?[0-9]+/reactions/[0-9]+$ ]] || exit 1
+            # a re-run finds the mark already gone
+            if ! out=$(gh api --method DELETE "repos/$UPSTREAM/$mark" 2>&1); then
+              echo "$out"
+              grep -q "HTTP 404" <<< "$out" || status=1
+            fi
+          done
+          exit "$status"
 
   # GitHub mails on a failed run, never a cancelled one
   queued:

@@ -2942,6 +2942,23 @@ class TriggerTests(unittest.TestCase):
         self.assertIsNone(code)
         self.assertEqual(calls[-1], ("POST", f"/repos/{review.REPO}/issues/comments/5/reactions"))
 
+    def test_the_eyes_are_named_for_the_job_that_removes_them(self):
+        """The eyes' path goes to the job's output; eyes GitHub refused leave it empty."""
+        refused = urllib.error.HTTPError("u", 403, "Forbidden", Message(), None)
+        self.addCleanup(refused.close)
+        for kind, reply, wanted in (
+                ("review", {"id": 9}, "eyes=pulls/comments/5/reactions/9\n"),
+                ("issue", {"id": 9}, "eyes=issues/comments/5/reactions/9\n"),
+                ("review", refused, "")):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "request", side_effect=[reply]), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO):
+                output = Path(tmp) / "output"
+                output.touch()
+                with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
+                    review.mark_read({"kind": kind, "comment": "5"})
+                self.assertEqual(output.read_text(), wanted)
+
     def test_review_ask_answered_by_a_later_summary_of_the_head_is_refused(self):
         """A review ask a later summary of the head answers gets its link; others run."""
         asked = dict(self.comment(), created_at="2026-12-17T14:50:00Z")

@@ -134,7 +134,7 @@ class FailedRunTests(unittest.TestCase):
         whole = job(("Check out the pull request code", "failure"), name="whole / run", minute=8)
         for jobs, safe in (([team, ran("review", "Review", 2)], False),
                            ([team, ran("post", "Get an App token", 4)], False),
-                           ([team, ran("unmark", "Remove the under review mark", 4)], True),
+                           ([team, ran("unmark", "Remove the eyes", 4)], True),
                            ([ran("post", "Get an App token", 4), record], True),
                            ([ran("part (1) / run", "Review", 2), whole], True)):
             self.assertIs(redeliver.failed_in_setup(jobs), safe, [j["name"] for j in jobs])
