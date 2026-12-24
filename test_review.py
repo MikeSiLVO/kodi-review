@@ -3290,6 +3290,36 @@ class TriggerTests(unittest.TestCase):
                 self.assertEqual(calls[-1],
                                  ("POST", "/repos/xbmc/repo-scripts/issues/comments/5/reactions"))
 
+    def test_the_owner_asks_without_write_access_or_a_daily_limit(self):
+        """The bot's owner gets a review, an answer or a reply read anywhere; a namesake doesn't."""
+        now = datetime.now(timezone.utc)
+        asked = f"{now:%Y-%m-%dT%H:%M:%SZ}"
+        busy = [("a" * 40, f"{now - timedelta(hours=h):%Y-%m-%dT%H:%M:%SZ}")
+                for h in range(1, review.RECHECK_LIMIT + 1)]
+        under = {"pull_request_url": "https://api.github.com/repos/o/r/pulls/7"}
+        for repo in ("xbmc/xbmc", "xbmc/repo-scripts"):
+            for body, mode, asker, source in (("@kodi-review", "review", "issue/5", "mention"),
+                                              ("@kodi-review why?", "answer", "issue/5", "mention"),
+                                              ("It can't happen.", "answer", "review/5", "reply")):
+                for number, runs in ((42, True), (43, False)):
+                    ask = dict(self.comment(body=body), created_at=asked,
+                               user={"login": "me", "id": number}, **under)
+                    with mock.patch.object(review, "REPO", repo), \
+                            mock.patch.object(review, "answered_finding",
+                                              return_value={"id": 4, "body": "**Minor: A**"}), \
+                            mock.patch.dict(os.environ, {"GITHUB_REPOSITORY_OWNER_ID": "42"}):
+                        code = self.run_trigger(ask, "read", asker=asker, mode=mode, source=source,
+                                                summaries=busy)[1]
+                    self.assertEqual(code is None, runs, (repo, body, number, code))
+
+    def test_the_owners_ask_a_later_summary_answers_is_refused(self):
+        """An owner's ask that waited behind a review of the same head doesn't start another."""
+        ask = dict(self.comment(), created_at="2026-12-17T14:50:00Z",
+                   user={"login": "me", "id": 42})
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY_OWNER_ID": "42"}):
+            code = self.run_trigger(ask, summaries=[("a" * 40, "2026-12-17T14:55:00Z")])[1]
+        self.assertIn("is already posted", str(code))
+
     def test_low_access_reply_under_a_finding_is_not_told(self):
         """A reply without a mention ends in silence from anyone but a writer or the author."""
         reply = {"body": "Fixed.", "pull_request_url": "https://api.github.com/repos/o/r/pulls/7",

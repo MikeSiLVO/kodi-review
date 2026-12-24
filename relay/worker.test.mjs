@@ -528,6 +528,20 @@ test("a newcomer gets an answer run only in a thread on their own pull request",
   assert.equal(trigger(event, reply("dev", { body: "@kodi-review" }), REPOS).mode, "refuse");
 });
 
+test("the bot's owner gets a run where GitHub calls the account a newcomer", async () => {
+  const get = lookup({ "/repos/xbmc/xbmc/pulls/comments/4": {
+    user: { login: "kodi-review[bot]" }, body: "**Minor: Typo**" } });
+  for (const [id, mode] of [[3333139, "review"], [3333140, "refuse"]]) {
+    const user = { type: "User", login: "someone", id };
+    const base = issueComment();
+    assert.equal(trigger("issue_comment", issueComment({ comment: { ...base.comment, user,
+      body: "@kodi-review", author_association: "NONE" } }), REPOS).mode, mode);
+    const runs = await followUp("pull_request_review_comment", threadReply({
+      comment: { ...threadReply().comment, author_association: "NONE", user } }), REPOS, get);
+    assert.equal(runs?.[0].mode, mode === "review" ? "answer" : undefined);
+  }
+});
+
 test("replies by strangers or bots, or to anything but the bot's findings are ignored", async () => {
   const base = threadReply();
   const finding = { user: { login: "kodi-review[bot]" }, body: "**Minor: Typo**" };

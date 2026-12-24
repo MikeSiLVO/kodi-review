@@ -3754,11 +3754,22 @@ def daily_hold(summaries, pr=None, checks=()):
             f"{RECHECK_LIMIT} reviews in the last day; the next waits until {room:%H:%M} UTC.")
 
 
-def check_limits(asked):
-    """Check an ask fits: refuse past the size limit, hold an unforced review ask past the daily."""
+def from_owner(comment):
+    """Whether the bot's owner, who may ask in every repository it runs on, wrote the comment."""
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER_ID")
+    return bool(owner) and str((comment.get("user") or {}).get("id")) == owner
+
+
+def always_runs(comment):
+    """Whether no access rule or daily limit stops the ask: forced by hand or from the owner."""
+    return os.environ.get("FORCE") == "1" or from_owner(comment)
+
+
+def check_limits(comment, asked):
+    """Check an ask fits: refuse past size limit, hold review past daily unless it always runs."""
     if refusal := change_refusal():
         refuse("size", refusal)
-    if asked == "review" and os.environ.get("FORCE") != "1":
+    if asked == "review" and not always_runs(comment):
         hold_asked_review()
 
 
@@ -4162,7 +4173,7 @@ def refuse_formatted():
 
 
 def refuse_reviewed(comment):
-    """Refuse a review ask a later summary of the head already answers, or a needless core one."""
+    """Refuse a review ask a later summary answers, or a needless core one not from the owner."""
     summaries = summary_comments()
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     head = pr["head"]["sha"]
@@ -4170,7 +4181,7 @@ def refuse_reviewed(comment):
             and summaries[-1]["created_at"] >= comment["created_at"]):
         refuse(f"reviewed sha={head}",
                f"The review of `{head[:12]}` is already posted: {summaries[-1]['html_url']}")
-    if REPO not in ADDON_REPOS:
+    if REPO not in ADDON_REPOS and not from_owner(comment):
         refuse_needless(comment, pr, summaries)
 
 
@@ -4213,7 +4224,7 @@ def refuse_unneeded(comment, asked, reply):
             refuse_checked(asked)
     elif asked == "format":
         refuse_formatted()
-    elif asked not in ("help", "status", "feedback") and os.environ.get("FORCE") != "1":
+    elif asked not in ("help", "status", "feedback") and not always_runs(comment):
         refuse_access(comment, asked, again, reply)
 
 
@@ -4244,7 +4255,7 @@ def cmd_trigger():
     if asked == "review" and os.environ.get("FORCE") != "1":
         refuse_reviewed(comment)
     if mode in ("review", "answer"):
-        check_limits(asked)
+        check_limits(comment, asked)
     if asked in ("help", "status"):
         return
     try:
@@ -6083,7 +6094,7 @@ def log_command_feedback():
     thread = request("GET", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}")
     access = repo_access(login)
     pr, noun = thread["number"], thread_noun(thread)
-    if access not in CAN_ASK and login != thread_author(thread):
+    if access not in CAN_ASK and login != thread_author(thread) and not from_owner(comment):
         skip_confused(path, f"{login} has {access} access and did not open the {noun}, so their "
                             f"feedback is not logged.")
     if not (text := command_text(comment.get("body") or "")):

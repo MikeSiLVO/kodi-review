@@ -16,6 +16,7 @@ export function spoken(body) {
   return body.replace(QUOTED, " ");
 }
 const STRANGERS = new Set(["NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN"]);
+const OWNER_ID = 3333139;
 const OPEN_MODES = new Set(["format", "skin", "addon", "help", "status", "feedback"]);
 const SKIN_REPO_MODES = new Set(["skin", "help", "feedback"]);
 const ADDON_REPO_MODES = new Set(["review", "answer", "full", "addon", "help", "status",
@@ -200,10 +201,15 @@ function authorReply(comment, pr) {
   return Boolean(comment.in_reply_to_id && pr.user?.login) && comment.user?.login === pr.user.login;
 }
 
+/** Whether the commenter is new to the repository and isn't the bot's owner. */
+function isStranger(comment) {
+  return STRANGERS.has(comment.author_association) && comment.user?.id !== OWNER_ID;
+}
+
 /** Whether the asker lacks what the command needs; review.py checks real write access later. */
 function askerRefused({ mode, after }, comment, pr) {
   const again = (mode === "skin" || mode === "addon") && AGAIN.test(after.split("\n", 1)[0]);
-  return (!OPEN_MODES.has(mode) || again) && STRANGERS.has(comment.author_association)
+  return (!OPEN_MODES.has(mode) || again) && isStranger(comment)
     && !(mode === "answer" && authorReply(comment, pr));
 }
 
@@ -360,8 +366,7 @@ async function replyRuns(event, payload, get) {
   const comment = payload.comment;
   if (event !== "pull_request_review_comment" || payload.action !== "created"
       || !comment?.in_reply_to_id || comment.user?.type === "Bot"
-      || STRANGERS.has(comment.author_association)
-      && !authorReply(comment, payload.pull_request)) return null;
+      || isStranger(comment) && !authorReply(comment, payload.pull_request)) return null;
   const repo = payload.repository.full_name;
   const parent = await get(`/repos/${repo}/pulls/comments/${comment.in_reply_to_id}`);
   const body = parent?.body || "";
