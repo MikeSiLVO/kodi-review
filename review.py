@@ -406,7 +406,7 @@ CLOSED_FOLD = re.compile(r"<details><summary>\d+ findings? closed since this rev
                          r"(?:- .*\n)+\n</details>\n\n")
 SETTLED_SUMMARY = "Nothing from my earlier reviews is left open."
 SETTLED_NEXT = "A maintainer can review and merge this."
-UNREAD_VERDICT = "New code still needs its review"
+UNREAD_VERDICT = "Review pending"
 UNREAD_NEXT = "I'll review the new code before this can merge."
 SETTLED_FOLD = "What I wrote before that"
 SINCE_SUMMARY = "Nothing from this review is left open."
@@ -528,8 +528,10 @@ QUEUED_MARKER = "<!-- kodi-review refused queued "
 QUEUED_NOTE = ("The review is queued and will start on its own. I can't say when, and nobody needs "
                "to do anything.")
 RUNNING_STATE = "A review is running now."
-LIMIT_STATE = (f"This {{place}} has had its {RECHECK_LIMIT} reviews for the day. The next one "
-               "starts after {time} UTC on {day}.")
+LIMIT_HAD = f"This {{place}} has had its {RECHECK_LIMIT} reviews for the day. "
+LIMIT_STATE = LIMIT_HAD + "The next one starts after {time} UTC on {day}."
+LIMIT_LEAD = "**Daily limit reached.** "
+LIMIT_WAIT = LIMIT_LEAD + LIMIT_HAD + "I'll review the new code after {time} UTC on {day}."
 DRAFT_STATE = "This is a draft. I'll review it once it's marked ready."
 REVIEWED_STATE = "I've reviewed this up to `{}`."
 NEXT_PUSH_STATE = " The next push that changes code gets a review."
@@ -540,8 +542,17 @@ PUSH_WAIT = ("I'll review it on my own once no push has come for two hours, by {
              "at the latest.")  # the relay's SETTLE hours
 LONG_WAIT = "I'll review it on my own, later than usual this time."
 START_NOW = "A reviewer (not the author) with write access can start it now with `@kodi-review`."
-WAITING_LEAD = "\n\n> [!NOTE]\n> **New code since this review.** "
-WAITING_BOX = re.compile(re.escape(WAITING_LEAD) + r"(.+)\n(?=\n)")
+WAITING_LEAD = "\n\n> [!NOTE]\n> "
+PUSH_LEAD = "**New code since the last review.** "
+WAITING_BOX = re.compile(re.escape(WAITING_LEAD) + r"(\*\*(?:New code since (?:this|the last) "
+                         r"review|Daily limit reached)\.\*\* (.+))\n(?=\n)")
+LAST_REVIEW = "Last review"
+REVIEW_END = re.compile(rf"(?={re.escape(STANDING_HEAD)}|\n<sub>Reviewed up to )")
+PENDING_LAYOUT = re.compile(
+    rf"^### {UNREAD_VERDICT}( · [^\n]+)?{re.escape(WAITING_LEAD)}([^\n]+)\n\n"
+    rf"<details><summary>{LAST_REVIEW}(?:: ([^\n]+))?</summary>\n\n(.*?)\n\n</details>\n"
+    + REVIEW_END.pattern, re.M | re.S)
+FOLDED_BUILDS = re.compile(r"\n\n(\*\*Test builds:\*\* .*(?:\n  - .*)*)\Z")
 OWN_ASK = ("I've already reviewed this pull request, so its author can't ask for another review. "
            "New code gets one on its own, and a reviewer with write access can start it sooner.")
 WAITING_NOTE = re.compile(r"<!-- kodi-review refused (limit|queued) until=(\S+) -->")
@@ -674,8 +685,9 @@ def addon_pull_comments():
 
 
 def summary_comments(notes=False, said=None):
-    """Return the bot's summary comments, oldest first, with its notes on unrun reviews if asked."""
-    return [c for c in (pull_comments() if said is None else said)
+    """Return the bot's summaries, oldest first, unfolded; with notes on unrun reviews if asked."""
+    comments = pull_comments() if said is None else said
+    return [dict(c, body=plain_layout(c["body"])) for c in comments
             if c["user"]["type"] == "Bot" and (MARKER.match(c["body"]) or notes and c["body"]
                                                .startswith((LIMIT_MARKER, SIZE_MARKER,
                                                             QUEUED_MARKER, HELD_MARKER,
@@ -1345,10 +1357,15 @@ def knowledge_text(files, matches, index):
 
 def cmd_knowledge():
     """Write the whole diff's knowledge and name the loaded files on the run page."""
-    loaded = write_knowledge((RUN_DIR / "full.diff").read_text(errors="replace"))
-    if loaded and (summary := os.environ.get("GITHUB_STEP_SUMMARY")):
-        with open(summary, "a", encoding="utf-8") as f:
-            f.write(f"**Kodi context:** {', '.join(loaded)}\n")
+    if loaded := write_knowledge((RUN_DIR / "full.diff").read_text(errors="replace")):
+        page_line(f"**Kodi context:** {', '.join(loaded)}")
+
+
+def page_line(text):
+    """Add a line to the run page, where the run has one."""
+    if page := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(page, "a", encoding="utf-8") as f:
+            f.write(f"{text}\n")
 
 
 def write_knowledge(diff):
@@ -3236,9 +3253,6 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
         parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
     model = "" if scope == MESSAGES_SCOPE else reviewer_model()
     footer = [f"Reviewed up to {head[:12]}{scope}{model}"]
-    if held := status.get("held"):
-        footer.append(f"Held by the daily review limit from {held:%H:%M} UTC "
-                      f"on {held:%B} {held.day}")
     if counted["findings"]:
         footer.append(LOOSE_FOOTER if loose else REPLY_FOOTER)
     parts.append(f"<sub>{'<br>'.join(footer)}</sub>")
@@ -3286,12 +3300,13 @@ def post_review(head, comments):
         raise
 
 
-def held_since(notes):
-    """When the daily limit began holding this push's review, or None when it held none."""
+def page_hold(notes):
+    """Say on the run page when the daily limit began holding this push's review, if it did."""
     last = notes[-1] if notes else {"body": ""}
-    if os.environ.get("SOURCE") != "push" or not last["body"].startswith(LIMIT_MARKER):
-        return None
-    return datetime.fromisoformat(last["created_at"].replace("Z", "+00:00"))
+    if os.environ.get("SOURCE") == "push" and last["body"].startswith(LIMIT_MARKER):
+        held = datetime.fromisoformat(last["created_at"].replace("Z", "+00:00"))
+        page_line(f"**Held by the daily review limit:** from {held:%H:%M} UTC on {held:%B} "
+                  f"{held.day}")
 
 
 def posted_no_review(result):
@@ -3519,8 +3534,7 @@ def cmd_post():
     status = dict(status, reviews=writer_reviews(status.get("reviews")), picks=load_picks(),
                   format=posted_format(load_format(), head), claims=claim_lines(answers),
                   addon=standing_errors(check, answers, result),
-                  standing=standing_lines(standing), held=held_since(earlier),
-                  meanwhile=closed_lines(meanwhile),
+                  standing=standing_lines(standing), meanwhile=closed_lines(meanwhile),
                   own=own_mark(load_facts()))
     summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open,
                                     len(withdrawn)))
@@ -3545,6 +3559,7 @@ def cmd_post():
     if reply:
         post_standing_reply(*reply)
     post_summary(head, summary, earlier=earlier)
+    page_hold(earlier)
     post_claim_answers(answers, head)
     post_rulings(rulings, head)
 
@@ -3737,7 +3752,7 @@ def check_recheck():
     if wait == "draft":
         skip_held(summaries, wait)
     if hold := daily_hold(summaries, pr, checks):
-        show_wait(summaries, "")
+        show_wait(summaries, hold[3])
         say_once(hold[0], hold[1])
         skip_run(hold[2])
     if refusal := change_refusal():
@@ -3749,43 +3764,42 @@ def check_recheck():
 
 def skip_held(summaries, wait):
     """Skip review of a push that waits, its start shown in the summary unless a note has it."""
-    show_wait(summaries, wait)
+    show_wait(summaries, wait_text(wait))
     skip_run(DRAFT_STATE if wait == "draft" else "The review starts once the pushes settle.")
 
 
-def show_wait(summaries, wait):
+def show_wait(summaries, text):
     """Show in the newest finished summary when a push's held review starts; cut it without one."""
     summary = finished_summary(summaries)
     if not summary:
         return
-    body = with_waiting(summary["body"], wait_text(wait))
-    if body != summary["body"]:
-        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+    edit_summary(summary, with_waiting(summary["body"], text))
 
 
 def wait_text(wait):
     """Return when a held review starts, by its latest time, "later" or "draft"; else nothing."""
     if wait == "draft":
-        return f"{DRAFT_STATE} {START_NOW}"
+        return f"{PUSH_LEAD}{DRAFT_STATE} {START_NOW}"
     if wait == "later":
-        return f"{LONG_WAIT} {START_NOW}"
+        return f"{PUSH_LEAD}{LONG_WAIT} {START_NOW}"
     try:
         due = datetime.fromisoformat(wait.replace("Z", "+00:00"))
     except ValueError:
         return ""
     when = PUSH_WAIT.format(time=f"{due:%H:%M}", day=f"{due:%B} {due.day}")
-    return f"{when} {START_NOW}"
+    return f"{PUSH_LEAD}{when} {START_NOW}"
 
 
 def daily_hold(summaries, pr=None, checks=()):
-    """Return the limit note's key and text and the skip reason while the daily limit holds."""
+    """Return the daily limit's note key and text, skip reason and box text while it holds."""
     others = other_reviews(pr, checks) if pr and checks else {}
     if not (room := room_at(sum(others.values(), summaries))):
         return None
+    free = {"time": f"{room:%H:%M}", "day": f"{room:%B} {room.day}"}
     return (f"limit until={room:%Y-%m-%dT%H:%M:%SZ}",
-            LIMIT_NOTE.format(place=limit_place(others), time=f"{room:%H:%M}",
-                              day=f"{room:%B} {room.day}"),
-            f"{RECHECK_LIMIT} reviews in the last day; the next waits until {room:%H:%M} UTC.")
+            LIMIT_NOTE.format(place=limit_place(others), **free),
+            f"{RECHECK_LIMIT} reviews in the last day; the next waits until {room:%H:%M} UTC.",
+            LIMIT_WAIT.format(place=limit_place(()), **free))
 
 
 def from_owner(comment):
@@ -4561,7 +4575,7 @@ def cmd_state():
     box = WAITING_BOX.search((finished_summary(summaries) or {"body": ""})["body"])
     key, text = (("running", RUNNING_STATE) if under_review()
                  else waiting_state(comments) or held_state(comments)
-                 or reached_state(sha, box[1] if box else ""))
+                 or reached_state(sha, box[2] if box else ""))
     tell(f"status {key} {sha[:12] or 'none'}", text)
 
 
@@ -5593,13 +5607,51 @@ def with_waiting(body, text):
     return f"{body[:title.end()]}{WAITING_LEAD}{text}\n{body[title.end():]}"
 
 
+def edit_summary(summary, body):
+    """Edit a posted summary to a changed text, folding its review away while new code waits."""
+    if body != summary["body"]:
+        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}",
+                {"body": pending_layout(body)})
+
+
+def pending_layout(body):
+    """Return a summary with a waiting box headed as pending, its review and builds in a fold."""
+    box, title = WAITING_BOX.search(body), VERDICT_HEADING.search(body)
+    builds = BUILDS_LINE.search(body)
+    rest = with_status_line(with_waiting(body, ""), BUILDS_LINE, AFTER_BUILDS, "")
+    if not box or not title or not (end := REVIEW_END.search(rest, title.end())):
+        return body
+    review = rest[title.end():end.start()].strip("\n")
+    if builds:
+        review += "\n\n" + builds[0].strip().removeprefix("- ")
+    verdict = "" if title[1] == UNREAD_VERDICT else f": {title[1]}"
+    count = title[0].removeprefix(f"### {title[1]}")
+    return (f"{rest[:title.start()]}### {UNREAD_VERDICT}{count}{WAITING_LEAD}{box[1]}\n\n"
+            f"{closed_fold(LAST_REVIEW + verdict, review)}\n{rest[end.start():]}")
+
+
+def plain_layout(body):
+    """Return a pending summary as its review posted it, the waiting box under its verdict."""
+    if not (found := PENDING_LAYOUT.search(body)):
+        return body
+    count, box, verdict, review = found.groups()
+    builds = FOLDED_BUILDS.search(review)
+    review = review[:builds.start()] if builds else review
+    body = (f"{body[:found.start()]}### {verdict or UNREAD_VERDICT}{count or ''}\n{review}\n"
+            f"{body[found.end():]}")
+    if builds:
+        body = with_status_line(body, BUILDS_LINE, AFTER_BUILDS, builds[1])
+    return with_waiting(body, box)
+
+
 def with_status_line(body, pattern, after, line):
     """Return summary with status line set or cut, adding or dropping Where it stands heading."""
     found = pattern.search(body)
     new = f"- {line}\n" if line else ""
     if found:
         return EMPTY_STANDING.sub("", body[:found.start()] + new + body[found.end():])
-    if new and (later := after.search(body)):
+    status = REVIEW_END.search(body)
+    if new and (later := after.search(body, status.start() if status else 0)):
         return body[:later.start()] + new + body[later.start():]
     if new and (end := STATUS_END.search(body)):
         head = "" if STANDING_HEAD in body else STANDING_HEAD
@@ -5770,7 +5822,7 @@ def cmd_refresh():
     if body == old:
         print("The summary already fits the pull request.")
         return
-    request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+    edit_summary(summary, body)
 
 
 def description_edited(pr):
@@ -5870,8 +5922,7 @@ def cmd_name_causes():
     names = {link: unlinked(text) for link, text in named["names"].items()}
     lines = [f"  - {cause_text(cause)}\n" for cause in with_names(summary_causes(body), names)]
     body = BUILDS_LINE.sub(lambda m: m[0].split("\n", 1)[0] + "\n" + "".join(lines), body, count=1)
-    if body != summary["body"]:
-        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+    edit_summary(summary, body)
 
 
 def explain_text(head, causes, files):
@@ -5946,9 +5997,7 @@ def update_build_summary(head, findings):
     marker = MARKER.match(summary["body"]) if summary else None
     if not summary or not marker or marker[1] != head:
         return
-    body = with_build_findings(summary["body"], findings)
-    if body != summary["body"]:
-        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+    edit_summary(summary, with_build_findings(summary["body"], findings))
 
 
 def with_build_findings(body, findings):
@@ -6007,8 +6056,7 @@ def refresh_kept_code(reviewed, mark=None):
     head = pr["head"]["sha"]
     if marker[1] not in (reviewed, head) or head != os.environ.get("HEAD_SHA", head):
         return
-    old = summary["body"]
-    body = moved_summary(old, head, mark)
+    body = moved_summary(summary["body"], head, mark)
     if REPO not in ADDON_REPOS:
         problems = rule_problems(pr)
         body = refreshed_summary(body, problems, [label["name"] for label in pr["labels"]],
@@ -6025,8 +6073,7 @@ def refresh_kept_code(reviewed, mark=None):
     body = refreshed_builds(body, builds)
     if (conflicts := known_conflicts(pr)) is not None:
         body = refreshed_conflicts(body, conflicts, pr["base"]["ref"])
-    if body != old:
-        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+    edit_summary(summary, body)
 
 
 def cmd_feedback():

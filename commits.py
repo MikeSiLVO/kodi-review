@@ -5,7 +5,7 @@ import sys
 
 from review import (CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_RULES, COMMITS_TITLE, CREDENTIAL,
                     FORMAT_MARKER, FORMATTING_CHECK, MARKER, REPO, WITHHELD, capped, code_unchanged,
-                    comment_anchor, commits_errors, commits_findings, findings_mark,
+                    comment_anchor, commits_errors, commits_findings, edit_summary, findings_mark,
                     finished_summary, format_comments, format_folds, format_marker, hide_summaries,
                     left_unread, load_format, messages_due, moved_summary, plural,
                     push_format_due, refreshed_commits, request, tell_relay, unlinked)
@@ -42,9 +42,7 @@ def refresh_summary(facts, head):
     if marker[1] != head and (not code_unchanged(marker[1]) or left_unread([summary])
                               or messages_due(marker[1])):
         return
-    body = refreshed_commits(moved_summary(summary["body"], head), facts)
-    if body != summary["body"]:
-        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+    edit_summary(summary, refreshed_commits(moved_summary(summary["body"], head), facts))
 
 
 def post_check(facts, head, earlier, push):

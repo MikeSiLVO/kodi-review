@@ -228,7 +228,7 @@ class RefreshTests(unittest.TestCase):
                 mock.patch.object(commits, "code_unchanged", return_value=unchanged), \
                 mock.patch.object(commits, "left_unread", return_value=unread), \
                 mock.patch.object(commits, "messages_due", return_value=reworded), \
-                mock.patch.object(commits, "request") as request:
+                mock.patch.object(review, "request") as request:
             commits.refresh_summary(dict(checked, posted="#issuecomment-8"), HEAD)
         return [(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list]
 

@@ -1939,17 +1939,18 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual([c["id"] for c in review.summary_comments()], [1])
             self.assertEqual([c["id"] for c in review.summary_comments(notes=True)], [1, 3, 4])
 
-    def test_held_review_names_the_limit(self):
-        """A push review after a limit note says in the footer when the limit began holding it."""
+    def test_run_page_names_the_limit_that_held_a_review(self):
+        """Only a push review right after a limit note says when the limit began holding it."""
         note = {"id": 3, "node_id": "N3", "user": {"type": "Bot"},
                 "created_at": "2026-12-17T14:27:38Z", "body": f"{review.LIMIT_MARKER}until=x -->"}
-        with mock.patch.dict(os.environ, {"SOURCE": "push"}):
-            held = review.held_since([self.summary(1), note])
-            self.assertIsNone(review.held_since([note, self.summary(2)]))
-        with mock.patch.dict(os.environ, {"SOURCE": "mention"}):
-            self.assertIsNone(review.held_since([self.summary(1), note]))
-        text = review.summary_text(RESULT, {"held": held}, "f" * 40, [], "")
-        self.assertIn("<br>Held by the daily review limit from 14:27 UTC on December 17", text)
+        line = "**Held by the daily review limit:** from 14:27 UTC on December 17"
+        for source, notes, lines in (("push", [self.summary(1), note], [mock.call(line)]),
+                                     ("push", [note, self.summary(2)], []), ("push", [], []),
+                                     ("mention", [self.summary(1), note], [])):
+            with mock.patch.dict(os.environ, {"SOURCE": source}), \
+                    mock.patch.object(review, "page_line") as page:
+                review.page_hold(notes)
+            self.assertEqual(page.call_args_list, lines, (source, len(notes)))
 
     def test_refused_hide_deletes(self):
         """A summary GitHub refuses to hide is deleted instead."""
@@ -5148,10 +5149,15 @@ class FollowUpTests(unittest.TestCase):
                       f"{room:%H:%M} UTC on {room:%B} {room.day}.", text)
 
     def test_at_the_limit_a_draft_keeps_its_box_and_a_ready_one_gets_the_note(self):
-        """A draft's push shows its box and no limit note; once ready, the note replaces the box."""
-        full = [{"created_at": datetime.now(timezone.utc).isoformat(),
-                 "body": ""}] * review.RECHECK_LIMIT
-        for wait in ("draft", ""):
+        """A draft's push shows its box and no limit note; once ready, note and box say when."""
+        now = datetime.now(timezone.utc)
+        full = [{"created_at": now.isoformat(), "body": ""}] * review.RECHECK_LIMIT
+        room = review.room_at(full)
+        assert room
+        limit = ("**Daily limit reached.** This pull request has had its "
+                 f"{review.RECHECK_LIMIT} reviews for the day. I'll review the new code after "
+                 f"{room:%H:%M} UTC on {room:%B} {room.day}.")
+        for wait, box in (("draft", review.wait_text("draft")), ("", limit)):
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
                     mock.patch.object(review, "summary_comments", return_value=full), \
                     mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
@@ -5160,7 +5166,7 @@ class FollowUpTests(unittest.TestCase):
                     mock.patch.object(review, "say_once") as said, \
                     mock.patch.dict(os.environ, {"SOURCE": "push", "WAIT": wait}):
                 self.assert_skips_push()
-            self.assertEqual(shown.call_args_list, [mock.call(full, wait)])
+            self.assertEqual(shown.call_args_list, [mock.call(full, box)])
             self.assertEqual(said.called, not wait)
 
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
@@ -5181,8 +5187,44 @@ class FollowUpTests(unittest.TestCase):
                 else:
                     review.cmd_trigger()
             self.assertEqual(shown.call_args_list,
-                             [mock.call(once, wait)] if wait and not unchanged else [])
+                             [mock.call(once, review.wait_text(wait))]
+                             if wait and not unchanged else [])
             self.assertEqual(refresh.call_args_list, [mock.call("a" * 40)] if unchanged else [])
+
+    def test_a_waiting_summary_folds_its_review_and_unfolds_unchanged(self):
+        """Pending keeps the problem count and status lines; review and builds return as posted."""
+        old = f"<!-- kodi-review sha={'a' * 40} -->\n"
+        # reads like a status line
+        fold = review.closed_fold("Couldn't confirm (1)", "- **Next, then stop:** is it kept?")
+        builds = ("- **Test builds:** failing\n  - [Linux](u1): a.cpp: no member\n"
+                  "  - [Android](u2)\n")
+        stands = "- **Reviews:** approved by dev\n{}- **Labels:** missing tier\n"
+        footer = "\n<sub>Reviewed up to aaaaaaaaaaaa</sub>\n\n<!-- kodi-review layout=1 -->"
+        for verdict, count, line, status in (
+                ("Ready to merge once the builds pass", "", builds, stands),
+                ("Needs more work", " · 2 problems (1 Serious, 1 Minor)", builds, "{}"),
+                ("Merge after small fixes", " · 1 problem (Minor)", "", stands),
+                (review.UNREAD_VERDICT, "", "", "{}")):
+            text = f"It leaks.\n\n**Next:** The author frees it.\n\n{fold}"
+            head = review.STANDING_HEAD if line or status != "{}" else ""
+            plain = f"{old}### {verdict}{count}\n{text}\n{head}{status.format(line)}{footer}"
+            boxed = review.with_waiting(plain, review.wait_text("draft"))
+            shown = review.pending_layout(boxed)
+            top, _, below = shown.partition("</details>\n\n</details>" if not line
+                                            else "[Android](u2)\n\n</details>")
+            self.assertTrue(top.startswith(f"{old}### Review pending{count}\n\n> [!NOTE]\n> "
+                                           f"{review.wait_text('draft')}\n\n<details><summary>"
+                                           "Last review"), top)
+            self.assertEqual(f"Last review: {verdict}</summary>\n\nIt leaks." in top,
+                             verdict != review.UNREAD_VERDICT)
+            self.assertNotIn("Test builds", below)
+            self.assertEqual("**Labels:**" in below, status != "{}")
+            self.assertTrue(below.endswith(footer), below)
+            self.assertEqual(review.plain_layout(shown), boxed)
+            self.assertEqual(review.pending_layout(plain), plain)
+            self.assertEqual(review.plain_layout(plain), plain)
+            said = [{"user": {"type": "Bot"}, "body": shown, "id": 1}]
+            self.assertEqual(review.summary_comments(said=said)[0]["body"], boxed)
 
     def test_a_held_push_shows_its_wait_under_the_verdict_once(self):
         """The wait sits in a box between verdict and text; the same wait again edits nothing."""
@@ -5191,7 +5233,8 @@ class FollowUpTests(unittest.TestCase):
         by = ("I'll review it on my own once no push has come for two hours, by 02:01 UTC on "
               "December 25 at the latest." + ask)
         self.assertIn("A reviewer (not the author) with write access", by)
-        box = f"\n### Ready to merge\n\n> [!NOTE]\n> **New code since this review.** {by}\n\nFine."
+        box = ("\n### Ready to merge\n\n> [!NOTE]\n> **New code since the last review.** "
+               f"{by}\n\nFine.")
         shown = plain.replace("\n### Ready to merge\nFine.", box)
         late = shown.replace(by, review.LONG_WAIT + ask)
         draft = shown.replace(by, review.DRAFT_STATE + ask)
@@ -5201,9 +5244,14 @@ class FollowUpTests(unittest.TestCase):
                                      (shown, "2026-12-25T02:01:24Z", None)):
             with mock.patch.object(review, "request") as request, \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
-                review.show_wait([{"id": 1, "body": body}], wait)
+                review.show_wait([{"id": 1, "body": body}], review.wait_text(wait))
             edits = [c.args[2]["body"] for c in request.call_args_list]
             self.assertEqual(edits, [expected] if expected else [], (body, wait))
+        limit = review.LIMIT_WAIT.format(place="pull request", time="14:52", day="December 25")
+        full = review.with_waiting(shown, limit)
+        self.assertEqual(full, shown.replace(f"{review.PUSH_LEAD}{by}", limit))
+        self.assertEqual(review.with_waiting(full, review.wait_text("draft")), draft)
+        self.assertEqual(review.with_waiting(full, ""), plain)
         self.assertEqual(review.with_waiting(shown, ""), plain)
         self.assertEqual(review.moved_summary(shown, "b" * 40), plain.replace("a" * 40, "b" * 40))
         with mock.patch.object(review, "request") as request:
@@ -5262,8 +5310,9 @@ class FollowUpTests(unittest.TestCase):
         """The newest finished summary goes to last-review.md without its marks, else no file."""
         def summary(text):
             return {"user": {"type": "Bot"}, "body": f"<!-- kodi-review sha={'a' * 40} -->\n{text}"}
-        done = summary(f"### Ready to merge{review.WAITING_LEAD}Soon.\n\nNo problems found.\n\n"
-                       "<!-- kodi-review carried=7 own=3 -->\n\n<!-- kodi-review masters=1 -->")
+        done = summary(f"### Ready to merge{review.WAITING_LEAD}{review.PUSH_LEAD}Soon.\n\n"
+                       "No problems found.\n\n<!-- kodi-review carried=7 own=3 -->\n\n"
+                       "<!-- kodi-review masters=1 -->")
         unfinished = summary("The review did not finish, so nothing was posted. Re-run it.")
         for summaries, expected in (([summary("### Needs more work · 1 problem"), done, unfinished],
                                      "### Ready to merge\nNo problems found.\n"),
@@ -6168,7 +6217,8 @@ class RefreshTests(unittest.TestCase):
         self.assertIn("**Where it stands**\n- **Earlier findings:** 1 fixed\n", twice)
         self.assertEqual(twice.count(review.CLOSED_SINCE), 1)
         self.assertTrue(ready.split("\n", 1)[1].startswith(
-            f"### Ready to merge once the builds pass{review.WAITING_LEAD}"), ready)
+            f"### Ready to merge once the builds pass{review.WAITING_LEAD}{review.PUSH_LEAD}"),
+            ready)
         self.assertIn(f"\n{review.SINCE_SUMMARY}\n\n<details><summary>3 findings "
                       f"{review.CLOSED_SINCE}</summary>\n\n- [Moderate: F1]", ready)
         self.assertIn(f", withdrawn\n\n</details>\n\n<details><summary>{review.SETTLED_FOLD}"
@@ -6398,8 +6448,11 @@ class RefreshTests(unittest.TestCase):
         """Going back to draft makes the box wait for ready, and adds none; else it stays."""
         body = self.current("### Ready to merge", "").replace("sha= ", f"sha={'b' * 40} ")
         later = review.with_waiting(body, review.wait_text("later"))
-        ready = review.with_waiting(body, review.wait_text("draft"))
-        for boxed, draft, edits in ((later, True, [ready]), (later, False, []), (body, True, [])):
+        ready = review.pending_layout(review.with_waiting(body, review.wait_text("draft")))
+        posted = review.pending_layout(later)
+        self.assertIn("### Review pending\n", posted)
+        for boxed, draft, edits in ((later, True, [ready]), (posted, True, [ready]),
+                                    (posted, False, []), (body, True, [])):
             pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
                   "milestone": {"title": "Piers 22.0"}, "head": {"sha": "a" * 40},
                   "base": {"ref": "master"}, "draft": draft}
