@@ -1381,8 +1381,8 @@ test("a tier names its first day, read in the nearest year, from its needs only"
   const now = Date.parse("2026-12-24T04:17:00Z");
   for (const [body, day] of [
     [line("  - Approved. Stays open until December 29.\n"), "2026-12-29"],
-    [line("  - Needs 1 approval. Stays open until December 30, or until January 6 without an "
-      + "approval.\n"), "2026-12-30"],
+    [line("  - Needs 1 approval from an area reviewer, and stays open until December 30, or until "
+      + "January 6 without an approval.\n"), "2026-12-30"],
     [line("  - B: needs 1 approval, or no objection by January 2.\n  - C: approved, stays open "
       + "until December 31.\n"), "2026-12-31"],
     [line("  - Approved, needs no wait.\n", "B set, C recommended. Unused since March 3."), null],

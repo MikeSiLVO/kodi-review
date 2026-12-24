@@ -173,16 +173,22 @@ MISSING_LABELS = {NO_AREA: "component", NO_MILESTONE: "milestone", NO_VERSION: "
 FORMAT_WAIT = "formatted"  # deprecated
 COMMITS_WAIT = "the commits check passes"
 ADDON_WAIT = "the add-on check passes"
-BUILDS_WAIT = "the test builds pass"
+BUILDS_WAIT = "the builds pass"
 NOT_STARTED = "not started"
-CONFLICTS_WAIT = "the conflicts are resolved"
-RULES_WAIT = "the pull request rules are met"
-TIER_LABEL_WAIT = "a tier label is set"
-TIER_WAIT = "the review its tier needs is done"
-MASTER_WAITS = ("the finding open on master is settled", "the findings open on master are settled")
+CONFLICTS_WAIT = "it's rebased"
+RULES_WAIT = "the labels are right"
+TIER_LABEL_WAIT = "a tier is set"
 WAIT_ORDER = (COMMITS_WAIT, ADDON_WAIT, BUILDS_WAIT, CONFLICTS_WAIT, RULES_WAIT, TIER_LABEL_WAIT,
-              TIER_WAIT, *MASTER_WAITS)
-MERGED_WAIT = "PR {} is merged on master"
+              *tiers.WAITS)
+MASTER_WAITS = ("the finding on PR {} is closed", "the findings on PR {} are closed")
+ANY_MASTER_WAIT = re.compile(r"the findings? (?:on PR \d+ (?:is|are) closed"
+                             r"|open on master (?:is|are) settled)")
+MERGED_WAIT = "PR {} is merged"
+# deprecated
+OLD_WAITS = {"the test builds pass": BUILDS_WAIT, "the conflicts are resolved": CONFLICTS_WAIT,
+             "the pull request rules are met": RULES_WAIT, "the labels are in order": RULES_WAIT,
+             "a tier label is set": TIER_LABEL_WAIT,
+             "the review its tier needs is done": tiers.APPROVAL}
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
 AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next|Unavailable)\b", re.M)
 SIZE_LINE = re.compile(r"^- \*\*Size:\*\* .*\n", re.M)
@@ -211,8 +217,7 @@ AFTER_REVIEWS = re.compile(r"^- \*\*(?:Test builds|Formatting|Commits check|Add-
 AFTER_CONFLICTS = re.compile(r"^- \*\*(?:Labels|Size|Tier|Kodi 22|Next|Unavailable)\b", re.M)
 DESCRIPTION_LINE = re.compile(r"^- \*\*Description:\*\* .*\n", re.M)
 AFTER_DESCRIPTION = re.compile(r"^- \*\*Unavailable\b", re.M)
-DESCRIPTION_TEXT = ("**Description:** edited while this review ran, so points about it may be out "
-                    "of date")
+DESCRIPTION_TEXT = "**Description:** edited during this review, which used the old version"
 MASTER_LINE = re.compile(r"^- \*\*Open on master:\*\* .*\n", re.M)
 AFTER_MASTER = re.compile(r"^- \*\*(?:Next|Description|Unavailable)\b", re.M)
 MASTERS_MARK = re.compile(r"\n\n<!-- kodi-review masters=[\d,]+ -->$")
@@ -395,14 +400,14 @@ STANDING_ONE = ("**Resolved, still standing:** {}. The code still has it; a main
                 "it by replying in its thread that the team is merging with it.")
 STANDING_MANY = ("**Resolved, still standing:** the code still has these; a maintainer can accept "
                  "one by replying in its thread that the team is merging with it.")
-SETTLED_LINE = "**Settled while this review ran:**"
-SETTLED_SUMMARY = "Everything my earlier reviews left open was settled while this one ran."
+SETTLED_LINE = "**Closed while this review ran:**"
+SETTLED_SUMMARY = "Nothing from my earlier reviews is left open."
 SETTLED_NEXT = "A maintainer can review and merge this."
 SETTLED_FOLD = "What I wrote before that"
-SINCE_TITLE = "**Settled since this review:**"
-SINCE_LINE = re.compile(r"^- \*\*Settled since this review:\*\*.*\n(?:  - .*\n)*", re.M)
+SINCE_TITLE = "**Closed since this review:**"
+SINCE_LINE = re.compile(r"^- \*\*Closed since this review:\*\*.*\n(?:  - .*\n)*", re.M)
 AFTER_SINCE = re.compile(r"(?<=\n\*\*Where it stands\*\*\n)")
-SINCE_SUMMARY = "Everything left open here has been settled since this review."
+SINCE_SUMMARY = "Nothing from this review is left open."
 EARLIER_LINE = re.compile(r"^- \*\*Earlier findings:\*\* (.*)\n", re.M)
 FIX_VERDICTS = ("Merge after small fixes", "Needs more work")
 BOT_ACTOR = "kodi-review"
@@ -443,7 +448,7 @@ LOGGED_MARK = "<!-- kodi-review logged "
 LOGGED_FINDING = ("Thanks, logged in [issue {}]({}) to improve my reviews. To ask about this "
                   "finding or dispute it, just reply here, no command needed.")
 LOGGED_SETTLED = ("Thanks, logged in [issue {}]({}) to improve my reviews. This finding is already "
-                  "settled, so there's nothing left to do here.")
+                  "closed, so there's nothing left to do here.")
 LOGGED_THREAD = "Thanks, logged in [issue {}]({})."
 LOGGED_LOOSE = "@{}, thanks, your feedback is logged in [issue {}]({})."
 ADDON_ASIDE_TITLE = "Also noticed"
@@ -469,19 +474,26 @@ QUESTIONS_FOLD = re.compile(rf"<details><summary>{QUESTIONS_TITLE} \(\d\)</summa
 QUESTION_LINE = re.compile(r"^(?:\d\. )?\*\*.+$", re.M)
 QUESTION_ANSWER = re.compile(r"@kodi-review[\s,:.!]*feedback\b|\bquestion\s*#?\d", re.I)
 QUESTIONS_THEN = "Questions in the review summary at that time:"
-OUTSIDE_LEAD = ("**Outside this pull request:** not caused by this change, and no reason to hold "
-                "it up.")
+OUTSIDE_LEAD = ("**Outside this pull request:** not caused by this change, so probably not a "
+                "blocker.")
 OLD_CODE = "*This code was here before your pull request. It counts because {}.*"
 OUTSIDE_ADVICE = "Worth fixing in a pull request of its own."
 OUTSIDE_OPEN = "Open #{} looks like it fixes this."
 KODI22_FACTS = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .*?) "
                           r"(?:Backport: |Original (?:\[?PR |master PR )).*$", re.M)
 OPEN_PRS_LIST = "open-prs.txt"
-REPLY_LINE = ("Think a finding is wrong, or have a question about it? Reply in that finding's "
-              "thread.")
+REPLY_LINE = "Disagree or have a question? Reply under the finding."
 NO_THREAD = " For a finding without a thread, comment here and I'll read it at the next review."
-FEEDBACK_LINE = ("<br>Only want to leave feedback for future reviews? Start a comment with "
-                 "`@kodi-review feedback` and your reason, or react to a finding with 👎.")
+FEEDBACK_LINE = ("<br>To help improve the bot, comment `@kodi-review feedback` and your reason, or "
+                 "👎 a finding.")
+# deprecated
+OLD_LINES = {"**Outside this pull request:** not caused by this change, and no reason to hold it "
+             "up.": OUTSIDE_LEAD,
+             "Think a finding is wrong, or have a question about it? Reply in that finding's "
+             "thread.": REPLY_LINE,
+             "<br>Only want to leave feedback for future reviews? Start a comment with "
+             "`@kodi-review feedback` and your reason, or react to a finding with 👎.":
+             FEEDBACK_LINE}
 REPLY_FOOTER = REPLY_LINE + FEEDBACK_LINE
 LOOSE_FOOTER = REPLY_LINE + NO_THREAD + FEEDBACK_LINE
 CHECK_FEEDBACK_FOOTER = ("Think one of these is wrong? Start a comment with "
@@ -2499,9 +2511,10 @@ def original_state(backport):
                                                                 "not merged yet")
 
 
-def master_count(backport):
-    """Count the bot's open findings on the master PRs a backport carries."""
-    return sum(len(m["open"]) for m in (backport or {}).get("masters") or [])
+def master_waits(backport):
+    """Name the waits on the bot's open findings, one per carried master PR that has any."""
+    return [MASTER_WAITS[len(m["open"]) > 1].format(m["number"])
+            for m in (backport or {}).get("masters") or [] if m["open"]]
 
 
 def master_line(backport):
@@ -2542,7 +2555,9 @@ def with_own_mark(body, mark):
 
 
 def with_layout(body):
-    """Return the summary with the current layout's hidden mark under its footer."""
+    """Return the summary with its older fixed lines reworded and the layout's hidden mark."""
+    for old, new in OLD_LINES.items():
+        body = body.replace(old, new)
     return SUMMARY_FOOTER.sub(lambda m: f"{m[0]}\n\n<!-- kodi-review layout={LAYOUT} -->",
                               LAYOUT_MARK.sub("", body), count=1)
 
@@ -2574,10 +2589,10 @@ def recommended_tier(result):
 
 
 def tier_line(result, status):
-    """Return the Tier line and whether its tier waits on people; empty where no tier applies."""
+    """Return the Tier line and what a merge waits on for it; empty where no tier applies."""
     recommended, facts = recommended_tier(result), status.get("tier")
     if not recommended or not facts:
-        return "", False
+        return "", ""
     facts = dict(facts, by_team=status.get("labels_by_team"))
     return tiers.tier_line(*recommended, facts, approval_count(status.get("reviews")),
                            datetime.now(timezone.utc))
@@ -3037,15 +3052,15 @@ def settled_verdict(result, status):
     if verdict == "Ready to merge":
         builds = status.get("builds") or {}
         backport = status.get("backport") or {}
-        found = master_count(backport)
+        tier_wait = tier_line(result, status)[1]
         waits = [wait for wait, blocked in
                  ((COMMITS_WAIT, commits_errors(status.get("format") or {})),
                   (ADDON_WAIT, (status.get("addon") or {}).get("errors")),
                   (BUILDS_WAIT, builds_blocking(builds)),
                   (CONFLICTS_WAIT, status.get("conflicts")),
                   *rule_waits(status.get("label_problems") or []).items(),
-                  (TIER_WAIT, tier_line(result, status)[1]),
-                  (MASTER_WAITS[found > 1], found),
+                  (tier_wait, tier_wait),
+                  *((wait, True) for wait in master_waits(backport)),
                   (MERGED_WAIT.format(backport.get("original")),
                    backport.get("state") in ("open", "draft"))) if blocked]
         verdict = ready_text(addon_lead(result) if rules_review() else verdict, waits)
@@ -5414,12 +5429,13 @@ def refreshed_tier(body, pr, reviews, by_team=False):
         or tiers.proposed_tier(pr.get("body")))
     facts = tier_status(pr) if said or given else None
     now, approvals = datetime.now(timezone.utc), approval_count(reviews)
-    line, waits = "", False
+    line = wait = ""
     if facts and said:
-        line, waits = tiers.tier_line(*said, dict(facts, by_team=by_team), approvals, now)
+        line, wait = tiers.tier_line(*said, dict(facts, by_team=by_team), approvals, now)
     elif facts:
-        line, waits = tiers.given_line(facts, approvals, now)
-    return with_waits(with_status_line(body, tiers.LINE, AFTER_TIER, line), {TIER_WAIT: waits})
+        line, wait = tiers.given_line(facts, approvals, now)
+    return with_waits(with_status_line(body, tiers.LINE, AFTER_TIER, line),
+                      {w: w == wait for w in tiers.WAITS})
 
 
 def refreshed_builds(body, builds):
@@ -5448,13 +5464,12 @@ def refreshed_backport(body, pr):
 
 def refreshed_masters(body, backport):
     """Return the summary with a backport's master line, waits, original state and mark redone."""
-    found = master_count(backport)
     body = with_status_line(body, MASTER_LINE, AFTER_MASTER, master_line(backport))
-    needed = {MASTER_WAITS[0]: found == 1, MASTER_WAITS[1]: found > 1}
+    needed = dict.fromkeys(master_waits(backport), True)
     if backport["original"] is not None:
         needed[MERGED_WAIT.format(backport["original"])] = backport["state"] in ("open", "draft")
         body = ORIGINAL_STATE.sub(lambda m: f"{m[1]} {original_state(backport)}", body)
-    body = MASTERS_MARK.sub("", with_waits(body, needed))
+    body = MASTERS_MARK.sub("", with_waits(body, needed, ANY_MASTER_WAIT))
     mark = masters_mark(backport)
     return f"{body}\n\n{mark}" if mark else body
 
@@ -5499,13 +5514,15 @@ def with_status_line(body, pattern, after, line):
     return body
 
 
-def with_waits(body, needed):
-    """Return the summary with each ready-verdict wait added or dropped, in the verdict's order."""
+def with_waits(body, needed, gone=None):
+    """Return the summary with ready-verdict waits added, dropped or reworded, in verdict order."""
     heading = READY_HEADING.search(body)
     if not heading:
         return body
     named = REDIRECTED.sub(r"\1", heading[2] or "")
-    waits = [w for w in re.split(r", | and ", named) if w and w not in needed]
+    said = dict.fromkeys(OLD_WAITS.get(w, w.removesuffix(" on master"))
+                         for w in re.split(r", | and ", named) if w)
+    waits = [w for w in said if w not in needed and not (gone and gone.fullmatch(w))]
     waits += [w for w, need in needed.items() if need]
     waits.sort(key=lambda w: WAIT_ORDER.index(w) if w in WAIT_ORDER else len(WAIT_ORDER))
     ready = "### " + unlinked(ready_text(heading[1], waits))

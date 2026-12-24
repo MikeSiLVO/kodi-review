@@ -12,8 +12,9 @@ HIDDEN = re.compile(r"<!--.*?-->", re.S)
 LINE = re.compile(r"^- \*\*Tier:\*\* (.*)\n(?:  - .*\n)*", re.M)
 SAID = re.compile(r"(?:[A-D] (?:set|proposed), )?([A-D])(?: recommended)?\. (.+)")
 DESIGNS = "docs/design/"
-KNOWS = "from someone who knows the area"
+AREA = "from an area reviewer"
 PROPOSE = "Add a proposed tier (A, B, C or D) to the description."
+WAITS = APPROVAL, TIME, DESIGN = "it's approved", "its wait is over", "the design is agreed"
 
 
 def tiered(base, labels, paths):
@@ -64,46 +65,47 @@ def day_after(opened, days, now):
 
 
 def needs_small(approvals, owner, opened, now):
-    """Say what tier B still needs, and whether it needs anything."""
+    """Say what tier B still needs, and what a merge waits on, if anything."""
     if approvals:
-        return "Approved, needs no wait.", False
+        return "Approved, needs no wait.", ""
     if until := day_after(opened, 2 if owner else 7, now):
-        return f"Needs 1 approval, or no objection by {until}.", True
-    return "Open long enough to need no approval.", False
+        return f"Needs 1 approval, or no objection by {until}.", APPROVAL
+    return "Open long enough to need no approval.", ""
 
 
 def needs_usual(approvals, owner, opened, now):
-    """Say what tier C still needs, and whether it needs anything."""
+    """Say what tier C still needs, and what a merge waits on, if anything."""
     until, alone = day_after(opened, 7, now), day_after(opened, 14, now)
     if approvals:
-        return (f"Approved. Stays open until {until}." if until
-                else "Has the approval and time it needs."), bool(until)
+        return ((f"Approved. Stays open until {until}.", TIME) if until
+                else ("Has the approval and time it needs.", ""))
     if owner and not alone:
-        return "Open long enough for its code owner to merge without an approval.", False
-    stays = f" Stays open until {until}" if until else ""
-    if owner:
-        stays = (f"{stays}, or until {alone} without an approval" if until
-                 else f" Its code owner can merge without one from {alone}")
-    return f"Needs 1 approval {KNOWS}.{stays}{'.' if stays else ''}", True
+        return "Open long enough for its code owner to merge without an approval.", ""
+    needs = f"Needs 1 approval {AREA}"
+    if not until:
+        lone = f" Its code owner can merge without one from {alone}." if owner else ""
+        return f"{needs}.{lone}", APPROVAL
+    lone = f", or until {alone} without an approval" if owner else ""
+    return f"{needs}, and stays open until {until}{lone}.", APPROVAL
 
 
 def needs_design(approvals, opened, now):
     """Say what tier D still needs; nothing here can tell that its design is agreed."""
-    asks = {0: f" and 2 approvals, one {KNOWS}", 1: " and 1 more approval"}.get(approvals, "")
+    asks = {0: f" and 2 approvals, one {AREA}", 1: " and 1 more approval"}.get(approvals, "")
     until = day_after(opened, 14, now)
     return f"Needs an agreed design{asks}." + (f" Stays open until {until}." if until else "")
 
 
 def tier_needs(tier, facts, approvals, now):
-    """Say what a tier still needs from people, and whether it needs anything."""
+    """Say what a tier still needs from people, and what a merge waits on, if anything."""
     opened, owner = datetime.fromisoformat(facts["opened"]), facts["owner"]
     if tier == "A":
-        return "Needs no approval or wait.", False
+        return "Needs no approval or wait.", ""
     if tier == "B":
         return needs_small(approvals, owner, opened, now)
     if tier == "C":
         return needs_usual(approvals, owner, opened, now)
-    return needs_design(approvals, opened, now), True
+    return needs_design(approvals, opened, now), DESIGN if approvals > 1 else APPROVAL
 
 
 def needs_row(tier, needs):
@@ -113,7 +115,7 @@ def needs_row(tier, needs):
 
 
 def tier_line(letter, reason, facts, approvals, now):
-    """Format the Tier line, a differing set or proposed tier first, and say if it waits."""
+    """Format the Tier line, a differing set or proposed tier first, and say what it waits on."""
     given = facts["label"] or facts["proposed"]
     said = f"{letter} recommended" if given != letter else letter
     needs, waits = tier_needs(given or letter, facts, approvals, now)
@@ -130,7 +132,7 @@ def tier_line(letter, reason, facts, approvals, now):
 
 
 def given_line(facts, approvals, now):
-    """Format the Tier line of a set or proposed tier no review judged, and say if it waits."""
+    """Format the Tier line of a given tier no review judged, and say what it waits on."""
     tier = facts["label"] or facts["proposed"]
     needs, waits = tier_needs(tier, facts, approvals, now)
     return f"**Tier:** {tier} {'set' if facts['label'] else 'proposed'}.\n  - {needs}", waits

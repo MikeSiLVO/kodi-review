@@ -506,9 +506,8 @@ class RenderTests(unittest.TestCase):
             "**Labels:** missing milestone",
             "**Kodi 22 (Piers):** Yes, for 22.0. Piers has the same bug. Backport: none yet."])
         text = review.summary_text(RESULT, status, "f" * 40, [], "")
-        self.assertTrue(text.startswith("### Ready to merge once the test builds pass, the "
-                                        "conflicts are resolved and the pull request rules "
-                                        "are met\n"
+        self.assertTrue(text.startswith("### Ready to merge once the builds pass, it's rebased "
+                                        "and the labels are right\n"
                                         "Fixes the crash.\n\n**Next:** A team member merges it."
                                         "\n\n---\n\n"))
         self.assertIn("**Where it stands**\n- **Reviews:**", text)
@@ -643,8 +642,8 @@ class RenderTests(unittest.TestCase):
                       "  - Has the approval and time it needs.\n"
                       "- **Labels:** missing milestone\n- **Kodi 22 (Piers):**", text)
         for without in (dict(result, tier="none", tier_reason=""), RESULT):
-            self.assertEqual(review.tier_line(without, status), ("", False))
-        self.assertEqual(review.tier_line(result, {"tier": None}), ("", False))
+            self.assertEqual(review.tier_line(without, status), ("", ""))
+        self.assertEqual(review.tier_line(result, {"tier": None}), ("", ""))
 
     def test_a_break_makes_it_the_top_tier(self):
         """A break the review lists or labels outranks the tier it picked, with its own reason."""
@@ -1008,20 +1007,20 @@ class FormatTests(unittest.TestCase):
     def test_refreshed_summary_line(self):
         """A check rewrites the summary's line, Next opening and wait, old Formatting form too."""
         old = ("<!-- kodi-review sha=" + "a" * 40 + " -->\n"
-               "### Ready to merge once formatted and the test builds pass\nText.\n\n---\n\n"
+               "### Ready to merge once formatted and the builds pass\nText.\n\n---\n\n"
                "**Where it stands**\n- **Test builds:** pending (Jenkins)\n"
                "- **Formatting:** clang-format 23.1.5 would change 1 place in 1 file\n"
                "  <details><summary>clang-format changes</summary>\n\n  x\n\n  </details>\n"
                "- **Size:** small, 41 lines\n"
                "- **Next:** The author applies the formatting patch above. A maintainer merges.\n")
         clean = review.refreshed_commits(old, self.facts())
-        self.assertIn("### Ready to merge once the test builds pass\n", clean)
+        self.assertIn("### Ready to merge once the builds pass\n", clean)
         self.assertIn("- **Test builds:** pending (Jenkins)\n"
                       "- **Size:** small, 41 lines\n- **Next:** A maintainer merges.\n", clean)
         merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
         failing = review.refreshed_commits(clean, {"rows": [merge], "posted": "#issuecomment-4"})
-        self.assertIn("### Ready to merge once the commits check passes and the test builds "
-                      "pass\n", failing)
+        self.assertIn("### Ready to merge once the commits check passes and the builds pass\n",
+                      failing)
         self.assertIn("- **Test builds:** pending (Jenkins)\n"
                       "- **Commits check:** [1 error](#issuecomment-4)\n"
                       "- **Size:**", failing)
@@ -1679,7 +1678,7 @@ class SettledVerdictTests(unittest.TestCase):
                          "Ready to merge once the commits check passes")
         self.assertEqual(self.settle("Ready to merge", status={
             "format": error, "builds": {"failing": ["Jenkins"]}}),
-            "Ready to merge once the commits check passes and the test builds pass")
+            "Ready to merge once the commits check passes and the builds pass")
         for facts in (warning, {"rows": []}):
             self.assertEqual(self.settle("Ready to merge", status={"format": facts}),
                              "Ready to merge")
@@ -1688,7 +1687,7 @@ class SettledVerdictTests(unittest.TestCase):
         """Ready to merge waits on failing or pending builds; passing ones add nothing."""
         for unfinished in ({"failing": ["Jenkins"]}, {"failing": [], "pending": ["Jenkins"]}):
             self.assertEqual(self.settle("Ready to merge", status={"builds": unfinished}),
-                             "Ready to merge once the test builds pass")
+                             "Ready to merge once the builds pass")
         self.assertEqual(self.settle("Ready to merge", status={
             "builds": {"failing": [], "pending": []}}), "Ready to merge")
 
@@ -1707,8 +1706,8 @@ class SettledVerdictTests(unittest.TestCase):
         """Ready to merge waits on broken rules or a lone missing tier label, not an area label."""
         self.assertEqual(self.settle("Ready to merge", status={
             "builds": {"pending": ["Jenkins"]}, "label_problems": ["no milestone"]}),
-            "Ready to merge once the test builds pass and the pull request rules are met")
-        rules, tier = "the pull request rules are met", "a tier label is set"
+            "Ready to merge once the builds pass and the labels are right")
+        rules, tier = "the labels are right", "a tier is set"
         for problems, wait in (([], tier), ([review.NO_MILESTONE], rules),
                                ([review.TIER_LABELS], rules)):
             problems = [review.NO_AREA, *(problems or [review.NO_TIER_LABEL])]
@@ -1720,10 +1719,9 @@ class SettledVerdictTests(unittest.TestCase):
     def test_ready_waits_on_the_tier(self):
         """Ready to merge waits on what the tier needs, a set tier ahead of the recommended one."""
         result = dict(RESULT, tier="C", tier_reason="It changes playback.")
-        waiting = "Ready to merge once the pull request rules are met and the review its tier " \
-                  "needs is done"
         status = {"tier": OPENED, "label_problems": ["no milestone"]}
-        self.assertEqual(review.settled_verdict(result, status), waiting)
+        self.assertEqual(review.settled_verdict(result, status),
+                         "Ready to merge once the labels are right and it's approved")
         routine = {"tier": dict(OPENED, label="A")}
         self.assertEqual(review.settled_verdict(result, routine), "Ready to merge")
 
@@ -1731,7 +1729,7 @@ class SettledVerdictTests(unittest.TestCase):
         """Ready to merge waits on a Piers backport's master original being merged."""
         waiting = {"backport": {"original": 30866, "state": "open", "differs": []}}
         self.assertEqual(self.settle("Ready to merge", status=waiting),
-                         "Ready to merge once PR 30866 is merged on master")
+                         "Ready to merge once PR 30866 is merged")
         merged = {"backport": {"original": 30866, "state": "merged", "differs": []}}
         self.assertEqual(self.settle("Ready to merge", status=merged), "Ready to merge")
 
@@ -1739,14 +1737,15 @@ class SettledVerdictTests(unittest.TestCase):
         """Ready to merge waits on the bot's findings open on carried master PRs, before a merge."""
         one = [{"severity": "Minor", "link": "x"}]
         masters = [{"number": 30866, "state": "open", "open": one},
-                   {"number": 30900, "state": "merged", "open": one}]
+                   {"number": 30900, "state": "merged", "open": one * 2}]
         waiting = {"backport": {"original": 30866, "state": "open", "masters": masters[:1]}}
         self.assertEqual(self.settle("Ready to merge", status=waiting),
-                         "Ready to merge once the finding open on master is settled and PR 30866 "
-                         "is merged on master")
+                         "Ready to merge once the finding on PR 30866 is closed and PR 30866 is "
+                         "merged")
         both = {"backport": {"original": None, "masters": masters}}
         self.assertEqual(self.settle("Ready to merge", status=both),
-                         "Ready to merge once the findings open on master are settled")
+                         "Ready to merge once the finding on PR 30866 is closed and the findings "
+                         "on PR 30900 are closed")
         self.assertEqual(self.settle("Merge after small fixes", ["Minor"], status=both),
                          "Merge after small fixes")
 
@@ -5658,7 +5657,7 @@ class RefreshTests(unittest.TestCase):
         approved = {"login": "a", "state": "APPROVED", "team": True}
         asked = {"login": "b", "state": "CHANGES_REQUESTED", "team": False,
                  "author_pushed_since": False, "author_commented_since": True}
-        body = self.summary("### Ready to merge once the test builds pass", "")
+        body = self.summary("### Ready to merge once the builds pass", "")
         added = review.refreshed_reviews(body, [approved])
         self.assertIn("**Where it stands**\n- **Reviews:** approved by a\n"
                       "- **Test builds:**", added)
@@ -5670,7 +5669,7 @@ class RefreshTests(unittest.TestCase):
 
     def test_a_later_approval_by_a_writer_edits_the_summary(self):
         """Only a writer's later approval reaches the summary through the refresh, add-ons too."""
-        body = self.summary("### Ready to merge once the test builds pass", "")
+        body = self.summary("### Ready to merge once the builds pass", "")
         self.reviews.return_value = [{"login": login, "state": "APPROVED", "team": False}
                                      for login in ("dev", "lead", "fan")]
         access = {"dev": "admin", "lead": "write", "fan": "read"}
@@ -5693,7 +5692,7 @@ class RefreshTests(unittest.TestCase):
         """An author without write access is told the team sets labels, and asked for a tier."""
         tier = ("- **Tier:** C recommended. It changes playback.\n"
                 "  - Has the approval and time it needs.\n")
-        ready = "### Ready to merge once the test builds pass and {}"
+        ready = "### Ready to merge once the builds pass and {}"
         labels = "- **Labels:** missing milestone and tier\n"
         pr = {"title": "Fix", "labels": [{"name": "v23 Q"}, {"name": "Component: Video"}],
               "milestone": {"title": "Q 23.0"}, "head": {"sha": "a" * 40}, "body": "",
@@ -5702,7 +5701,7 @@ class RefreshTests(unittest.TestCase):
         for access, line in (("write", labels), ("read", labels), ("read", "")):
             ending, row = ((". A team member sets this.", f"  - {review.tiers.PROPOSE}\n")
                            if access == "read" else ("", ""))
-            old = self.summary(ready.format("the pull request rules are met"), tier + line)
+            old = self.summary(ready.format("the labels are right"), tier + line)
             self.access.side_effect = {"fan": access, "lead": "write"}.get
             with mock.patch.object(review, "summary_comments",
                                    return_value=[{"id": 1, "body": old}]), \
@@ -5714,23 +5713,23 @@ class RefreshTests(unittest.TestCase):
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 review.cmd_refresh()
             edited = request.call_args.args[2]["body"]
-            self.assertIn(ready.format("a tier label is set") + "\n", edited)
+            self.assertIn(ready.format("a tier is set") + "\n", edited)
             self.assertIn(f"{tier}{row}- **Labels:** missing tier{ending}\n- **Next:**", edited)
 
     def test_tier_line_follows_labels_and_approvals(self):
         """A label or approval rewrites the Tier line and its wait."""
         ready = "### Ready to merge once {}"
         tier = "- **Tier:** {}. It changes playback.\n  - {}\n"
-        builds, wait = "the test builds pass", review.TIER_WAIT
+        builds, wait = "the builds pass", review.tiers.APPROVAL
         old = self.current(ready.format(f"{builds} and {wait}"), tier.format(
-            "C recommended", "Needs 1 approval from someone who knows the area."))
+            "C recommended", "Needs 1 approval from an area reviewer."))
         approved, pr = [{"login": "a", "state": "APPROVED"}], {"labels": []}
         done = "Has the approval and time it needs."
         for facts, reviews, heading, line in (
                 (OPENED, approved, builds, tier.format("C recommended", done)),
                 (dict(OPENED, label="D"), [], f"{builds} and {wait}", tier.format(
                     "D set, C recommended", "D: needs an agreed design and 2 approvals, one from "
-                                            "someone who knows the area.")),
+                                            "an area reviewer.")),
                 (None, [], builds, "")):
             with mock.patch.object(review, "tier_status", return_value=facts):
                 self.assertEqual(review.refreshed_tier(old, pr, reviews),
@@ -5741,15 +5740,15 @@ class RefreshTests(unittest.TestCase):
         approved, labels = [{"login": "a", "state": "APPROVED"}], "- **Labels:** missing version\n"
         opened = f"{datetime.now(timezone.utc) - timedelta(days=1):%Y-%m-%dT%H:%M:%SZ}"
         tier = "- **Tier:** {}.\n  - {}\n"
-        waits = f"### Ready to merge once {review.TIER_WAIT}"
+        waits = f"### Ready to merge once {review.tiers.APPROVAL}"
         body = self.summary("### Ready to merge", labels)
         for repo, pr, reviews, heading, line in (
                 (review.KODI, {"labels": [{"name": "Tier: B"}], "body": "Proposed tier: C"},
                  approved, "### Ready to merge",
                  tier.format("B set", "Approved, needs no wait.")),
                 (review.KODI, {"labels": [], "body": "Proposed tier: D"}, [], waits, tier.format(
-                    "D proposed", "Needs an agreed design and 2 approvals, one from someone who "
-                                  f"knows the area. Stays open until {self.day(13)}.")),
+                    "D proposed", "Needs an agreed design and 2 approvals, one from an area "
+                                  f"reviewer. Stays open until {self.day(13)}.")),
                 (review.KODI, {"labels": [], "body": None}, approved, "### Ready to merge", ""),
                 ("xbmc/repo-plugins", {"labels": [], "body": "Proposed tier: D"}, [],
                  "### Ready to merge", "")):
@@ -5765,6 +5764,16 @@ class RefreshTests(unittest.TestCase):
         ends = datetime.now(timezone.utc) + timedelta(days=days)
         return f"{ends:%B} {ends.day}"
 
+    def test_older_fixed_lines_take_the_current_wording(self):
+        """The mark's step also rewords the outside line and the footer."""
+        new = self.summary("### Ready to merge", f"{review.OUTSIDE_LEAD}\n").replace(
+            "</sub>", review.REPLY_FOOTER + "</sub>")
+        old = new
+        for before, after in review.OLD_LINES.items():
+            self.assertIn(after, old)
+            old = old.replace(after, before)
+        self.assertEqual(review.with_layout(old), review.with_layout(new))
+
     def test_the_layout_mark_follows_the_footer_once(self):
         """The mark replaces an older one, ahead of the other marks; a note gets none."""
         marks = "\n\n<!-- kodi-review carried=3 own=2 -->\n\n<!-- kodi-review masters=7 -->"
@@ -5777,11 +5786,10 @@ class RefreshTests(unittest.TestCase):
 
     def test_met_rules_drop_the_line_wait_and_applied_suggestions(self):
         """Labels that meet the rules clear their wait and the suggestions now applied."""
-        body = self.summary("### Ready to merge once the test builds pass and the pull request "
-                            "rules are met",
+        body = self.summary("### Ready to merge once the builds pass and the labels are right",
                             "- **Labels:** no version label; suggest `Wiki: Needed`\n")
         self.assertEqual(review.refreshed_summary(body, [], ["v22 Piers", "Wiki: Needed"]),
-                         self.summary("### Ready to merge once the test builds pass", ""))
+                         self.summary("### Ready to merge once the builds pass", ""))
         kept = review.refreshed_summary(body, [], ["v22 Piers"])
         self.assertIn("- **Labels:** suggest `Wiki: Needed`\n", kept)
 
@@ -5801,14 +5809,15 @@ class RefreshTests(unittest.TestCase):
         """A backport's master line, waits, original state and hidden list follow the master PRs."""
         link = "[PR 30879](https://redirect.github.com/xbmc/xbmc/pull/30879)"
         kodi22 = f"- **Kodi 22 (Piers):** Yes, for 22.0. Original {link} {{}}, same changes.\n"
-        body = self.summary(f"### Ready to merge once {link} is merged on master", "").replace(
+        body = self.summary(f"### Ready to merge once {link} is merged", "").replace(
             "- **Next:**", kodi22.format("not merged yet") + "- **Next:**")
         found = [{"severity": "Minor", "link": "x"}]
         backport = {"original": 30879, "state": "merged", "masters": [
             {"number": 30879, "state": "merged", "open": []},
             {"number": 31207, "state": "open", "open": found}]}
         refreshed = review.refreshed_masters(body, backport)
-        self.assertIn("### Ready to merge once the finding open on master is settled\n", refreshed)
+        self.assertIn("### Ready to merge once the finding on [PR 31207](https://redirect.github.com"
+                      "/xbmc/xbmc/pull/31207) is closed\n", refreshed)
         self.assertIn(kodi22.format("merged") + "- **Open on master:** 1 Minor finding on "
                       "[PR 31207](x)\n- **Next:**", refreshed)
         self.assertTrue(refreshed.endswith("</sub>\n\n<!-- kodi-review masters=30879,31207 -->"))
@@ -5867,24 +5876,39 @@ class RefreshTests(unittest.TestCase):
             refreshed = review.refreshed_backport(body, {"number": 31420})
         link = "[PR 31218](https://redirect.github.com/xbmc/xbmc/pull/31218)"
         self.assertIn(line.format(f" Original {link} not merged yet, same changes."), refreshed)
-        self.assertIn(f"### Ready to merge once {link} is merged on master\n", refreshed)
+        self.assertIn(f"### Ready to merge once {link} is merged\n", refreshed)
 
     def test_an_unfound_original_keeps_its_merged_wait(self):
         """A refresh that cannot find the original leaves the wait on its merge as it was."""
         link = "[PR 30879](https://redirect.github.com/xbmc/xbmc/pull/30879)"
-        body = self.summary(f"### Ready to merge once {link} is merged on master", "")
+        body = self.summary(f"### Ready to merge once {link} is merged", "")
         self.assertEqual(review.refreshed_masters(body, {"original": None, "masters": []}), body)
 
     def test_a_refresh_names_a_linked_original_once(self):
         """A wait whose PR is linked counts as the same wait, a doubled one included."""
         link = "[PR 30879](https://redirect.github.com/xbmc/xbmc/pull/30879)"
-        body = self.summary(f"### Ready to merge once {link} is merged on master", "")
+        body = self.summary(f"### Ready to merge once {link} is merged", "")
         backport = {"original": 30879, "state": "open", "masters": []}
         self.assertEqual(review.refreshed_masters(body, backport), body)
-        doubled = body.replace(" on master", " on master and PR 30879 is merged on master")
+        doubled = body.replace(" is merged", " is merged on master and PR 30879 is merged")
         self.assertEqual(review.refreshed_masters(doubled, backport), body)
         self.assertIn("### Ready to merge\n",
                       review.refreshed_masters(doubled, backport | {"state": "merged"}))
+
+    def test_older_waits_take_the_current_wording(self):
+        """A refresh rewords a heading's older waits; two with the same new wording become one."""
+        body = self.summary(
+            "### Ready to merge once the test builds pass, the pull request rules are met, the "
+            "labels are in order, the review its tier needs is done and PR 7 is merged on master",
+            "")
+        self.assertIn("### Ready to merge once the labels are right, it's approved and PR 7 is "
+                      "merged\n", review.refreshed_builds(body, {"count": 1}))
+        old = self.summary("### Ready to merge once the finding open on master is settled", "")
+        for found, waits in (([], ""), ([{"severity": "Minor", "link": "x"}],
+                                        " once the finding on PR 9 is closed")):
+            master = {"number": 9, "state": "open", "open": found}
+            self.assertIn(f"### Ready to merge{waits}\n", review.refreshed_masters(
+                old, {"original": None, "masters": [master]}))
 
     def test_named_masters_change_the_backport_files(self):
         """Master PRs named by people, not bots, that change a backport's files are carried."""
@@ -5911,10 +5935,10 @@ class RefreshTests(unittest.TestCase):
     def test_a_lost_label_adds_the_line_and_the_wait_before_a_backport(self):
         """A rule broken after the review gets its line and waits before the master original."""
         link = "[PR 30879](https://redirect.github.com/xbmc/xbmc/pull/30879)"
-        body = self.summary(f"### Ready to merge once {link} is merged on master", "")
+        body = self.summary(f"### Ready to merge once {link} is merged", "")
         self.assertEqual(review.refreshed_summary(body, ["no version label"], []),
-                         self.summary("### Ready to merge once the pull request rules are met and "
-                                      f"{link} is merged on master",
+                         self.summary("### Ready to merge once the labels are right and "
+                                      f"{link} is merged",
                                       "- **Labels:** missing version\n"))
         area = review.refreshed_summary(self.summary("### Ready to merge", ""), [review.NO_AREA],
                                         [])
@@ -5967,14 +5991,14 @@ class RefreshTests(unittest.TestCase):
             ready = review.refreshed_settled(boxed, [first, second, third])
         link = f"https://redirect.github.com/{review.REPO}/pull/7#discussion_r"
         self.assertIn("### Merge after small fixes · 2 problems (2 Minor)\nIt leaks.", once)
-        self.assertIn("**Where it stands**\n- **Settled since this review:** "
+        self.assertIn(f"**Where it stands**\n- {review.SINCE_TITLE} "
                       f"[Moderate: F1]({link}1), withdrawn\n"
                       "- **Earlier findings:** 1 fixed, 1 still open\n- **Test builds:**", once)
         self.assertIn("### Merge after small fixes · 1 problem (Minor)\n", twice)
         self.assertIn(f"  - [Minor: F2]({link}2), accepted\n- **Earlier findings:** 1 fixed\n",
                       twice)
         self.assertTrue(ready.split("\n", 1)[1].startswith(
-            f"### Ready to merge once the test builds pass{review.WAITING_LEAD}"), ready)
+            f"### Ready to merge once the builds pass{review.WAITING_LEAD}"), ready)
         self.assertIn(f"\n{review.SINCE_SUMMARY}\n\n<details><summary>{review.SETTLED_FOLD}"
                       "</summary>\n\nIt leaks.\n\nNext: The author frees it.\n\n</details>\n\n"
                       f"**Next:** {review.SETTLED_NEXT}\n\n<details>", ready)
@@ -6021,23 +6045,23 @@ class RefreshTests(unittest.TestCase):
 
     def test_finished_builds_clear_their_wait_or_name_the_failure(self):
         """Builds that pass drop the wait; failing ones add it and link the job."""
-        body = self.summary("### Ready to merge once the test builds pass and the pull request "
-                            "rules are met", "- **Labels:** no milestone\n")
+        body = self.summary("### Ready to merge once the builds pass and the labels are right",
+                            "- **Labels:** no milestone\n")
         passed = review.refreshed_builds(body, {"count": 1, "failing": [], "pending": []})
         self.assertIn("- **Test builds:** passing\n", passed)
-        self.assertIn("### Ready to merge once the pull request rules are met\n", passed)
+        self.assertIn("### Ready to merge once the labels are right\n", passed)
         ready = self.summary("### Ready to merge", "")
         failed = review.refreshed_builds(ready, {"count": 1, "failing": ["Jenkins"], "pending": [],
                                                  "links": {"Jenkins": "https://j/1"}})
         self.assertIn("- **Test builds:** failing ([Jenkins](https://j/1))\n", failed)
-        self.assertIn("### Ready to merge once the test builds pass\n", failed)
+        self.assertIn("### Ready to merge once the builds pass\n", failed)
 
     def test_unstarted_builds_wait(self):
         """Builds Jenkins never started get a not started line and the builds wait."""
         unstarted = review.refreshed_builds(self.summary("### Ready to merge", ""), {
             "count": 0, "failing": [], "pending": [], "unstarted": ["Jenkins"]})
         self.assertIn("- **Test builds:** not started (Jenkins)\n", unstarted)
-        self.assertIn("### Ready to merge once the test builds pass\n", unstarted)
+        self.assertIn("### Ready to merge once the builds pass\n", unstarted)
 
     def test_failing_builds_list_their_causes(self):
         """Each Jenkins cause gets a line under Test builds, replaced whole on the next refresh."""
@@ -6072,7 +6096,7 @@ class RefreshTests(unittest.TestCase):
 
     def test_kept_code_moves_the_summary_to_the_head(self):
         """A push keeping the code moves the summary to the head with its builds and conflicts."""
-        body = self.summary("### Ready to merge once the conflicts are resolved", "").replace(
+        body = self.summary("### Ready to merge once it's rebased", "").replace(
             "sha= ", f"sha={'a' * 40} ").replace(
             "- **Test builds:** pending (Jenkins)\n",
             "- **Test builds:** passing\n- **Conflicts:** yes, needs a rebase onto master\n")
@@ -6082,14 +6106,14 @@ class RefreshTests(unittest.TestCase):
         settled = dict(pr, mergeable=True, mergeable_state="clean")
         unsure = self.kept(body, pr, {"count": 0, "failing": [], "pending": []})
         assert unsure is not None
-        self.assertIn("### Ready to merge once the test builds pass and the conflicts are "
-                      "resolved\n", unsure)
+        self.assertIn("### Ready to merge once the builds pass and it's "
+                      "rebased\n", unsure)
         self.assertIn("- **Test builds:** pending (Jenkins)\n- **Conflicts:** yes", unsure)
         with mock.patch.object(review, "MERGEABLE_TRIES", 2):
             moved = self.kept(body, settled, {"count": 0, "failing": [], "pending": []})
         assert moved is not None
         self.assertTrue(moved.startswith(f"<!-- kodi-review sha={'b' * 40} -->\n"
-                                         "### Ready to merge once the test builds pass\n"))
+                                         "### Ready to merge once the builds pass\n"))
         self.assertIn("- **Test builds:** pending (Jenkins)\n- **Size:**", moved)
         unstarted = body.replace("passing", "not started (Jenkins)")
         with mock.patch.object(review, "MERGEABLE_TRIES", 2):
@@ -6099,10 +6123,10 @@ class RefreshTests(unittest.TestCase):
         self.assertIn("- **Test builds:** not started (Jenkins)\n- **Size:**", kept)
         dirty = dict(settled, mergeable=False, mergeable_state="dirty")
         clean = body.replace("- **Conflicts:** yes, needs a rebase onto master\n", "").replace(
-            " once the conflicts are resolved", "")
+            " once it's rebased", "")
         again = self.kept(clean, dirty, {"count": 1, "failing": [], "pending": []})
         assert again is not None
-        self.assertIn("### Ready to merge once the conflicts are resolved\n", again)
+        self.assertIn("### Ready to merge once it's rebased\n", again)
         self.assertIn("- **Test builds:** passing\n- **Conflicts:** yes, needs a rebase onto "
                       "master\n- **Size:**", again)
         self.assertIsNone(self.kept(body, settled, {"count": 1}, reviewed="c" * 40))
@@ -6132,7 +6156,7 @@ class RefreshTests(unittest.TestCase):
             return {"id": 6, "user": {"type": "Bot"},
                     "body": review.format_marker(sha, facts) + "\nx"}
 
-        dropped = "### Ready to merge once the test builds pass\n"
+        dropped = "### Ready to merge once the builds pass\n"
         for checks in ([check({"rows": []})], [], [check({"rows": []}, "a" * 40)]):
             moved = self.kept(body, pr, builds, checks=checks)
             assert moved is not None
@@ -6166,7 +6190,7 @@ class RefreshTests(unittest.TestCase):
 
     def test_builds_refresh_only_at_the_reviewed_commit(self):
         """A summary of an older commit keeps its builds wait, since the builds are the head's."""
-        body = self.current("### Ready to merge once the test builds pass", "").replace(
+        body = self.current("### Ready to merge once the builds pass", "").replace(
             "sha= ", f"sha={'b' * 40} ")
         comments = [{"id": 1, "body": body, "user": {"type": "Bot"}}]
         builds = {"count": 1, "failing": [], "pending": []}
@@ -6199,7 +6223,7 @@ class RefreshTests(unittest.TestCase):
 
     def test_addon_refresh_drops_the_builds_line(self):
         """An add-on summary's old Test builds line goes on refresh, not back to pending."""
-        body = self.summary("### Ready to merge once the test builds pass", "").replace(
+        body = self.summary("### Ready to merge once the builds pass", "").replace(
             "sha= ", f"sha={'a' * 40} ")
         comments = [{"id": 1, "body": body, "user": {"type": "Bot"}}]
         pr = {"head": {"sha": "a" * 40}, "base": {"ref": "matrix"}, "labels": []}
@@ -6215,7 +6239,7 @@ class RefreshTests(unittest.TestCase):
     def test_first_failure_with_a_code_cause_is_explained(self):
         """Builds turning failing with a code cause write the model's inputs, once."""
         head = "a" * 40
-        pending = self.summary("### Ready to merge once the test builds pass", "").replace(
+        pending = self.summary("### Ready to merge once the builds pass", "").replace(
             "sha= ", f"sha={head} ")
         cause = {"platforms": [["OSX-64", "https://j/2"]], "text": "build error at `xbmc/A.h:3`",
                  "code": True, "excerpt": "xbmc/A.h:3:1: error: no type\nxbmc\\C.h(9): error C2"}
@@ -6253,7 +6277,7 @@ class RefreshTests(unittest.TestCase):
     def test_first_failure_with_no_cause_goes_to_the_model(self):
         """Builds turning failing keep the logs of unnamed ones once; a name given stays."""
         head = "a" * 40
-        pending = self.summary("### Ready to merge once the test builds pass", "").replace(
+        pending = self.summary("### Ready to merge once the builds pass", "").replace(
             "sha= ", f"sha={head} ")
         cause = {"platforms": [["OSX-64", "https://j/2"], ["TVOS", "https://j/3"]], "text": "",
                  "code": False, "excerpt": "", "logs": {"OSX-64": "signing failed"}}
@@ -6417,7 +6441,7 @@ class RefreshTests(unittest.TestCase):
         """Build findings count in the heading, replace a no-problems lead and join Next."""
         serious = [{"severity": "Serious"}]
         for lead in ("No problems found in this change.", "No blocking problems."):
-            ready = ("<!-- kodi-review sha=a -->\n### Ready to merge once the test builds pass\n"
+            ready = ("<!-- kodi-review sha=a -->\n### Ready to merge once the builds pass\n"
                      f"{lead} The race is settled.\n\n**Next:** A maintainer merges it.\n")
             self.assertEqual(review.with_build_findings(ready, serious), (
                 "<!-- kodi-review sha=a -->\n### Needs more work · 1 problem (Serious)\n"
