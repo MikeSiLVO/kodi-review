@@ -412,6 +412,8 @@ SETTLED_STATUS = {"Fixed in": "fixed", "Withdrawn:": "withdrawn", "Accepted by":
 MESSAGE_MARK = "<!-- kodi-review message -->"
 OPTIONAL_FIX = "**Fix:** Optional."
 MESSAGES_EFFORT = "low"
+TRIAL_EFFORT = "high"
+TRIAL_SIZE = 3000
 CHANGES_SCOPE = ", changes since the last review only"
 MESSAGES_SCOPE = ", commit messages only since the last review"
 NO_ANSWER = "I could not finish an answer. Ask again."
@@ -3566,6 +3568,14 @@ def cmd_messages():
     print(MESSAGES_EFFORT)
 
 
+def cmd_trial():
+    """Print the trial effort for half the re-reviews with a small new.diff, by head commit."""
+    new = RUN_DIR / "new.diff"
+    if (new.exists() and len(new.read_text(errors="replace")) < TRIAL_SIZE
+            and int(os.environ["HEAD_SHA"][-1], 16) % 2 == 0):
+        print(TRIAL_EFFORT)
+
+
 def room_at(summaries):
     """Return the first resume step once a daily review slot frees up, or None if one is free."""
     since = datetime.now(timezone.utc) - timedelta(days=1)
@@ -6108,7 +6118,8 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "ruling": cmd_ruling, "start": cmd_start,
             "refresh": cmd_refresh, "explain": cmd_explain,
             "named": cmd_named, "name-causes": cmd_name_causes,
-            "messages": cmd_messages, "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
+            "messages": cmd_messages, "trial": cmd_trial,
+            "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
             "rebased": cmd_rebased, "nothing-new": cmd_nothing_new, "kept": cmd_kept,
             "held": cmd_held, "copied": cmd_copied,
             "recall": cmd_recall, "libs": cmd_libs, "oversize": cmd_oversize,

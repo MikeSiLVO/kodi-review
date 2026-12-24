@@ -651,7 +651,7 @@ jobs:
       folder: ${{ steps.refs.outputs.folder }}
       parts: ${{ steps.prep.outputs.parts }}
       model: ${{ env.MODEL }}
-      effort: ${{ env.EFFORT }}
+      effort: ${{ steps.prep.outputs.effort || env.EFFORT }}
     env:
       GH_TOKEN: ${{ github.token }}
       BOT: .kodi-review-bot
@@ -858,6 +858,9 @@ jobs:
                 "against the change reviewed at ${prev:0:12} on base ${BASE_SHA:0:12}"
               if [ -f .kodi-review-run/new.diff ] || [ -z "$ADDON_FOLDER" ]; then
                 python3 "$BOT/review.py" last-review || echo "Last review unavailable"
+              fi
+              if [ "$MODE" = review ] && [ "$SOURCE" = push ] && [ -z "$ADDON_FOLDER" ]; then
+                echo "effort=$(python3 "$BOT/review.py" trial)" >> "$GITHUB_OUTPUT"
               fi
             fi
           elif [ -z "$ADDON_FOLDER" ]; then
@@ -1180,6 +1183,7 @@ jobs:
       issues: write
     env:
       HEAD_SHA: ${{ needs.review.outputs.head_sha }}
+      EFFORT: ${{ needs.review.outputs.effort }}
     steps:
       - name: Check out the review bot
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

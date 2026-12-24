@@ -2439,6 +2439,20 @@ class PriorTests(unittest.TestCase):
                 if not prior[0]["message"]:
                     unchanged.assert_not_called()
 
+    def test_half_the_small_re_reviews_get_the_trial_effort(self):
+        """An even head with a small or empty new.diff prints the trial effort; others nothing."""
+        small, large = "+a\n", "+" * review.TRIAL_SIZE
+        for diff, last, effort in ((small, "e", "high\n"), ("", "0", "high\n"), (small, "f", ""),
+                                   (large, "e", ""), (None, "e", "")):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.dict(os.environ, {"HEAD_SHA": "a" * 39 + last}), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                if diff is not None:
+                    Path(tmp, "new.diff").write_text(diff)
+                review.cmd_trial()
+            self.assertEqual(out.getvalue(), effort, (diff, last))
+
     def test_a_kept_code_push_rewording_a_flagged_message_runs(self):
         """Kept code skips unless commits went unread, or reworded with a message finding open."""
         flagged = [{"id": "T1", "status": "open", "message": True}]
