@@ -2106,6 +2106,30 @@ class DiscussionTests(unittest.TestCase):
                          "dev, 2026-01-02, a.cpp:7, replying to bot\nNot needed.\n\n"
                          f"bot{claim}, 2026-01-01, a.cpp:7\nThrottle this.\n")
 
+    def test_replies_the_bot_answered_or_settled_are_left_out(self):
+        """Under its findings only a reply it hasn't dealt with stays, with the finding above it."""
+        bot, logged = review.BOT_LOGIN, f"{review.LOGGED_MARK}4 -->\nThanks."
+
+        def day(n):
+            return f"2026-01-{n:02}T00:00:00Z"
+        settled = dict(self.comment(1, bot, "Bot", day(1), "**Withdrawn:** Wanted.\n\n**Minor: A**",
+                                    "a.cpp"), updated_at=day(4))
+        opened = self.comment(2, bot, "Bot", day(1), "**Minor: B**", "b.cpp")
+        person = self.comment(3, "dev", "User", day(1), "Is this needed?", "c.cpp")
+        for replies, kept in (
+                ([(1, "dev", 3, "Wanted.")], []),
+                ([(1, "dev", 5, "Still wrong.")], [10, 1]),
+                ([(2, "dev", 3, "Not so."), (2, bot, 4, "It stands: x.")], []),
+                ([(2, "dev", 3, "Not so."), (2, bot, 4, "It stands."), (2, "dev", 5, "No.")],
+                 [12, 2]),
+                ([(2, "dev", 3, "@kodi-review feedback No."), (2, bot, 4, logged)], [10, 2]),
+                ([(3, "dev", 3, "@kodi-review is it?"), (3, bot, 4, "Yes.")], [10])):
+            comments = [settled, opened, person] + [
+                self.comment(10 + i, user, "Bot" if user == bot else "User", day(when), body,
+                             "a.cpp", top) for i, (top, user, when, body) in enumerate(replies)]
+            picked = review.kept_comments(comments, {c["id"]: c for c in comments})
+            self.assertEqual(sorted(picked), sorted([3, *kept]), replies)
+
     def test_comments_in_resolved_threads_are_marked(self):
         """A comment in a resolved thread says so, from threads fetched once for the job."""
         comments = [self.comment(1, "rabbit", "Bot", "2026-01-01T00:00:00Z", "Claim.", "a.cpp"),

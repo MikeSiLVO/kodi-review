@@ -2091,10 +2091,24 @@ def pr_people(number):
     return author, {author, *(p["login"] for p in pr["participants"]["nodes"] if p)}, paths
 
 
+def handled_times(comments):
+    """Map each of the bot's threads to when it last answered, bar feedback logs, or settled it."""
+    own = [c for c in comments if (c.get("user") or {}).get("login") == BOT_LOGIN]
+    times = {c["id"]: c["updated_at"] if SETTLED.match(c["body"] or "") else "" for c in own
+             if not c.get("in_reply_to_id")}
+    for c in own:
+        top = c.get("in_reply_to_id")
+        if top in times and not (c["body"] or "").startswith(LOGGED_MARK):
+            times[top] = max(times[top], c["created_at"])
+    return times
+
+
 def kept_comments(comments, by_id):
-    """Pick people's comments and other bots' claims, plus each comment they reply to."""
+    """Pick other bots' claims, people's comments less handled replies to the bot, and parents."""
+    handled = handled_times(comments)
     kept = {c["id"]: c for c in comments
-            if (c.get("user") or {}).get("type") == "User" or other_claim(c)}
+            if (c.get("user") or {}).get("type") == "User"
+            and c["created_at"] >= handled.get(c.get("in_reply_to_id"), "") or other_claim(c)}
     for c in list(kept.values()):
         parent = by_id.get(c.get("in_reply_to_id"))
         if parent:
