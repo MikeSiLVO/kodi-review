@@ -296,6 +296,9 @@ CREDENTIAL = re.compile(r"sk-ant-|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_")
 WITHHELD = ("Withheld: the review output contained something that looks like a credential. "
             "Check the run.")
 LEDGER = "ledger.enc"
+READING = "reading.enc"
+RELAY = "https://kodi-review.silvo.cc"
+RELAY_TRIES = 3
 RECALLED = ".dropped.enc"
 CANDIDATES = "candidates.tsv"
 LIST_ASKED = ".list-asked"
@@ -4914,11 +4917,12 @@ def usage_lines(messages):
 
 
 def cmd_keep():
-    """Keep result, withheld or queued marker in result.json; seal dropped plus recalled apart."""
+    """Keep result, withheld or queued marker; seal the ledger and the usage reading apart."""
     try:
         messages = json.loads(Path(sys.argv[2]).read_text())
     except (OSError, IndexError, json.JSONDecodeError):
         messages = []
+    seal_reading(messages)
     found = [m.get("structured_output") for m in messages
              if isinstance(m, dict) and m.get("type") == "result"]
     result = found[-1] if found else None
@@ -5079,21 +5083,63 @@ def cmd_list_check():
             "permissionDecisionReason": f"{CANDIDATES} is not settled. {left} {LIST_ASK}"}}))
 
 
-def seal(items):
-    """Seal dropped candidates into ledger.enc with LEDGER_KEY; no key or cipher error, no file."""
+def seal(items, name=LEDGER):
+    """Seal items into a run file, the ledger by default; no LEDGER_KEY or a cipher error, none."""
     if not os.environ.get("LEDGER_KEY"):
         return
     run = subprocess.run(LEDGER_CIPHER, input=json.dumps(items, ensure_ascii=False).encode(),
                          capture_output=True, check=False)
     if run.returncode:
-        print("Could not encrypt the dropped candidates.", file=sys.stderr)
+        print(f"Could not encrypt {name}.", file=sys.stderr)
         return
     RUN_DIR.mkdir(exist_ok=True)
-    (RUN_DIR / LEDGER).write_bytes(run.stdout)
+    (RUN_DIR / name).write_bytes(run.stdout)
+
+
+def seal_reading(messages):
+    """Seal the last share of the week's usage a run saw, with its reset time, if it saw one."""
+    weeks = [week for entry in messages if isinstance(entry, dict)
+             and (week := limit_windows(entry).get("seven_day"))
+             and isinstance(week.get("resetsAt"), (int, float))]
+    if weeks:
+        seal([{"used": weeks[-1]["utilization"], "reset": weeks[-1]["resetsAt"]}], READING)
+
+
+def cmd_reading():
+    """Tell the relay the usage reading the review job sealed; no output shows it."""
+    for reading in unseal((RUN_DIR / READING).read_bytes()):
+        tell_relay("usage", reading)
+
+
+def actions_token():
+    """Return a GitHub Actions OIDC token addressed to the relay."""
+    url = (f"{os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']}"
+           f"&audience={urllib.parse.quote(RELAY, safe='')}")
+    ask = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"})
+    with urllib.request.urlopen(ask, timeout=30) as reply:
+        return json.load(reply)["value"]
+
+
+def tell_relay(path, report):
+    """Tell the relay a report under an OIDC token; return False when every try fails."""
+    for attempt in range(1, RELAY_TRIES + 1):
+        try:
+            ask = urllib.request.Request(
+                f"{RELAY}/{path}", data=json.dumps(report).encode(), method="POST", headers={
+                    "Authorization": f"Bearer {actions_token()}", "User-Agent": "kodi-review",
+                    "Content-Type": "application/json"})
+            with urllib.request.urlopen(ask, timeout=30):
+                return True
+        except OSError as err:
+            print(f"Try {attempt} to tell the relay failed: {err}")
+            if attempt < RELAY_TRIES:
+                time.sleep(10 * attempt)
+    return False
 
 
 def unseal(data):
-    """Unseal a ledger's dropped candidates; empty without a key or for a bad ledger."""
+    """Unseal a run file's items; empty without a key or for bad data."""
     if not data or not os.environ.get("LEDGER_KEY"):
         return []
     run = subprocess.run([*LEDGER_CIPHER, "-d"], input=data, capture_output=True, check=False)
@@ -5221,13 +5267,18 @@ def cmd_usage():
     print("\n".join(usage_lines(json.loads(Path(sys.argv[2]).read_text()))))
 
 
-def limits_used(entry):
-    """Return the share of each plan limit a usage event reports as used, or "" without one."""
+def limit_windows(entry):
+    """Return the plan limits a usage event reports a used share for, by name."""
     info = entry.get("rate_limit_info")
     windows = info.get("unifiedWindows") if isinstance(info, dict) else None
-    used = [f"{name} {window['utilization']:.0%}"
+    return {name: window
             for name, window in (windows.items() if isinstance(windows, dict) else ())
-            if isinstance(window, dict) and isinstance(window.get("utilization"), (int, float))]
+            if isinstance(window, dict) and isinstance(window.get("utilization"), (int, float))}
+
+
+def limits_used(entry):
+    """Return the share of each plan limit a usage event reports as used, or "" without one."""
+    used = [f"{name} {window['utilization']:.0%}" for name, window in limit_windows(entry).items()]
     return f"Limits used: {', '.join(used)}" if used else ""
 
 
@@ -6121,6 +6172,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
             "rebased": cmd_rebased, "nothing-new": cmd_nothing_new, "kept": cmd_kept,
             "held": cmd_held, "copied": cmd_copied,
+            "reading": cmd_reading,
             "recall": cmd_recall, "libs": cmd_libs, "oversize": cmd_oversize,
             "too-large": cmd_too_large}
 

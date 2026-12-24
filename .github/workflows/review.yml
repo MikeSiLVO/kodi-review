@@ -658,6 +658,7 @@ jobs:
       parts: ${{ steps.prep.outputs.parts }}
       model: ${{ env.MODEL }}
       effort: ${{ steps.prep.outputs.effort || env.EFFORT }}
+      reading: ${{ steps.keep.outputs.reading }}
     env:
       GH_TOKEN: ${{ github.token }}
       BOT: .kodi-review-bot
@@ -1095,13 +1096,16 @@ jobs:
           python3 "$BOT/review.py" format
 
       - name: Keep the result for the post job
+        id: keep
         if: >-
           always() && steps.prep.outcome == 'success' && env.MODE != 'format'
           && steps.prep.outputs.parts == '' && steps.prep.outputs.skip == ''
         env:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
-        run: python3 "$BOT/review.py" keep "$EXECUTION_FILE"
+        run: |
+          python3 "$BOT/review.py" keep "$EXECUTION_FILE"
+          if [ -f .kodi-review-run/reading.enc ]; then echo "reading=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Hand the result to the post job
         if: always() && steps.prep.outcome == 'success'
@@ -1123,6 +1127,7 @@ jobs:
             .kodi-review-run/addon-check.json
             .kodi-review-run/claims.json
             .kodi-review-run/ledger.enc
+            .kodi-review-run/reading.enc
 
       - name: Fail a review that did not finish, unless it is queued
         id: finished
@@ -1297,7 +1302,35 @@ jobs:
           GH_TOKEN: ${{ steps.resolver.outputs.token }}
         run: python3 bot/review.py resolve
 
-  # the relay's sweep skips a head recorded here; only this job may mint the OIDC token
+  # only this job and record may mint the OIDC token; neither runs the model
+  usage:
+    needs: review
+    if: ${{ !cancelled() && needs.review.outputs.reading != '' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the review bot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bot
+          persist-credentials: false
+
+      - name: Get the sealed reading
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review
+          path: .kodi-review-run
+
+      - name: Tell the relay the usage reading
+        env:
+          LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
+        run: python3 bot/review.py reading
+
+  # the relay's sweep skips a head recorded here
   record:
     needs: [review, post]
     if: >-

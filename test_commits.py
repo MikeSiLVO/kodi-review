@@ -177,8 +177,8 @@ class RecordTests(unittest.TestCase):
             return io.BytesIO(reply)
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
-                mock.patch.object(commits.urllib.request, "urlopen", side_effect=urlopen), \
-                mock.patch.object(commits.time, "sleep"), \
+                mock.patch.object(review.urllib.request, "urlopen", side_effect=urlopen), \
+                mock.patch.object(review.time, "sleep"), \
                 mock.patch.dict(os.environ, {
                     "HEAD_SHA": HEAD, "FORK_PR": "7", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "rt",
                     "ACTIONS_ID_TOKEN_REQUEST_URL": "https://t.example/id?api-version=2.0"}), \
@@ -212,8 +212,8 @@ class RecordTests(unittest.TestCase):
         down = urllib.error.URLError("down")
         opened, code = self.record(facts(), [b'{"value": "a"}', down, b'{"value": "b"}', b""])
         self.assertEqual((len(opened), code), (4, None))
-        opened, code = self.record(facts(), [b'{"value": "a"}', down] * commits.RECORD_TRIES)
-        self.assertEqual(len(opened), 2 * commits.RECORD_TRIES)
+        opened, code = self.record(facts(), [b'{"value": "a"}', down] * review.RELAY_TRIES)
+        self.assertEqual(len(opened), 2 * review.RELAY_TRIES)
         self.assertIn("did not record", str(code))
 
 

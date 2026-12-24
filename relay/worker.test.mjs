@@ -927,6 +927,32 @@ test("a re-review waits two hours after the last push, six after the first at mo
   assert.deepEqual([sent, waits()], [[pushRun("review")], []]);
 });
 
+test("a week using up its share too fast makes re-reviews wait longer, at most to its reset",
+  async (t) => {
+    const { db, push, waits } = settling(t, "08:00");
+    const at = Date.parse("2026-12-24T08:00:00Z") / 1000;
+    const hours = (n) => at + n * 3600;
+    const store = (key, value) => db.sqlite.prepare("INSERT OR REPLACE INTO plan VALUES (?, ?)")
+      .run(key, JSON.stringify(value));
+    const stages = [{ rate: 0.8, wait: 4, most: 8 }, { rate: 1, wait: 6, most: 12 },
+      { rate: 1, used: 0.8 }];
+    // half the week is gone with 84 hours left
+    const cases = [[stages, { used: 0.39, reset: hours(84), at }, "10:00 14:00"],
+      [stages, { used: 0.4, reset: hours(84), at }, "12:00 16:00"],
+      [stages, { used: 0.5, reset: hours(84), at }, "14:00 20:00"],
+      [stages, { used: 0.96, reset: hours(9), at }, "17:00 17:00"],
+      [stages, { used: 0.07, reset: hours(166), at }, "10:00 14:00"],
+      [stages, { used: 0.96, reset: hours(-1), at: hours(-9) }, "10:00 14:00"],
+      [[], { used: 0.96, reset: hours(9), at }, "10:00 14:00"]];
+    for (const [list, reading, wait] of cases) {
+      db.sqlite.exec("DELETE FROM waiting");
+      store("stages", list);
+      store("reading", reading);
+      await push("a");
+      assert.deepEqual(waits(), [`${wait} 0 a`], JSON.stringify(reading));
+    }
+  });
+
 test("a first review starts at once, and a push while it runs waits", async (t) => {
   const { push, waits } = settling(t, "08:00");
   assert.deepEqual(await push("a", { said: [] }), [pushRun("format"), pushRun("review")]);
@@ -1262,6 +1288,29 @@ test("a commits check the review workflow reports is stored; an unproven report 
     }
     assert.deepEqual(db.sqlite.prepare("SELECT * FROM checked").all().map((r) => ({ ...r })),
       [{ repo: "xbmc/xbmc", pr: 8, kind: "commits", head, rules: 2 }]);
+  });
+
+test("a usage reading the review workflow reports is stored; an unproven or bad one is refused",
+  async (t) => {
+    const { keys, sign } = await signer();
+    t.mock.method(globalThis, "fetch", async () => Response.json(await keys()));
+    const db = store();
+    const token = await sign(runClaims(Math.floor(Date.now() / 1000)));
+    const report = (body, auth = `Bearer ${token}`) => worker.fetch(new Request(
+      `${RELAY}/usage`, { method: "POST", body: JSON.stringify(body),
+        headers: { authorization: auth } }), { ...ENV, DB: db });
+    const row = () => JSON.parse(db.sqlite.prepare("SELECT value FROM plan").get()?.value ?? "{}");
+    assert.equal((await report({ used: 0.4, reset: 1_800_000_000 }, "")).status, 401);
+    for (const body of [{ used: 0.4 }, { used: "x", reset: 1 }, { used: -1, reset: 1 }, null]) {
+      assert.equal((await report(body)).status, 400, JSON.stringify(body));
+    }
+    assert.deepEqual(row(), {});
+    for (const used of [0.4, 0.5]) {
+      assert.equal((await report({ used, reset: 1_800_000_000 })).status, 201);
+    }
+    const { at, ...kept } = row();
+    assert.deepEqual(kept, { used: 0.5, reset: 1_800_000_000 });
+    assert.ok(Math.abs(at - Date.now() / 1000) < 60);
   });
 
 /** Return a search answer of pull requests numbered as given, each at a head of its digit. */

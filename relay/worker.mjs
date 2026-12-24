@@ -51,6 +51,7 @@ const REPORT_TIME = 90 * 60000;
 const HOUR = 3600000;
 // hours without a push before a re-review starts, and the most after the first push it waits for
 const SETTLE = { wait: 2, most: 6 };
+const WEEK = 7 * 24 * HOUR;
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
 const SWEEP_CRON = "17 4 * * *";
@@ -119,14 +120,24 @@ async function actionsKeys() {
   return reply.ok ? reply.json() : null;
 }
 
-/** Store a commits check the review workflow reports; refuse an unproven or bad report. */
-export async function recordChecked(request, env, keys = actionsKeys) {
+/** Whether the review workflow on main sent the request, and there is a store to keep it in. */
+async function fromWorkflow(request, env) {
   const token = /^Bearer (\S+)$/.exec(request.headers.get("authorization") || "")?.[1];
   const audience = new URL(request.url).origin;
-  if (!env.DB || !await actionsClaims(token, audience, env.BOT_REPO, keys)) {
-    return new Response("Unauthorized", { status: 401 });
-  }
-  const report = await request.json().catch(() => null);
+  return Boolean(env.DB && await actionsClaims(token, audience, env.BOT_REPO, actionsKeys));
+}
+
+/** Record the usage reading a run reports; refuse a bad one. */
+async function recordReading(report, env, now = Date.now()) {
+  if (!(report?.used >= 0) || !(report.reset > 0)) return new Response("Bad report", { status: 400 });
+  const { used, reset } = report;
+  await env.DB.prepare("INSERT OR REPLACE INTO plan (key, value) VALUES ('reading', ?)")
+    .bind(JSON.stringify({ used, reset, at: now / 1000 })).run();
+  return new Response("Recorded", { status: 201 });
+}
+
+/** Record a commits check a run reports; refuse a bad one. */
+async function recordChecked(report, env) {
   if (!env.ALLOWED_REPOS.split(/\s+/).includes(report?.repo) || !Number.isInteger(report.pr)
       || !SHA.test(report.head ?? "") || !Number.isInteger(report.rules)) {
     return new Response("Bad report", { status: 400 });
@@ -316,13 +327,28 @@ async function pushRuns(repo, pr, automatic, get, db = null) {
 
 /** Hold a push's re-review until pushes settle; a note's unstarted wait keeps its time. */
 async function holdPush(db, repo, pr, now = Date.now()) {
+  const { wait, most } = await settleTimes(db, now);
   await db.prepare("INSERT INTO waiting (repo, pr, due, latest, head) VALUES (?, ?, ?, ?, ?) "
     + "ON CONFLICT (repo, pr) DO UPDATE SET head = excluded.head, starts = 0, "
     + "due = CASE WHEN starts > 0 THEN excluded.due WHEN latest IS NULL THEN due "
     + "ELSE min(excluded.due, latest) END, "
     + "latest = CASE WHEN starts > 0 THEN excluded.latest ELSE latest END")
-    .bind(repo, pr.number, noteTime(now + SETTLE.wait * HOUR), noteTime(now + SETTLE.most * HOUR),
+    .bind(repo, pr.number, noteTime(now + wait * HOUR), noteTime(now + most * HOUR),
       pr.head.sha).run();
+}
+
+/** Return the hours a re-review waits by the week's usage; to its reset at a stage without any. */
+async function settleTimes(db, now) {
+  const { results } = await db.prepare("SELECT key, value FROM plan").all();
+  const { reading, stages = [] } = Object.fromEntries(
+    results.map((row) => [row.key, JSON.parse(row.value)]));
+  if (!reading || now >= reading.reset * 1000) return SETTLE;
+  // early in the week a few runs would look like a high rate
+  const gone = Math.max(0.1, 1 - (reading.reset - reading.at) * 1000 / WEEK);
+  const stage = stages.findLast(({ rate, used = 0 }) => reading.used / gone >= rate
+    && reading.used >= used);
+  const rest = (reading.reset * 1000 - now) / HOUR;
+  return !stage ? SETTLE : stage.wait ? stage : { wait: rest, most: rest };
 }
 
 /** Return the answer run for a non-stranger's or the author's reply to a bot finding, else null. */
@@ -816,10 +842,14 @@ export default {
       : `redelivery job not started: ${reply.status} ${(await reply.text()).slice(0, 300)}`);
   },
 
-  /** Handle a fetch: record a check; track findings; dispatch runs for a signed webhook. */
+  /** Handle a fetch: record a run's report; track findings; dispatch runs for a signed webhook. */
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
-    if (request.method === "POST" && path === "/checked") return recordChecked(request, env);
+    const record = { "/checked": recordChecked, "/usage": recordReading }[path];
+    if (request.method === "POST" && record) {
+      if (!await fromWorkflow(request, env)) return new Response("Unauthorized", { status: 401 });
+      return record(await request.json().catch(() => null), env);
+    }
     if (request.method !== "POST" || path !== "/github") {
       return new Response("Not found", { status: 404 });
     }

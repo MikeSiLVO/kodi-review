@@ -54,3 +54,7 @@ CREATE TABLE IF NOT EXISTS checked (
   rules INTEGER NOT NULL,
   PRIMARY KEY (repo, pr, kind)
 );
+CREATE TABLE IF NOT EXISTS plan (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);

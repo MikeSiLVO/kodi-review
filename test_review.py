@@ -4345,6 +4345,31 @@ class LedgerTests(unittest.TestCase):
             self.assertNotIn(b"a.cpp:9", ledger)
             self.assertEqual(review.unseal(ledger), self.DROPPED)
 
+    def test_keep_seals_the_last_usage_reading_for_the_relay(self):
+        """The last usage reading with a reset time goes to the relay, sealed and never printed."""
+        def event(**week):
+            return {"type": "rate_limit_event",
+                    "rate_limit_info": {"unifiedWindows": {"seven_day": week}}}
+        seen = [event(utilization=0.41, resetsAt=1800), event(utilization=0.42, resetsAt=1800)]
+        for events, sent in ((seen, [{"used": 0.42, "reset": 1800}]),
+                             ([*seen, event(utilization=0.43)], [{"used": 0.42, "reset": 1800}]),
+                             ([event(utilization=0.43), "x"], None)):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, self.KEY), \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "tell_relay") as told, \
+                    mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                execution, sealed = Path(tmp, "execution.json"), Path(tmp, review.READING)
+                execution.write_text(json.dumps(events))
+                with mock.patch.object(sys, "argv", ["review.py", "keep", str(execution)]):
+                    review.cmd_keep()
+                self.assertEqual(sealed.exists(), sent is not None)
+                if sent:
+                    self.assertNotIn(b"0.42", sealed.read_bytes())
+                    review.cmd_reading()
+                self.assertEqual([c.args for c in told.call_args_list],
+                                 [("usage", reading) for reading in sent or []])
+                self.assertEqual(out.getvalue(), "")
+
     def test_keep_adds_back_recalled_entries_the_run_left_out(self):
         """A recalled entry the result does not return under its id stays in the ledger."""
         answered = dict(self.DROPPED[0], id="d1", reason="unreachable")

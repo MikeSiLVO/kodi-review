@@ -1,21 +1,14 @@
 """Commits check: clang-format and the commit rules on an xbmc/xbmc pull request, with no model."""
 
-import json
 import os
 import sys
-import time
-import urllib.parse
-import urllib.request
 
 from review import (CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_RULES, COMMITS_TITLE, CREDENTIAL,
                     FORMAT_MARKER, FORMATTING_CHECK, MARKER, REPO, WITHHELD, capped, code_unchanged,
                     comment_anchor, commits_errors, commits_findings, findings_mark,
                     finished_summary, format_comments, format_folds, format_marker, hide_summaries,
                     left_unread, load_format, messages_due, moved_summary, plural,
-                    push_format_due, refreshed_commits, request, unlinked)
-
-RELAY = "https://kodi-review.silvo.cc"
-RECORD_TRIES = 3
+                    push_format_due, refreshed_commits, request, tell_relay, unlinked)
 
 
 def commits_text(facts, head):
@@ -101,35 +94,14 @@ def cmd_post():
         sys.exit(1)
 
 
-def actions_token():
-    """Return a GitHub Actions OIDC token addressed to the relay."""
-    url = (f"{os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']}"
-           f"&audience={urllib.parse.quote(RELAY, safe='')}")
-    ask = urllib.request.Request(url, headers={
-        "Authorization": f"Bearer {os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']}"})
-    with urllib.request.urlopen(ask, timeout=30) as reply:
-        return json.load(reply)["value"]
-
-
 def cmd_record():
     """Tell the relay the head's commits are checked, for its sweep; exit 1 if every try fails."""
     if "rows" not in load_format():
         print("Nothing to record: the commits were not checked.")
         return
-    report = json.dumps({"repo": REPO, "pr": int(os.environ["FORK_PR"]),
-                         "head": os.environ["HEAD_SHA"], "rules": COMMITS_RULES}).encode()
-    for attempt in range(1, RECORD_TRIES + 1):
-        try:
-            ask = urllib.request.Request(f"{RELAY}/checked", data=report, method="POST", headers={
-                "Authorization": f"Bearer {actions_token()}", "User-Agent": "kodi-review",
-                "Content-Type": "application/json"})
-            with urllib.request.urlopen(ask, timeout=30):
-                return
-        except OSError as err:
-            print(f"Recording try {attempt} failed: {err}")
-            if attempt < RECORD_TRIES:
-                time.sleep(10 * attempt)
-    sys.exit("The relay did not record the check, so its sweep checks this head again.")
+    if not tell_relay("checked", {"repo": REPO, "pr": int(os.environ["FORK_PR"]),
+                                  "head": os.environ["HEAD_SHA"], "rules": COMMITS_RULES}):
+        sys.exit("The relay did not record the check, so its sweep checks this head again.")
 
 
 COMMANDS = {"render": cmd_render, "post": cmd_post, "record": cmd_record}
