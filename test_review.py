@@ -4967,7 +4967,8 @@ class FollowUpTests(unittest.TestCase):
 
     def test_push_recheck_needs_an_open_finding_and_room(self):
         """A push reviews first or with an open finding, below the daily limit, within size."""
-        busy = [{"created_at": datetime.now(timezone.utc).isoformat()}] * review.RECHECK_LIMIT
+        busy = [{"created_at": datetime.now(timezone.utc).isoformat(),
+                 "body": ""}] * review.RECHECK_LIMIT
         found, large, once = [self.thread("kodi-review")], review.SIZE_LIMIT + 1, busy[:1]
         cases = [([], once, 0, True), (found, busy, 0, True), (found, once, large, True),
                  ([], [], large, True), (found, once, review.SIZE_LIMIT, False), ([], [], 0, False),
@@ -4990,7 +4991,7 @@ class FollowUpTests(unittest.TestCase):
     def test_limit_note_names_when_a_review_frees_up(self):
         """At limit a push names the resume step after oldest counted review turns a day old."""
         now = datetime.now(timezone.utc)
-        summaries = [{"created_at": (now - timedelta(hours=h)).isoformat()}
+        summaries = [{"created_at": (now - timedelta(hours=h)).isoformat(), "body": ""}
                      for h in (30, 23, 1)]
         room = review.room_at(summaries)
         assert room is not None
@@ -5010,6 +5011,22 @@ class FollowUpTests(unittest.TestCase):
         self.assertEqual(key, f"limit until={room:%Y-%m-%dT%H:%M:%SZ}")
         self.assertIn(f" a day on this pull request. I'll review the latest changes after "
                       f"{room:%H:%M} UTC on {room:%B} {room.day}.", text)
+
+    def test_at_the_limit_a_draft_keeps_its_box_and_a_ready_one_gets_the_note(self):
+        """A draft's push shows its box and no limit note; once ready, the note replaces the box."""
+        full = [{"created_at": datetime.now(timezone.utc).isoformat(),
+                 "body": ""}] * review.RECHECK_LIMIT
+        for wait in ("draft", ""):
+            with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                    mock.patch.object(review, "summary_comments", return_value=full), \
+                    mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
+                    mock.patch.object(review, "code_unchanged", return_value=False), \
+                    mock.patch.object(review, "show_wait") as shown, \
+                    mock.patch.object(review, "say_once") as said, \
+                    mock.patch.dict(os.environ, {"SOURCE": "push", "WAIT": wait}):
+                self.assert_skips_push()
+            self.assertEqual(shown.call_args_list, [mock.call(full, wait)])
+            self.assertEqual(said.called, not wait)
 
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
         """New code after a review gets a recheck, but not yet on a wait; kept code a refresh."""
@@ -5042,8 +5059,10 @@ class FollowUpTests(unittest.TestCase):
         box = f"\n### Ready to merge\n\n> [!NOTE]\n> **New code since this review.** {by}\n\nFine."
         shown = plain.replace("\n### Ready to merge\nFine.", box)
         late = shown.replace(by, review.LONG_WAIT + ask)
+        draft = shown.replace(by, review.DRAFT_STATE + ask)
         for body, wait, expected in ((plain, "2026-12-25T02:01:24Z", shown), (plain, "later", late),
                                      (shown, "later", late), (plain, "true", None),
+                                     (shown, "draft", draft), (draft, "", plain),
                                      (shown, "2026-12-25T02:01:24Z", None)):
             with mock.patch.object(review, "request") as request, \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
@@ -5770,11 +5789,10 @@ class RefreshTests(unittest.TestCase):
         """The mark's step also rewords the outside line and the footer."""
         new = self.summary("### Ready to merge", f"{review.OUTSIDE_LEAD}\n").replace(
             "</sub>", review.REPLY_FOOTER + "</sub>")
-        old = new
         for before, after in review.OLD_LINES.items():
-            self.assertIn(after, old)
-            old = old.replace(after, before)
-        self.assertEqual(review.with_layout(old), review.with_layout(new))
+            self.assertIn(after, new)
+            old = new.replace(after, before)
+            self.assertEqual(review.with_layout(old), review.with_layout(new), before)
 
     def test_the_layout_mark_follows_the_footer_once(self):
         """The mark replaces an older one, ahead of the other marks; a note gets none."""
@@ -6210,11 +6228,12 @@ class RefreshTests(unittest.TestCase):
                 review.cmd_refresh()
             self.assertEqual(sum(c.args[0] == "PATCH" for c in request.call_args_list), edits)
 
-    def test_a_draft_drops_the_waiting_box(self):
-        """Going back to draft cuts the box, as the held review is dropped; else it stays."""
+    def test_a_draft_rewords_the_waiting_box(self):
+        """Going back to draft makes the box wait for ready, and adds none; else it stays."""
         body = self.current("### Ready to merge", "").replace("sha= ", f"sha={'b' * 40} ")
-        boxed = review.with_waiting(body, review.wait_text("later"))
-        for draft, edits in ((True, [body]), (False, [])):
+        later = review.with_waiting(body, review.wait_text("later"))
+        ready = review.with_waiting(body, review.wait_text("draft"))
+        for boxed, draft, edits in ((later, True, [ready]), (later, False, []), (body, True, [])):
             pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
                   "milestone": {"title": "Piers 22.0"}, "head": {"sha": "a" * 40},
                   "base": {"ref": "master"}, "draft": draft}

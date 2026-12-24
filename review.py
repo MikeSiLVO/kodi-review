@@ -493,7 +493,9 @@ OLD_LINES = {"**Outside this pull request:** not caused by this change, and no r
              "thread.": REPLY_LINE,
              "<br>Only want to leave feedback for future reviews? Start a comment with "
              "`@kodi-review feedback` and your reason, or react to a finding with 👎.":
-             FEEDBACK_LINE}
+             FEEDBACK_LINE,
+             "Disagree with a finding? Give it a 👎, or reply with `@kodi-review feedback` and "
+             "why.": REPLY_LINE + FEEDBACK_LINE}
 REPLY_FOOTER = REPLY_LINE + FEEDBACK_LINE
 LOOSE_FOOTER = REPLY_LINE + NO_THREAD + FEEDBACK_LINE
 CHECK_FEEDBACK_FOOTER = ("Think one of these is wrong? Start a comment with "
@@ -3682,7 +3684,7 @@ def limit_place(others):
 
 
 def check_recheck():
-    """Check automatic review may run; kept code or wait edits summary, limit or size posts note."""
+    """Check auto review may run; kept code, wait, limit edit summary; limit, size post note."""
     summaries = summary_comments()
     pr, checks = None, []
     if check_starts_review():
@@ -3695,29 +3697,40 @@ def check_recheck():
         skip_run("No open findings on this pull request, so a push needs no recheck.")
     if summaries:
         skip_kept_code(summaries)
+    wait = os.environ.get("WAIT", "")
+    if wait == "draft":
+        skip_held(summaries, wait)
     if hold := daily_hold(summaries, pr, checks):
+        show_wait(summaries, "")
         say_once(hold[0], hold[1])
         skip_run(hold[2])
     if refusal := change_refusal():
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
-    if wait := os.environ.get("WAIT"):
-        show_wait(summaries, wait)
-        skip_run("The review starts once the pushes settle.")
+    if wait:
+        skip_held(summaries, wait)
+
+
+def skip_held(summaries, wait):
+    """Skip review of a push that waits, its start shown in the summary unless a note has it."""
+    show_wait(summaries, wait)
+    skip_run(DRAFT_STATE if wait == "draft" else "The review starts once the pushes settle.")
 
 
 def show_wait(summaries, wait):
-    """Show in the newest finished summary when the held review of a push starts."""
-    summary, text = finished_summary(summaries), wait_text(wait)
-    if not summary or not text:
+    """Show in the newest finished summary when a push's held review starts; cut it without one."""
+    summary = finished_summary(summaries)
+    if not summary:
         return
-    body = with_waiting(summary["body"], text)
+    body = with_waiting(summary["body"], wait_text(wait))
     if body != summary["body"]:
         request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
 
 
 def wait_text(wait):
-    """Return when a held review starts, by its latest time or "later"; nothing for other values."""
+    """Return when a held review starts, by its latest time, "later" or "draft"; else nothing."""
+    if wait == "draft":
+        return f"{DRAFT_STATE} {START_NOW}"
     if wait == "later":
         return f"{LONG_WAIT} {START_NOW}"
     try:
@@ -5661,8 +5674,8 @@ def cmd_refresh():
         if not FAILING_BUILDS.search(old):
             write_explain_inputs(pr["head"]["sha"], builds)
             write_unnamed(pr["head"]["sha"], builds)
-    if pr.get("draft"):
-        body = with_waiting(body, "")
+    if pr.get("draft") and WAITING_BOX.search(body):
+        body = with_waiting(body, wait_text("draft"))
     body = with_layout(body)
     if body == old:
         print("The summary already fits the pull request.")

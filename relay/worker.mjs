@@ -270,7 +270,7 @@ async function prRuns(payload, get, skinRepo, autoRepo, db) {
     runs.push("review");
   }
   if (payload.action === "synchronize") {
-    runs.push(...await pushRuns(repo, pr, automatic, get, automatic ? db : null));
+    runs.push(...await pushRuns(repo, pr, autoRepo, get, autoRepo ? db : null));
   }
   return runs.length ? runs.map(run) : null;
 }
@@ -310,12 +310,15 @@ function checkRuns(payload, checked) {
   return ready ? ["format"] : [];
 }
 
-/** Return the modes a push starts by the bot's latest checks; with a store, hold a re-review. */
-async function pushRuns(repo, pr, automatic, get, db = null) {
+/** Return modes a push starts by latest checks; hold a re-review on a draft or with a store. */
+async function pushRuns(repo, pr, autoRepo, get, db = null) {
   const { summary, skin } = await latestChecks(repo, pr.number, get);
   const modes = [];
-  const auto = automatic && (summary || pr.user?.type !== "Bot");
-  if (auto || summary && OPEN_PROBLEMS.test(summary.body)) {
+  const auto = pr.user?.login !== WEBLATE
+    && (summary || !pr.draft && pr.user?.type !== "Bot");
+  if (autoRepo && pr.draft) {
+    if (summary && auto) modes.push({ mode: "review", wait: "draft" });
+  } else if (autoRepo ? auto : summary && OPEN_PROBLEMS.test(summary.body)) {
     // a pull request this new still has its first review running
     const again = summary || Date.now() - Date.parse(pr.created_at) < HOUR;
     modes.push(db && again ? { mode: "review", wait: await holdPush(db, repo, pr) } : "review");

@@ -308,8 +308,8 @@ test("an auto review repo reviews a retargeted pull request it has not reviewed 
     [pushRun("format")]);
 });
 
-test("an auto review repo reviews a push out of draft, a bot's pull request only after a review, "
-  + "Weblate's never", async () => {
+test("an auto review repo reviews a push out of draft, holds a reviewed draft's, reviews a bot's "
+  + "pull request only after a review, Weblate's never", async () => {
     const auto = ["xbmc/xbmc"];
     const push = (pr = {}) => ({ action: "synchronize", repository: { full_name: "xbmc/xbmc" },
       pull_request: { number: 8, state: "open", ...pr } });
@@ -317,9 +317,16 @@ test("an auto review repo reviews a push out of draft, a bot's pull request only
     const clean = lookup({ [path]: [summary("Ready to merge")] });
     assert.deepEqual(await followUp("pull_request", push(), REPOS, clean, [], [], auto),
       [pushRun("format"), pushRun("review")]);
-    assert.equal(await followUp("pull_request", push({ draft: true }), REPOS, clean, [], [],
-      auto), null);
     const none = lookup({ [path]: [] });
+    const open = lookup({ [path]: [summary("Needs more work · 1 problem (Serious)")] });
+    for (const get of [clean, open]) {
+      assert.deepEqual(await followUp("pull_request", push({ draft: true }), REPOS, get, [], [],
+        auto), [{ ...pushRun("review"), wait: "draft" }]);
+    }
+    assert.equal(await followUp("pull_request", push({ draft: true }), REPOS, none, [], [],
+      auto), null);
+    assert.deepEqual(await followUp("pull_request", push({ draft: true }), REPOS, open),
+      [pushRun("review")]);
     assert.deepEqual(await followUp("pull_request", push(), REPOS, none, [], [], auto),
       [pushRun("format"), pushRun("review")]);
     assert.deepEqual(await followUp("pull_request", push({ user: { type: "Bot" } }), REPOS, none,
@@ -327,8 +334,10 @@ test("an auto review repo reviews a push out of draft, a bot's pull request only
     assert.deepEqual(await followUp("pull_request", push({ user: { type: "Bot" } }), REPOS, clean,
       [], [], auto), [pushRun("format"), pushRun("review")]);
     const weblate = { user: { login: "weblate", type: "User" } };
-    assert.deepEqual(await followUp("pull_request", push(weblate), REPOS, clean, [], [], auto),
-      [pushRun("format")]);
+    for (const get of [clean, open]) {
+      assert.deepEqual(await followUp("pull_request", push(weblate), REPOS, get, [], [], auto),
+        [pushRun("format")]);
+    }
     const opened = { ...push(weblate), action: "opened" };
     assert.deepEqual(await followUp("pull_request", opened, REPOS, none, [], [], auto),
       [pushRun("format")]);
