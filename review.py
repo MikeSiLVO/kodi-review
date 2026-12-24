@@ -413,7 +413,6 @@ MESSAGE_MARK = "<!-- kodi-review message -->"
 OPTIONAL_FIX = "**Fix:** Optional."
 MESSAGES_EFFORT = "low"
 TRIAL_EFFORT = "high"
-TRIAL_SIZE = 3000
 CHANGES_SCOPE = ", changes since the last review only"
 MESSAGES_SCOPE = ", commit messages only since the last review"
 NO_ANSWER = "I could not finish an answer. Ask again."
@@ -3569,10 +3568,8 @@ def cmd_messages():
 
 
 def cmd_trial():
-    """Print the trial effort for half the re-reviews with a small new.diff, by head commit."""
-    new = RUN_DIR / "new.diff"
-    if (new.exists() and len(new.read_text(errors="replace")) < TRIAL_SIZE
-            and int(os.environ["HEAD_SHA"][-1], 16) % 2 == 0):
+    """Print the trial effort for half the re-reviews that have a new.diff, by head commit."""
+    if (RUN_DIR / "new.diff").exists() and int(os.environ["HEAD_SHA"][-1], 16) % 2 == 0:
         print(TRIAL_EFFORT)
 
 
