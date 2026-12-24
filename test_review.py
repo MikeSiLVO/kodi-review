@@ -3221,7 +3221,8 @@ class TriggerTests(unittest.TestCase):
         """A reply without a mention ends in silence from anyone but a writer or the author."""
         reply = {"body": "Fixed.", "pull_request_url": "https://api.github.com/repos/o/r/pulls/7",
                  "user": {"login": "dev"}}
-        with mock.patch.object(review, "answered_finding", return_value={"id": 4}):
+        with mock.patch.object(review, "answered_finding",
+                               return_value={"id": 4, "body": "**Minor: A**"}):
             calls, code = self.run_trigger(reply, "read", asker="review/5", mode="answer",
                                            source="reply")
         self.assertIn("a reply needs write access", str(code))
@@ -5109,6 +5110,36 @@ class FollowUpTests(unittest.TestCase):
                     self.assertNotIn("POST", calls)
                 else:
                     self.assertRaises(SystemExit, review.cmd_trigger)
+
+    def test_a_fix_reply_waits_for_the_review_of_its_push(self):
+        """A bare fix claim under an open finding starts no run while pushed code is unreviewed."""
+        opened, settled = "**Minor: A**", "**Fixed in `abc`.**\n\n**Minor: A**"
+        fixed, mixed = "Fixed in 4b00da3b30.", "Fixed. I've left the second case as it is."
+        cases = [(fixed, opened, True, True), (fixed, opened, False, False),
+                 (fixed, settled, True, False), (mixed, opened, True, False),
+                 ("Not changing this.", opened, True, False)]
+        for body, finding, due, skips in cases:
+            comment = {"body": body, "pull_request_url": "https://api.github.com/pulls/7"}
+            with mock.patch.object(review, "answered_finding", return_value={"body": finding}), \
+                    mock.patch.object(review, "review_due", return_value=due), \
+                    mock.patch.object(review, "skip_run", side_effect=SystemExit), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                if skips:
+                    self.assertRaises(SystemExit, review.check_asks_here, comment, "review",
+                                      None, True)
+                else:
+                    review.check_asks_here(comment, "review", None, True)
+
+    def test_only_a_bare_fix_claim_counts_as_one(self):
+        """A reply that opens with a fix counts, unless it asks, declines or keeps a part."""
+        for body in ("Fixed", "fixed.", "Thanks, fixed. It now takes `keepTempo`.",
+                     "Added, thanks.", "Confirmed with a test and fixed in 4b00da3b30.",
+                     "> Why is `x` left?\n\nDone as you describe.", "Fixed: `left` is set now."):
+            self.assertTrue(review.only_claims_fix(body), body)
+        for body in ("Partly fixed in 4b00da3b30.", "Yes, that's right.", "Fixed, is that enough?",
+                     "Confirmed. A fix is not in this one.", "Fixed. The rest I won't change here.",
+                     "This was fixed on master.", "Fixed A, B is out of scope.", ""):
+            self.assertFalse(review.only_claims_fix(body), body)
 
     def test_acknowledgement_waits_on_an_open_finding_and_a_failure_stays_quiet(self):
         """An acknowledged reply gets a thumbs-up unless its finding is open; a failure is quiet."""

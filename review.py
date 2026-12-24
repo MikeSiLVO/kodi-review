@@ -542,6 +542,10 @@ FULL_ASK = re.compile(r"[\s,:.!]*full\b", re.I)
 FEEDBACK_ASK = re.compile(r"[\s,:.!]*feedback\b", re.I)
 FEEDBACK_LATER = re.compile(r"^[ \t]*@kodi-review[\s,:.!]*feedback\b", re.I | re.M)
 LEADING_QUOTES = re.compile(r"(?:[ \t]*(?:>[^\n]*)?\n)*")
+FIX_CLAIM = re.compile(r"\W*(?:thanks?\W+)?(?:confirmed\b[^.?]{0,60}\band )?"
+                       r"(?:fixed|done|addressed|corrected|added)\b", re.I)
+MORE_THAN_FIXED = re.compile(r"\?|\b(?:left|leav(?:e|ing)|kept|keep|won.t|disagree|out of scope"
+                             r"|separate|follow-up|partly|except|intended|on purpose)\b", re.I)
 AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
@@ -3981,12 +3985,24 @@ def check_format_recheck():
 
 
 def check_asks_here(comment, kind, mention, reply):
-    """Check the comment mentions the bot or replies to its finding on this PR, else skip."""
+    """Check the comment asks the bot on this PR, else skip; a fix claim awaiting review doesn't."""
     pr_url = comment.get("issue_url") or comment.get("pull_request_url") or ""
     if not (mention or reply) or not pr_url.endswith(f"/{os.environ['FORK_PR']}"):
         skip_run("The comment does not ask the bot anything on this pull request.")
-    if reply and (kind != "review" or not answered_finding(comment)):
+    if not reply:
+        return
+    finding = answered_finding(comment) if kind == "review" else None
+    if not finding:
         skip_run("The comment does not reply to a finding of the bot.")
+    if (PRIOR_SEVERITY.match(finding["body"]) and only_claims_fix(comment.get("body") or "")
+            and review_due()):
+        skip_run("The reply says how an open finding was fixed; the review of the push checks it.")
+
+
+def only_claims_fix(body):
+    """Whether a comment says its finding was fixed, with no question or part left as it was."""
+    words = spoken(body)
+    return bool(FIX_CLAIM.match(words)) and not MORE_THAN_FIXED.search(words)
 
 
 def asked_command(body, mention):
