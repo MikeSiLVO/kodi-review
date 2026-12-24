@@ -3298,8 +3298,8 @@ class TriggerTests(unittest.TestCase):
         self.assertIn("a reply needs write access", str(code))
         self.assertNotIn("POST", [method for method, _ in calls])
 
-    def test_an_author_without_access_is_answered_on_the_reviewed_head(self):
-        """The author's reply under an open finding of the head runs, until the answers run out."""
+    def test_an_author_without_access_is_answered_under_an_open_finding(self):
+        """The author's reply under an open finding runs, pushed since or not, up to the limit."""
         bot = {"login": review.BOT_LOGIN, "type": "Bot"}
         finding = {"id": 4, "user": bot, "body": "**Minor: A**"}
         fixed = dict(finding, body="**Fixed in `abc`.**\n\n**Minor: A**")
@@ -3310,7 +3310,8 @@ class TriggerTests(unittest.TestCase):
         for login, summaries, inline, runs in (("me", head, [finding], True),
                                                ("me", head, [finding, *said[1:], logged], True),
                                                ("me", head, [finding, *said], False),
-                                               ("me", older, [finding], False),
+                                               ("me", older, [finding], True),
+                                               ("me", older, [finding, *said], False),
                                                ("me", head, [fixed], False),
                                                ("dev", head, [finding], False)):
             reply = {"body": "It predates this.", "in_reply_to_id": 4, "user": {"login": login},
@@ -5703,8 +5704,8 @@ class RefreshTests(unittest.TestCase):
                            if access == "read" else ("", ""))
             old = self.summary(ready.format("the pull request rules are met"), tier + line)
             self.access.side_effect = {"fan": access, "lead": "write"}.get
-            with mock.patch.object(review, "finished_summary",
-                                   return_value={"id": 1, "body": old}), \
+            with mock.patch.object(review, "summary_comments",
+                                   return_value=[{"id": 1, "body": old}]), \
                     mock.patch.object(review, "rule_problems",
                                       return_value=[review.NO_TIER_LABEL]), \
                     mock.patch.object(review, "tier_status", return_value=OPENED), \
@@ -5932,12 +5933,70 @@ class RefreshTests(unittest.TestCase):
                   "milestone": milestone, "head": {"sha": "a" * 40}, "base": {"ref": "master"}}
             with mock.patch.object(review, "request", return_value=pr) as request, \
                     mock.patch.object(review, "paged", side_effect=[comments, []]), \
+                    mock.patch.object(review, "settled_since", return_value=[]), \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 review.cmd_refresh()
             patches = [c.args for c in request.call_args_list if c.args[0] == "PATCH"]
             self.assertEqual(len(patches), edits)
         self.assertEqual(patches[0][1], f"/repos/{review.REPO}/issues/comments/1")
         self.assertNotIn("Labels", patches[0][2]["body"])
+
+    def reviewed(self, heading, earlier="- **Earlier findings:** 1 fixed, 2 still open\n"):
+        """Return a core summary with a Next line, a fold with bold bullets and failing builds."""
+        return (f"<!-- kodi-review sha={'a' * 40} -->\n{heading}\nIt leaks.\n\n"
+                "**Next:** The author frees it.\n\n<details><summary>Also seen</summary>\n\n"
+                "- **Old.** It was there.\n\n</details>\n\n---\n\n**Where it stands**\n"
+                f"{earlier}- **Test builds:** failing (Jenkins)\n\n<sub>Reviewed up to abc.</sub>")
+
+    def settled(self, number, severity, older=True, status="withdrawn"):
+        """Return a finding an answer settled after the summary was posted."""
+        return {"comment": number, "finding": f"**{severity}: F{number}**\n\nDetail.",
+                "older": older, "status": status}
+
+    def test_a_finding_settled_since_comes_off_the_summary(self):
+        """The count, verdict and lines follow, each finding once; with none left the text folds."""
+        body = self.reviewed("### Needs more work · 3 problems (1 Moderate, 2 Minor)")
+        first, second = self.settled(1, "Moderate"), self.settled(2, "Minor", status="accepted")
+        third = self.settled(3, "Minor", older=False)
+        with mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            once = review.refreshed_settled(body, [first])
+            self.assertEqual(review.refreshed_settled(once, [first]), once)
+            self.assertEqual(review.refreshed_settled(body, []), body)
+            twice = review.refreshed_settled(once, [first, second])
+            boxed = review.with_waiting(twice, review.wait_text("later"))
+            ready = review.refreshed_settled(boxed, [first, second, third])
+        link = f"https://redirect.github.com/{review.REPO}/pull/7#discussion_r"
+        self.assertIn("### Merge after small fixes · 2 problems (2 Minor)\nIt leaks.", once)
+        self.assertIn("**Where it stands**\n- **Settled since this review:** "
+                      f"[Moderate: F1]({link}1), withdrawn\n"
+                      "- **Earlier findings:** 1 fixed, 1 still open\n- **Test builds:**", once)
+        self.assertIn("### Merge after small fixes · 1 problem (Minor)\n", twice)
+        self.assertIn(f"  - [Minor: F2]({link}2), accepted\n- **Earlier findings:** 1 fixed\n",
+                      twice)
+        self.assertTrue(ready.split("\n", 1)[1].startswith(
+            f"### Ready to merge once the test builds pass{review.WAITING_LEAD}"), ready)
+        self.assertIn(f"\n{review.SINCE_SUMMARY}\n\n<details><summary>{review.SETTLED_FOLD}"
+                      "</summary>\n\nIt leaks.\n\nNext: The author frees it.\n\n</details>\n\n"
+                      f"**Next:** {review.SETTLED_NEXT}\n\n<details>", ready)
+
+    def test_settled_since_reads_the_edit_time(self):
+        """Only findings withdrawn or accepted after the summary count, an older review's marked."""
+        def thread(number, note, edited, created="2026-01-03T01:00:00Z"):
+            return {"id": f"T{number}", "isResolved": bool(note), "path": "a.cpp", "line": 3,
+                    "resolvedBy": None, "comments": {"nodes": [
+                        {"databaseId": number, "createdAt": created, "lastEditedAt": edited,
+                         "body": f"{note}**Minor: F{number}**\n\nDetail.",
+                         "author": {"login": "kodi-review", "__typename": "Bot"}}]}}
+        withdrawn = review.WITHDRAWN_NOTE.format("Wanted.")
+        threads = [thread(1, withdrawn, "2026-01-05T00:00:00Z"),
+                   thread(2, withdrawn, "2026-01-05T00:00:00Z", "2026-01-01T00:00:00Z"),
+                   thread(3, withdrawn, "2026-01-03T00:30:00Z"), thread(4, "", None),
+                   thread(5, review.FIXED_NOTE.format("abc"), "2026-01-05T00:00:00Z")]
+        summaries = [{"created_at": f"2026-01-0{day}T00:00:00Z"} for day in (2, 4)]
+        with mock.patch.object(review, "pr_threads", return_value=threads), \
+                mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            found = review.settled_since(summaries)
+        self.assertEqual([(f["comment"], f["older"]) for f in found], [(1, False), (2, True)])
 
     def test_a_description_edited_during_the_run_gets_a_line(self):
         """A description edited after the run read it adds a line; CodeRabbit's notes don't."""

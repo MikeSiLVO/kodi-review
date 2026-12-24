@@ -360,7 +360,8 @@ THREADS_QUERY = """query($owner: String!, $name: String!, $number: Int!, $after:
     reviewThreads(first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes { id isResolved path line resolvedBy { login }
-        comments(first: 20) { nodes { databaseId author { login __typename } body createdAt } } }
+        comments(first: 20) { nodes { databaseId author { login __typename } body createdAt
+          lastEditedAt } } }
 }}}}"""
 RELATED_QUERY = """query($q: String!, $after: String) {
   search(query: $q, type: ISSUE, first: 100, after: $after) {
@@ -398,6 +399,11 @@ SETTLED_LINE = "**Settled while this review ran:**"
 SETTLED_SUMMARY = "Everything my earlier reviews left open was settled while this one ran."
 SETTLED_NEXT = "A maintainer can review and merge this."
 SETTLED_FOLD = "What I wrote before that"
+SINCE_TITLE = "**Settled since this review:**"
+SINCE_LINE = re.compile(r"^- \*\*Settled since this review:\*\*.*\n(?:  - .*\n)*", re.M)
+AFTER_SINCE = re.compile(r"(?<=\n\*\*Where it stands\*\*\n)")
+SINCE_SUMMARY = "Everything left open here has been settled since this review."
+EARLIER_LINE = re.compile(r"^- \*\*Earlier findings:\*\* (.*)\n", re.M)
 FIX_VERDICTS = ("Merge after small fixes", "Needs more work")
 BOT_ACTOR = "kodi-review"
 RELEASES_QUERY = """query($sha: String!) { repository(owner: "xbmc", name: "xbmc") {
@@ -3064,14 +3070,18 @@ def ready_text(lead, waits):
 
 def verdict_line(result, status):
     """Format the settled verdict, then the problem count by severity when there are any."""
-    findings = result["findings"]
-    verdict = settled_verdict(result, status)
-    if not findings:
-        return verdict
-    counts = [f"{n} {s}" for s in SEVERITIES if (n := sum(f["severity"] == s for f in findings))]
-    detail = findings[0]["severity"] if len(findings) == 1 else ", ".join(counts)
-    plural = "s" if len(findings) != 1 else ""
-    return f"{verdict} · {len(findings)} problem{plural} ({detail})"
+    return settled_verdict(result, status) + problem_count([f["severity"]
+                                                            for f in result["findings"]])
+
+
+def problem_count(severities):
+    """Format the problem count that follows a verdict, by severity; empty with none."""
+    if not severities:
+        return ""
+    if len(severities) == 1:
+        return f" · 1 problem ({severities[0]})"
+    counts = [f"{n} {s}" for s in SEVERITIES if (n := severities.count(s))]
+    return f" · {len(severities)} problems ({', '.join(counts)})"
 
 
 def reviewer_model():
@@ -3929,13 +3939,13 @@ def answered_finding(comment):
 
 
 def author_may_reply(comment):
-    """Whether the PR author replies to an open finding at the reviewed head with answers left."""
+    """Whether the PR author replies to an open finding that has answers left."""
     parent = comment.get("in_reply_to_id")
     if not parent:
         return False
     path = f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}"
     pr = request("GET", path)
-    if comment["user"]["login"] != pr["user"]["login"] or reviewed_sha() != pr["head"]["sha"]:
+    if comment["user"]["login"] != pr["user"]["login"]:
         return False
     said = {c["id"]: c for c in paged(f"{path}/comments")
             if parent in (c["id"], c.get("in_reply_to_id"))
@@ -4157,7 +4167,7 @@ def refuse_access(comment, asked, again, reply):
         return
     if reply:
         skip_run(f"{login} has {access} access; a reply needs write access to be answered, or an "
-                 "open finding on the reviewed commit of their own pull request.")
+                 "open finding with answers left on their own pull request.")
     print(f"{login} has {access} access.")
     needs = (f"`{asked} again` needs" if again
              else "Reviews need" if asked in ("review", "full") else "Questions need")
@@ -5502,6 +5512,86 @@ def with_waits(body, needed):
     return body[:heading.start()] + ready + body[heading.end():]
 
 
+def settled_since(summaries):
+    """Return findings an answer settled since the newest summary, marking an older review's."""
+    posted = summaries[-1]["created_at"]
+    before = summaries[-2]["created_at"] if len(summaries) > 1 else ""
+    threads = pr_threads(REPO, int(os.environ["FORK_PR"]))
+    opening = {t["id"]: t["comments"]["nodes"][0] for t in threads if t["comments"]["nodes"]}
+    return [dict(f, older=opening[f["id"]]["createdAt"] < before)
+            for f in earlier_findings(threads) if f["status"] in ("accepted", "withdrawn")
+            and (opening[f["id"]].get("lastEditedAt") or "") > posted]
+
+
+def with_settled(body, summaries):
+    """Return the summary refitted to findings settled since; as it was if GitHub won't say."""
+    heading = VERDICT_HEADING.search(body)
+    if not heading or not heading[2]:
+        return body
+    try:
+        since = settled_since(summaries)
+    except (urllib.error.URLError, RuntimeError) as err:
+        print(f"Could not check for findings settled since the review: {err}")
+        return body
+    return refreshed_settled(body, since)
+
+
+def refreshed_settled(body, since):
+    """Return the summary with newly settled findings listed and off its count and verdict."""
+    told = SINCE_LINE.search(body)
+    new = [f for f in since if f"#discussion_r{f['comment']})" not in (told[0] if told else "")]
+    heading = VERDICT_HEADING.search(body)
+    if not new or not heading:
+        return body
+    left = [s for n, s in re.findall(r"(?:(\d+) )?(Serious|Moderate|Minor)", heading[3] or "")
+            for _ in range(int(n or 1))]
+    left = list((Counter(left) - Counter(f["finding"][2:].split(":", 1)[0] for f in new))
+                .elements())
+    rows = [f"{line}, {f['status']}"
+            for line, f in zip(standing_lines(since), since, strict=True)]
+    body = with_status_line(body, SINCE_LINE, AFTER_SINCE,
+                            listed(SINCE_TITLE + " {}", SINCE_TITLE, rows))
+    body = with_fewer_open(body, sum(f["older"] for f in new))
+    verdict = heading[1]
+    if verdict in FIX_VERDICTS:
+        verdict = FIX_VERDICTS[any(s != "Minor" for s in left)] if left else "Ready to merge"
+    body = VERDICT_HEADING.sub(lambda _: f"### {verdict}{problem_count(left)}", body, count=1)
+    return with_all_settled(body) if verdict == "Ready to merge" else body
+
+
+def with_fewer_open(body, settled):
+    """Return the summary with that many fewer still open on its Earlier findings line."""
+    line = EARLIER_LINE.search(body)
+    if not line or not settled:
+        return body
+    counts = {state: int(n) for n, state in
+              re.findall(r"(\d+) (fixed|withdrawn|still open)", line[1])}
+    kept = earlier_lines(counts.get("fixed", 0), counts.get("withdrawn", 0),
+                         max(counts.get("still open", 0) - settled, 0))
+    return body[:line.start()] + "".join(f"- {text}\n" for text in kept) + body[line.end():]
+
+
+def with_all_settled(body):
+    """Return a now ready summary with its old text folded and the waits its lines show."""
+    box = WAITING_BOX.search(body)
+    body = with_waiting(body, "")
+    title = VERDICT_HEADING.search(body)
+    ahead = NEXT_LINE.search(body, title.end()) if title else None
+    if title and ahead and not ahead[1]:
+        advice, _, rest = body[ahead.end():].partition("\n")
+        # a bold Next here would take the later edits of the real Next line
+        before = f"{body[title.end():ahead.start()].strip()}\n\nNext: {advice}"
+        body = (f"{body[:title.end()]}\n{SINCE_SUMMARY}\n\n{closed_fold(SETTLED_FOLD, before)}\n\n"
+                f"{ahead[0]}{SETTLED_NEXT}\n{rest}")
+    builds, commits = BUILDS_LINE.search(body), COMMITS_LINE.search(body)
+    unready = re.compile(r"\*\* (?:failing|pending|not started)")
+    body = with_waits(body, {
+        COMMITS_WAIT: bool(commits and "error" in commits[0].split("\n", 1)[0]),
+        BUILDS_WAIT: bool(builds and unready.search(builds[0])),
+        CONFLICTS_WAIT: bool(CONFLICTS_LINE.search(body))})
+    return with_waiting(body, box[1] if box else "")
+
+
 def finished_summary(comments=None):
     """Return the newest summary comment that carries a verdict, or None."""
     finished = [c for c in (summary_comments() if comments is None else comments)
@@ -5510,9 +5600,10 @@ def finished_summary(comments=None):
 
 
 def cmd_refresh():
-    """Refresh summary status, head builds, labels off add-ons; first failure: the model's files."""
+    """Refresh status, builds; off add-ons labels, settled findings; first failure: model files."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
-    summary = finished_summary()
+    summaries = summary_comments()
+    summary = finished_summary(summaries)
     if not summary:
         print("No finished review to update.")
         return
@@ -5522,7 +5613,8 @@ def cmd_refresh():
     if REPO not in ADDON_REPOS:
         problems = rule_problems(pr)
         by_team = labels_by_team(pr, problems, old)
-        body = refreshed_summary(old, problems, labels, by_team)
+        body = with_settled(old, summaries[:summaries.index(summary) + 1])
+        body = refreshed_summary(body, problems, labels, by_team)
     reviews = writer_reviews(review_status(pr))
     body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews, by_team)
     if pr["base"]["ref"] == "Piers":
