@@ -56,10 +56,9 @@ on:
         required: false
         type: string
       wait:
-        description: "Set by the relay on a push it starts the re-review of later: only move the summary when no code changed, or post the limit or size note"
+        description: "Set by the relay on a push it starts the re-review of later, to its latest start, later, or true when a note already says it waits: only move the summary when no code changed, post the limit or size note, or show the wait in the summary"
         required: false
-        type: boolean
-        default: false
+        type: string
 
 concurrency:
   group: >-
@@ -144,7 +143,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token || steps.issue_app.outputs.token }}
           RUN_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force && '1' || '' }}
-          WAIT: ${{ inputs.wait && '1' || '' }}
+          WAIT: ${{ inputs.wait }}
         run: |
           status=0
           python3 bot/review.py trigger || status=$?

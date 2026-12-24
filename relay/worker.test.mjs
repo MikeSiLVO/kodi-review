@@ -547,6 +547,7 @@ function store() {
     bind: (...bound) => statement(sql, bound),
     run: async () => ({ meta: { changes: Number(sqlite.prepare(sql).run(...values).changes) } }),
     all: async () => ({ results: sqlite.prepare(sql).all(...values) }),
+    first: async () => sqlite.prepare(sql).get(...values) ?? null,
   });
   return { prepare: (sql) => statement(sql),
     batch: async (list) => Promise.all(list.map((s) => s.run())), sqlite };
@@ -627,6 +628,10 @@ test("a label, milestone or title change on a reviewed pull request refreshes it
     for (const ignored of [event("labeled", {}, 9), event("edited", { body: { from: "x" } })]) {
       assert.equal(await followUp("pull_request", ignored, REPOS, none, [], [], [], db), null);
     }
+    const drafted = event("converted_to_draft");
+    assert.deepEqual(await followUp("pull_request", drafted, REPOS, none, [], [], REPOS, db),
+      refresh);
+    assert.equal(await followUp("pull_request", drafted, REPOS, none, [], [], [], db), null);
     const scripts = ["xbmc/repo-scripts"];
     assert.equal(await followUp("pull_request", event("labeled", {}, 8, scripts[0]),
       [...REPOS, ...scripts], none, [], scripts, [], db), null);
@@ -910,13 +915,13 @@ function settling(t, time) {
 
 test("a re-review waits two hours after the last push, six after the first at most", async (t) => {
   const { db, push, clock, waits } = settling(t, "08:00");
-  const held = [pushRun("format"), { ...pushRun("review"), wait: "true" }];
+  const held = [pushRun("format"), { ...pushRun("review"), wait: "2026-12-24T14:00:00Z" }];
   assert.deepEqual(await push("a"), held);
   assert.deepEqual(waits(), ["10:00 14:00 0 a"]);
   for (const [time, head, wait] of [["09:30", "b", "11:30"], ["11:20", "c", "13:20"],
     ["13:10", "d", "14:00"]]) {
     clock(time);
-    await push(head);
+    assert.deepEqual(await push(head), held, time);
     assert.deepEqual(waits(), [`${wait} 14:00 0 ${head}`], time);
   }
   const sent = [];
@@ -948,8 +953,9 @@ test("a week using up its share too fast makes re-reviews wait longer, at most t
       db.sqlite.exec("DELETE FROM waiting");
       store("stages", list);
       store("reading", reading);
-      await push("a");
+      const [, held] = await push("a");
       assert.deepEqual(waits(), [`${wait} 0 a`], JSON.stringify(reading));
+      assert.equal(held.wait, wait === "10:00 14:00" ? "2026-12-24T14:00:00Z" : "later");
     }
   });
 
@@ -979,7 +985,7 @@ test("a push during a limit's wait keeps its time, and one after its start waits
     const { db, push, clock, waits } = settling(t, "08:00");
     const note = "<!-- kodi-review refused limit until=2026-12-24T12:00:00Z -->\nWaits.";
     await track("issue_comment", botNote(note), REPOS, db);
-    await push("b");
+    assert.equal((await push("b"))[1].wait, "true");
     assert.deepEqual(waits(), ["12:00 undefined 0 b"]);
     await resumeWaiting(db, async () => ({ ok: true }), Date.parse("2026-12-24T12:00:00Z"));
     assert.deepEqual(waits(), ["13:30 undefined 1 b"]);

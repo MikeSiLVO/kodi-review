@@ -1,7 +1,6 @@
 Start a comment with one of these:
 
-- `@kodi-review` alone: review this pull request, or what changed since the last review.
-  Needs write access. [More](https://github.com/MikeSiLVO/kodi-review#how-a-review-runs)
+- `@kodi-review` alone: review this pull request if I haven't yet, or new code without the wait. Needs write access. On your own pull request it works only before my first review. [More](https://github.com/MikeSiLVO/kodi-review#how-a-review-runs)
 - `@kodi-review commits`: check the commits for clang-format, merge and fixup commits and
   component prefixes. Anyone can ask, once per commit.
   [More](https://github.com/MikeSiLVO/kodi-review#commits-check)
@@ -18,5 +17,5 @@ Start a comment with one of these:
 - `@kodi-review help`: this list. Anyone can ask.
 
 To dispute one of my findings or ask about it, reply in its thread, no mention needed. The team and the pull request's author get an answer there.
-After a review, each push that changes the code gets a recheck.
+After a review, new code gets a recheck on its own once no push has come for a few hours.
 Once a pull request has my skin check, each push gets a new one.

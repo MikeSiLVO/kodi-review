@@ -1,6 +1,7 @@
 """Offline tests for the review helpers: patch comparison, label rules, Where it stands block."""
 
 import bz2
+import contextlib
 import gzip
 import http.client
 import io
@@ -2871,6 +2872,38 @@ class TriggerTests(unittest.TestCase):
             self.assertEqual(calls[-1],
                              ("POST", f"/repos/{review.REPO}/issues/comments/5/reactions"))
 
+    def test_a_core_review_ask_needs_new_code_and_another_asker_than_the_author(self):
+        """Off draft anyone gets a first or failed review, reviewers new code; add-ons any ask."""
+        old, head, title = "b" * 40, "a" * 40, "\n### Ready to merge\nFine."
+        nothing, author = "No new code since my review of", "its author can't ask"
+        for repo, asker, sha, text, same, draft, refusal in (
+                ("xbmc/xbmc", "dev", old, title, False, False, None),
+                ("xbmc/xbmc", "dev", old, title, True, False, nothing),
+                ("xbmc/xbmc", "dev", head, title, False, False, nothing),
+                ("xbmc/xbmc", "dev", head, "\nThe review did not finish.", False, False, None),
+                ("xbmc/xbmc", "dev", old, title, False, True, None),
+                ("xbmc/xbmc", "me", old, title, False, False, author),
+                ("xbmc/xbmc", "me", old, "\nThe review did not finish.", False, False, None),
+                ("xbmc/xbmc", "me", "", "", False, False, None),
+                ("xbmc/xbmc", "me", "", "", False, True, review.DRAFT_STATE),
+                ("xbmc/repo-scripts", "me", head, title, True, False, None)):
+            said = [{"body": f"<!-- kodi-review sha={sha} -->{text}", "html_url": "https://u/c",
+                     "created_at": "2026-12-17T14:40:00Z"}] if text else []
+            pr = {"head": {"sha": head}, "user": {"login": "me"}, "draft": draft}
+            ask = {"user": {"login": asker}, "created_at": "2026-12-17T14:50:00Z"}
+            with mock.patch.object(review, "REPO", repo), \
+                    mock.patch.object(review, "summary_comments", return_value=said), \
+                    mock.patch.object(review, "request", return_value=pr), \
+                    mock.patch.object(review, "code_unchanged", return_value=same), \
+                    mock.patch.object(review, "refuse", side_effect=SystemExit) as refuse, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}), \
+                    contextlib.suppress(SystemExit):
+                review.refuse_reviewed(ask)
+            case = (repo, asker, sha[:1], same, draft)
+            self.assertEqual(refuse.called, refusal is not None, case)
+            if refusal:
+                self.assertIn(refusal, refuse.call_args.args[1], case)
+
     def test_review_ask_is_held_by_the_daily_limit(self):
         """In an auto review repo the daily limit holds a review ask as a push; force skips it."""
         now = datetime.now(timezone.utc)
@@ -3390,6 +3423,10 @@ class StateTests(unittest.TestCase):
         self.assertEqual(self.state(done, held, head="b")[1], "No automatic review.")
         self.assertEqual(self.state(held, done, head="b")[1],
                          review.BEHIND_STATE.format("a" * 12))
+        boxed = (review.with_waiting(done[0], review.wait_text("later")), done[1])
+        self.assertEqual(self.state(boxed, head="b"),
+                         ("status waiting aaaaaaaaaaaa", review.WAITING_STATE.format(
+                             "a" * 12, f"{review.LONG_WAIT} {review.START_NOW}")))
         self.assertEqual(self.state(done, draft=True)[1], review.REVIEWED_STATE.format("a" * 12))
         self.assertEqual(self.state(done, head="b", draft=True)[1], review.DRAFT_STATE)
 
@@ -4951,7 +4988,7 @@ class FollowUpTests(unittest.TestCase):
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
         """New code after a review gets a recheck, but not yet on a wait; kept code a refresh."""
         once = [{"created_at": datetime.now(timezone.utc).isoformat(), "body": ""}]
-        for unchanged, wait in ((False, ""), (True, ""), (False, "1"), (True, "1")):
+        for unchanged, wait in ((False, ""), (True, ""), (False, "later"), (True, "later")):
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
                     mock.patch.object(review, "review_threads", return_value=[]), \
                     mock.patch.object(review, "summary_comments", return_value=once), \
@@ -4959,12 +4996,39 @@ class FollowUpTests(unittest.TestCase):
                     mock.patch.object(review, "code_unchanged", return_value=unchanged), \
                     mock.patch.object(review, "change_refusal", return_value=""), \
                     mock.patch.object(review, "refresh_kept_code") as refresh, \
+                    mock.patch.object(review, "show_wait") as shown, \
                     mock.patch.dict(os.environ, {"SOURCE": "push", "WAIT": wait}):
                 if unchanged or wait:
                     self.assert_skips_push()
                 else:
                     review.cmd_trigger()
+            self.assertEqual(shown.call_args_list,
+                             [mock.call(once, wait)] if wait and not unchanged else [])
             self.assertEqual(refresh.call_args_list, [mock.call("a" * 40)] if unchanged else [])
+
+    def test_a_held_push_shows_its_wait_under_the_verdict_once(self):
+        """The wait sits in a box between verdict and text; the same wait again edits nothing."""
+        plain = f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine.\n"
+        ask = f" {review.START_NOW}"
+        by = ("I'll review it on my own once no push has come for two hours, by 02:01 UTC on "
+              "December 25 at the latest." + ask)
+        self.assertIn("A reviewer (not the author) with write access", by)
+        box = f"\n### Ready to merge\n\n> [!NOTE]\n> **New code since this review.** {by}\n\nFine."
+        shown = plain.replace("\n### Ready to merge\nFine.", box)
+        late = shown.replace(by, review.LONG_WAIT + ask)
+        for body, wait, expected in ((plain, "2026-12-25T02:01:24Z", shown), (plain, "later", late),
+                                     (shown, "later", late), (plain, "true", None),
+                                     (shown, "2026-12-25T02:01:24Z", None)):
+            with mock.patch.object(review, "request") as request, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.show_wait([{"id": 1, "body": body}], wait)
+            edits = [c.args[2]["body"] for c in request.call_args_list]
+            self.assertEqual(edits, [expected] if expected else [], (body, wait))
+        self.assertEqual(review.with_waiting(shown, ""), plain)
+        self.assertEqual(review.moved_summary(shown, "b" * 40), plain.replace("a" * 40, "b" * 40))
+        with mock.patch.object(review, "request") as request:
+            review.show_wait([], "later")
+        request.assert_not_called()
 
     def test_code_unchanged_ignores_a_rebase_only(self):
         """Same edits at new line numbers count as unchanged; an edit, error or no commit do not."""
@@ -5018,7 +5082,7 @@ class FollowUpTests(unittest.TestCase):
         """The newest finished summary goes to last-review.md without its marks, else no file."""
         def summary(text):
             return {"user": {"type": "Bot"}, "body": f"<!-- kodi-review sha={'a' * 40} -->\n{text}"}
-        done = summary("### Ready to merge\nNo problems found.\n\n"
+        done = summary(f"### Ready to merge{review.WAITING_LEAD}Soon.\n\nNo problems found.\n\n"
                        "<!-- kodi-review carried=7 own=3 -->\n\n<!-- kodi-review masters=1 -->")
         unfinished = summary("The review did not finish, so nothing was posted. Re-run it.")
         for summaries, expected in (([summary("### Needs more work · 1 problem"), done, unfinished],
@@ -6030,6 +6094,22 @@ class RefreshTests(unittest.TestCase):
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 review.cmd_refresh()
             self.assertEqual(sum(c.args[0] == "PATCH" for c in request.call_args_list), edits)
+
+    def test_a_draft_drops_the_waiting_box(self):
+        """Going back to draft cuts the box, as the held review is dropped; else it stays."""
+        body = self.current("### Ready to merge", "").replace("sha= ", f"sha={'b' * 40} ")
+        boxed = review.with_waiting(body, review.wait_text("later"))
+        for draft, edits in ((True, [body]), (False, [])):
+            pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
+                  "milestone": {"title": "Piers 22.0"}, "head": {"sha": "a" * 40},
+                  "base": {"ref": "master"}, "draft": draft}
+            comments = [{"id": 1, "body": boxed, "user": {"type": "Bot"}}]
+            with mock.patch.object(review, "request", return_value=pr) as request, \
+                    mock.patch.object(review, "paged", side_effect=[comments, []]), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.cmd_refresh()
+            self.assertEqual([c.args[2]["body"] for c in request.call_args_list
+                              if c.args[0] == "PATCH"], edits)
 
     def test_addon_refresh_drops_the_builds_line(self):
         """An add-on summary's old Test builds line goes on refresh, not back to pending."""

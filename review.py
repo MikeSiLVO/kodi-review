@@ -506,7 +506,16 @@ DRAFT_STATE = "This is a draft. I'll review it once it's marked ready."
 REVIEWED_STATE = "I've reviewed this up to `{}`."
 NEXT_PUSH_STATE = " The next push that changes code gets a review."
 BEHIND_STATE = "My last review is of `{}`. No review of the newest commit has started yet."
+WAITING_STATE = "My last review is of `{}`, and new code has come since. {}"
 UNREVIEWED_STATE = "I haven't reviewed this yet, and no review is waiting."
+PUSH_WAIT = ("I'll review it on my own once no push has come for two hours, by {time} UTC on {day} "
+             "at the latest.")  # the relay's SETTLE hours
+LONG_WAIT = "I'll review it on my own, later than usual this time."
+START_NOW = "A reviewer (not the author) with write access can start it now with `@kodi-review`."
+WAITING_LEAD = "\n\n> [!NOTE]\n> **New code since this review.** "
+WAITING_BOX = re.compile(re.escape(WAITING_LEAD) + r"(.+)\n(?=\n)")
+OWN_ASK = ("I've already reviewed this pull request, so its author can't ask for another review. "
+           "New code gets one on its own, and a reviewer with write access can start it sooner.")
 WAITING_NOTE = re.compile(r"<!-- kodi-review refused (limit|queued) until=(\S+) -->")
 WAITING_LOST = timedelta(hours=6)  # past every restart the relay gives a waiting review
 QUEUE_RETRY = timedelta(minutes=30)
@@ -2328,7 +2337,7 @@ def cmd_prior():
 def cmd_last_review():
     """Write newest finished review's summary to last-review.md, less advice and backport facts."""
     texts = [c["body"] for c in summary_comments()]
-    for mark in (MARKER, MASTERS_MARK, OWN_MARK, LAYOUT_MARK):
+    for mark in (MARKER, MASTERS_MARK, OWN_MARK, LAYOUT_MARK, WAITING_BOX):
         texts = [mark.sub("", text) for text in texts]
     finished = [text.strip() for text in texts if text.strip().startswith("### ")]
     if finished:
@@ -3634,7 +3643,7 @@ def limit_place(others):
 
 
 def check_recheck():
-    """Check automatic review may run now; kept code moves summary, limit or size posts a note."""
+    """Check automatic review may run; kept code or wait edits summary, limit or size posts note."""
     summaries = summary_comments()
     pr, checks = None, []
     if check_starts_review():
@@ -3653,8 +3662,31 @@ def check_recheck():
     if refusal := change_refusal():
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
-    if os.environ.get("WAIT"):
+    if wait := os.environ.get("WAIT"):
+        show_wait(summaries, wait)
         skip_run("The review starts once the pushes settle.")
+
+
+def show_wait(summaries, wait):
+    """Show in the newest finished summary when the held review of a push starts."""
+    summary, text = finished_summary(summaries), wait_text(wait)
+    if not summary or not text:
+        return
+    body = with_waiting(summary["body"], text)
+    if body != summary["body"]:
+        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+
+
+def wait_text(wait):
+    """Return when a held review starts, by its latest time or "later"; nothing for other values."""
+    if wait == "later":
+        return f"{LONG_WAIT} {START_NOW}"
+    try:
+        due = datetime.fromisoformat(wait.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    when = PUSH_WAIT.format(time=f"{due:%H:%M}", day=f"{due:%B} {due.day}")
+    return f"{when} {START_NOW}"
 
 
 def daily_hold(summaries, pr=None, checks=()):
@@ -4076,17 +4108,29 @@ def refuse_formatted():
 
 
 def refuse_reviewed(comment):
-    """Refuse a review ask a summary of the head, posted after the ask, already answers."""
-    summary = summary_comment()
-    if not summary or summary["created_at"] < comment["created_at"]:
-        return
-    match = MARKER.match(summary["body"])
-    if not match:
-        return
-    head = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["head"]["sha"]
-    if match.group(1) == head:
+    """Refuse a review ask a later summary of the head already answers, or a needless core one."""
+    summaries = summary_comments()
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    head = pr["head"]["sha"]
+    if (reviewed_sha(summaries) == head
+            and summaries[-1]["created_at"] >= comment["created_at"]):
         refuse(f"reviewed sha={head}",
-               f"The review of `{head[:12]}` is already posted: {summary['html_url']}")
+               f"The review of `{head[:12]}` is already posted: {summaries[-1]['html_url']}")
+    if REPO not in ADDON_REPOS:
+        refuse_needless(comment, pr, summaries)
+
+
+def refuse_needless(comment, pr, summaries):
+    """Refuse an ask with no new code, or by the author bar a first or failed review off draft."""
+    last, sha = finished_summary(summaries[-1:]), reviewed_sha(summaries)
+    if (comment.get("user") or {}).get("login") == pr["user"]["login"]:
+        if pr.get("draft"):
+            refuse("draft", DRAFT_STATE)
+        if last:
+            refuse("own", OWN_ASK)
+    if last and not left_unread(summaries) and (sha == pr["head"]["sha"] or code_unchanged(sha)):
+        refuse(f"unchanged sha={sha}",
+               f"No new code since my review of `{sha[:12]}`: {last['html_url']}")
 
 
 def refuse_access(comment, asked, again, reply):
@@ -4362,23 +4406,28 @@ def under_review():
     return any((r.get("user") or {}).get("login") == BOT_LOGIN for r in paged(path))
 
 
-def reached_state(sha):
-    """Return the key and text of how far the last review reached, with nothing running or held."""
+def reached_state(sha, wait=""):
+    """Return key and text of how far the last review reached, with a held push's wait if any."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     automatic = REPO in AUTO_REVIEW_REPOS and not pr["draft"]
     if sha and (sha == pr["head"]["sha"] or code_unchanged(sha)):
         return "reviewed", REVIEWED_STATE.format(sha[:12]) + (NEXT_PUSH_STATE if automatic else "")
     if pr["draft"]:
         return "draft", DRAFT_STATE
+    if sha and wait:
+        return "waiting", WAITING_STATE.format(sha[:12], wait)
     return ("behind", BEHIND_STATE.format(sha[:12])) if sha else ("unreviewed", UNREVIEWED_STATE)
 
 
 def cmd_state():
     """Tell the asker where the review stands, once for each state and last reviewed commit."""
     comments = summary_comments(notes=True)
-    sha = reviewed_sha([c for c in comments if MARKER.match(c["body"])])
+    summaries = [c for c in comments if MARKER.match(c["body"])]
+    sha = reviewed_sha(summaries)
+    box = WAITING_BOX.search((finished_summary(summaries) or {"body": ""})["body"])
     key, text = (("running", RUNNING_STATE) if under_review()
-                 else waiting_state(comments) or held_state(comments) or reached_state(sha))
+                 else waiting_state(comments) or held_state(comments)
+                 or reached_state(sha, box[1] if box else ""))
     tell(f"status {key} {sha[:12] or 'none'}", text)
 
 
@@ -5385,7 +5434,8 @@ def refreshed_masters(body, backport):
 
 
 def moved_summary(body, head, mark=None):
-    """Return the summary marked as covering the head commit, its own commits mark updated."""
+    """Return the summary marked as covering the head, own commits mark updated, waiting box cut."""
+    body = with_waiting(body, "")
     body = with_own_mark(body, moved_own_mark(body, head) if mark is None else mark)
     return MARKER.sub(f"<!-- kodi-review sha={head} -->", body, count=1)
 
@@ -5399,6 +5449,14 @@ def moved_own_mark(body, head):
             if was[1] != head else 0)
     own = max(int(mark[2]) - max(lost, 0), 0)
     return f"<!-- kodi-review carried={mark[1]} own={own} -->"
+
+
+def with_waiting(body, text):
+    """Return the summary with the box on waiting new code set under its verdict, or cut."""
+    body = WAITING_BOX.sub("", body)
+    if not text or not (title := VERDICT_HEADING.search(body)):
+        return body
+    return f"{body[:title.end()]}{WAITING_LEAD}{text}\n{body[title.end():]}"
 
 
 def with_status_line(body, pattern, after, line):
@@ -5465,6 +5523,8 @@ def cmd_refresh():
         if not FAILING_BUILDS.search(old):
             write_explain_inputs(pr["head"]["sha"], builds)
             write_unnamed(pr["head"]["sha"], builds)
+    if pr.get("draft"):
+        body = with_waiting(body, "")
     body = with_layout(body)
     if body == old:
         print("The summary already fits the pull request.")

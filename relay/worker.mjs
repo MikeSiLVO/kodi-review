@@ -260,7 +260,8 @@ async function prRuns(payload, get, skinRepo, autoRepo, db) {
   const checked = CHECK_ACTIONS.has(payload.action) || retargeted;
   if (skinRepo) return checked ? [run("skin")] : null;
   const runs = checkRuns(payload, checked);
-  const ruled = RULE_ACTIONS.has(payload.action) || retitled || retiered(payload);
+  const ruled = RULE_ACTIONS.has(payload.action) || retitled || retiered(payload)
+    || autoRepo && payload.action === "converted_to_draft";
   if (ruled && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
   const automatic = autoRepo && !pr.draft && pr.user?.login !== WEBLATE;
   const unreviewed = automatic && retargeted && db && !await reviewed(db, repo, pr.number);
@@ -286,11 +287,10 @@ function retiered(payload) {
     && proposed(payload.changes.body.from) !== proposed(payload.pull_request.body);
 }
 
-/** Return a function giving the inputs a pull request event dispatches each mode with. */
+/** Return a function giving the inputs an event dispatches a mode, or a held review, with. */
 function pushRun(payload) {
-  return (mode) => ({ pr: String(payload.pull_request.number), repo: payload.repository.full_name,
-    comment: "", mode: mode === "wait" ? "review" : mode, source: "push",
-    ...(mode === "wait" ? { wait: "true" } : {}) });
+  return (run) => ({ pr: String(payload.pull_request.number), repo: payload.repository.full_name,
+    comment: "", source: "push", ...(run.wait ? run : { mode: run }) });
 }
 
 /** Return runs an add-on PR event starts, or null; on auto repos the check starts the review. */
@@ -318,23 +318,24 @@ async function pushRuns(repo, pr, automatic, get, db = null) {
   if (auto || summary && OPEN_PROBLEMS.test(summary.body)) {
     // a pull request this new still has its first review running
     const again = summary || Date.now() - Date.parse(pr.created_at) < HOUR;
-    if (db && again) await holdPush(db, repo, pr);
-    modes.push(db && again ? "wait" : "review");
+    modes.push(db && again ? { mode: "review", wait: await holdPush(db, repo, pr) } : "review");
   }
   if (skin) modes.push("skin");
   return modes;
 }
 
-/** Hold a push's re-review until pushes settle; a note's unstarted wait keeps its time. */
+/** Hold a push's re-review; return its latest start, "later" past the usual, "true" for a note's. */
 async function holdPush(db, repo, pr, now = Date.now()) {
-  const { wait, most } = await settleTimes(db, now);
-  await db.prepare("INSERT INTO waiting (repo, pr, due, latest, head) VALUES (?, ?, ?, ?, ?) "
-    + "ON CONFLICT (repo, pr) DO UPDATE SET head = excluded.head, starts = 0, "
+  const times = await settleTimes(db, now);
+  const { latest } = await db.prepare("INSERT INTO waiting (repo, pr, due, latest, head) "
+    + "VALUES (?, ?, ?, ?, ?) ON CONFLICT (repo, pr) DO UPDATE SET head = excluded.head, starts = 0, "
     + "due = CASE WHEN starts > 0 THEN excluded.due WHEN latest IS NULL THEN due "
     + "ELSE min(excluded.due, latest) END, "
-    + "latest = CASE WHEN starts > 0 THEN excluded.latest ELSE latest END")
-    .bind(repo, pr.number, noteTime(now + wait * HOUR), noteTime(now + most * HOUR),
-      pr.head.sha).run();
+    + "latest = CASE WHEN starts > 0 THEN excluded.latest ELSE latest END RETURNING latest")
+    .bind(repo, pr.number, noteTime(now + times.wait * HOUR), noteTime(now + times.most * HOUR),
+      pr.head.sha).first();
+  if (!latest) return "true";
+  return times === SETTLE ? latest : "later";
 }
 
 /** Return the hours a re-review waits by the week's usage; to its reset at a stage without any. */
