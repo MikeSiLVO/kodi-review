@@ -3351,7 +3351,7 @@ class StateTests(unittest.TestCase):
         self.assertNotRegex(review.QUEUED_NOTE, r"\d|hour|day")
         key, text = self.state(done, self.note("limit", 5))
         self.assertTrue(key.startswith("status limit 2"), key)
-        self.assertRegex(text, r"^This pull request has had its 3 reviews for the day\. The next "
+        self.assertRegex(text, r"^This pull request has had its 2 reviews for the day\. The next "
                                r"one starts after \d\d:\d\d UTC on \w+ \d+\.$")
         self.assertIn("This add-on has", self.state(self.note("limit", 5),
                                                     repo="xbmc/repo-scripts")[1])
@@ -4889,7 +4889,7 @@ class FollowUpTests(unittest.TestCase):
         """At limit a push names the resume step after oldest counted review turns a day old."""
         now = datetime.now(timezone.utc)
         summaries = [{"created_at": (now - timedelta(hours=h)).isoformat()}
-                     for h in (30, 23, 5, 1)]
+                     for h in (30, 23, 1)]
         room = review.room_at(summaries)
         assert room is not None
         self.assertTrue(timedelta(0) <= room - (now + timedelta(hours=1)) < review.RESUME_STEP)
@@ -6353,8 +6353,8 @@ class AddonReviewTests(unittest.TestCase):
 
     def test_the_limit_holds_across_an_addons_pull_requests(self):
         """Reviews on another PR use up the day for a new one, and the note names that PR."""
-        earlier = [c for h in (3, 2, 1) for c in self.titled("script.a", h)[1:]]
-        for others, stops in (({6: earlier}, True), ({6: earlier[:2]}, False)):
+        earlier = [c for h in (2, 1) for c in self.titled("script.a", h)[1:]]
+        for others, stops in (({6: earlier}, True), ({6: earlier[:1]}, False)):
             with mock.patch.object(review, "check_starts_review", return_value=True), \
                     mock.patch.object(review, "request", return_value=self.pr()), \
                     mock.patch.object(review, "summary_comments", return_value=[]), \
@@ -6366,7 +6366,7 @@ class AddonReviewTests(unittest.TestCase):
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 if stops:
                     self.assertRaises(SystemExit, review.check_recheck)
-                    self.assertIn("limit of 3 reviews a day on this add-on, counting #6. ",
+                    self.assertIn("limit of 2 reviews a day on this add-on, counting #6. ",
                                   said.call_args.args[1])
                 else:
                     review.check_recheck()

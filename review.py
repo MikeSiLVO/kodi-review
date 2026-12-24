@@ -488,7 +488,7 @@ RULING_LIMIT = 1500
 CAUSE_LEAD = "**Cause:**"
 KNOWN_LEAD = "**Known cause:**"
 BOT_LOGIN = "kodi-review[bot]"
-RECHECK_LIMIT = 3
+RECHECK_LIMIT = 2
 LIMIT_NOTE = (f"Active development has reached the limit of {RECHECK_LIMIT} reviews a day on this "
               "{place}. I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
