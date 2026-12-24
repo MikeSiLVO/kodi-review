@@ -1456,21 +1456,24 @@ class KnowledgeTests(unittest.TestCase):
                          ["threads", "video/library"])
 
     def test_command(self):
-        """The command writes the knowledge, copies every file, and records what it loaded."""
+        """The command writes the knowledge, copies every file, and names what it loaded."""
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as kb:
             self.files(kb)
             run = Path(tmp)
             (run / "status.json").write_text(json.dumps({"labels": []}))
             (run / "full.diff").write_text(KB_DIFF)
             with mock.patch.object(review, "RUN_DIR", run), \
-                    mock.patch.object(review, "KNOWLEDGE_DIR", Path(kb)):
+                    mock.patch.object(review, "KNOWLEDGE_DIR", Path(kb)), \
+                    mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(run / "page.md")}):
                 review.cmd_knowledge()
+            page = (run / "page.md").read_text()
             text = (run / "knowledge.md").read_text()
             status = json.loads((run / "status.json").read_text())
             copied = (run / "knowledge" / "threads.md").read_text()
         self.assertTrue(text.startswith("Kodi is a media center.\n\nLoaded for this pull request: "
                                         "video/library (path, code), threads (code)."))
         self.assertEqual(status["knowledge"], ["video/library", "threads"])
+        self.assertEqual(page, "**Kodi context:** video/library, threads\n")
         self.assertTrue(copied.startswith("Locks and threads.\n\n- invariant:"))
 
     def test_version_tags(self):
@@ -1493,11 +1496,10 @@ class KnowledgeTests(unittest.TestCase):
                 os.chdir(cwd)
 
     def test_footer(self):
-        """The summary names the knowledge the review loaded, on its own line."""
+        """The summary's footer leaves out the knowledge the review loaded."""
         text = review.summary_text(RESULT, {"knowledge": ["video/library", "threads"]}, "f" * 40,
                                    [], "")
-        self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff<br>"
-                                      "Kodi context: video/library, threads</sub>"))
+        self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff</sub>"))
 
     def test_footer_says_where_to_reply(self):
         """Every repo gets the same footer; one more sentence covers a finding with no thread."""

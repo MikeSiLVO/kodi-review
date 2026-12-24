@@ -1330,16 +1330,19 @@ def knowledge_text(files, matches, index):
 
 
 def cmd_knowledge():
-    """Write matched knowledge to knowledge.md, copy every file, and record the loaded names."""
-    write_knowledge((RUN_DIR / "full.diff").read_text(errors="replace"))
+    """Write the whole diff's knowledge and name the loaded files on the run page."""
+    loaded = write_knowledge((RUN_DIR / "full.diff").read_text(errors="replace"))
+    if loaded and (summary := os.environ.get("GITHUB_STEP_SUMMARY")):
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write(f"**Kodi context:** {', '.join(loaded)}\n")
 
 
 def write_knowledge(diff):
-    """Write the knowledge a diff matches to knowledge.md, copy every file, record the names."""
+    """Write a diff's matching knowledge, copy every file, record and return the loaded names."""
     major = kodi_major()
     files = [dict(f, body=for_version(f["body"], major)) for f in knowledge_files(KNOWLEDGE_DIR)]
     if not files:
-        return
+        return []
     status = load_status()
     matches = knowledge_matches(files, diff)
     index_file = KNOWLEDGE_DIR / "INDEX.md"
@@ -1353,6 +1356,7 @@ def write_knowledge(diff):
     if status:
         (RUN_DIR / "status.json").write_text(json.dumps(dict(status, knowledge=loaded), indent=1)
                                              + "\n")
+    return loaded
 
 
 def cmd_tests():
@@ -3199,8 +3203,6 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     if held := status.get("held"):
         footer.append(f"Held by the daily review limit from {held:%H:%M} UTC "
                       f"on {held:%B} {held.day}")
-    if status.get("knowledge"):
-        footer.append(f"Kodi context: {', '.join(status['knowledge'])}")
     if counted["findings"]:
         footer.append(LOOSE_FOOTER if loose else REPLY_FOOTER)
     parts.append(f"<sub>{'<br>'.join(footer)}</sub>")
