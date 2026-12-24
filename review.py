@@ -406,6 +406,8 @@ CLOSED_FOLD = re.compile(r"<details><summary>\d+ findings? closed since this rev
                          r"(?:- .*\n)+\n</details>\n\n")
 SETTLED_SUMMARY = "Nothing from my earlier reviews is left open."
 SETTLED_NEXT = "A maintainer can review and merge this."
+UNREAD_VERDICT = "New code still needs its review"
+UNREAD_NEXT = "I'll review the new code before this can merge."
 SETTLED_FOLD = "What I wrote before that"
 SINCE_SUMMARY = "Nothing from this review is left open."
 EARLIER_LINE = re.compile(r"^- \*\*Earlier findings:\*\* (.*)\n", re.M)
@@ -423,6 +425,7 @@ ACCEPTED_NOTE = "**Accepted by {}:** {}\n\n"
 SETTLED = re.compile(r"^\*\*(Fixed in|Withdrawn:|Accepted by)[^\n]*\n\n"
                      r"(\*\*(?:Serious|Moderate|Minor)\b.*)", re.S)
 SETTLED_STATUS = {"Fixed in": "fixed", "Withdrawn:": "withdrawn", "Accepted by": "accepted"}
+ANSWER_STATUSES = tuple(SETTLED_STATUS.values())
 MESSAGE_MARK = "<!-- kodi-review message -->"
 OPTIONAL_FIX = "**Fix:** Optional."
 MESSAGES_EFFORT = "low"
@@ -430,9 +433,12 @@ TRIAL_EFFORT = "high"
 CHANGES_SCOPE = ", changes since the last review only"
 MESSAGES_SCOPE = ", commit messages only since the last review"
 NO_ANSWER = "I could not finish an answer. Ask again."
+NO_CHECK = "I couldn't finish checking this. My next review reads your reply and checks it."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
 ACCEPTED_REPLY = f"Accepted as a team decision. {RESOLVE_NOTE}"
 WITHDRAWN_REPLY = f"Withdrawn. {{}} {RESOLVE_NOTE}"
+SETTLED_REPLIES = {"accept": ACCEPTED_REPLY, "withdraw": WITHDRAWN_REPLY,
+                   "fixed": f"Fixed in `{{}}`. {RESOLVE_NOTE}"}
 REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
 FINDING_ASK = "@{} if you can share what doesn't look right here, reply and I'll check it again."
 AUTHOR_ANSWERS = 3
@@ -567,6 +573,8 @@ REVIEW_STATES = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested
 BUILD_LOGINS = {"jenkins4kodi"}
 PRIOR_LIMIT = 600
 PRIOR_FIX_LIMIT = 1_000
+ANSWERS_KEPT = 6
+SETTLED_KEPT = 2
 REVIEW_ASK = re.compile(r"[\s,:.!]*(?:review\b|$)", re.I)
 FORMAT_ASK = re.compile(r"[\s,:.!]*commits?[\s,:.!]*$", re.I)
 HELP_ASK = re.compile(r"[\s,:.!]*help[\s,:.!?]*$", re.I)
@@ -580,7 +588,13 @@ LEADING_QUOTES = re.compile(r"(?:[ \t]*(?:>[^\n]*)?\n)*")
 FIX_CLAIM = re.compile(r"\W*(?:thanks?\W+)?(?:confirmed\b[^.?]{0,60}\band )?"
                        r"(?:fixed|done|addressed|corrected|added)\b", re.I)
 MORE_THAN_FIXED = re.compile(r"\?|\b(?:left|leav(?:e|ing)|kept|keep|won.t|disagree|out of scope"
-                             r"|separate|follow-up|partly|except|intended|on purpose)\b", re.I)
+                             r"|separate|follow-up|partly|except|intended|on purpose|but|though"
+                             r"|although|only|not sure|unsure|please|again|verify|re-?check|master"
+                             r"|locally|next|another|upstream|yet"
+                             r"|other (?:pr|pull request|branch))\b|#\d", re.I)
+QUOTE_LINE = re.compile(r"^[ \t]*>[^\n]*", re.M)
+CLAIM_REFS = re.compile(r"https?://\S+|\b[0-9a-f]{7,40}\b")
+SHORT_CLAIM = 60
 AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
@@ -2291,8 +2305,8 @@ def prior_fix(body):
     return HTML_COMMENT.sub("", fix).strip()[:PRIOR_FIX_LIMIT]
 
 
-def earlier_findings(threads, author=None, author_team=False):
-    """Return the bot's findings, whether a person replied, and who resolved a rechecked one."""
+def earlier_findings(threads, author=None, author_team=False, reviewed=None):
+    """Return the bot's findings: replies, how each settled, who resolved a rechecked one."""
     found = []
     for t in threads:
         opened = thread_finding(t)
@@ -2306,10 +2320,28 @@ def earlier_findings(threads, author=None, author_team=False):
                  "message": MESSAGE_MARK in comments[0]["body"],
                  "optional": OPTIONAL_FIX in finding,
                  "replied": any(written_by(c, "User") for c in comments[1:])}
+        if settled := status in ANSWER_STATUSES:
+            entry["settled"] = comments[0]["body"].split("\n", 1)[0].replace("**", "")[:PRIOR_LIMIT]
+        if status == "fixed" and reviewed and (comments[0].get("lastEditedAt") or "") > reviewed:
+            entry["at_head"] = comments[0]["body"].startswith(FIXED_NOTE.format(head_name()))
+        if answers := answered_replies(comments, settled):
+            entry["answers"] = answers
         if status == "resolved" and (comments[0].get("createdAt") or "") >= RECHECK_FROM:
             entry.update(recheck_facts(t, author, author_team))
         found.append(entry)
     return found
+
+
+def answered_replies(comments, settled):
+    """Return a finding's newest replies the bot answered or settled it on, bar logs, capped."""
+    talk = [c for c in comments[1:] if not c["body"].startswith(LOGGED_MARK)]
+    times = [c.get("createdAt") or "" for c in talk
+             if written_by(c, "Bot") and c["author"]["login"] == BOT_ACTOR]
+    last = max([*times, comments[0].get("lastEditedAt") or "" if settled else ""])
+    kept, size = (SETTLED_KEPT, PRIOR_LIMIT) if settled else (ANSWERS_KEPT, PRIOR_FIX_LIMIT)
+    return [{"by": (c["author"] or {}).get("login", "ghost"), "at": c.get("createdAt"),
+             "text": HTML_COMMENT.sub("", c["body"]).strip()[:size]}
+            for c in talk if last and (c.get("createdAt") or "") <= last][-kept:]
 
 
 def thread_finding(thread):
@@ -2370,8 +2402,9 @@ def cmd_prior():
     author = (pr.get("user") or {}).get("login")
     author_team = (pr.get("author_association") in ("MEMBER", "OWNER")
                    or author in team_people())
-    (RUN_DIR / "prior.json").write_text(
-        json.dumps(earlier_findings(review_threads(), author, author_team), indent=1) + "\n")
+    last = finished_summary(summary_comments(said=upstream_comments(pr["number"])))
+    found = earlier_findings(review_threads(), author, author_team, (last or {}).get("created_at"))
+    (RUN_DIR / "prior.json").write_text(json.dumps(found, indent=1) + "\n")
 
 
 def cmd_last_review():
@@ -2395,7 +2428,7 @@ def load_prior():
 
 
 def settled_meanwhile(prior):
-    """Return earlier findings, any an answer settled since prep updated, and the updated ones."""
+    """Return earlier findings and those an answer settled since, except as fixed at this head."""
     waiting = {f.get("id") for f in prior if f.get("status", "open") == "open" or f.get("recheck")}
     if not waiting:
         return prior, []
@@ -2404,9 +2437,11 @@ def settled_meanwhile(prior):
     except (urllib.error.URLError, RuntimeError) as err:
         print(f"Could not check for findings settled meanwhile: {err}")
         return prior, []
-    now = {t["id"]: found[0] for t in threads if (found := thread_finding(t))}
+    here = FIXED_NOTE.format(head_name())
+    now = {t["id"]: found[0] for t in threads if (found := thread_finding(t))
+           and not t["comments"]["nodes"][0]["body"].startswith(here)}
     current = [dict(f, status=now[f["id"]], recheck=False)
-               if f.get("id") in waiting and now.get(f["id"]) in ("accepted", "withdrawn") else f
+               if f.get("id") in waiting and now.get(f["id"]) in ANSWER_STATUSES else f
                for f in prior]
     return current, [f for f, was in zip(current, prior, strict=True) if f is not was]
 
@@ -2419,7 +2454,8 @@ def refitted(result, meanwhile, left) -> dict:
         return result | {"verdict": FIX_VERDICTS[0]}
     # a bold Next here would take the later edits of the real Next line
     before = f"{result['summary']}\n\nNext: {result['next_step']}"
-    return result | {"verdict": "Ready to merge", "next_step": SETTLED_NEXT,
+    verdict, ahead = clear_verdict(os.environ["HEAD_SHA"])
+    return result | {"verdict": verdict, "next_step": ahead,
                      "summary": f"{SETTLED_SUMMARY}\n\n{closed_fold(SETTLED_FOLD, before)}"}
 
 
@@ -3355,10 +3391,7 @@ def thumbs_up_reply(thread):
     """Thumbs-up the newest reply a person wrote in a settled thread."""
     people = [c for c in thread["comments"]["nodes"][1:] if written_by(c, "User")]
     if people:
-        try:
-            react({"kind": "review", "comment": people[-1]["databaseId"]})
-        except urllib.error.URLError as err:
-            print(f"Could not react in {thread['id']}: {err}")
+        try_react({"kind": "review", "comment": people[-1]["databaseId"]})
 
 
 def mark_thread(mutation, verb, thread_id):
@@ -3441,7 +3474,8 @@ def mark_settled(prior, notes):
         path = f"/repos/{REPO}/pulls/comments/{finding.get('comment')}"
         try:
             body = request("GET", path)["body"]
-            request("PATCH", path, {"body": fold_finding(note, body)})
+            if not SETTLED.match(body):
+                request("PATCH", path, {"body": fold_finding(note, body)})
             marked.append(tid)
             queue_resolve(finding.get("comment"))
             if finding.get("replied") and not can_resolve():
@@ -4094,7 +4128,7 @@ def check_format_recheck():
 
 
 def check_asks_here(comment, kind, mention, reply):
-    """Check the comment asks the bot on this PR, else skip; a fix claim awaiting review doesn't."""
+    """Check the comment asks the bot on this PR, else skip; thumbs-up a fix claim due a review."""
     pr_url = comment.get("issue_url") or comment.get("pull_request_url") or ""
     if not (mention or reply) or not pr_url.endswith(f"/{os.environ['FORK_PR']}"):
         skip_run("The comment does not ask the bot anything on this pull request.")
@@ -4105,13 +4139,15 @@ def check_asks_here(comment, kind, mention, reply):
         skip_run("The comment does not reply to a finding of the bot.")
     if (PRIOR_SEVERITY.match(finding["body"]) and only_claims_fix(comment.get("body") or "")
             and review_due()):
+        try_react({"kind": kind, "comment": comment["id"]})
         skip_run("The reply says how an open finding was fixed; the review of the push checks it.")
 
 
 def only_claims_fix(body):
-    """Whether a comment says its finding was fixed, with no question or part left as it was."""
-    words = spoken(body)
-    return bool(FIX_CLAIM.match(words)) and not MORE_THAN_FIXED.search(words)
+    """Whether a comment says its finding was fixed and little else, no question or part left."""
+    words, said = spoken(body), CLAIM_REFS.sub(" ", QUOTE_LINE.sub(" ", body))
+    return (bool(FIX_CLAIM.match(words)) and not MORE_THAN_FIXED.search(words)
+            and len(" ".join(said.split())) <= SHORT_CLAIM)
 
 
 def asked_command(body, mention):
@@ -4258,10 +4294,7 @@ def cmd_trigger():
         check_limits(comment, asked)
     if asked in ("help", "status"):
         return
-    try:
-        request("POST", f"{path}/reactions", {"content": "eyes"})
-    except urllib.error.URLError as err:
-        print(f"Could not react: {err}")
+    try_react({"kind": kind, "comment": number}, "eyes")
 
 
 def thread_text(comments):
@@ -4308,6 +4341,7 @@ def thread_question(asked):
     where = (f"Asked in the thread on {asked.get('path')}, line {line}. "
              + ("Its first comment is your finding; withdraw or accept only that one."
                 if finding else settled_opening(thread[0] if thread else {}))
+             + (f" Head is commit `{head_name()}`." if finding else "")
              + (f" {REVIEW_DUE}" if finding and review_due() else "")
              + f"\n\nThe thread, oldest first:\n\n{thread_text(thread)}")
     return where, finding
@@ -4348,7 +4382,7 @@ def reply_texts(result, asked):
     if result.get("withheld") is True or any(
             CREDENTIAL.search(text) for text in (reply, withdraw, accept)):
         return WITHHELD, "", "", True
-    if (withdraw or accept) and asked.get("finding") and not can_resolve():
+    if settling(asked, result) and not can_resolve():
         reply = f"{reply}\n\n{RESOLVE_NOTE}"
     return reply, withdraw, accept, False
 
@@ -4364,16 +4398,30 @@ def post_reply(asked, pr, reply):
                 {"body": f"> {quote}\n\n{reply}" if quote else reply})
 
 
-def settle_finding(asked, accept, withdraw):
-    """Settle the finding asked about as team-accepted or withdrawn while open; queue its thread."""
-    note = (ACCEPTED_NOTE.format(asked.get("asker") or "the team", accept) if accept
-            else WITHDRAWN_NOTE.format(withdraw) if withdraw else "")
-    if note and asked.get("finding"):
-        path = f"/repos/{REPO}/pulls/comments/{asked['finding']}"
-        body = request("GET", path)["body"]
-        if PRIOR_SEVERITY.match(body):
-            request("PATCH", path, {"body": note + body if accept else fold_finding(note, body)})
-            queue_resolve(asked["finding"])
+def head_name():
+    """The commit this run read, short as findings name it."""
+    return os.environ.get("HEAD_SHA", "")[:12]
+
+
+def settling(asked, result):
+    """How the answer settles the finding asked about: accept, withdraw, fixed or empty."""
+    if not asked.get("finding"):
+        return ""
+    if key := next((k for k in ("accept", "withdraw") if (result.get(k) or "").strip()), ""):
+        return key
+    return "fixed" if result.get("fixed") is True else ""
+
+
+def settle_finding(asked, how, reason):
+    """Settle the finding asked about as accepted, withdrawn or fixed if open; queue its thread."""
+    note = {"accept": ACCEPTED_NOTE.format(asked.get("asker") or "the team", reason),
+            "withdraw": WITHDRAWN_NOTE.format(reason), "fixed": FIXED_NOTE.format(head_name())}[how]
+    path = f"/repos/{REPO}/pulls/comments/{asked['finding']}"
+    body = request("GET", path)["body"]
+    if PRIOR_SEVERITY.match(body):
+        text = note + body if how == "accept" else fold_finding(note, body)
+        request("PATCH", path, {"body": text})
+        queue_resolve(asked["finding"])
 
 
 def react(asked, content="+1"):
@@ -4383,18 +4431,29 @@ def react(asked, content="+1"):
             {"content": content})
 
 
+def try_react(asked, content="+1"):
+    """Try to react to the asking comment, printing a failure instead of raising it."""
+    try:
+        react(asked, content)
+    except urllib.error.URLError as err:
+        print(f"Could not react to comment {asked['comment']}: {err}")
+
+
 def acknowledge(asked, praise):
-    """Acknowledge with heart for conversation praise, none on an open finding, else a thumbs-up."""
-    if not asked.get("finding"):
-        react(asked, "heart" if praise and asked["kind"] == "issue" else "+1")
+    """Acknowledge with heart for conversation praise, else a thumbs-up."""
+    react(asked, "heart" if praise and asked["kind"] == "issue" else "+1")
 
 
 def stays_quiet(asked, result):
-    """Whether a run with no text to post ends here, reacting first if it acknowledges."""
+    """Whether a run with no text ends here: acknowledged, or a reply, told if its check failed."""
     if result.get("acknowledge") is True:
         acknowledge(asked, result.get("praise") is True)
         return True
-    return os.environ.get("SOURCE") == "reply"
+    if os.environ.get("SOURCE") != "reply":
+        return False
+    if asked.get("finding"):
+        post_reply(asked, os.environ["FORK_PR"], NO_CHECK)
+    return True
 
 
 def post_settle(asked, pr, text):
@@ -4405,23 +4464,23 @@ def post_settle(asked, pr, text):
 
 
 def cmd_reply():
-    """Reply, react or stay quiet; fixed text on settle; settle finding; withhold a leak, exit 1."""
+    """Reply, react or stay quiet; preset text on settle; settle finding; exit 1 on a leak."""
     asked = json.loads((RUN_DIR / "question.json").read_text())
     result = reply_result()
     if not asked.get("team", True):
         result.pop("accept", None)
     pr = os.environ["FORK_PR"]
     empty = not (result.get("reply") or "").strip()
-    accepting, withdrawing = (bool((result.get(key) or "").strip()) and bool(asked.get("finding"))
-                              for key in ("accept", "withdraw"))
-    if empty and not (accepting or withdrawing) and stays_quiet(asked, result):
+    settles = settling(asked, result)
+    if empty and not settles and stays_quiet(asked, result):
         return
     reply, withdraw, accept, leaked = reply_texts(result, asked)
-    if leaked or not (accepting or withdrawing and empty):
+    if leaked or not (settles == "accept" or settles and empty):
         post_reply(asked, pr, reply)
     else:
-        post_settle(asked, pr, ACCEPTED_REPLY if accepting else WITHDRAWN_REPLY.format(withdraw))
-    settle_finding(asked, accept, withdraw)
+        post_settle(asked, pr, SETTLED_REPLIES[settles].format(withdraw or head_name()))
+    if settles and not leaked:
+        settle_finding(asked, settles, accept or withdraw)
     if leaked:
         sys.exit(1)
 
@@ -5560,7 +5619,7 @@ def settled_since(summaries):
     threads = pr_threads(REPO, int(os.environ["FORK_PR"]))
     opening = {t["id"]: t["comments"]["nodes"][0] for t in threads if t["comments"]["nodes"]}
     return [dict(f, older=opening[f["id"]]["createdAt"] < before)
-            for f in earlier_findings(threads) if f["status"] in ("accepted", "withdrawn")
+            for f in earlier_findings(threads) if f["status"] in ANSWER_STATUSES
             and (opening[f["id"]].get("lastEditedAt") or "") > posted]
 
 
@@ -5589,12 +5648,14 @@ def refreshed_settled(body, since):
     left = list((Counter(left) - Counter(f["finding"][2:].split(":", 1)[0] for f in new))
                 .elements())
     body = with_fewer_open(CLOSED_FOLD.sub("", body), sum(f["older"] for f in new))
-    verdict = heading[1]
-    if verdict in FIX_VERDICTS:
-        verdict = FIX_VERDICTS[any(s != "Minor" for s in left)] if left else "Ready to merge"
+    verdict, ahead = heading[1], SETTLED_NEXT
+    if verdict in FIX_VERDICTS and left:
+        verdict = FIX_VERDICTS[any(s != "Minor" for s in left)]
+    elif verdict in FIX_VERDICTS:
+        verdict, ahead = clear_verdict(reviewed_sha([{"body": body}]))
     body = VERDICT_HEADING.sub(lambda _: f"### {verdict}{problem_count(left)}", body, count=1)
-    if verdict == "Ready to merge":
-        body = with_all_settled(body)
+    if verdict in ("Ready to merge", UNREAD_VERDICT):
+        body = with_all_settled(body, ahead)
     return with_closed(body, closed_lines(since), CLOSED_SINCE)
 
 
@@ -5627,8 +5688,14 @@ def with_fewer_open(body, settled):
     return body[:line.start()] + "".join(f"- {text}\n" for text in kept) + body[line.end():]
 
 
-def with_all_settled(body):
-    """Return a now ready summary with its old text folded and the waits its lines show."""
+def clear_verdict(sha):
+    """Verdict and Next once answers settled all findings; code newer than the commit holds it."""
+    return (("Ready to merge", SETTLED_NEXT) if code_unchanged(sha)
+            else (UNREAD_VERDICT, UNREAD_NEXT))
+
+
+def with_all_settled(body, advice_now):
+    """Return a summary with nothing open: old text folded, new Next, the waits its lines show."""
     box = WAITING_BOX.search(body)
     body = with_waiting(body, "")
     title = VERDICT_HEADING.search(body)
@@ -5638,7 +5705,7 @@ def with_all_settled(body):
         # a bold Next here would take the later edits of the real Next line
         before = f"{body[title.end():ahead.start()].strip()}\n\nNext: {advice}"
         body = (f"{body[:title.end()]}\n{SINCE_SUMMARY}\n\n{closed_fold(SETTLED_FOLD, before)}\n\n"
-                f"{ahead[0]}{SETTLED_NEXT}\n{rest}")
+                f"{ahead[0]}{advice_now}\n{rest}")
     builds, commits = BUILDS_LINE.search(body), COMMITS_LINE.search(body)
     unready = re.compile(r"\*\* (?:failing|pending|not started)")
     body = with_waits(body, {

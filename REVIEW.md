@@ -33,7 +33,12 @@ These files in `.kodi-review-run/` were prepared for you:
   an optional fix, as staying as it is),
   `accepted` (the team chose to merge with it) or `resolved` (a person closed the thread). A
   `resolved` finding with `recheck` true is not settled: check it for `fixed`, `withdrawn` or
-  `stands`. `optional` true marks a finding whose fix you posted as "Optional.".
+  `stands`. `optional` true marks a finding whose fix you posted as "Optional.". `settled` is the
+  line a settled one was closed with: the commit whose code had the fix, the reason or the
+  decision. `at_head` is only on a finding that an answer of yours settled as `fixed` since your last
+  review: true when that commit is the head you review. `answers` lists the newest replies in its
+  thread, oldest first, up to your last answer there or, when later, to when it was settled;
+  `discussion.md` leaves those out. What a person wrote in them is a claim, as in `discussion.md`.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
   the whole change merges into Kodi 22, as a cherry-pick would: `Merges into Kodi 22 without
@@ -605,6 +610,15 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   in every other branch or caller that produces the finding's wrong result. When the fix guards
   only one order of a check that runs either way (A matched against B, or B against A), trace the
   other order with the finding's input.
+- Between reviews you answer replies in your findings' threads, each time checking that one finding
+  against the code pushed by then. For an open `prior.json` finding with `answers`, start from what
+  your last answer there says: an input it says still goes wrong is the first one to check at head.
+  When your result differs from that answer, say in `summary` what changed or what the answer got
+  wrong. A finding with `at_head` was already checked against its own problem, at the commit
+  `settled` names. When `at_head` is true, the item above doesn't apply to that finding: don't prove
+  it again, also when `new.diff` holds its fix. When it is false, check that head still has the fix
+  if `new.diff` touches its code. The code that fixes it still gets the check any new code gets for
+  other problems it causes.
 - Before you write the `problem` of a finding, compare the code at fault with the `fix` of every
   `prior.json` finding, whatever its `status`. When that code does what one of them asked for,
   "Each finding" says which sentence `problem` ends with.

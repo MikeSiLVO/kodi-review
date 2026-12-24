@@ -2345,6 +2345,41 @@ class PriorTests(unittest.TestCase):
                          {"**Minor: Found**", "**Minor: Found**\n\nDetail."})
         self.assertEqual(found[0]["comment"], 11)
 
+    def test_earlier_findings_carry_what_the_bot_answered(self):
+        """A finding brings its thread up to the bot's last answer or its settling, and the note."""
+        def reply(day, login, body, kind="User"):
+            return {"databaseId": 12, "body": body, "createdAt": f"2026-01-0{day}T00:00:00Z",
+                    "author": {"login": login, "__typename": kind}}
+        logged = f"{review.LOGGED_MARK}5 -->\nThanks, logged."
+        talk = [reply(1, "dev", "Fixed for 720p."),
+                reply(2, "kodi-review", "NTSC still fails.", "Bot"),
+                reply(3, "kodi-review", logged, "Bot"), reply(4, "dev", "Now NTSC too.")]
+        opened, settled = self.thread("T1", ["kodi-review"]), self.thread(
+            "T2", ["kodi-review"], body=review.fold_finding(
+                review.FIXED_NOTE.format("abc"), "**Minor: Found**\n\nDetail."))
+        settled["comments"]["nodes"][0]["lastEditedAt"] = "2026-01-05T00:00:00Z"
+        opened["comments"]["nodes"] += talk
+        settled["comments"]["nodes"] += [*talk, reply(6, "dev", "Is that so?")]
+        found = review.earlier_findings([opened, settled])
+        self.assertEqual([[(a["by"], a["text"]) for a in f["answers"]] for f in found],
+                         [[("dev", "Fixed for 720p."), ("kodi-review", "NTSC still fails.")],
+                          [("kodi-review", "NTSC still fails."), ("dev", "Now NTSC too.")]])
+        self.assertNotIn("settled", found[0])
+        self.assertEqual(found[1]["settled"], "Fixed in `abc`.")
+        self.assertNotIn("at_head", found[1])
+
+    def test_a_fix_checked_since_the_last_review_says_if_it_is_this_head(self):
+        """Only a finding an answer found fixed since the last review says if it was at head."""
+        fixed = self.thread("T1", ["kodi-review"], body=review.fold_finding(
+            review.FIXED_NOTE.format("abc"), "**Minor: Found**\n\nDetail."))
+        fixed["comments"]["nodes"][0]["lastEditedAt"] = "2026-01-05T00:00:00Z"
+        for reviewed, head, flag in (("2026-01-04T00:00:00Z", "abc", True),
+                                     ("2026-01-04T00:00:00Z", "def", False),
+                                     ("2026-01-06T00:00:00Z", "abc", None), (None, "abc", None)):
+            with mock.patch.dict(os.environ, {"HEAD_SHA": head}):
+                found = review.earlier_findings([fixed], reviewed=reviewed)
+            self.assertIs(found[0].get("at_head"), flag, (reviewed, head))
+
     def test_prior_fix(self):
         """A finding's fix comes without its folding or marks, cut to length, empty without one."""
         finding = {"severity": "Minor", "title": "T", "problem": "P.", "fix": "Do\n\nit.",
@@ -2548,7 +2583,7 @@ class SettledMeanwhileTests(unittest.TestCase):
         return {"id": tid, "isResolved": True, "comments": {"nodes": [
             {"author": {"login": "kodi-review", "__typename": "Bot"}, "body": body}]}}
 
-    def post(self, threads, repo="xbmc/xbmc", **changes):
+    def post(self, threads, repo="xbmc/xbmc", unchanged=True, **changes):
         """Post a review whose threads look as given by then; return its requests and summary."""
         result = dict(RESULT, verdict="Needs more work", summary="Two are left.",
                       next_step="The author fixes both.", **changes)
@@ -2558,6 +2593,7 @@ class SettledMeanwhileTests(unittest.TestCase):
                 mock.patch.object(review, "summary_comments", return_value=[]), \
                 mock.patch.object(review, "changed_files", return_value=[]), \
                 mock.patch.object(review, "load_prior", return_value=self.PRIOR), \
+                mock.patch.object(review, "code_unchanged", return_value=unchanged), \
                 mock.patch.object(review, "pr_threads", side_effect=[threads]), \
                 mock.patch.object(review, "request",
                                   return_value={"body": "**Minor: Typo**"}) as request, \
@@ -2581,6 +2617,27 @@ class SettledMeanwhileTests(unittest.TestCase):
                       "fixes both.\n\n</details>", body)
         self.assertIn(f"**Next:** {review.SETTLED_NEXT}", body)
         self.assertNotIn("Earlier findings", body)
+
+    def test_all_settled_with_a_newer_push_waits_for_its_review(self):
+        """With nothing left but code pushed during the review, the verdict waits for that code."""
+        _, body = self.post([self.thread("T1", self.ACCEPTED), self.thread("T2", self.WITHDRAWN)],
+                            unchanged=False)
+        self.assertIn(f"### {review.UNREAD_VERDICT}\n{review.SETTLED_SUMMARY}\n", body)
+        self.assertIn(f"**Next:** {review.UNREAD_NEXT}", body)
+
+    def test_a_fix_an_answer_found_in_the_same_code_is_this_reviews_to_judge(self):
+        """A finding marked fixed at this head counts as the review says, never marked twice."""
+        fixed = f"{review.FIXED_NOTE.format('b' * 12)}**Minor: Typo**"
+        threads = [self.thread("T1", self.ACCEPTED), self.thread("T2", fixed)]
+        _, body = self.post(threads)
+        self.assertIn("### Merge after small fixes · 1 problem (Minor)\n", body)
+        prior = [dict(self.PRIOR[1])]
+        with mock.patch.object(review, "request", return_value={"body": fixed}) as request, \
+                mock.patch.object(review, "queue_resolve"), \
+                mock.patch.dict(os.environ, {"FORK_PR": "7", "CAN_RESOLVE": "true"}):
+            self.assertEqual(review.mark_settled(prior, {"T2": ("**Fixed.**\n\n", "Fixed.")}),
+                             ["T2"])
+        self.assertEqual([c.args[0] for c in request.call_args_list], ["GET"])
 
     def test_one_left_sets_the_verdict(self):
         """The verdict and counts fit the finding left, under the summary as written."""
@@ -3592,6 +3649,35 @@ class AnswerTests(unittest.TestCase):
                                      {"body": "**Withdrawn:** Freed later.\n\n**Minor: Leak**"
                                               "\n\n<details><summary>Details</summary>\n\n"
                                               "Detail.\n\n</details>"}))
+
+    def test_a_fix_that_holds_closes_the_finding(self):
+        """A checked fix folds the finding under the commit read, words posted only if needed."""
+        asked = {"kind": "review", "comment": 3, "finding": 1, "asker": "dev", "quote": "q"}
+        fixed = {"reply": "", "withdraw": "", "accept": "", "fixed": True, "acknowledge": False}
+        repo, name = review.REPO, "b" * 12
+        reply = f"/repos/{repo}/pulls/7/comments/3/replies"
+        bare = {"body": review.SETTLED_REPLIES["fixed"].format(name)}
+        cases = [("true", "", []), ("true", "It is cached.", [(reply, {"body": "It is cached."})]),
+                 ("false", "", [(f"/repos/{repo}/pulls/comments/3/reactions", {"content": "+1"}),
+                                (reply, bare)])]
+        for can, text, posts in cases:
+            with self.subTest(can=can, text=text), \
+                    mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "SOURCE": "reply"}):
+                calls, _ = self.run_reply(asked, fixed | {"reply": text}, can)
+                self.assertEqual([c[1:] for c in calls if c[0] == "POST"], posts)
+                self.assertEqual(calls[-1][:2], ("PATCH", f"/repos/{repo}/pulls/comments/1"))
+                self.assertTrue(calls[-1][2]["body"].startswith(
+                    f"**Fixed in `{name}`.**\n\n**Minor: Leak**\n\n<details>"))
+                self.assertEqual(json.loads(Path(".kodi-review-run/resolve.json").read_text()), [1])
+                shutil.rmtree(".kodi-review-run")
+
+    def test_a_fix_that_fails_leaves_the_finding_open(self):
+        """An answer that names what still goes wrong is posted and changes no finding."""
+        asked = {"kind": "review", "comment": 3, "finding": 1, "asker": "dev", "quote": "q"}
+        calls, _ = self.run_reply(asked, {"reply": "NTSC still fails.", "withdraw": "",
+                                          "accept": "", "fixed": False, "acknowledge": False})
+        self.assertEqual(calls, [("POST", f"/repos/{review.REPO}/pulls/7/comments/3/replies",
+                                  {"body": "NTSC still fails."})])
 
     def test_settled_finding_queues_its_thread(self):
         """With a token that may resolve, the reply drops the close note and queues the thread."""
@@ -5293,40 +5379,53 @@ class FollowUpTests(unittest.TestCase):
             self.assertEqual(calls, [eyes] if starts else [], (login, body))
 
     def test_a_fix_reply_waits_for_the_review_of_its_push(self):
-        """A bare fix claim under an open finding starts no run while pushed code is unreviewed."""
+        """A bare fix claim on an open finding gets a thumbs-up and no run while a review is due."""
         opened, settled = "**Minor: A**", "**Fixed in `abc`.**\n\n**Minor: A**"
         fixed, mixed = "Fixed in 4b00da3b30.", "Fixed. I've left the second case as it is."
         cases = [(fixed, opened, True, True), (fixed, opened, False, False),
                  (fixed, settled, True, False), (mixed, opened, True, False),
                  ("Not changing this.", opened, True, False)]
         for body, finding, due, skips in cases:
-            comment = {"body": body, "pull_request_url": "https://api.github.com/pulls/7"}
+            comment = {"id": 6, "body": body,
+                       "pull_request_url": "https://api.github.com/pulls/7"}
             with mock.patch.object(review, "answered_finding", return_value={"body": finding}), \
                     mock.patch.object(review, "review_due", return_value=due), \
                     mock.patch.object(review, "skip_run", side_effect=SystemExit), \
+                    mock.patch.object(review, "react") as react, \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 if skips:
                     self.assertRaises(SystemExit, review.check_asks_here, comment, "review",
                                       None, True)
                 else:
                     review.check_asks_here(comment, "review", None, True)
+            self.assertEqual([c.args for c in react.call_args_list],
+                             [({"kind": "review", "comment": 6}, "+1")] if skips else [])
 
     def test_only_a_bare_fix_claim_counts_as_one(self):
-        """A reply that opens with a fix counts, unless it asks, declines or keeps a part."""
+        """A fix claim counts, unless it asks, declines, explains, keeps a part or points away."""
         for body in ("Fixed", "fixed.", "Thanks, fixed. It now takes `keepTempo`.",
                      "Added, thanks.", "Confirmed with a test and fixed in 4b00da3b30.",
                      "> Why is `x` left?\n\nDone as you describe.", "Fixed: `left` is set now."):
             self.assertTrue(review.only_claims_fix(body), body)
         for body in ("Partly fixed in 4b00da3b30.", "Yes, that's right.", "Fixed, is that enough?",
                      "Confirmed. A fix is not in this one.", "Fixed. The rest I won't change here.",
-                     "This was fixed on master.", "Fixed A, B is out of scope.", ""):
+                     "This was fixed on master.", "Fixed A, B is out of scope.", "",
+                     "Fixed, please check again", "Fixed in #31568.", "Fixed on master.",
+                     "Done in the other PR.", "Fixed, but only for the NTSC case.",
+                     "Fixed in the next PR.", "Corrected, not pushed yet.",
+                     "Fixed in 4b00da3b30: `CVideoLibraryMarkWatchedJob::Work()` now checks every "
+                     "listed item with `CanMarkWatched()`.",
+                     "Fixed in 4b00da3b30. The lock now covers the read, and the event is set "
+                     "before the thread starts."):
             self.assertFalse(review.only_claims_fix(body), body)
 
-    def test_acknowledgement_waits_on_an_open_finding_and_a_failure_stays_quiet(self):
-        """An acknowledged reply gets a thumbs-up unless its finding is open; a failure is quiet."""
+    def test_acknowledged_reply_gets_a_thumbs_up_and_a_failed_check_is_told(self):
+        """An acknowledged reply gets a thumbs-up; a failure is told on an open finding only."""
         thumbs = ("POST", f"/repos/{review.REPO}/pulls/comments/6/reactions", {"content": "+1"})
+        told = ("POST", f"/repos/{review.REPO}/pulls/7/comments/6/replies",
+                {"body": review.NO_CHECK})
         acked = {"reply": "", "acknowledge": True, "praise": True}
-        cases = [(None, acked, [thumbs]), (4, acked, []), (None, None, [])]
+        cases = [(None, acked, [thumbs]), (4, acked, [thumbs]), (None, None, []), (4, None, [told])]
         for finding, result, expected in cases:
             with tempfile.TemporaryDirectory() as tmp:
                 Path(tmp, "question.json").write_text(
@@ -6034,7 +6133,8 @@ class RefreshTests(unittest.TestCase):
         body = self.reviewed("### Needs more work · 3 problems (1 Moderate, 2 Minor)")
         first, second = self.settled(1, "Moderate"), self.settled(2, "Minor", status="accepted")
         third = self.settled(3, "Minor", older=False)
-        with mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+        with mock.patch.dict(os.environ, {"FORK_PR": "7"}), \
+                mock.patch.object(review, "code_unchanged", return_value=True):
             once = review.refreshed_settled(body, [first])
             self.assertEqual(review.refreshed_settled(once, [first]), once)
             self.assertEqual(review.refreshed_settled(body, []), body)
@@ -6058,8 +6158,23 @@ class RefreshTests(unittest.TestCase):
                       "</summary>\n\nIt leaks.\n\nNext: The author frees it.\n\n</details>\n\n"
                       f"**Next:** {review.SETTLED_NEXT}\n\n<details>", ready)
 
+    def test_the_last_finding_settled_waits_for_code_no_review_read(self):
+        """With nothing open a summary turns ready only if no newer code waits, however settled."""
+        body = self.reviewed("### Needs more work · 1 problem (Moderate)")
+        for status in ("fixed", "withdrawn"):
+            for unchanged, verdict, ahead in (
+                    (False, review.UNREAD_VERDICT, review.UNREAD_NEXT),
+                    (True, "Ready to merge once the builds pass", review.SETTLED_NEXT)):
+                with self.subTest(status=status, unchanged=unchanged), \
+                        mock.patch.object(review, "code_unchanged", return_value=unchanged), \
+                        mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                    done = review.refreshed_settled(body, [self.settled(1, "Moderate",
+                                                                        status=status)])
+                    self.assertIn(f"\n### {verdict}\n{review.SINCE_SUMMARY}\n", done)
+                    self.assertIn(f"**Next:** {ahead}\n", done)
+
     def test_settled_since_reads_the_edit_time(self):
-        """Only findings withdrawn or accepted after the summary count, an older review's marked."""
+        """Only findings settled after the summary was posted count, an older review's marked."""
         def thread(number, note, edited, created="2026-01-03T01:00:00Z"):
             return {"id": f"T{number}", "isResolved": bool(note), "path": "a.cpp", "line": 3,
                     "resolvedBy": None, "comments": {"nodes": [
@@ -6070,12 +6185,14 @@ class RefreshTests(unittest.TestCase):
         threads = [thread(1, withdrawn, "2026-01-05T00:00:00Z"),
                    thread(2, withdrawn, "2026-01-05T00:00:00Z", "2026-01-01T00:00:00Z"),
                    thread(3, withdrawn, "2026-01-03T00:30:00Z"), thread(4, "", None),
-                   thread(5, review.FIXED_NOTE.format("abc"), "2026-01-05T00:00:00Z")]
+                   thread(5, review.FIXED_NOTE.format("abc"), "2026-01-05T00:00:00Z"),
+                   thread(6, review.FIXED_NOTE.format("abc"), "2026-01-03T23:59:00Z")]
         summaries = [{"created_at": f"2026-01-0{day}T00:00:00Z"} for day in (2, 4)]
         with mock.patch.object(review, "pr_threads", return_value=threads), \
                 mock.patch.dict(os.environ, {"FORK_PR": "7"}):
             found = review.settled_since(summaries)
-        self.assertEqual([(f["comment"], f["older"]) for f in found], [(1, False), (2, True)])
+        self.assertEqual([(f["comment"], f["older"]) for f in found],
+                         [(1, False), (2, True), (5, False)])
 
     def test_a_description_edited_during_the_run_gets_a_line(self):
         """A description edited after the run read it adds a line; CodeRabbit's notes don't."""

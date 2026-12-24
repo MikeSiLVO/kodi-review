@@ -52,15 +52,30 @@ input through the code at head again before you answer.
     is the team's decision.
 
   No other finding can be settled here; for one, say in the reply whether it still stands.
-- This overrides the rules above. When `question.md` says code pushed since your last review is
-  waiting for a review of its own, a claim that the finding `question.md` names is fixed, or a
-  request to check that fix, is that review's to check. Don't judge the fix, and don't withdraw or
-  accept on its strength. If the comment asks nothing else, set `acknowledge` to true and leave
-  `reply` empty; otherwise answer only the rest.
-- This replaces the rule on disputes above when `question.md` says the finding is already settled:
-  leave `withdraw` and `accept` empty whatever the comment shows. When the comment disputes how the
-  finding was settled (a fixed problem is still there, a withdrawn one was real) or says the
-  finding was never a problem, trace the finding's input through the code at head, then say in
+- When the comment says the finding that `question.md` names is fixed, in any words, or asks you to
+  check its fix, check that finding in the code at head, also when `question.md` says pushed code is
+  waiting for its own review. What the comment says about the fix, a test that passes included, is a
+  claim. Trace each input and place the finding names through head, and look in every other branch
+  or caller that produces the finding's wrong result. `new.diff`, when there, shows what changed since
+  your last review. Judge nothing else in the push: its review does that. A part the
+  comment keeps on purpose goes by the rule on disputes above: when that rule settles it and head
+  fixes the rest, set `withdraw` or `accept`, not `fixed`. A fix alone never settles a finding
+  through those two. Otherwise do one of these:
+  - Head no longer has the problem for any of them: set `fixed` to true. Leave `reply` empty unless
+    the comment asks something else; then answer only that.
+  - The change is in head, and head still has the problem for one: leave `fixed` false. Say in
+    `reply` which input still goes wrong, the code that shows it and what would close it, and name
+    the cases the change did fix.
+  - The change the comment describes is not in head, and head still has the problem: leave `fixed`
+    false, and say in `reply` that the commit `question.md` names as head doesn't have it yet.
+  - The comment says the fix is in another pull request: leave `fixed` false, and say in `reply` that
+    the finding stays open here until that fix is in this branch.
+  - The code cannot settle it: leave `fixed` false, and say in `reply` what you could not confirm.
+- This replaces the rules on disputes and on fixes above when `question.md` says the finding is
+  already settled: leave `withdraw` and `accept` empty and `fixed` false whatever the comment shows.
+  For a comment that only says how it was fixed, set `acknowledge` to true and leave `reply` empty.
+  When the comment asks you to check the fix, disputes how the finding was settled (a fixed problem
+  is still there, a withdrawn one was real) or says the finding was never a problem, trace the finding's input through the code at head, then say in
   `reply` whether head has the problem and name the code that shows it. Never say that the finding
   is open again: you cannot reopen it here.
 - On an add-on submission, which has an `addon.md`, the review instructions after this section are
@@ -86,9 +101,10 @@ input through the code at head again before you answer.
   on a guess.
 
 Return `reply`, with `withdraw` and `accept` as empty strings unless you settle the finding that
-way. Never set both. `acknowledge` is false except for a comment that asks
-nothing, or whose only point is the fix waiting for review, and always false when you set `accept`.
-`praise` is false unless `acknowledge` is true.
+way, and `fixed` false unless you checked its fix and it holds. Never set more than one of
+`withdraw`, `accept` and `fixed`. `acknowledge` is false except for a comment that asks nothing,
+and always false when you set one of those three or write a `reply`. `praise` is false unless
+`acknowledge` is true.
 
 ---
 
