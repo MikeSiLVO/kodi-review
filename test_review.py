@@ -2570,13 +2570,14 @@ class SettledMeanwhileTests(unittest.TestCase):
         calls, body = self.post([self.thread("T1", self.ACCEPTED),
                                  self.thread("T2", self.WITHDRAWN)], fixed=["T2"])
         self.assertFalse([c for c in calls if c[0] == "PATCH"])
+        link = "https://redirect.github.com/xbmc/xbmc/pull/7#discussion_r1"
         self.assertIn(f"### Ready to merge\n{review.SETTLED_SUMMARY}\n\n<details><summary>"
+                      f"2 findings {review.CLOSED_MEANWHILE}</summary>\n\n"
+                      f"- [Moderate: Leak]({link}1), accepted\n"
+                      f"- [Minor: Typo]({link}2), withdrawn\n\n</details>\n\n<details><summary>"
                       f"{review.SETTLED_FOLD}</summary>\n\nTwo are left.\n\nNext: The author "
                       "fixes both.\n\n</details>", body)
         self.assertIn(f"**Next:** {review.SETTLED_NEXT}", body)
-        link = "https://redirect.github.com/xbmc/xbmc/pull/7#discussion_r1"
-        self.assertIn(f"- {review.SETTLED_LINE}\n  - [Moderate: Leak]({link}1), accepted\n"
-                      f"  - [Minor: Typo]({link}2), withdrawn\n", body)
         self.assertNotIn("Earlier findings", body)
 
     def test_one_left_sets_the_verdict(self):
@@ -2584,17 +2585,18 @@ class SettledMeanwhileTests(unittest.TestCase):
         _, body = self.post([self.thread("T1", self.ACCEPTED)])
         self.assertIn("### Merge after small fixes · 1 problem (Minor)\nTwo are left.", body)
         self.assertIn("- **Earlier findings:** 1 still open\n", body)
-        self.assertIn(f"- {review.SETTLED_LINE} [Moderate: Leak]", body)
+        self.assertIn(f"<details><summary>1 finding {review.CLOSED_MEANWHILE}</summary>\n\n"
+                      "- [Moderate: Leak]", body)
 
     def test_failed_lookup_and_a_resolve_leave_the_counts(self):
         """A lookup GitHub refuses, or a thread only resolved, settles nothing."""
         for threads in (RuntimeError("no"), [self.thread("T1", "**Moderate: Leak**")]):
             _, body = self.post(threads)
             self.assertIn("### Needs more work · 2 problems (1 Moderate, 1 Minor)", body)
-            self.assertNotIn(review.SETTLED_LINE, body)
+            self.assertNotIn(review.CLOSED_MEANWHILE, body)
 
     def test_addon_verdict_stays(self):
-        """An add-on's verdict stays, as it can rest on a team request; the settled line shows."""
+        """An add-on's verdict stays, as it can rest on a team request; the closed fold shows."""
         check = {"id": 5, "user": {"type": "Bot"}, "body": f"<!-- kodi-review addon sha={'b' * 40}"
                  "@omega kdk=1 style=a -->\n**Add-on check** · `script.a` 1.0\n\n1 new hint."}
         with mock.patch.object(review, "pull_comments", return_value=[check]):
@@ -2602,7 +2604,7 @@ class SettledMeanwhileTests(unittest.TestCase):
                                  self.thread("T2", self.WITHDRAWN)], repo="xbmc/repo-scripts")
         self.assertIn("- **Add-on check:** [1 new hint](#issuecomment-5)\n", body)
         self.assertIn("### Needs more work\nTwo are left.", body)
-        self.assertIn(review.SETTLED_LINE, body)
+        self.assertIn(review.CLOSED_MEANWHILE, body)
 
 
 class RepeatTests(unittest.TestCase):
@@ -5991,15 +5993,18 @@ class RefreshTests(unittest.TestCase):
             ready = review.refreshed_settled(boxed, [first, second, third])
         link = f"https://redirect.github.com/{review.REPO}/pull/7#discussion_r"
         self.assertIn("### Merge after small fixes · 2 problems (2 Minor)\nIt leaks.", once)
-        self.assertIn(f"**Where it stands**\n- {review.SINCE_TITLE} "
-                      f"[Moderate: F1]({link}1), withdrawn\n"
-                      "- **Earlier findings:** 1 fixed, 1 still open\n- **Test builds:**", once)
+        self.assertIn(f"It leaks.\n\n<details><summary>1 finding {review.CLOSED_SINCE}</summary>"
+                      f"\n\n- [Moderate: F1]({link}1), withdrawn\n\n</details>\n\n**Next:**", once)
+        self.assertIn("**Where it stands**\n- **Earlier findings:** 1 fixed, 1 still open\n", once)
         self.assertIn("### Merge after small fixes · 1 problem (Minor)\n", twice)
-        self.assertIn(f"  - [Minor: F2]({link}2), accepted\n- **Earlier findings:** 1 fixed\n",
-                      twice)
+        self.assertIn(f"\n- [Minor: F2]({link}2), accepted\n\n</details>\n\n**Next:**", twice)
+        self.assertIn("**Where it stands**\n- **Earlier findings:** 1 fixed\n", twice)
+        self.assertEqual(twice.count(review.CLOSED_SINCE), 1)
         self.assertTrue(ready.split("\n", 1)[1].startswith(
             f"### Ready to merge once the builds pass{review.WAITING_LEAD}"), ready)
-        self.assertIn(f"\n{review.SINCE_SUMMARY}\n\n<details><summary>{review.SETTLED_FOLD}"
+        self.assertIn(f"\n{review.SINCE_SUMMARY}\n\n<details><summary>3 findings "
+                      f"{review.CLOSED_SINCE}</summary>\n\n- [Moderate: F1]", ready)
+        self.assertIn(f", withdrawn\n\n</details>\n\n<details><summary>{review.SETTLED_FOLD}"
                       "</summary>\n\nIt leaks.\n\nNext: The author frees it.\n\n</details>\n\n"
                       f"**Next:** {review.SETTLED_NEXT}\n\n<details>", ready)
 

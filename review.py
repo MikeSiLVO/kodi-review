@@ -400,13 +400,13 @@ STANDING_ONE = ("**Resolved, still standing:** {}. The code still has it; a main
                 "it by replying in its thread that the team is merging with it.")
 STANDING_MANY = ("**Resolved, still standing:** the code still has these; a maintainer can accept "
                  "one by replying in its thread that the team is merging with it.")
-SETTLED_LINE = "**Closed while this review ran:**"
+CLOSED_MEANWHILE = "closed while this review ran"
+CLOSED_SINCE = "closed since this review"
+CLOSED_FOLD = re.compile(r"<details><summary>\d+ findings? closed since this review</summary>\n\n"
+                         r"(?:- .*\n)+\n</details>\n\n")
 SETTLED_SUMMARY = "Nothing from my earlier reviews is left open."
 SETTLED_NEXT = "A maintainer can review and merge this."
 SETTLED_FOLD = "What I wrote before that"
-SINCE_TITLE = "**Closed since this review:**"
-SINCE_LINE = re.compile(r"^- \*\*Closed since this review:\*\*.*\n(?:  - .*\n)*", re.M)
-AFTER_SINCE = re.compile(r"(?<=\n\*\*Where it stands\*\*\n)")
 SINCE_SUMMARY = "Nothing from this review is left open."
 EARLIER_LINE = re.compile(r"^- \*\*Earlier findings:\*\* (.*)\n", re.M)
 FIX_VERDICTS = ("Merge after small fixes", "Needs more work")
@@ -2648,8 +2648,7 @@ def load_picks():
 def status_lines(status, result):
     """Format the Where it stands lines, skipping any with nothing to say."""
     compat = list(dict.fromkeys((status.get("compat") or []) + (result.get("breaks") or [])))
-    lines = [listed(SETTLED_LINE + " {}", SETTLED_LINE, status.get("meanwhile") or []),
-             listed("**Compatibility:** {}", "**Compatibility:**", compat),
+    lines = [listed("**Compatibility:** {}", "**Compatibility:**", compat),
              listed(STANDING_ONE, STANDING_MANY, status.get("standing") or [])]
     lines.append(reviews_line(status.get("reviews")))
     lines.append(builds_line(status.get("builds") or {}))
@@ -3204,7 +3203,7 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
         footer.append(LOOSE_FOOTER if loose else REPLY_FOOTER)
     parts.append(f"<sub>{'<br>'.join(footer)}</sub>")
     parts += filter(None, (status.get("own"), masters_mark(status.get("backport"))))
-    return "\n\n".join(parts)
+    return with_closed("\n\n".join(parts), status.get("meanwhile"), CLOSED_MEANWHILE)
 
 
 def hide_summaries(comments):
@@ -3483,8 +3482,7 @@ def cmd_post():
                   format=posted_format(load_format(), head), claims=claim_lines(answers),
                   addon=standing_errors(check, answers, result),
                   standing=standing_lines(standing), held=held_since(earlier),
-                  meanwhile=[f"{line}, {f['status']}" for line, f in
-                             zip(standing_lines(meanwhile), meanwhile, strict=True)],
+                  meanwhile=closed_lines(meanwhile),
                   own=own_mark(load_facts()))
     summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open,
                                     len(withdrawn)))
@@ -5555,7 +5553,7 @@ def with_settled(body, summaries):
 
 def refreshed_settled(body, since):
     """Return the summary with newly settled findings listed and off its count and verdict."""
-    told = SINCE_LINE.search(body)
+    told = CLOSED_FOLD.search(body)
     new = [f for f in since if f"#discussion_r{f['comment']})" not in (told[0] if told else "")]
     heading = VERDICT_HEADING.search(body)
     if not new or not heading:
@@ -5564,16 +5562,31 @@ def refreshed_settled(body, since):
             for _ in range(int(n or 1))]
     left = list((Counter(left) - Counter(f["finding"][2:].split(":", 1)[0] for f in new))
                 .elements())
-    rows = [f"{line}, {f['status']}"
-            for line, f in zip(standing_lines(since), since, strict=True)]
-    body = with_status_line(body, SINCE_LINE, AFTER_SINCE,
-                            listed(SINCE_TITLE + " {}", SINCE_TITLE, rows))
-    body = with_fewer_open(body, sum(f["older"] for f in new))
+    body = with_fewer_open(CLOSED_FOLD.sub("", body), sum(f["older"] for f in new))
     verdict = heading[1]
     if verdict in FIX_VERDICTS:
         verdict = FIX_VERDICTS[any(s != "Minor" for s in left)] if left else "Ready to merge"
     body = VERDICT_HEADING.sub(lambda _: f"### {verdict}{problem_count(left)}", body, count=1)
-    return with_all_settled(body) if verdict == "Ready to merge" else body
+    if verdict == "Ready to merge":
+        body = with_all_settled(body)
+    return with_closed(body, closed_lines(since), CLOSED_SINCE)
+
+
+def closed_lines(findings):
+    """Link each closed finding by its title, with how it closed."""
+    return [f"{line}, {f['status']}"
+            for line, f in zip(standing_lines(findings), findings, strict=True)]
+
+
+def with_closed(body, lines, when):
+    """Return summary with closed findings folded above its old text, Next or Where it stands."""
+    if not lines:
+        return body
+    fold = closed_fold(f"{plural(len(lines), 'finding')} {when}",
+                       "\n".join(f"- {line}" for line in lines))
+    spots = (f"\n<details><summary>{SETTLED_FOLD}<", "\n**Next:**", STANDING_HEAD)
+    spot = next((spot for spot in spots if spot in body), None)
+    return body.replace(spot, f"\n{fold}\n{spot}", 1) if spot else body
 
 
 def with_fewer_open(body, settled):
