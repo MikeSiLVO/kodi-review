@@ -44,6 +44,8 @@ ROWS_SHOWN = 25
 UNFOLDED_UP_TO = 3
 SECTION_ICONS = {"error": "🔴", "warning": "🟡", "hint": "⚪", "fixed": "✅", "info": "ℹ️"}
 SEVERITY_WORDS = {"error": "Error", "warning": "Warning", "hint": "Hint"}
+SECTION_LINE = re.compile(r"<summary>(?:(\S+) )?<b>\d+ [^<]*</b></summary>$")
+KIND_LINE = re.compile(r"^(?:<details><summary>)?<b>(.+?</b> · .+) <code>(\d+)</code>")
 REPORT_LIMIT = 900_000
 ASK_START = re.compile(r"@kodi-review", re.I)
 LINK = re.compile(r"https://[^\s<>()\[\]`'\"]+")
@@ -1038,8 +1040,30 @@ def cmd_render():
     print(unlinked(skin_text(load_facts())))
 
 
+def problem_counts(text):
+    """Count a posted check's errors and warnings by section and kind, muted and fixed left out."""
+    counts, icon = Counter(), None
+    for line in text.splitlines():
+        if section := SECTION_LINE.search(line):
+            icon = section[1]
+        elif icon in (SECTION_ICONS["error"], SECTION_ICONS["warning"]) and (
+                kind := KIND_LINE.match(line)):
+            counts[icon, kind[1]] += int(kind[2])
+    return counts
+
+
+def rerun_edits(facts, text, last):
+    """Whether an unasked rerun on the last check's commit edits it: no new error or warning."""
+    if os.environ.get("COMMENT") or "error" in facts:
+        return False
+    if f" {facts['key']} " not in last.partition("\n")[0]:
+        return False
+    # an edit notifies nobody
+    return problem_counts(text) <= problem_counts(last)
+
+
 def cmd_post():
-    """Post the skin check and hide earlier ones, or why not if owed; exit 1 on a credential."""
+    """Post the check, hide older ones, or edit on a rerun, or say why not; 1 on a credential."""
     facts = load_facts()
     if facts.get("quiet"):
         print(f"Not posting: {facts['error']}")
@@ -1053,11 +1077,14 @@ def cmd_post():
     earlier = skin_comments()
     text = unlinked(skin_text(facts))
     withheld = bool(CREDENTIAL.search(text))
-    request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
-            {"body": f"<!-- kodi-review skin {facts['key']} {skin_build()} -->\n"
-                     f"{WITHHELD if withheld else text}"})
-    if earlier:
-        hide_summaries(earlier)
+    body = (f"<!-- kodi-review skin {facts['key']} {skin_build()} -->\n"
+            f"{WITHHELD if withheld else text}")
+    if earlier and rerun_edits(facts, text, earlier[-1]["body"]):
+        request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
+    else:
+        request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments", {"body": body})
+        if earlier:
+            hide_summaries(earlier)
     if withheld:
         sys.exit(1)
 

@@ -23,8 +23,8 @@ from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, INDEX_RETRY_PAUSES, REPORT_LIM
                   SECTION_ICONS, SEVERITY_WORDS, USER_AGENT, OutOfScope, SkinError, check_public,
                   check_sandbox, code, commits_checked, compared, existing, feedback_line,
                   fetch_index, findings, fold, git_tree, kdk_link, nice, plain, plural, problems,
-                  report_rows, run_kdk, run_link, sandbox_command, severity_section, skin_part,
-                  verdict)
+                  report_rows, rerun_edits, run_kdk, run_link, sandbox_command, severity_section,
+                  skin_part, verdict)
 
 RELEASES = {"matrix": "Kodi 19 (Matrix)", "nexus": "Kodi 20 (Nexus)",
             "omega": "Kodi 21 (Omega)", "piers": "Kodi 22 (Piers)", "q": "Kodi 23 (Q)"}
@@ -776,7 +776,7 @@ def shown_result(text):
 
 
 def cmd_post():
-    """Post the check, hide older ones; same-result push edits the last; exit 1 on a credential."""
+    """Post check, hide older ones; some reruns or a same-result push edit last; 1 on credential."""
     facts = load_facts()
     if facts.get("quiet"):
         print(f"Not posting: {facts['error']}")
@@ -786,8 +786,10 @@ def cmd_post():
     withheld = bool(CREDENTIAL.search(text))
     body = (f"<!-- kodi-review addon {facts['key']} {addon_build()} -->\n"
             f"{WITHHELD if withheld else text}")
-    last = earlier[-1]["body"].partition("\n")[2] if earlier else None
-    if os.environ.get("SOURCE") == "push" and last and shown_result(last) == shown_result(text):
+    last = earlier[-1]["body"] if earlier else ""
+    same = (os.environ.get("SOURCE") == "push"
+            and shown_result(last.partition("\n")[2]) == shown_result(text))
+    if last and (same or rerun_edits(facts, text, last)):
         request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
     else:
         request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments", {"body": body})

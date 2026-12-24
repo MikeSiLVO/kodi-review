@@ -580,12 +580,12 @@ class RenderTests(unittest.TestCase):
 
 
 class PostTests(unittest.TestCase):
-    """Posting the check: a new comment hiding older ones; a push edits for the same result."""
+    """Posting the check: a new comment hiding older ones, or an edit for nothing new."""
 
-    def post(self, checked, earlier_facts, source):
+    def post(self, checked, earlier_facts, source, key="sha=b@omega", asked=""):
         """Return the requests a post makes and whether it hid; one earlier comment or none."""
         earlier = [{"user": {"type": "Bot"}, "id": 1,
-                    "body": "<!-- kodi-review addon sha=b@omega kdk=1 style=1 -->\n"
+                    "body": f"<!-- kodi-review addon {key} kdk=1 style=1 -->\n"
                             + review.unlinked(addon.addon_text(earlier_facts or {}))}]
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(addon, "RUN_DIR", Path(tmp)), \
@@ -594,7 +594,8 @@ class PostTests(unittest.TestCase):
                 mock.patch.object(addon, "addon_build", return_value="kdk=2 style=2"), \
                 mock.patch.object(addon, "hide_summaries") as hide, \
                 mock.patch.object(addon, "request") as request, \
-                mock.patch.dict(addon.os.environ, {"FORK_PR": "7", "SOURCE": source}):
+                mock.patch.dict(addon.os.environ,
+                                {"FORK_PR": "7", "SOURCE": source, "COMMENT": asked}):
             Path(tmp, "addon.json").write_text(addon.json.dumps(checked))
             addon.cmd_post()
         return ([(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list],
@@ -623,6 +624,18 @@ class PostTests(unittest.TestCase):
             self.assertTrue(hidden)
         [(method, _, _)], hidden = self.post(facts(), None, "push")
         self.assertEqual((method, hidden), ("POST", False))
+
+    def test_an_unasked_rerun_with_nothing_new_edits_the_last(self):
+        """A rerun by hand on the same commit edits when an error went, and posts when one came."""
+        clean = facts(addons=[{**facts()["addons"][0], "rows": []}])
+        key = facts()["key"]
+        for checked, earlier, asked, method in (
+                (clean, facts(), "", "PATCH"), (facts(), clean, "", "POST"),
+                (clean, facts(), "issue/5", "POST")):
+            [(used, _, _)], hidden = self.post(checked, earlier, "", key, asked)
+            self.assertEqual((used, hidden), (method, method == "POST"))
+        [(used, _, _)], _ = self.post(clean, facts(), "")
+        self.assertEqual(used, "POST")
 
 
 class ResultTests(unittest.TestCase):

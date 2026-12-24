@@ -679,7 +679,7 @@ class PostTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(skin, "RUN_DIR", Path(tmp)), \
                 mock.patch.dict(os.environ, {"FORK_PR": "7"}), \
-                mock.patch.object(skin, "skin_comments", return_value=[{"node_id": "n"}]), \
+                mock.patch.object(skin, "skin_comments", return_value=[{"body": ""}]), \
                 mock.patch.object(skin, "hide_summaries") as hide, \
                 mock.patch.object(skin, "skin_build", return_value="kdk=1 style=a"), \
                 mock.patch.object(skin, "request") as req:
@@ -698,6 +698,30 @@ class PostTests(unittest.TestCase):
             tell.assert_called_once_with(
                 "skin source=k kdk=1 style=a",
                 "Already checked `o/r@1`, and my checks haven't changed since.")
+
+    def test_an_unasked_rerun_with_nothing_new_edits_the_last(self):
+        """Edit only when the commit's rerun has no new error or warning and nobody asked."""
+        def body(*kinds, key="sha=abc@piers"):
+            sections = [skin.severity_section([((check, rule, severity), [
+                {"check": check, "rule": rule, "severity": severity, "file": "xml/a.xml",
+                 "line": n, "message": f"Bad {n}", "count": 1} for n in range(size)])],
+                severity, {}, None, set()) for check, rule, severity, size in kinds]
+            muted = "<details><summary><b>9 muted by the skin</b></summary>\n\nError · <b>A</b>"
+            return "\n\n".join([f"<!-- kodi-review skin {key} kdk=1 style=a -->", *sections, muted])
+        two, many = ("Images", "images.missing", "error", 2), ("IDs", "ids.x", "warning", 9)
+        last = body(two, many)
+        self.assertEqual(sorted(skin.problem_counts(last).values()), [2, 9])
+        fewer, raised = ("IDs", "ids.x", "warning", 5), ("IDs", "ids.x", "error", 9)
+        hint = ("Fonts", "fonts.x", "hint", 3)
+        for kinds, env, facts, edits in (
+                ((two, many), "", {}, True), ((two, fewer), "", {}, True), ((), "", {}, True),
+                ((two, many, hint), "", {}, True), ((two, raised), "", {}, False),
+                ((("Images", "images.missing", "error", 3), fewer), "", {}, False),
+                ((two,), "issue/5", {}, False), ((two,), "", {"error": "x"}, False),
+                ((two,), "", {"key": "sha=abd@piers"}, False)):
+            with mock.patch.dict(os.environ, {"COMMENT": env}):
+                done = skin.rerun_edits({"key": "sha=abc@piers", **facts}, body(*kinds), last)
+            self.assertEqual(done, edits, (kinds, env, facts))
 
     def test_out_of_scope_posts_only_when_asked(self):
         """A pull request the check doesn't cover gets a reason when asked, nothing on a push."""
