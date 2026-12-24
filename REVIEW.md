@@ -389,9 +389,10 @@ only when the code proves it.
   it, follow each input and place the finding names through the code as the fix leaves it, and
   the other forms such an input takes, such as an `smb://` path inside a `zip://` or
   `bluray://` one. When one still goes wrong, change the fix; a fix you replace in a later review
-  costs the author another round. When you have all your findings, read each fix against the other
-  findings of this review and the `prior.json` findings still open or in `stands`: change a fix
-  that does what one of them reports as wrong, such as reading a list on a thread that another
+  costs the author another round. When you have all your findings and `set_aside` entries,
+  read each fix against the other findings of this review, its `set_aside` entries and the
+  `prior.json` findings still open or in `stands`: change a fix that does, or tells the author to
+  keep, what one of them reports as wrong, such as reading a list on a thread that another
   finding says must not touch it. Three kinds of fix need one more check each:
   - A fix that adds a lock or moves code under one: follow everything that runs while the lock is
     held, such as messages sent at once, callbacks, waits on another thread and the destructors of
