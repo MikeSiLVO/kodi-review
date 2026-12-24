@@ -522,14 +522,19 @@ only when you have traced the same input through the base's code: the `-` and co
     change; the base has the same code, or the line a changed one replaces; the same input reaches
     it on the base and gets the same wrong result there, because the change alters no value that
     leads to the failure and adds no call or branch to it (a rewritten one that passes the same
-    input as the base's is not added); and the title, the description, the commit messages and the
-    English texts for users that the change adds or alters promise no other result for that input.
+    input as the base's is not added); and the title, the description, the commit messages, and the
+    English texts for users and the code comments that the change adds or alters promise no other
+    result for that input.
     A promise covers every input its words can cover, unless another sentence there limits it. A
     sentence in the description that says which line, function or case is fixed limits a broader
     pull request title or commit subject. Such a sentence in a commit body limits that commit's
     subject, and the pull request title only when no other commit works toward the title's promise.
     A sentence that describes how the problem shows, without saying that the fix covers that line,
-    function or case, is an example and limits nothing.
+    function or case, is an example and limits nothing. When a sentence of these texts
+    promises another result in words that could cover that input, `proof` of a `dropped` entry also
+    quotes that sentence word for word and names what leaves the input out: other words in the
+    sentence, or the sentence that limits it, quoted too. When you can name nothing, this relation
+    does not hold.
   - A fix in this change makes it smaller without closing it, and the change does not claim to fix
     it.
 - A candidate with neither goes on to the next step.
@@ -541,6 +546,15 @@ does not mark that pull request's author `(team)`, is no finding: it goes in `su
 that pull request and how the two break, where it does not change `verdict` or `kodi22`. This
 exit alone never settles a `prior.json` finding for such a break; the `fixed`, `withdrawn` and
 `stands` rules still apply to it.
+
+A problem below `Serious` that an approving `(team)` member left for later is no finding either.
+All three hold: `discussion.md` has an entry by the member marked `review approved`; that entry or
+another by the member names the problem with this input, and calls the problem optional or says it
+can wait for a follow-up; and no `(team)` entry after the one that leaves the problem for later
+asks for the fix in this pull request. The problem goes in `summary`, in one sentence that gives
+the input, what users see and that the member, by login, left the problem for later, where it does
+not change `verdict` or `kodi22`. A result worse than the member describes does not leave here.
+This exit never settles a `prior.json` finding.
 
 ### Severity of a finding
 
@@ -766,13 +780,14 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
 ## The rest of the result
 
 - `summary`: one or two sentences giving the reason for the verdict. With no findings, no
-  `prior.json` finding still open, nothing in `stands` and no stated side effect to name, open
-  with exactly "No problems found in this change."; it can be the whole summary.
+  `prior.json` finding still open, nothing in `stands`, no stated side effect and no problem left
+  for later to name, open with exactly "No problems found in this change."; it can be the whole
+  summary.
   Otherwise say what the problem is, or the worst ones when there are several. Never write that
   there are no blocking problems or no other blocking problems: the reader is left to guess which problems do not block. Add a sentence only when it
   settles something still open: a point in the discussion that the code disproves or now settles,
   or that is a preference and no defect, with the reason, a part you skipped that the verdict
-  depends on, a break that "Summary only" sends here, another input or place of an open finding that
+  depends on, a break or a problem left for later that "Summary only" sends here, another input or place of an open finding that
   "Already reported" sends here, a stated side effect that "Never report" sends here, a wrong
   statement in an earlier finding that "Re-reviews" has you correct, or with `carried` one
   sentence naming `carried.pr` as reviewed on its own. A problem you proved, whoever raised the

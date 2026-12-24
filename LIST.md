@@ -33,11 +33,15 @@ has four fields with one tab between them. An invented example:
   `open` row. When no code settles it, the third field is `-`. The state is `reported` for a
   finding, `aside` for `set_aside`, `summary`, or the reason its exit names: `covered`,
   `disproved`, `unreachable`, `unproven`, `wanted`, `preference` or `predates`. When a row turns
-  out wrong, add another settling row; the last one counts. Four states ask for more:
+  out wrong, add another settling row; the last one counts. Some states ask for more:
   - `covered`: the text names what covers it, and for a `prior.json` finding whose text names this
     input, its `id` and the words that do, in double quotes.
   - `unreachable` proven by a search: the third field is the folder searched, `.` for the whole
     tree, and the text names the pattern.
+  - `predates` or `aside`, when the problem predates this change (not on a carried backport line,
+    not one made smaller): when a sentence of this pull request promises another result in words
+    that could cover this input, the text quotes that sentence in double quotes and names what
+    leaves this input out, as "On this change's code" asks.
   - `unproven`: the text says what the user gets for each answer to the open step.
   - `wanted`: the text quotes, word for word in double quotes, the sentence of the description or
     of a comment this pull request adds or edits that states this result for this input. When the
