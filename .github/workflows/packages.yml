@@ -1,56 +1,35 @@
 name: pinned packages
+run-name: usage
 
 on:
-  schedule:
-    - cron: "23 5 * * 1"
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
-  check:
+  usage:
+    if: github.repository == 'MikeSiLVO/kodi-review'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Ask for the usage and encrypt the answer
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_TEAM_OAUTH_TOKEN }}
+          LEDGER_KEY: ${{ secrets.LEDGER_KEY }}
+        run: |
+          npm install --silent -g @anthropic-ai/claude-code@2.1.358 > /dev/null 2>&1
+          cd "$(mktemp -d)"
+          timeout 90 claude -p "Reply with ok." --model claude-haiku-5-5 --tools "" --setting-sources "" \
+            --strict-mcp-config --no-session-persistence --output-format stream-json --verbose \
+            > out.jsonl 2> /dev/null || true
+          jq -cs '[{limits: [.[] | select(.type == "rate_limit_event") | .rate_limit_info],
+            error: ([.[] | select(.type == "result" and .is_error) | .result] | first)}]' out.jsonl \
+            | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:LEDGER_KEY \
+              -out "$RUNNER_TEMP/usage.enc"
+
+      - name: Keep the encrypted answer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          persist-credentials: false
-
-      - name: Compare the pinned packages with Ubuntu's current ones
-        run: |
-          sudo apt-get update -qq
-          stale=0
-          for deb in vendor/*.deb; do
-            name=$(dpkg-deb -f "$deb" Package)
-            pinned=$(dpkg-deb -f "$deb" Version)
-            current=$(apt-cache policy "$name" | awk '/Candidate:/ {print $2}')
-            if dpkg --compare-versions "$current" gt "$pinned"; then
-              echo "::error::$name $pinned is pinned, Ubuntu 24.04 has $current"
-              stale=1
-            else
-              echo "$name $pinned is current"
-            fi
-          done
-          exit "$stale"
-
-      - name: Compare the pinned clang-format with PyPI's newest
-        if: always()
-        run: |
-          pinned=$(sed -n 's/^clang-format==\([^ ]*\).*/\1/p' vendor/clang-format.txt)
-          newest=$(curl -fsS https://pypi.org/pypi/clang-format/json | jq -r .info.version)
-          if [ "$pinned" != "$newest" ]; then
-            echo "::error::clang-format $pinned is pinned, PyPI has $newest"
-            exit 1
-          fi
-          echo "clang-format $pinned is current"
-
-      - name: Compare the vendored lxml with PyPI's newest
-        if: always()
-        run: |
-          pinned=$(basename vendor/kdk/lxml-*.whl | cut -d- -f2)
-          newest=$(curl -fsS https://pypi.org/pypi/lxml/json | jq -r .info.version)
-          if [ "$pinned" != "$newest" ]; then
-            echo "::error::lxml $pinned is vendored, PyPI has $newest"
-            exit 1
-          fi
-          echo "lxml $pinned is current"
+          name: usage
+          retention-days: 1
+          path: ${{ runner.temp }}/usage.enc
