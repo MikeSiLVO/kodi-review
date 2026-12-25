@@ -3737,7 +3737,7 @@ def limit_place(others):
 
 
 def check_recheck():
-    """Check auto review may run; kept code, wait, limit edit summary; limit, size post note."""
+    """Check review may run; kept, carried code, wait, limit edit summary; limit, size post note."""
     summaries = summary_comments()
     pr, checks = None, []
     if check_starts_review():
@@ -3751,9 +3751,12 @@ def check_recheck():
     if summaries:
         skip_kept_code(summaries)
     wait = os.environ.get("WAIT", "")
+    hold = None if wait == "draft" else daily_hold(summaries, pr, checks)
+    if wait or hold:
+        skip_carried_push(summaries)
     if wait == "draft":
         skip_held(summaries, wait)
-    if hold := daily_hold(summaries, pr, checks):
+    if hold:
         show_wait(summaries, hold[3])
         say_once(hold[0], hold[1])
         skip_run(hold[2])
@@ -3762,6 +3765,47 @@ def check_recheck():
         skip_run(refusal)
     if wait:
         skip_held(summaries, wait)
+
+
+def skip_carried_push(summaries):
+    """Skip a push that leaves the PR's own commits as reviewed, moving its summary."""
+    reviewed = reviewed_sha(summaries)
+    if not reviewed or left_unread(summaries):
+        return
+    mark = unchanged_own_mark(reviewed, last_own_mark(summaries))
+    if mark and not messages_due(reviewed):
+        refresh_kept_code(reviewed, mark)
+        skip_run("The push changes only commits carried from another pull request.")
+
+
+def unchanged_own_mark(reviewed, left):
+    """Own commits mark if those are as last reviewed, else empty; sets head and base in the env."""
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    if not may_carry({f["filename"] for f in changed_files()}, pr):
+        return ""
+    head, base_ref = pr["head"]["sha"], pr["base"]["ref"]
+    try:
+        change = request("GET", f"/repos/{REPO}/compare/{base_ref}...{head}")
+        base = change["merge_base_commit"]["sha"]
+        os.environ.update(HEAD_SHA=head, BASE_SHA=base, BASE_REF=base_ref)
+        with tempfile.TemporaryDirectory() as clone, contextlib.chdir(clone):
+            git("init", "-q")
+            git("remote", "add", "origin", f"https://github.com/{REPO}.git")
+            fetch("--depth=1", "origin", head, base)
+            RUN_DIR.mkdir(exist_ok=True)
+            (RUN_DIR / "full.diff").write_text(tree_diff([], base, head))
+            (RUN_DIR / "pr.json").write_text(json.dumps(
+                {"number": pr["number"], "author": pr["user"]["login"],
+                 "commits": [c["commit"]["message"] for c in change["commits"]]}))
+            cmd_carried()
+            if not (mark := own_mark(load_facts())):
+                return ""
+            was, commits = last_change(reviewed)
+            own = int(left[2]) if left else commits
+            return mark if since_review(was, (base, head), commits, [], own)[1] == "" else ""
+    except (OSError, LookupError, http.client.HTTPException, subprocess.CalledProcessError) as err:
+        print(f"Could not compare the pull request's own commits: {err}")
+        return ""
 
 
 def skip_held(summaries, wait):
@@ -3858,11 +3902,11 @@ def change_refusal():
     return "" if refusal and may_carry({f["filename"] for f in files}) else refusal
 
 
-def may_carry(ours):
+def may_carry(ours, pr=None):
     """Whether a Kodi review's change may hold another open PR's commits, going by shared files."""
     if os.environ.get("MODE", "review") != "review" or REPO in ADDON_REPOS:
         return False
-    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    pr = pr or request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     return 1 < pr["commits"] <= CARRIED_COMMITS and bool(carried_candidates(
         recent_open_prs(), pr["number"], pr["user"]["login"], ours))
 
@@ -4835,7 +4879,7 @@ def cmd_rebased():
     spans, new = [], None
     try:
         was, commits = last_change(sys.argv[2])
-        spans, new = since_review(was, now, commits, limit)
+        spans, new = since_review(was, now, commits, limit, int(sys.argv[3] or commits))
     except (OSError, LookupError, http.client.HTTPException, subprocess.CalledProcessError) as err:
         print(f"Could not compare with the last review: {err}")
     whole = full.read_text(errors="replace") if full.exists() else tree_diff(limit, *now)
@@ -4877,11 +4921,11 @@ def last_change(prev):
     return (base, prev), found["total_commits"]
 
 
-def since_review(was, now, commits, limit):
+def since_review(was, now, commits, limit, own):
     """Commit pairs the last review read, own first, and the edits since; None if too wide."""
     facts = json.loads((RUN_DIR / "pr.json").read_text())
     spans = [was]
-    starts = own_starts(facts, was[1], commits, int(sys.argv[3] or commits))
+    starts = own_starts(facts, was[1], commits, own)
     if starts:
         was, now = (starts[0], was[1]), (starts[1], now[1])
         spans.insert(0, was)

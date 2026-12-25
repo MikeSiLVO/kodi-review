@@ -4300,6 +4300,40 @@ class RebaseTests(unittest.TestCase):
                 "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin",
                 "p", "m", "b"))
 
+    def test_own_commits_kept_over_a_changed_carried_one_give_their_mark(self):
+        """The mark comes back when only the carried commit changed, not on an own edit or error."""
+        base = self.save(None, dict.fromkeys(("part.cpp", "own.cpp"), self.LINES))
+        prev = self.save(self.save(base, {"part.cpp": "part\n"}), {"own.cpp": "own\n"}, day=2)
+        moved = self.save(base, {"part.cpp": "fixed\n"}, day=9)
+        kept = self.save(moved, {"own.cpp": "own\n"}, day=2)
+        edited = self.save(moved, {"own.cpp": "edited\n"}, day=2)
+        objects, mark = Path(".git/objects").resolve(), "<!-- kodi-review carried=30 own=1 -->"
+        part = {"number": 30, "headRefOid": moved, "commits": {"totalCount": 1},
+                "author": {"login": "me"}, "files": {"nodes": [{"path": "part.cpp"}]}}
+
+        def fetch(*_args):
+            Path(".git/objects/info/alternates").write_text(f"{objects}\n")
+
+        for head, prs, failed, wanted in (
+                (kept, [part], None, mark), (edited, [part], None, ""), (kept, [], None, ""),
+                (kept, [part], LookupError("unclear"), "")):
+            answers = [{"number": 31, "commits": 2, "user": {"login": "me"},
+                        "head": {"sha": head}, "base": {"ref": "master"}},
+                       {"merge_base_commit": {"sha": base},
+                        "commits": [{"commit": {"message": "c"}}] * 2}]
+            files = [{"filename": "part.cpp"}, {"filename": "own.cpp"}]
+            with mock.patch.object(review, "request", side_effect=answers), \
+                    mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                    mock.patch.object(review, "changed_files", return_value=files), \
+                    mock.patch.object(review, "recent_open_prs", return_value=prs), \
+                    mock.patch.object(review, "fetch", fetch), \
+                    mock.patch.object(review, "last_change", side_effect=failed,
+                                      return_value=((base, prev), 2)), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "31", "MODE": "review"}), \
+                    mock.patch("builtins.print"):
+                self.assertEqual(review.unchanged_own_mark(prev, None), wanted)
+            self.assertEqual(Path.cwd(), objects.parent.parent)
+
     def test_held_note_names_the_reviewed_commit(self):
         """The note for a held push carries the held marker and names the reviewed commit."""
         with mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
@@ -5042,6 +5076,12 @@ class FollowUpTests(unittest.TestCase):
                                 "__typename": "Bot" if login == "kodi-review" else "User"}}
                     for login in logins]}}
 
+    def setUp(self):
+        """Let every push change the pull request's own commits."""
+        patcher = mock.patch.object(review, "unchanged_own_mark", return_value="")
+        self.own_mark = patcher.start()
+        self.addCleanup(patcher.stop)
+
     def assert_skips_push(self):
         """Assert the trigger skips the push with the code the workflow cancels the run on."""
         with self.assertRaises(SystemExit) as stop:
@@ -5190,6 +5230,28 @@ class FollowUpTests(unittest.TestCase):
                              [mock.call(once, review.wait_text(wait))]
                              if wait and not unchanged else [])
             self.assertEqual(refresh.call_args_list, [mock.call("a" * 40)] if unchanged else [])
+
+    def test_a_push_of_only_carried_commits_moves_the_summary_and_never_waits(self):
+        """Unchanged own commits skip every wait, unless a reworded message is to be checked."""
+        now = datetime.now(timezone.utc).isoformat()
+        once = [{"created_at": now, "body": f"<!-- kodi-review sha={'a' * 40} -->\nDone"}]
+        self.own_mark.return_value = "mark"
+        for wait, summaries, due in (("later", once, False), ("draft", once, False),
+                                     ("", once * review.RECHECK_LIMIT, False),
+                                     ("later", once, True)):
+            with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                    mock.patch.object(review, "summary_comments", return_value=summaries), \
+                    mock.patch.object(review, "code_unchanged", return_value=False), \
+                    mock.patch.object(review, "messages_due", return_value=due), \
+                    mock.patch.object(review, "change_refusal", return_value=""), \
+                    mock.patch.object(review, "refresh_kept_code") as refresh, \
+                    mock.patch.object(review, "show_wait") as shown, \
+                    mock.patch.object(review, "say_once") as said, \
+                    mock.patch.dict(os.environ, {"SOURCE": "push", "WAIT": wait}):
+                self.assert_skips_push()
+            self.assertEqual(refresh.call_args_list, [] if due else [mock.call("a" * 40, "mark")])
+            self.assertEqual(shown.called, due)
+            said.assert_not_called()
 
     def test_a_waiting_summary_folds_its_review_and_unfolds_unchanged(self):
         """Pending keeps the problem count and status lines; review and builds return as posted."""
