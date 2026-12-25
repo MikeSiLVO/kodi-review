@@ -746,16 +746,25 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   `fix` in `prior.json` asked for, and following that `fix` is what causes the problem, end
   `problem` with exactly "The fix I suggested earlier caused this." and leave the other sentence
   out.
-- `fix`: the concrete change, checked against the code: follow it through every path that reads
-  or writes the state it changes, not only the path the finding is about. When it names a place in
-  the code (where a timer starts, a lock is taken, a check returns), read the calls around that
-  place in the same function and check that each one whose order matters lands on the side of that
-  place the finding needs; a fix meant to cover a whole (the frame's work, every caller) names a
-  place that covers that whole. A short snippet is fine. Authors paste a snippet as written, so
-  trace the snippet's own failures too (an event the snippet waits for never comes, the time
-  limit runs out, a call fails), and use only files, functions and libraries the tree has, unless
-  `fix` says to add them. All these checks, and the rule on suggested fixes under "Prove each
-  one", cover every code change you tell the author to make, also in `next_step`, `summary`, the
+- `fix`: the concrete change, or what must hold once it is made, checked against the code: follow
+  it through every path that reads or writes the state it changes, not only the path the finding is
+  about. When it names a place in the code (where a timer starts, a lock is taken, a check returns),
+  read the calls around that place in the same function and check that each one whose order matters
+  lands on the side of that place the finding needs; a fix meant to cover a whole (the frame's work,
+  every caller) names a place that covers that whole.
+  - A short snippet is fine when the change is a few lines in place, such as a corrected condition,
+    a moved call or an added check. Authors paste a snippet as written, so trace the snippet's own
+    failures too (an event the snippet waits for never comes, the time limit runs out, a call
+    fails), and use only files, functions and libraries the tree has.
+  - When the change needs new state that outlives the call (a member, flag, counter or map), a new
+    function or a changed class definition, give no code. Unless `fix` starts with "Optional.", say
+    what must hold afterwards, where in the code it must hold, and each input, order of events and
+    thread it must hold for: every one `problem` names, and every one that broke a change you
+    considered. Check that code which meets all of that closes the finding. One sentence on a way
+    to do it may follow, starting with "For example".
+
+  All these checks, and the rule on suggested fixes under "Prove each one", cover every code change
+  you tell the author to make, the "For example" one included, also in `next_step`, `summary`, the
   `reason` of a `stands` entry or a thread reply.
 - `message`: true when the problem is in a commit message or the pull request title rather than
   the code; leave it out otherwise. A code problem a commit message misdescribes is a code finding.
@@ -794,7 +803,8 @@ more sentences what stays wrong when the author leaves it, what closing it would
 "a new artist column"), and that the author can leave it by writing in the description or a code
 comment that this case stays as it is. `summary` and `next_step` do not ask for the large change
 either. The size of a fix only shapes `fix`: it never drops a candidate and never lowers a
-severity, so a `Moderate` or `Serious` finding always gets its concrete change.
+severity, so the `fix` of a `Moderate` or `Serious` finding always says what to change or what must
+hold.
 
 ## The rest of the result
 
