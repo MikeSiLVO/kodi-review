@@ -779,12 +779,29 @@ class RenderTests(unittest.TestCase):
             {"number": 31207, "state": "open", "open": [{"severity": "Minor", "link": link}]}]}
         self.assertEqual(review.master_line(backport),
                          "**Open on master:** 2 findings (1 Moderate, 1 Minor) on [PR 31066]"
-                         "(https://redirect.github.com/xbmc/xbmc/pull/31066); "
-                         f"1 Minor finding on [PR 31207]({link})")
+                         "(https://redirect.github.com/xbmc/xbmc/pull/31066), which merged with "
+                         f"them open; 1 Minor finding on [PR 31207]({link})")
+        backport["masters"][1]["state"] = "merged"
+        self.assertTrue(review.master_line(backport).endswith(", which merged with it open"))
         settled = {"original": 31066, "state": "merged",
                    "masters": [{"number": 31066, "state": "merged", "open": []}]}
         for quiet in (settled, {"original": None}, None):
             self.assertEqual(review.master_line(quiet), "")
+
+    def test_a_merged_master_holds_a_backport_only_for_a_serious_finding(self):
+        """A backport waits on any finding of a master PR, only a Serious one once merged."""
+        wait = "the finding on PR 31215 is closed"
+        cases = {("open", "Minor"): [wait], ("draft", "Moderate"): [wait],
+                 ("closed", "Minor"): [wait], ("merged", "Minor"): [], ("merged", "Moderate"): [],
+                 ("merged", "Serious"): [wait]}
+        for (state, severity), waits in cases.items():
+            with self.subTest(state=state, severity=severity):
+                masters = [{"number": 31215, "state": state,
+                            "open": [{"severity": severity, "link": "x"}]}]
+                self.assertEqual(review.master_waits({"masters": masters}), waits)
+        both = [{"severity": "Serious", "link": "x"}, {"severity": "Minor", "link": "y"}]
+        self.assertEqual(review.master_waits({"masters": [
+            {"number": 31215, "state": "merged", "open": both}]}), [wait])
 
     def test_masters_mark_lists_every_carried_master(self):
         """The hidden list names each carried master PR, findings or not, and is last."""
@@ -1812,7 +1829,7 @@ class SettledVerdictTests(unittest.TestCase):
         """Ready to merge waits on the bot's findings open on carried master PRs, before a merge."""
         one = [{"severity": "Minor", "link": "x"}]
         masters = [{"number": 30866, "state": "open", "open": one},
-                   {"number": 30900, "state": "merged", "open": one * 2}]
+                   {"number": 30900, "state": "draft", "open": one * 2}]
         waiting = {"backport": {"original": 30866, "state": "open", "masters": masters[:1]}}
         self.assertEqual(self.settle("Ready to merge", status=waiting),
                          "Ready to merge once the finding on PR 30866 is closed and PR 30866 is "
@@ -6263,6 +6280,10 @@ class RefreshTests(unittest.TestCase):
         self.assertIn(kodi22.format("merged") + "- **Open on master:** 1 Minor finding on "
                       "[PR 31207](x)\n- **Next:**", refreshed)
         self.assertTrue(refreshed.endswith("</sub>\n\n<!-- kodi-review masters=30879,31207 -->"))
+        backport["masters"][1]["state"] = "merged"
+        landed = review.refreshed_masters(refreshed, backport)
+        self.assertIn("### Ready to merge\n", landed)
+        self.assertIn("1 Minor finding on [PR 31207](x), which merged with it open\n", landed)
         backport["masters"][1]["open"] = []
         settled = review.refreshed_masters(refreshed, backport)
         self.assertIn("### Ready to merge\n", settled)

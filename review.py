@@ -2603,10 +2603,16 @@ def original_state(backport):
                                                                 "not merged yet")
 
 
+def holding_findings(master):
+    """Return a carried master PR's open findings a backport waits on, only Serious once merged."""
+    return [f for f in master["open"]
+            if master["state"] != "merged" or f["severity"] == "Serious"]
+
+
 def master_waits(backport):
-    """Name the waits on the bot's open findings, one per carried master PR that has any."""
-    return [MASTER_WAITS[len(m["open"]) > 1].format(m["number"])
-            for m in (backport or {}).get("masters") or [] if m["open"]]
+    """Name the waits on the bot's open findings, one per carried master PR with any that hold."""
+    return [MASTER_WAITS[len(found) > 1].format(m["number"])
+            for m in (backport or {}).get("masters") or [] if (found := holding_findings(m))]
 
 
 def master_line(backport):
@@ -2614,14 +2620,16 @@ def master_line(backport):
     parts = []
     for master in (backport or {}).get("masters") or []:
         found = master["open"]
+        merged = master["state"] == "merged"
         if len(found) == 1:
             parts.append(f"1 {found[0]['severity']} finding on [PR {master['number']}]"
-                         f"({found[0]['link']})")
+                         f"({found[0]['link']})" + merged * ", which merged with it open")
         elif found:
             counts = ", ".join(f"{n} {s}" for s in SEVERITIES
                                if (n := sum(f["severity"] == s for f in found)))
             link = f"https://redirect.github.com/{UPSTREAM}/pull/{master['number']}"
-            parts.append(f"{len(found)} findings ({counts}) on [PR {master['number']}]({link})")
+            parts.append(f"{len(found)} findings ({counts}) on [PR {master['number']}]({link})"
+                         + merged * ", which merged with them open")
     return "**Open on master:** " + "; ".join(parts) if parts else ""
 
 
