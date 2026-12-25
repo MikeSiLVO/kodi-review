@@ -337,6 +337,9 @@ ONE_SKIN = ("Other skins write the same XML, so one skin without the case does n
             "candidate again.")
 LIST_ASK = ("Add a new settling row for each number named here, also when its state stays the "
             "same, then return the whole result again. This is asked once.")
+TIER_ASK = ("`tier` is `none`, but `tier` in status.json is set, so this pull request needs one. "
+            "Judge it as the instructions say, give `tier_reason` with it, then return the whole "
+            "result again. This is asked once.")
 LEDGER_CIPHER = ("openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000",
                  "-pass", "env:LEDGER_KEY")
 LIB_DIR = RUN_DIR / "lib"
@@ -5401,17 +5404,20 @@ def unsettled(listed, recalled, own):
 
 
 def cmd_list_check():
-    """Refuse the first result a run returns with an unsettled candidate list, as a hook."""
-    sys.stdin.read()
+    """Refuse a run's first result, as a hook, over an unsettled list or a missing tier."""
+    result = json.load(sys.stdin).get("tool_input") or {}
     asked, listed = RUN_DIR / LIST_ASKED, candidate_list()
-    if listed is None or asked.exists():
+    if asked.exists():
         return
-    left = unsettled(listed, recalled_entries(), own_words())
-    if left:
-        asked.write_text(left)
+    left = "" if listed is None else unsettled(listed, recalled_entries(), own_words())
+    said = [f"{CANDIDATES} is not settled. {left} {LIST_ASK}"] if left else []
+    if result.get("tier") == tiers.NO_TIER and load_status().get("tier"):
+        said.append(TIER_ASK)
+    if said:
+        asked.write_text(" ".join(said))
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": f"{CANDIDATES} is not settled. {left} {LIST_ASK}"}}))
+            "permissionDecisionReason": " ".join(said)}}))
 
 
 def seal(items, name=LEDGER):

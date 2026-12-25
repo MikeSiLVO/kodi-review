@@ -4729,10 +4729,10 @@ class LedgerTests(unittest.TestCase):
             (run / "dropped.json").write_text(json.dumps(recalled))
         return run
 
-    def list_check(self, run):
+    def list_check(self, run, **result):
         """Return what the hook refuses the result with, or None when it lets it through."""
         with mock.patch.object(review, "RUN_DIR", run), \
-                mock.patch.object(sys, "stdin", io.StringIO("{}")), \
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"tool_input": result}))), \
                 mock.patch("builtins.print") as printed:
             review.cmd_list_check()
         if not printed.called:
@@ -4818,6 +4818,21 @@ class LedgerTests(unittest.TestCase):
         self.assertIsNone(self.list_check(run))
         (run / review.CANDIDATES).unlink()
         self.assertIsNone(self.list_check(run))
+
+    def test_missing_tier_is_asked_about_where_one_applies(self):
+        """A result without a tier is refused once, on its own or beside an open candidate."""
+        for rows, tier, facts, asked in (
+                (["1\taside\ta.cpp:1\tq"], "none", {"label": None}, 1),
+                (["1\topen\ta.cpp:1\tq"], "none", {"label": None}, 2),
+                (["1\taside\ta.cpp:1\tq"], "none", None, 0),
+                (["1\taside\ta.cpp:1\tq"], "B", {"label": None}, 0)):
+            with self.subTest(rows=rows, tier=tier, facts=facts):
+                run = self.list_run(rows)
+                (run / "status.json").write_text(json.dumps({"tier": facts}))
+                said = self.list_check(run, tier=tier) or ""
+                self.assertEqual(said.count("This is asked once."), asked)
+                self.assertEqual(review.TIER_ASK in said, bool(asked))
+                self.assertIsNone(self.list_check(run, tier=tier))
 
     def test_empty_list_is_asked_about(self):
         """A list without rows is asked about once."""
