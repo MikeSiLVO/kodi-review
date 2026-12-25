@@ -47,6 +47,7 @@ const VERDICT_STATES = new Set(["approved", "changes_requested"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
 const LIMIT_NOTE = /^<!-- kodi-review refused (limit|queued) until=(\S+) -->/;
+const LIMIT_BOX = /<!-- kodi-review limit until=(\S+) -->/;
 const WAITING_STARTS = 3;
 // time for a review in parts to finish
 const REPORT_TIME = 90 * 60000;
@@ -463,7 +464,7 @@ function tierRows(payload, repo, db) {
     : db.prepare("DELETE FROM tiers WHERE repo = ? AND pr = ?").bind(repo, number)];
 }
 
-/** Store a summary, its masters, layout, tier day and builds; end wait, mark its backports due. */
+/** Track a summary, masters, layout, tier day, limit's wait, builds; end wait, set backports due. */
 async function trackSummary(payload, repo, db, sha) {
   const { comment, issue: { number } } = payload;
   const from = payload.changes?.body?.from || "";
@@ -475,8 +476,10 @@ async function trackSummary(payload, repo, db, sha) {
     ...listed.split(",").filter(Boolean).map((master) => db.prepare(
       "INSERT OR IGNORE INTO backports (repo, pr, master) VALUES (?, ?, ?)")
       .bind(repo, number, Number(master)))] : [];
+  const due = LIMIT_BOX.exec(comment.body)?.[1];
+  const held = due && due !== LIMIT_BOX.exec(from)?.[1] ? [holdUntil(db, repo, number, due)] : [];
   const facts = [...masters, ...layoutRows(payload, repo, db, sha),
-    ...tierRows(payload, repo, db)];
+    ...tierRows(payload, repo, db), ...held];
   if (!created && !moved) {
     if (facts.length) await db.batch(facts);
     return facts.length > 0;
@@ -501,12 +504,18 @@ function endWait(db, repo, number, sha) {
     + "AND (head IS NULL OR head = ?)").bind(repo, number, sha);
 }
 
+/** Return the statement that holds a pull request's review until the time, in place of any wait. */
+function holdUntil(db, repo, number, due) {
+  return db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
+    .bind(repo, number, due);
+}
+
 /** Return a time in the form the bot's limit and queued notes carry, which sorts as text. */
 function noteTime(ms) {
   return `${new Date(ms).toISOString().slice(0, 19)}Z`;
 }
 
-/** Store checks, summaries and waits; new or moved summary ends a wait, queued note holds all. */
+/** Track checks, summaries and waits; new or moved summary ends a wait, queued note holds all. */
 async function trackIssueComment(payload, repo, db) {
   const comment = payload.comment;
   if (comment?.user?.login !== BOT) return false;
@@ -529,8 +538,7 @@ async function trackIssueComment(payload, repo, db) {
   // a queued review that fails again moves its note's time on instead of posting a new note
   if (!due || !(created || (kind === "queued" && payload.action === "edited"))) return false;
   await db.batch([
-    db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
-      .bind(repo, number, due),
+    holdUntil(db, repo, number, due),
     // out of usage for one review is out for all
     ...kind === "queued"
       ? [db.prepare("UPDATE waiting SET due = ? WHERE due < ?").bind(due, due)] : []]);

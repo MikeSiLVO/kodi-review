@@ -2005,11 +2005,16 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual([c["id"] for c in review.summary_comments(notes=True)], [1, 3, 4])
 
     def test_run_page_names_the_limit_that_held_a_review(self):
-        """Only a push review right after a limit note says when the limit began holding it."""
+        """Only a push review right after a limit note or box says until when the limit held it."""
+        until = "2026-12-17T14:27:00Z"
         note = {"id": 3, "node_id": "N3", "user": {"type": "Bot"},
-                "created_at": "2026-12-17T14:27:38Z", "body": f"{review.LIMIT_MARKER}until=x -->"}
-        line = "**Held by the daily review limit:** from 14:27 UTC on December 17"
+                "body": f"{review.LIMIT_MARKER}until={until} -->"}
+        boxed = {"body": review.with_waiting(
+            f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine.",
+            review.LIMIT_WAIT.format(place="add-on", time="14:27", day="December 17", until=until))}
+        line = "**Held by the daily review limit:** until 14:27 UTC on December 17"
         for source, notes, lines in (("push", [self.summary(1), note], [mock.call(line)]),
+                                     ("push", [self.summary(1), boxed], [mock.call(line)]),
                                      ("push", [note, self.summary(2)], []), ("push", [], []),
                                      ("mention", [self.summary(1), note], [])):
             with mock.patch.dict(os.environ, {"SOURCE": source}), \
@@ -3594,10 +3599,14 @@ class StateTests(unittest.TestCase):
         self.assertEqual(self.state(done, self.note("queued", -1)),
                          ("status queued aaaaaaaaaaaa", review.QUEUED_NOTE))
         self.assertNotRegex(review.QUEUED_NOTE, r"\d|hour|day")
-        key, text = self.state(done, self.note("limit", 5))
-        self.assertTrue(key.startswith("status limit 2"), key)
-        self.assertRegex(text, r"^This pull request has had its 2 reviews for the day\. The next "
-                               r"one starts after \d\d:\d\d UTC on \w+ \d+\.$")
+        note = self.note("limit", 5)
+        box = review.LIMIT_WAIT.format(place="pull request", time="14:52", day="December 25",
+                                       until=review.LIMIT_UNTIL.findall(note[0])[0])
+        for comments in ((done, note), ((review.with_waiting(done[0], box), done[1]),)):
+            key, text = self.state(*comments)
+            self.assertTrue(key.startswith("status limit 2"), key)
+            self.assertRegex(text, r"^This pull request has had its 2 reviews for the day\. The "
+                                   r"next one starts after \d\d:\d\d UTC on \w+ \d+\.$")
         self.assertIn("This add-on has", self.state(self.note("limit", 5),
                                                     repo="xbmc/repo-scripts")[1])
         self.assertEqual(self.state(self.note("limit", -1))[1], review.QUEUED_NOTE)
@@ -5253,16 +5262,21 @@ class FollowUpTests(unittest.TestCase):
         self.assertIn(f" a day on this pull request. I'll review the latest changes after "
                       f"{room:%H:%M} UTC on {room:%B} {room.day}.", text)
 
-    def test_at_the_limit_a_draft_keeps_its_box_and_a_ready_one_gets_the_note(self):
-        """A draft's push shows its box and no limit note; once ready, note and box say when."""
+    def test_at_the_limit_the_summary_says_when_or_a_note_without_one(self):
+        """A draft's push shows its box; a ready one the limit's, or a note if no review ended."""
         now = datetime.now(timezone.utc)
-        full = [{"created_at": now.isoformat(), "body": ""}] * review.RECHECK_LIMIT
-        room = review.room_at(full)
+        old = f"<!-- kodi-review sha={'a' * 40} -->\n"
+        done = [{"created_at": now.isoformat(), "body": f"{old}### Ready to merge\nFine."}]
+        broken = [{"created_at": now.isoformat(), "body": f"{old}It did not finish."}]
+        room = review.room_at(done * review.RECHECK_LIMIT)
         assert room
         limit = ("**Daily limit reached.** This pull request has had its "
                  f"{review.RECHECK_LIMIT} reviews for the day. I'll review the new code after "
-                 f"{room:%H:%M} UTC on {room:%B} {room.day}.")
-        for wait, box in (("draft", review.wait_text("draft")), ("", limit)):
+                 f"{room:%H:%M} UTC on {room:%B} {room.day}. <!-- kodi-review limit "
+                 f"until={room:%Y-%m-%dT%H:%M:%SZ} -->")
+        for wait, once, box in (("draft", done, review.wait_text("draft")), ("", done, limit),
+                                ("", broken, "")):
+            full = once * review.RECHECK_LIMIT
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
                     mock.patch.object(review, "summary_comments", return_value=full), \
                     mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
@@ -5271,8 +5285,8 @@ class FollowUpTests(unittest.TestCase):
                     mock.patch.object(review, "say_once") as said, \
                     mock.patch.dict(os.environ, {"SOURCE": "push", "WAIT": wait}):
                 self.assert_skips_push()
-            self.assertEqual(shown.call_args_list, [mock.call(full, box)])
-            self.assertEqual(said.called, not wait)
+            self.assertEqual(shown.call_args_list, [mock.call(full, box)] if box else [])
+            self.assertEqual(said.called, not box)
 
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
         """New code after a review gets a recheck, but not yet on a wait; kept code a refresh."""
@@ -5374,7 +5388,8 @@ class FollowUpTests(unittest.TestCase):
                 review.show_wait([{"id": 1, "body": body}], review.wait_text(wait))
             edits = [c.args[2]["body"] for c in request.call_args_list]
             self.assertEqual(edits, [expected] if expected else [], (body, wait))
-        limit = review.LIMIT_WAIT.format(place="pull request", time="14:52", day="December 25")
+        limit = review.LIMIT_WAIT.format(place="pull request", time="14:52", day="December 25",
+                                         until="2026-12-25T14:52:00Z")
         full = review.with_waiting(shown, limit)
         self.assertEqual(full, shown.replace(f"{review.PUSH_LEAD}{by}", limit))
         self.assertEqual(review.with_waiting(full, review.wait_text("draft")), draft)

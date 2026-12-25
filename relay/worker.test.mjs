@@ -882,6 +882,33 @@ test("a limit note stores its pull request until the review is due, and starts i
     assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM waiting").get().n, 0);
   });
 
+test("a limit's time in a summary's box holds the review once, other edits leave its row alone",
+  async (t) => {
+    t.mock.method(console, "log", () => {});
+    const db = store();
+    const rows = () => db.sqlite.prepare("SELECT due, starts, latest FROM waiting").all()
+      .map((r) => `${r.due.slice(8, 16)} ${r.starts} ${r.latest}`);
+    const summary = (due, text = "Fine.") => `<!-- kodi-review sha=${"a".repeat(40)} -->\n`
+      + `### Review pending\n\n> [!NOTE]\n> **Daily limit reached.** Later. <!-- kodi-review limit `
+      + `until=${due} -->\n\n${text}`;
+    const plain = `<!-- kodi-review sha=${"a".repeat(40)} -->\n### Ready to merge\nFine.`;
+    const edit = (body, from) => track("issue_comment", { ...botNote(body), action: "edited",
+      changes: { body: { from } } }, REPOS, db);
+    db.sqlite.prepare("INSERT INTO waiting (repo, pr, due, latest, head) VALUES (?, ?, ?, ?, ?)")
+      .run("xbmc/xbmc", 8, "2026-12-04T10:00:00Z", "2026-12-04T14:00:00Z", "b");
+    const [first, next] = ["2026-12-05T00:00:00Z", "2026-12-06T00:00:00Z"];
+    assert.equal(await edit(summary(first), plain), true);
+    assert.deepEqual(rows(), ["05T00:00 0 null"]);
+    await resumeWaiting(db, async () => ({ ok: true }), Date.parse(first));
+    assert.deepEqual(rows(), ["05T01:30 1 null"]);
+    assert.equal(await edit(summary(first, "Still fine."), summary(first)), false);
+    assert.deepEqual(rows(), ["05T01:30 1 null"]);
+    assert.equal(await edit(summary(next), summary(first)), true);
+    assert.deepEqual(rows(), ["06T00:00 0 null"]);
+    await track("issue_comment", botNote(plain), REPOS, db);
+    assert.deepEqual(rows(), []);
+  });
+
 test("a started review waits on until a summary reports it, three starts at most", async (t) => {
   t.mock.method(console, "log", () => {});
   const db = store();

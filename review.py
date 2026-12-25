@@ -544,7 +544,10 @@ RUNNING_STATE = "A review is running now."
 LIMIT_HAD = f"This {{place}} has had its {RECHECK_LIMIT} reviews for the day. "
 LIMIT_STATE = LIMIT_HAD + "The next one starts after {time} UTC on {day}."
 LIMIT_LEAD = "**Daily limit reached.** "
-LIMIT_WAIT = LIMIT_LEAD + LIMIT_HAD + "I'll review the new code after {time} UTC on {day}."
+# the relay reads the time to start the review from the hidden mark
+LIMIT_WAIT = (LIMIT_LEAD + LIMIT_HAD + "I'll review the new code after {time} UTC on {day}. "
+              "<!-- kodi-review limit until={until} -->")
+LIMIT_UNTIL = re.compile(r"<!-- kodi-review (?:refused )?limit until=(\S+) -->")
 DRAFT_STATE = "This is a draft. I'll review it once it's marked ready."
 REVIEWED_STATE = "I've reviewed this up to `{}`."
 NEXT_PUSH_STATE = " The next push that changes code gets a review."
@@ -3324,13 +3327,13 @@ def post_review(head, comments):
         raise
 
 
-def page_hold(notes):
-    """Say on the run page when the daily limit began holding this push's review, if it did."""
-    last = notes[-1] if notes else {"body": ""}
-    if os.environ.get("SOURCE") == "push" and last["body"].startswith(LIMIT_MARKER):
-        held = datetime.fromisoformat(last["created_at"].replace("Z", "+00:00"))
-        page_line(f"**Held by the daily review limit:** from {held:%H:%M} UTC on {held:%B} "
-                  f"{held.day}")
+def page_hold(comments):
+    """Say on the run page until when the daily limit held this push's review, if it did."""
+    held = LIMIT_UNTIL.search(comments[-1]["body"]) if comments else None
+    if os.environ.get("SOURCE") == "push" and held:
+        until = datetime.fromisoformat(held[1].replace("Z", "+00:00"))
+        page_line(f"**Held by the daily review limit:** until {until:%H:%M} UTC on {until:%B} "
+                  f"{until.day}")
 
 
 def posted_no_review(result):
@@ -3759,7 +3762,7 @@ def limit_place(others):
 
 
 def check_recheck():
-    """Check review may run; kept, carried code, wait, limit edit summary; limit, size post note."""
+    """Check review may run; kept, carried code, waits edit the summary; size and limit may note."""
     summaries = summary_comments()
     pr, checks = None, []
     if check_starts_review():
@@ -3779,9 +3782,7 @@ def check_recheck():
     if wait == "draft":
         skip_held(summaries, wait)
     if hold:
-        show_wait(summaries, hold[3])
-        say_once(hold[0], hold[1])
-        skip_run(hold[2])
+        skip_limited(summaries, hold)
     if refusal := change_refusal():
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
@@ -3836,6 +3837,16 @@ def skip_held(summaries, wait):
     skip_run(DRAFT_STATE if wait == "draft" else "The review starts once the pushes settle.")
 
 
+def skip_limited(summaries, hold):
+    """Skip a review the daily limit holds, its start in the summary, or in a note without one."""
+    key, note, reason, box = hold
+    if finished_summary(summaries):
+        show_wait(summaries, box)
+    else:
+        say_once(key, note)
+    skip_run(reason)
+
+
 def show_wait(summaries, text):
     """Show in the newest finished summary when a push's held review starts; cut it without one."""
     summary = finished_summary(summaries)
@@ -3863,11 +3874,12 @@ def daily_hold(summaries, pr=None, checks=()):
     others = other_reviews(pr, checks) if pr and checks else {}
     if not (room := room_at(sum(others.values(), summaries))):
         return None
+    until = f"{room:%Y-%m-%dT%H:%M:%SZ}"
     free = {"time": f"{room:%H:%M}", "day": f"{room:%B} {room.day}"}
-    return (f"limit until={room:%Y-%m-%dT%H:%M:%SZ}",
+    return (f"limit until={until}",
             LIMIT_NOTE.format(place=limit_place(others), **free),
             f"{RECHECK_LIMIT} reviews in the last day; the next waits until {room:%H:%M} UTC.",
-            LIMIT_WAIT.format(place=limit_place(()), **free))
+            LIMIT_WAIT.format(place=limit_place(()), until=until, **free))
 
 
 def from_owner(comment):
@@ -4608,11 +4620,12 @@ def cmd_help():
 
 
 def waiting_state(comments):
-    """Return the key and text of a review the bot's notes show waiting, or None."""
+    """Return key and text of a review the bot's notes or newest summary show waiting, or None."""
     finished = finished_summary([c for c in comments if MARKER.match(c["body"])])
-    since = finished["created_at"] if finished else ""
-    until, kind = max(((m[2], m[1]) for c in comments
-                       if (m := WAITING_NOTE.match(c["body"])) and m[2] > since),
+    since, box = (finished["created_at"], finished["body"]) if finished else ("", "")
+    until, kind = max([(m[2], m[1]) for c in comments
+                       if (m := WAITING_NOTE.match(c["body"])) and m[2] > since]
+                      + [(time_up, "limit") for time_up in LIMIT_UNTIL.findall(box)],
                       default=("", ""))
     if not until:
         return None
