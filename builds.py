@@ -15,6 +15,7 @@ ABORTED = "ABORTED"
 FETCH_TIMEOUT = 60
 LOG_LIMIT = 96 * 1024 * 1024
 ERROR_WINDOW = 2000
+STAMP = re.compile(rb"^\[\d{4}-\d\d-\d\dT[\d:.]+Z\] ?", re.M)
 ERROR_CONTEXT = 12
 EXCERPT_LIMIT = 6000
 ERRORS_LIMIT = 12_000
@@ -107,11 +108,17 @@ def api(url) -> Any:
     return json.loads(fetch(url))
 
 
+def build_log(build) -> str:
+    """Fetch a Jenkins build's log up to the size limit, without the time before each line."""
+    log = fetch(build.rstrip("/") + "/consoleText", LOG_LIMIT)
+    return STAMP.sub(b"", log).decode(errors="replace")
+
+
 def failure_causes(url, files):
     """Say why each failed platform of a PR build failed, grouped by cause, shared ones not code."""
     if not PR_BUILD.fullmatch(url):
         return []
-    log = fetch(url.rstrip("/") + "/consoleText", LOG_LIMIT).decode(errors="replace")
+    log = build_log(url)
     limit = TIME_LIMIT.search(log) if TIMED_OUT.search(log) else None
     groups: dict[tuple[str, bool], dict[str, str]] = {}
     excerpts: dict[tuple[str, bool], str] = {}
@@ -240,11 +247,10 @@ def parameter(build, name):
 
 
 def platform_cause(build, files):
-    """Say why one platform build failed and whether this PR's code caused it; empty if unknown."""
+    """Say why one platform build failed and if this PR's code caused it; no text if unknown."""
     try:
         return (tests_cause(build, files) or warnings_cause(build, files)
-                or log_cause(fetch(build + "consoleText", LOG_LIMIT).decode(errors="replace"),
-                             files))
+                or log_cause(build_log(build), files))
     except (OSError, ValueError, KeyError, TypeError) as err:
         print(f"No cause for {build}: {err!r}")
         return Cause("", False)

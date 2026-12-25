@@ -319,6 +319,15 @@ class BuildTests(unittest.TestCase):
             "OSX-64": ("https://jenkins.kodi.tv/job/OSX-64/2/", "SUCCESS"),
             "TVOS": ("https://jenkins.kodi.tv/job/TVOS/5/", "")})
 
+    def test_times_before_the_lines_are_cut(self):
+        """A log reads the same with Jenkins' time before each line, one inside a line stays."""
+        log = "OSX-64: started OSX-64 #1\n\nat [2026-12-25T21:50:55.594Z] é"
+        stamped = "\n".join(f"[2026-12-25T21:50:55.594Z] {line}" for line in log.split("\n"))
+        for text in (log, stamped):
+            with mock.patch.object(builds, "fetch", return_value=text.encode()) as fetch:
+                self.assertEqual(builds.build_log(OSX), log)
+            fetch.assert_called_once_with(f"{OSX}consoleText", builds.LOG_LIMIT)
+
     def test_platforms_group_by_cause(self):
         """Platforms with one cause share a group; passed ones are left out."""
         warned = builds.Cause("over the warning limit, with 1 clang warning in this PR's files",
