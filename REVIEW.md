@@ -803,9 +803,10 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   settles something still open: a point in the discussion that the code disproves or now settles,
   or that is a preference and no defect, with the reason, a part you skipped that the verdict
   depends on, a break or a problem left for later that "Summary only" sends here, another input or place of an open finding that
-  "Already reported" sends here, a stated side effect that "Never report" sends here, a wrong
-  statement in an earlier finding that "Re-reviews" has you correct, or with `carried` one
-  sentence naming `carried.pr` as reviewed on its own. A problem you proved, whoever raised the
+  "Already reported" sends here, a stated side effect that "Never report" sends here, or a wrong
+  statement in an earlier finding that "Re-reviews" has you correct. With `carried`, never write
+  that the carried commits are another pull request's or reviewed elsewhere; the posted summary adds
+  that sentence. A problem you proved, whoever raised the
   problem, goes where "Deciding each candidate" sends it. Outside the sentences listed here it is
   never in `summary` alone, such as with the note that the problem is real but does not block.
   Never recap what the pull request does or list what you checked; "The

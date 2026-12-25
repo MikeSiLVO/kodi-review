@@ -800,6 +800,22 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(review.with_own_mark(text, ""), text.replace(f"\n\n{mark}", ""))
         self.assertEqual(review.with_own_mark(review.with_own_mark(text, ""), mark), text)
 
+    def test_the_summary_says_which_commits_were_left_out(self):
+        """The sentence closes the summary's text and goes with the mark once none are left out."""
+        for count, said in ((1, "The first commit holds earlier work, up to {}, and isn't "
+                                "reviewed here."),
+                            (3, "The first 3 commits hold earlier work, up to {}, and aren't "
+                                "reviewed here.")):
+            facts = {"commits": ["a"], "carried": {"pr": 31407, "commits": count}}
+            status = {"own": review.own_mark(facts), "left_out": review.left_out_note(facts)}
+            text = review.unlinked(review.summary_text(RESULT, status, "f" * 40, [], ""))
+            link = "[PR 31407](https://redirect.github.com/xbmc/xbmc/pull/31407)"
+            self.assertIn(f"\n{RESULT['summary']} {said.format(link)}\n\n**Next:**", text)
+            self.assertEqual(review.with_own_mark(text, status["own"]), text)
+            self.assertEqual(review.with_own_mark(text, ""),
+                             review.summary_text(RESULT, {}, "f" * 40, [], ""))
+        self.assertEqual(review.left_out_note({"commits": ["a"]}), "")
+
     def test_moved_own_mark_follows_the_commit_count(self):
         """A moved summary's own count drops with the pull request's commits and never grows."""
         body = (f"<!-- kodi-review sha={'a' * 40} -->\n### Ready\n\n"

@@ -10,7 +10,7 @@ Reviews are posted by the [kodi-review](https://github.com/apps/kodi-review) Git
 
    In the repos the relay's `AUTO_REVIEW_REPOS` lists, a pull request also gets a review without a mention when it opens, reopens, leaves draft or takes a push, unless a bot or Weblate opened it. One already reviewed goes by the push rule in step 3, and one over the size limit gets a single note saying so instead of a review. For repo-scripts and repo-plugins, see [Add-on review](#add-on-review).
 
-   A pull request whose first commits make another open pull request's whole change, such as a part of a series that carries the earlier parts squashed, is reviewed from after those commits. The other pull request must be out of draft, and the match is against its head or the commit the bot last reviewed there. The carried code gets its own review on that pull request, and the summary names it. If that pull request closes unmerged or goes back to draft, the next push here gets those commits reviewed too.
+   A pull request whose first commits make another open pull request's whole change, such as a part of a series that carries the earlier parts squashed, is reviewed from after those commits. The other pull request must be out of draft, and the match is against its head or the commit the bot last reviewed there. The carried code gets its own review on that pull request, and the summary says how many first commits it left out and up to which pull request their work goes. If that pull request closes unmerged or goes back to draft, the next push here gets those commits reviewed too.
 
    While a review runs, the pull request's description carries a 👀 reaction from the bot, removed when the run ends. Dry runs and blind replays leave it off.
 

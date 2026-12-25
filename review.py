@@ -226,6 +226,9 @@ MASTER_LINE = re.compile(r"^- \*\*Open on master:\*\* .*\n", re.M)
 AFTER_MASTER = re.compile(r"^- \*\*(?:Next|Description|Unavailable)\b", re.M)
 MASTERS_MARK = re.compile(r"\n\n<!-- kodi-review masters=[\d,]+ -->$")
 OWN_MARK = re.compile(r"\n\n<!-- kodi-review carried=(\d+) own=(\d+) -->")
+LEFT_OUT = " The first {first} earlier work, up to PR {pr}, and {verb} reviewed here."
+LEFT_OUT_NOTE = re.compile(r" The first (?:commit holds|\d+ commits hold) earlier work, up to "
+                           r"[^\n]*?, and (?:is|are)n't reviewed here\.")
 LAYOUT = 1  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
 LAYOUT_MARK = re.compile(r"\n\n<!-- kodi-review layout=\d+ -->")
 SUMMARY_FOOTER = re.compile(r"\n<sub>Reviewed up to .*?</sub>", re.S)
@@ -2615,9 +2618,18 @@ def own_mark(facts):
             if carried else "")
 
 
+def left_out_note(facts):
+    """Say which first commits a review left out as another PR's work, or nothing when none."""
+    if not (carried := facts.get("carried")):
+        return ""
+    count = carried["commits"]
+    return LEFT_OUT.format(first="commit holds" if count == 1 else f"{count} commits hold",
+                           pr=carried["pr"], verb="isn't" if count == 1 else "aren't")
+
+
 def with_own_mark(body, mark):
-    """Return the summary with its own commits mark set or cut, ahead of the masters mark."""
-    body = OWN_MARK.sub("", body)
+    """Return the summary with its own commits mark set, or cut along with the left-out note."""
+    body = OWN_MARK.sub("", body if mark else LEFT_OUT_NOTE.sub("", body))
     masters = MASTERS_MARK.search(body)
     end = masters.start() if masters else len(body)
     return f"{body[:end]}\n\n{mark}{body[end:]}" if mark else body
@@ -3251,7 +3263,8 @@ def addon_aside_fold(aside):
 def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), withdrawn=0):
     """Format the summary comment: verdict heading, Next, folds, Where it stands."""
     counted = dict(result, findings=result["findings"] + list(still_open))
-    parts = [f"### {verdict_line(counted, status)}\n{result['summary']}"]
+    said = result["summary"] + (status.get("left_out") or "")
+    parts = [f"### {verdict_line(counted, status)}\n{said}"]
     if loose:
         parts.append("Not on a changed line:\n\n" + "\n\n".join(loose))
     commits = status.get("format") or {}
@@ -3547,7 +3560,7 @@ def cmd_post():
                   format=posted_format(load_format(), head), claims=claim_lines(answers),
                   addon=standing_errors(check, answers, result),
                   standing=standing_lines(standing), meanwhile=closed_lines(meanwhile),
-                  own=own_mark(load_facts()))
+                  own=own_mark(load_facts()), left_out=left_out_note(load_facts()))
     summary = unlinked(summary_text(result, status, head, loose, scope, len(fixed), still_open,
                                     len(withdrawn)))
     for comment in inline:
