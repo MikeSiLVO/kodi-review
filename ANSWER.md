@@ -63,6 +63,12 @@ input through the code at head again before you answer.
   through those two. Otherwise do one of these:
   - Head no longer has the problem for any of them: set `fixed` to true. Leave `reply` empty unless
     the comment asks something else; then answer only that.
+  - The finding is `Minor`, head no longer has the problem for any input or place that the finding's
+    own text names, and you found another input or place that still has it: set `fixed` to true as
+    well. In `reply`, give each such input or place and its wrong result in one sentence, and say
+    that it doesn't keep the finding open. An earlier answer of yours that named it as a reason to
+    keep the finding open changes nothing here. When that input or place would be a `Moderate` or
+    `Serious` problem by itself, the next item applies instead.
   - The change is in head, and head still has the problem for one: leave `fixed` false. Say in
     `reply` which input still goes wrong, the code that shows it and what would close it, and name
     the cases the change did fix.

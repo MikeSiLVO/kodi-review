@@ -346,7 +346,12 @@ that finding just because the cause is the same. The finding's `status` decides,
 leaves it: a `recheck` one counts as `open` when you list it in `stands`, and as `resolved` when
 you list it in none of `fixed`, `withdrawn` and `stands`.
 - `fixed` or `withdrawn`: the candidate is new. When it becomes a finding, its `problem` names only
-  what still goes wrong;
+  what still goes wrong. A `fixed` finding that is `Minor` differs when the candidate is `Minor`
+  too: take the candidate through "2. Prove each one" first. If it holds and the `wanted` exit in
+  step 3 does not apply, it goes to `summary`, in one sentence with the input and its wrong result,
+  and leaves `verdict` and `next_step` as they would be without it. When an answer of yours in the
+  finding's `answers`, or `last-review.md`, already names it, it goes to `dropped` as `covered`
+  instead, with `proof` giving the finding's `id`;
 - `open`: take the candidate through "2. Prove each one" first. If it holds and the `wanted` exit
   in step 3 does not apply, it goes to `summary`, in one sentence with the input and its wrong
   result, on each review until the finding is settled: the author fixes only the cases the posted
@@ -610,7 +615,9 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
 - A change that fixes one of your findings gets every check new code gets, the description's
   promises included, even when it is the fix you suggested. Judge it against the problem the
   finding describes, not against your fix text: a head that matches your fix still has the
-  problem if any case of it remains. Look for that case also outside the lines the fix changed,
+  problem if any case of it remains. For a `Minor` finding, only the inputs and places its own text
+  names are such cases; "Already reported" says where another one goes. Look for a remaining case
+  also outside the lines the fix changed,
   in every other branch or caller that produces the finding's wrong result. When the fix guards
   only one order of a check that runs either way (A matched against B, or B against A), trace the
   other order with the finding's input.
@@ -809,8 +816,8 @@ hold.
 ## The rest of the result
 
 - `summary`: one or two sentences giving the reason for the verdict. With no findings, no
-  `prior.json` finding still open, nothing in `stands`, no stated side effect and no problem left
-  for later to name, open with exactly "No problems found in this change."; it can be the whole
+  `prior.json` finding still open, nothing in `stands`, no stated side effect, no other input or
+  place of a fixed `Minor` finding and no problem left for later to name, open with exactly "No problems found in this change."; it can be the whole
   summary.
   Otherwise say what the problem is, or the worst ones when there are several. Never write how
   many problems there are, such as "Two problems remain.": the heading above your text has the
@@ -818,8 +825,8 @@ hold.
   there are no blocking problems or no other blocking problems: the reader is left to guess which problems do not block. Add a sentence only when it
   settles something still open: a point in the discussion that the code disproves or now settles,
   or that is a preference and no defect, with the reason, a part you skipped that the verdict
-  depends on, a break or a problem left for later that "Summary only" sends here, another input or place of an open finding that
-  "Already reported" sends here, a stated side effect that "Never report" sends here, or a wrong
+  depends on, a break or a problem left for later that "Summary only" sends here, another input or place of an open finding or of a
+  fixed `Minor` one that "Already reported" sends here, a stated side effect that "Never report" sends here, or a wrong
   statement in an earlier finding that "Re-reviews" has you correct. With `carried`, never write
   that the carried commits are another pull request's or reviewed elsewhere; the posted summary adds
   that sentence. A problem you proved, whoever raised the
@@ -942,7 +949,8 @@ hold.
   as its own first commit, so Kodi 22 can take the fix alone, unless the commit messages in
   `pr.json` show the fix already in a commit of its own.
 - `fixed`: the `id` of each `prior.json` finding, open or with `recheck` true, that the code at
-  head no longer has. Check each one in the code; leave it out when unsure. When head still has
+  head no longer has; for a `Minor` finding, one that head no longer has for any input or place its
+  own text names. Check each one in the code; leave it out when unsure. When head still has
   the problem for one of the finding's inputs and only something outside the tree decides whether
   that input arrives (holding a button now works only on a device that resends its report), the
   finding is not fixed: leave its `id` out. While that finding is open or in `stands`, count it in
