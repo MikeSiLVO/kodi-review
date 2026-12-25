@@ -3,8 +3,9 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import worker, { actionsClaims, changedMasters, finishedBuilds, followUp, newReactions,
-  resumeWaiting, routed, sweepDue, tierDay, track, trigger, verify } from "./worker.mjs";
+import worker, { actionsClaims, changedMasters, closedFeedback, finishedBuilds, followUp,
+  newReactions, resumeWaiting, routed, sweepDue, tierDay, track, trigger,
+  verify } from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
 const ENV = { WEBHOOK_SECRET: "s3cret", DISPATCH_TOKEN: "t", BOT_REPO: "MikeSiLVO/kodi-review",
@@ -1113,6 +1114,27 @@ test("add-on and skin checks are stored, a skin check on an issue too, until it 
     assert.deepEqual(open(), [8, 497]);
     assert.equal(await track("issues", closing("edited"), REPOS, db), false);
   });
+
+test("a closing thread asks for the feedback job only with a 👎 on it", async () => {
+  const db = store();
+  const event = (action, number = 8) => ({ action, repository: { full_name: "xbmc/xbmc" },
+    pull_request: { number } });
+  const ask = (name, payload, repos = REPOS) => closedFeedback(name, payload, repos, db);
+  await track("pull_request_review_comment", postedFinding(11), REPOS, db);
+  const react = (reaction) => db.sqlite.prepare("INSERT INTO seen VALUES (11, ?, 'dev')")
+    .run(reaction);
+  react("up");
+  assert.equal(await ask("pull_request", event("closed")), null);
+  react("down");
+  assert.deepEqual(await ask("pull_request", event("closed")),
+    { repo: "xbmc/xbmc", pr: "8", kind: "closed" });
+  assert.deepEqual(await ask("issues", { action: "closed", repository: { full_name: "xbmc/xbmc" },
+    issue: { number: 8 } }), { repo: "xbmc/xbmc", pr: "8", kind: "closed" });
+  assert.equal(await ask("pull_request", event("closed", 9)), null);
+  assert.equal(await ask("pull_request", event("reopened")), null);
+  assert.equal(await ask("issue_comment", event("closed")), null);
+  assert.equal(await ask("pull_request", event("closed"), []), null);
+});
 
 test("feedback opening a comment is a command for anyone, closed threads and skin issues too",
   () => {

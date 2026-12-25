@@ -593,6 +593,17 @@ export async function track(event, payload, allowed, db) {
   return false;
 }
 
+/** Return the feedback job's inputs when a thread that got a 👎 closes, else null. */
+export async function closedFeedback(event, payload, allowed, db) {
+  const repo = payload.repository?.full_name;
+  if (!["pull_request", "issues"].includes(event) || payload.action !== "closed"
+      || !allowed.includes(repo)) return null;
+  const { number } = payload.pull_request ?? payload.issue;
+  const down = await db.prepare("SELECT 1 FROM findings JOIN seen USING (comment) "
+    + "WHERE repo = ? AND pr = ? AND reaction = 'down' LIMIT 1").bind(repo, number).first();
+  return down ? { repo, pr: String(number), kind: "closed" } : null;
+}
+
 /** Resume longest due review; end a push's wait, move a note's on; drop due ones at 3 starts. */
 export async function resumeWaiting(db, send, now = Date.now()) {
   const { results: spent } = await db.prepare(
@@ -850,6 +861,19 @@ function dispatch(env, workflow, inputs) {
   });
 }
 
+/** Track a delivery in the store, and start the feedback job for a closed thread with a 👎. */
+async function trackDelivery(event, payload, allowed, env, label) {
+  try {
+    if (await track(event, payload, allowed, env.DB)) console.log(`${label}: tracked`);
+    const closed = await closedFeedback(event, payload, allowed, env.DB);
+    if (!closed) return;
+    const reply = await dispatch(env, "feedback.yml", closed);
+    console.log(`${label}: feedback job ${reply.ok ? "started" : "not started"}, ${reply.status}`);
+  } catch (err) {
+    console.log(`${label}: not tracked, ${err}`);
+  }
+}
+
 export default {
   /** Each minute start waits and refreshes, poll reactions; daily sweep; else redeliver. */
   async scheduled(controller, env) {
@@ -899,11 +923,7 @@ export default {
     const skinRepos = (env.SKIN_REPOS || "").split(/\s+/);
     const addonRepos = (env.ADDON_REPOS || "").split(/\s+/);
     const autoRepos = (env.AUTO_REVIEW_REPOS || "").split(/\s+/);
-    try {
-      if (env.DB && await track(event, payload, allowed, env.DB)) console.log(`${label}: tracked`);
-    } catch (err) {
-      console.log(`${label}: not tracked, ${err}`);
-    }
+    if (env.DB) await trackDelivery(event, payload, allowed, env, label);
     const asked = trigger(event, payload, allowed, skinRepos, addonRepos);
     const runs = asked ? [asked] : await followUp(event, payload, allowed,
       (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos, autoRepos, env.DB);

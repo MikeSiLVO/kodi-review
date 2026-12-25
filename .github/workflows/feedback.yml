@@ -12,15 +12,15 @@ on:
         required: true
         type: string
       comment:
-        description: "Set by the relay: the finding's review comment id, the check's or summary's comment id, or a feedback command as issue/ID or review/ID"
-        required: true
+        description: "Set by the relay: the finding's review comment id, the check's or summary's comment id, or a feedback command as issue/ID or review/ID; empty when the thread closed"
+        required: false
         type: string
       login:
-        description: "Set by the relay: who gave the 👎 or sent the feedback command"
-        required: true
+        description: "Set by the relay: who gave the 👎 or sent the feedback command; empty when the thread closed"
+        required: false
         type: string
       kind:
-        description: "Set by the relay: check for a check or summary comment, feedback for a feedback command, else a finding"
+        description: "Set by the relay: check for a check or summary comment, feedback for a feedback command, closed for a closed thread, else a finding"
         required: false
         type: string
 
@@ -89,7 +89,7 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
 
-      - name: Log a team or author 👎 or feedback command and ask them why
+      - name: Log a 👎 or feedback command and ask why, or close a closed thread's unexplained 👎
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || steps.skin_app.outputs.token }}
           ISSUE_TOKEN: ${{ github.token }}

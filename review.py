@@ -545,6 +545,10 @@ FEEDBACK_LABEL = "feedback"
 ISSUE_LOGIN = "github-actions[bot]"
 CLAIM = re.compile(r"^<!-- feedback-by \S+ (\S+) -->\n\1 sent feedback on [^\n]*\n\n(.*?)\n\n"
                    r"https://redirect\.github\.com/", re.M | re.S)
+ASKED_WHY = re.compile(r"^<!-- feedback-by \S+ (\S+) -->\n\1 gave 👎 to [^\n]* I (?:asked them|had "
+                       r"already asked) why in the ", re.M)
+FEEDBACK_KEY = re.compile(r"^<!-- feedback \S+#(summary|check)?(\d+) -->")
+UNEXPLAINED_CLOSE = "No reason was given for this 👎 before {} {} {} was {}."
 ANSWER_MARKER = "<!-- kodi-review feedback answer -->"
 CLAIM_VERDICTS = {"holds": "holds.", "partly": "partly holds.", "wrong": "doesn't hold.",
                   "unclear": "can't be settled from this pull request's code."}
@@ -6284,9 +6288,10 @@ def refresh_kept_code(reviewed, mark=None):
 
 
 def cmd_feedback():
-    """Log a team or author 👎 or feedback command in an issue; ask why once after a 👎."""
-    if os.environ.get("FEEDBACK_KIND") == "feedback":
-        log_command_feedback()
+    """Log a 👎 and ask why once, log a feedback command, or close unexplained 👎 issues."""
+    if handler := {"feedback": log_command_feedback,
+                   "closed": close_unexplained}.get(os.environ.get("FEEDBACK_KIND", "")):
+        handler()
         return
     login, number = os.environ["REACTOR"], int(os.environ["FINDING"])
     thread = request("GET", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}")
@@ -6406,6 +6411,44 @@ def log_comment_feedback(login, number, thread, team):
         ask = COMMAND_ASK_LINKED.format(login, name.lower(), link)
     request("POST", f"/repos/{REPO}/issues/{pr}/comments",
             {"body": f"{FEEDBACK_ASKED.format(number)}\n{ask}"})
+
+
+def close_unexplained():
+    """Close with a comment the thread's 👎 issues whose people were asked why and never said."""
+    repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["ISSUE_TOKEN"]
+    pr = os.environ["FORK_PR"]
+    every = request("GET", f"/repos/{repo}/issues?state=open&per_page=100", token=token)
+    issues = [i for i in every if feedback_by(pr) in (i.get("body") or "")]
+    if not issues:
+        skip_run("No open feedback issue.")
+    thread = request("GET", f"/repos/{REPO}/issues/{pr}")
+    noun, pull = thread_noun(thread), thread.get("pull_request")
+    if thread["state"] != "closed":
+        skip_run(f"The {noun} is open again.")
+    said = list(paged(f"/repos/{REPO}/issues/{pr}/comments"))
+    if pull:
+        said += paged(f"/repos/{REPO}/pulls/{pr}/comments")
+    ended = "merged" if pull and pull.get("merged_at") else "closed"
+    for issue in issues:
+        path = f"/repos/{repo}/issues/{issue['number']}"
+        posts = [issue, *request("GET", f"{path}/comments?per_page=100", token=token)]
+        if all(never_explained(p, issue, said) for p in posts):
+            text = UNEXPLAINED_CLOSE.format(REPO, noun, pr, ended)
+            request("POST", f"{path}/comments", {"body": text}, token=token)
+            request("PATCH", path, {"state": "closed", "state_reason": "not_planned"}, token=token)
+
+
+def never_explained(post, issue, said):
+    """Whether a feedback post logs a 👎 whose giver was asked why and wrote nothing there since."""
+    asked = ASKED_WHY.search(post.get("body") or "")
+    key = FEEDBACK_KEY.match(issue["body"])
+    if not asked or not key or (post.get("user") or {}).get("login") != ISSUE_LOGIN:
+        return False
+    # a check or summary has no thread, its answers sit in the conversation
+    thread = None if key[1] else int(key[2])
+    return not any((c.get("user") or {}).get("login") == asked[1]
+                   and c.get("in_reply_to_id") == thread and c["created_at"] > post["created_at"]
+                   for c in said)
 
 
 def command_text(body):

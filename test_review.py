@@ -6000,6 +6000,84 @@ class FeedbackTests(unittest.TestCase):
                                                 {"content": "confused"}))
 
 
+class CloseUnexplainedTests(unittest.TestCase):
+    """Closing 👎 issues once their pull request closes and nobody said why."""
+
+    ISSUES = "/repos/MikeSiLVO/kodi-review/issues"
+
+    def thumb(self, number, key, note="I asked them why in the thread.", login="dev"):
+        """An open issue the bot logged for a 👎."""
+        body = (f"<!-- feedback xbmc/xbmc#{key} -->\n<!-- feedback-by xbmc/xbmc#7 {login} -->\n"
+                f"{login} gave 👎 to a finding on xbmc/xbmc PR 7. {note}\n\nText.")
+        return {"number": number, "body": body, "user": {"login": review.ISSUE_LOGIN},
+                "created_at": "2026-01-02T00:00:00Z"}
+
+    def close(self, issues, posts=(), talk=(), replies=(), thread=None):
+        """Run the job for a closed pull request; return the writes and the exit code."""
+        thread = thread or {"state": "closed", "pull_request": {"merged_at": "2026-01-05"}}
+
+        def answer(_method, path, _body=None, **_kwargs):
+            if "/issues?" in path:
+                return list(issues)
+            return thread if path == "/repos/xbmc/xbmc/issues/7" else list(posts)
+
+        env = {"FORK_PR": "7", "ISSUE_TOKEN": "issues", "FEEDBACK_KIND": "closed",
+               "GITHUB_REPOSITORY": "MikeSiLVO/kodi-review", "FINDING": "", "REACTOR": ""}
+        code = None
+        with mock.patch.object(review, "request", side_effect=answer) as request, \
+                mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                mock.patch.object(review, "paged", side_effect=lambda path: list(
+                    replies if "/pulls/" in path else talk)), mock.patch.dict(os.environ, env):
+            try:
+                review.cmd_feedback()
+            except SystemExit as stop:
+                code = stop.code
+        return [c.args for c in request.call_args_list if c.args[0] != "GET"], code
+
+    def test_an_unexplained_thumbs_down_is_closed_as_not_planned(self):
+        """The issue says that no reason came before the merge or close, then closes."""
+        done = {"state": "closed", "state_reason": "not_planned"}
+        shut = {"state": "closed", "pull_request": {"merged_at": None}}
+        for thread, end in ((None, "merged"), (shut, "closed")):
+            calls, code = self.close([self.thumb(4, "5"), {"number": 9, "body": "Other."}],
+                                     thread=thread)
+            text = f"No reason was given for this 👎 before xbmc/xbmc PR 7 was {end}."
+            self.assertEqual((calls, code), (
+                [("POST", f"{self.ISSUES}/4/comments", {"body": text}),
+                 ("PATCH", f"{self.ISSUES}/4", done)], None))
+
+    def test_a_word_from_the_person_keeps_the_issue(self):
+        """A finding's issue stays for a later reply in its thread, a summary's for a comment."""
+        said = {"user": {"login": "dev"}, "created_at": "2026-01-03T00:00:00Z", "body": "Wrong."}
+        both = [self.thumb(4, "5"), self.thumb(5, "summary6")]
+        closed = [c[1] for c in self.close(both, talk=[said])[0]]
+        self.assertEqual(closed, [f"{self.ISSUES}/4/comments", f"{self.ISSUES}/4"])
+        closed = [c[1] for c in self.close(both, replies=[dict(said, in_reply_to_id=5)])[0]]
+        self.assertEqual(closed, [f"{self.ISSUES}/5/comments", f"{self.ISSUES}/5"])
+        earlier = dict(said, in_reply_to_id=5, created_at="2026-01-01T00:00:00Z")
+        other = dict(said, in_reply_to_id=5, user={"login": "else"})
+        self.assertEqual(len(self.close(both[:1], replies=[earlier, other])[0]), 2)
+
+    def test_only_an_asked_thumbs_down_is_closed(self):
+        """Feedback with text, a 👎 nobody was asked about or a person's note keeps the issue."""
+        issue = self.thumb(4, "5")
+        claim = dict(issue, body="<!-- feedback-by xbmc/xbmc#7 dev -->\ndev sent feedback on "
+                                 "xbmc/xbmc PR 7.\n\n> Wrong.\n\nhttps://redirect.github.com/x")
+        note = dict(issue, body="Looks right to me.", user={"login": "MikeSiLVO"})
+        for post in (claim, note):
+            self.assertEqual(self.close([issue], posts=[post]), ([], None))
+        for text in ("They had already replied in the thread.", "The finding was already fixed."):
+            self.assertEqual(self.close([self.thumb(4, "5", text)]), ([], None))
+        second = self.thumb(4, "5", "I had already asked why in the thread.", "other")
+        self.assertEqual(len(self.close([issue], posts=[second])[0]), 2)
+
+    def test_nothing_to_close_or_open_again_is_skipped(self):
+        """The run ends as skipped without an open issue or on a reopened pull request."""
+        self.assertEqual(self.close([]), ([], review.SKIP_EXIT))
+        again = {"state": "open", "pull_request": {}}
+        self.assertEqual(self.close([self.thumb(4, "5")], thread=again), ([], review.SKIP_EXIT))
+
+
 class RefreshTests(unittest.TestCase):
     """Fitting a posted summary to the pull request as it stands now."""
 
