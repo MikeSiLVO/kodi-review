@@ -2513,14 +2513,15 @@ def refitted(result, meanwhile, left) -> dict:
                      "summary": f"{SETTLED_SUMMARY}\n\n{closed_fold(SETTLED_FOLD, before)}"}
 
 
-def finding_spots(prior, fixed, statuses=("open",)):
-    """Map each unfixed earlier finding's file and line to its severity, open ones by default."""
-    spots = {}
+def open_severities(prior, settled):
+    """List the severity of each earlier finding still open, threads with the same one once."""
+    found = {}
     for f in prior:
-        m = PRIOR_SEVERITY.match(f.get("finding") or "")
-        if m and f.get("status", "open") in statuses and f.get("id") not in fixed:
-            spots.setdefault((f.get("path"), f.get("line")), m.group(1))
-    return spots
+        text = f.get("finding") or ""
+        m = PRIOR_SEVERITY.match(text)
+        if m and f.get("status", "open") == "open" and f.get("id") not in settled:
+            found[(f.get("path"), f.get("line"), text.split("\n", 1)[0])] = m.group(1)
+    return list(found.values())
 
 
 def load_status():
@@ -3579,15 +3580,10 @@ def cmd_post():
     withdrawn = withdrawn_findings(prior, result, listed, fixed)
     settled = fixed + list(withdrawn)
     standing = standing_findings(prior, result, settled)
-    spots = finding_spots(prior, fixed, ("open", "withdrawn", "accepted", "resolved"))
-    rank = SEVERITIES.index
-    result = dict(result, findings=[
-        f for f in result["findings"] if (f["path"], f["line"]) not in spots
-        or rank(f["severity"]) < rank(spots[(f["path"], f["line"])])])
     inline, loose = place_findings(result["findings"], comment_lines(result["findings"]))
     scope = (MESSAGES_SCOPE if (RUN_DIR / "messages.md").exists()
              else CHANGES_SCOPE if (RUN_DIR / "new.diff").exists() else "")
-    still_open = [{"severity": severity} for severity in finding_spots(prior, settled).values()]
+    still_open = [{"severity": severity} for severity in open_severities(prior, settled)]
     still_open += [{"severity": f["severity"]} for f in standing]
     result = refitted(result, meanwhile, result["findings"] + still_open)
     answers = claim_answers(result)

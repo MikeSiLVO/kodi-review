@@ -2762,17 +2762,14 @@ class SettledMeanwhileTests(unittest.TestCase):
         self.assertIn(review.CLOSED_MEANWHILE, body)
 
 
-class RepeatTests(unittest.TestCase):
-    """New findings at a spot an earlier finding still holds."""
+class SameLineTests(unittest.TestCase):
+    """New findings at a line an earlier finding already has."""
 
-    def test_repeat_dropped_and_counted_once(self):
-        """A repeat at an open spot is not posted, and duplicate open threads count once."""
-        prior = [{"id": "T1", "path": "a.cpp", "line": 2, "finding": "**Serious: Old**"},
-                 {"id": "T2", "path": "a.cpp", "line": 2, "finding": "**Serious:** Older"}]
-        repeat = {"path": "a.cpp", "line": 2, "severity": "Serious", "title": "Again",
-                  "problem": "Same.", "fix": "Same."}
-        other = dict(repeat, line=3, severity="Moderate", title="New")
-        result = dict(RESULT, verdict="Needs more work", findings=[repeat, other])
+    def post(self, prior):
+        """Post a new Minor finding at line 2 over earlier ones; the lines and summary posted."""
+        new = {"path": "a.cpp", "line": 2, "severity": "Minor", "title": "New",
+               "problem": "Another problem.", "fix": "Fix."}
+        result = dict(RESULT, verdict="Merge after small fixes", findings=[new])
         files = [{"filename": "a.cpp", "patch": "@@ -1,2 +1,3 @@\n x\n+y\n+z"}]
         with mock.patch.object(review, "summary_comments", return_value=[]), \
                 mock.patch.object(review, "changed_files", return_value=files), \
@@ -2783,55 +2780,26 @@ class RepeatTests(unittest.TestCase):
                                              "RESULT": json.dumps(result)}):
             review.cmd_post()
         posted = request.call_args_list[0].args[2]["comments"]
-        self.assertEqual([c["line"] for c in posted], [3])
-        summary = request.call_args_list[1].args[2]["body"]
-        self.assertIn("### Needs more work · 2 problems (1 Serious, 1 Moderate)", summary)
-        self.assertIn("- **Earlier findings:** 1 still open\n", summary)
+        return [c["line"] for c in posted], request.call_args_list[1].args[2]["body"]
 
-    def test_settled_spot_holds_without_counting(self):
-        """An accepted finding blocks a repeat at its spot, uncounted; a fixed one does neither."""
-        prior = [{"id": "T1", "path": "a.cpp", "line": 2, "status": "accepted",
-                  "finding": "**Moderate: Old**"},
-                 {"id": "T2", "path": "a.cpp", "line": 3, "status": "fixed",
-                  "finding": "**Moderate: Gone**"}]
-        repeat = {"path": "a.cpp", "line": 2, "severity": "Moderate", "title": "Again",
-                  "problem": "Same.", "fix": "Same."}
-        new = dict(repeat, line=3, title="New")
-        result = dict(RESULT, verdict="Needs more work", findings=[repeat, new])
-        files = [{"filename": "a.cpp", "patch": "@@ -1,2 +1,3 @@\n x\n+y\n+z"}]
-        with mock.patch.object(review, "summary_comments", return_value=[]), \
-                mock.patch.object(review, "changed_files", return_value=files), \
-                mock.patch.object(review, "load_prior", return_value=prior), \
-                mock.patch.object(review, "pr_threads", return_value=[]), \
-                mock.patch.object(review, "request") as request, \
-                mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
-                                             "RESULT": json.dumps(result)}):
-            review.cmd_post()
-        posted = request.call_args_list[0].args[2]["comments"]
-        self.assertEqual([c["line"] for c in posted], [3])
-        summary = request.call_args_list[1].args[2]["body"]
-        self.assertIn("· 1 problem (Moderate)", summary)
-        self.assertNotIn("still open", summary)
+    def test_posted_whatever_the_earlier_status(self):
+        """A new finding is posted at a settled finding's line, and only it counts."""
+        for status in ("fixed", "withdrawn", "accepted", "resolved"):
+            with self.subTest(status):
+                lines, summary = self.post([{"id": "T1", "path": "a.cpp", "line": 2,
+                                             "status": status, "finding": "**Moderate: Old**"}])
+                self.assertEqual(lines, [2])
+                self.assertIn("### Merge after small fixes · 1 problem (Minor)", summary)
+                self.assertNotIn("still open", summary)
 
-    def test_worse_finding_kept(self):
-        """A new finding more severe than the open one at its spot is kept and posted."""
-        prior = [{"id": "T1", "path": "a.cpp", "line": 2, "finding": "**Moderate: Old**"}]
-        worse = {"path": "a.cpp", "line": 2, "severity": "Serious", "title": "Crash",
-                 "problem": "Worse.", "fix": "Fix."}
-        result = dict(RESULT, verdict="Needs more work", findings=[worse])
-        files = [{"filename": "a.cpp", "patch": "@@ -1,2 +1,3 @@\n x\n+y\n+z"}]
-        with mock.patch.object(review, "summary_comments", return_value=[]), \
-                mock.patch.object(review, "changed_files", return_value=files), \
-                mock.patch.object(review, "load_prior", return_value=prior), \
-                mock.patch.object(review, "pr_threads", return_value=[]), \
-                mock.patch.object(review, "request") as request, \
-                mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40, "FORK_PR": "7",
-                                             "RESULT": json.dumps(result)}):
-            review.cmd_post()
-        posted = request.call_args_list[0].args[2]["comments"]
-        self.assertEqual([c["line"] for c in posted], [2])
-        summary = request.call_args_list[1].args[2]["body"]
-        self.assertIn("2 problems (1 Serious, 1 Moderate)", summary)
+    def test_open_findings_counted_each(self):
+        """Two open findings at one line both count, two threads with the same one count once."""
+        old = {"path": "a.cpp", "line": 2, "finding": "**Serious: Old**\n\nText."}
+        lines, summary = self.post([dict(old, id="T1"), dict(old, id="T2"),
+                                    dict(old, id="T3", finding="**Moderate: Other**")])
+        self.assertEqual(lines, [2])
+        self.assertIn("### Needs more work · 3 problems (1 Serious, 1 Moderate, 1 Minor)", summary)
+        self.assertIn("- **Earlier findings:** 2 still open\n", summary)
 
 
 class UsageTests(unittest.TestCase):
