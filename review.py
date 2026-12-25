@@ -5899,7 +5899,7 @@ def with_settled(body, summaries):
 
 
 def refreshed_settled(body, since):
-    """Return the summary with newly settled findings listed and off its count and verdict."""
+    """Return the summary with newly settled findings listed, off its counts, heading redone."""
     told = CLOSED_FOLD.search(body)
     new = [f for f in since if f"#discussion_r{f['comment']})" not in (told[0] if told else "")]
     heading = VERDICT_HEADING.search(body)
@@ -5910,15 +5910,23 @@ def refreshed_settled(body, since):
     left = list((Counter(left) - Counter(f["finding"][2:].split(":", 1)[0] for f in new))
                 .elements())
     body = with_fewer_open(CLOSED_FOLD.sub("", body), sum(f["older"] for f in new))
-    verdict, ahead = heading[1], SETTLED_NEXT
-    if verdict in FIX_VERDICTS and left:
-        verdict = FIX_VERDICTS[any(s != "Minor" for s in left)]
-    elif verdict in FIX_VERDICTS:
-        verdict, ahead = clear_verdict(reviewed_sha([{"body": body}]))
+    verdict, ahead = settled_heading(heading[1], left, reviewed_sha([{"body": body}]))
     body = VERDICT_HEADING.sub(lambda _: f"### {verdict}{problem_count(left)}", body, count=1)
     if verdict in ("Ready to merge", UNREAD_VERDICT):
         body = with_all_settled(body, ahead)
     return with_closed(body, closed_lines(since), CLOSED_SINCE)
+
+
+def settled_heading(verdict, left, sha):
+    """Verdict and Next that fit the findings left; an add-on's changes only for unread code."""
+    if verdict not in FIX_VERDICTS or left and REPO in ADDON_REPOS:
+        return verdict, SETTLED_NEXT
+    if left:
+        return FIX_VERDICTS[any(s != "Minor" for s in left)], SETTLED_NEXT
+    fitting = clear_verdict(sha)
+    # an add-on's verdict can rest on a team request too
+    held = REPO in ADDON_REPOS and fitting[0] != UNREAD_VERDICT
+    return (verdict, SETTLED_NEXT) if held else fitting
 
 
 def closed_lines(findings):
@@ -5985,7 +5993,7 @@ def finished_summary(comments=None):
 
 
 def cmd_refresh():
-    """Refresh status, builds; off add-ons labels, settled findings; first failure: model files."""
+    """Refresh status, builds, settled findings, off add-ons labels; first failure: model files."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     summaries = summary_comments()
     summary = finished_summary(summaries)
@@ -5993,12 +6001,12 @@ def cmd_refresh():
         print("No finished review to update.")
         return
     labels = [label["name"] for label in pr["labels"]]
-    body = old = summary["body"]
+    old = summary["body"]
+    body = with_settled(old, summaries[:summaries.index(summary) + 1])
     by_team = False
     if REPO not in ADDON_REPOS:
         problems = rule_problems(pr)
         by_team = labels_by_team(pr, problems, old)
-        body = with_settled(old, summaries[:summaries.index(summary) + 1])
         body = refreshed_summary(body, problems, labels, by_team)
     reviews = writer_reviews(review_status(pr))
     body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews, by_team)

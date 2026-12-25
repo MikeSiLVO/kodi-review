@@ -6503,6 +6503,22 @@ class RefreshTests(unittest.TestCase):
                     self.assertIn(f"\n### {verdict}\n{review.SINCE_SUMMARY}\n", done)
                     self.assertIn(f"**Next:** {ahead}\n", done)
 
+    def test_an_addon_verdict_changes_only_while_newer_code_waits(self):
+        """Closed findings come off an add-on's count; its verdict changes only for unread code."""
+        two = self.reviewed("### Needs more work · 2 problems (1 Serious, 1 Moderate)")
+        first, second = self.settled(1, "Moderate"), self.settled(2, "Serious", status="fixed")
+        for since, unchanged, heading in (
+                ([first], False, "Needs more work · 1 problem (Serious)\nIt leaks."),
+                ([first, second], True, "Needs more work\nIt leaks."),
+                ([first, second], False, f"{review.UNREAD_VERDICT}\n{review.SINCE_SUMMARY}")):
+            with self.subTest(heading=heading), mock.patch.dict(os.environ, {"FORK_PR": "7"}), \
+                    mock.patch.object(review, "REPO", "xbmc/repo-scripts"), \
+                    mock.patch.object(review, "code_unchanged", return_value=unchanged):
+                done = review.refreshed_settled(two, since)
+                self.assertIn(f"\n### {heading}\n", done)
+                self.assertIn(f"{len(since)} finding", done)
+                self.assertIn(review.CLOSED_SINCE, done)
+
     def test_settled_since_reads_the_edit_time(self):
         """Only findings settled after the summary was posted count, an older review's marked."""
         def thread(number, note, edited, created="2026-01-03T01:00:00Z"):
