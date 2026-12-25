@@ -6159,12 +6159,13 @@ class RefreshTests(unittest.TestCase):
         request.assert_not_called()
 
     def test_next_drops_what_is_done(self):
-        """An approval ends an ask for a review, a merged original the ask to merge it first."""
+        """Asks for a review, for the tier's wait or for a master PR go once each is met."""
         settled, merge, tier = review.SETTLED_NEXT, review.MERGE_NEXT, review.TIER_NEXT
         patch = "The author applies the patch above."
         ask = "A build system maintainer can review and merge it."
         more = "A video maintainer reviews this, then the author opens the backport."
         named = "CrystalP reviews the new test."
+        waits_on = "A windowing maintainer merges this once its tier allows it."
         link = "[PR 7](https://redirect.github.com/xbmc/xbmc/pull/7)"
         after = f"A GUI maintainer reviews this and merges it after {link} has been merged."
         along = f"A team member merges this along with {link}."
@@ -6175,6 +6176,7 @@ class RefreshTests(unittest.TestCase):
                 ("", "", 1, f"{patch} {ask}", f"{patch} {merge}"),
                 (" once its wait is over", "", 1, "A video maintainer reviews this.", tier),
                 (" once a tier is set", "", 1, "A maintainer for networking reviews this.", tier),
+                ("", "", 1, waits_on, merge), (" once its wait is over", "", 1, waits_on, waits_on),
                 (" once it's approved", "", 1, ask, ask),
                 (" once the design is agreed", "", 2, ask, ask),
                 ("", "", 1, settled, merge), (" once it's approved", "", 0, tier, settled),

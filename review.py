@@ -426,6 +426,7 @@ SETTLED_SUMMARY = "Nothing from my earlier reviews is left open."
 SETTLED_NEXT = "A maintainer can review and merge this."
 MERGE_NEXT = "A maintainer can merge this."
 TIER_NEXT = "A maintainer merges this once its tier allows it."
+NEXT_TIER = r"(?:An?|The) [^.,;]* merges this once its tier allows it\."
 # a comma or semicolon brings another step
 NEXT_REVIEW = (r"(?:An?|The) [^.,;]*\b(?:maintainer|reviewer|team member)s? "
                r"(?:(?:for|of|in) [^.,;]* )?(?:can )?reviews?\b[^.,;]*\.")
@@ -5677,7 +5678,7 @@ def refreshed_carried(body):
 
 
 def refreshed_next(body, approvals):
-    """Return a ready summary, its Next fit to whether it's approved and its master PR merged."""
+    """Return a ready summary, its Next fit to whether it's approved, its waits and master PR."""
     heading, line = READY_HEADING.search(body), NEXT_PARAGRAPH.search(body)
     if not heading or not line:
         return body
@@ -5687,7 +5688,7 @@ def refreshed_next(body, approvals):
              else TIER_NEXT if tiers.TIME in waits or TIER_LABEL_WAIT in waits else MERGE_NEXT)
     stale = [f"(?:{'|'.join(map(re.escape, (SETTLED_NEXT, MERGE_NEXT, TIER_NEXT)))})"]
     if approved:
-        stale.append(NEXT_REVIEW)
+        stale += [NEXT_REVIEW, *([NEXT_TIER] if ahead == MERGE_NEXT else [])]
     if merged:
         stale.append(rf"(?=.*\bPR {merged[1]}\b)(?=.*\b(?:once|after|first|until|when)\b)[^;]*")
     start, _, said = line[0].partition("**Next:** ")
