@@ -68,8 +68,12 @@ These files in `.kodi-review-run/` were prepared for you:
 - `lib/`: library source at the version Kodi's depends build pins on the base branch: FFmpeg in
   `lib/ffmpeg-<version>/`, when the diff calls FFmpeg; libbluray in `lib/libbluray-<version>/`,
   when the diff calls libbluray or touches `DVDInputStreamBluray.*`; libnfs in
-  `lib/libnfs-libnfs-<version>/`, when the diff calls libnfs or touches `xbmc/filesystem/NFS*`.
-  Each of the three is also there when the diff touches its folder under `tools/depends/target/`.
+  `lib/libnfs-libnfs-<version>/`, when the diff calls libnfs or touches `xbmc/filesystem/NFS*`;
+  libdvdnav in `lib/libdvdnav-<version>/` and libdvdread, which libdvdnav reads discs with, in
+  `lib/libdvdread-<version>/`, both when the diff calls libdvdnav or touches
+  `DVDInputStreamNavigator.*`, `DllDvdNav.h` or `DVDStateSerializer.*`.
+  Each is also there when the diff touches its folder under `tools/depends/target/`, and either DVD
+  library's folder brings both.
   The source is without the patches that folder holds, and when the diff changes the pinned
   version, it is the old version and proves nothing about the new one.
   The Linux kernel's DRM core and headers are in `lib/linux-<tag>/`, only when the diff touches

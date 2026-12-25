@@ -4892,7 +4892,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][-1], "repos/o/bot/actions/artifacts/2/zip")
 
     def test_libs_follow_the_calls_in_the_diff(self):
-        """A library comes for its calls, Kodi's file on it or build files, DRM files for GBM."""
+        """Libraries come for calls, Kodi files or build files, DVD ones as a pair, DRM for GBM."""
         depends = "diff --git a/tools/depends/target"
         cases = {f"{depends}/libbluray/005-audio.patch b/x\n": (["LIBBLURAY"], 0),
                  f"{depends}/libnfs/Makefile b/x\n": (["LIBNFS"], 0),
@@ -4906,6 +4906,10 @@ class LedgerTests(unittest.TestCase):
                  "+  nfs_pread(ctx, fh, buf, size, 0);\n": (["LIBNFS"], 0),
                  "diff --git a/xbmc/filesystem/NFSFile.cpp b/x\n": (["LIBNFS"], 0),
                  "+  avcodec_open2(c); nfs_close(ctx, fh);\n": (["FFMPEG", "LIBNFS"], 0),
+                 "+  m_dll.dvdnav_still_skip(m_dvdnav);\n": (["LIBDVDNAV", "LIBDVDREAD"], 0),
+                 f"{depends}/libdvdread/Makefile b/x\n": (["LIBDVDNAV", "LIBDVDREAD"], 0),
+                 "diff --git a/xbmc/cores/VideoPlayer/DVDInputStreams/DllDvdNav.h b/x\n":
+                     (["LIBDVDNAV", "LIBDVDREAD"], 0),
                  "diff --git a/xbmc/windowing/gbm/DRMAtomic.cpp b/x\n": ([], 1),
                  "+  if (m_type == BLURAY_PLAYLIST) nfs = GetNfs();\n": ([], 0)}
         for diff, (libs, linux) in cases.items():

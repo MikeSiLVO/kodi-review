@@ -349,13 +349,18 @@ BLURAY_CALLS = re.compile(r"^diff --git a/xbmc/cores/VideoPlayer/DVDInputStreams
                           r"|\bBLURAY_(?:TITLE|DISC|CLIP|STREAM)_INFO\b", re.M)
 NFS_CALLS = re.compile(r"^diff --git a/xbmc/filesystem/NFS|\bnfs_[a-z]\w*\s*\("
                        r"|\bstruct nfs(?:_context|fh)\b", re.M)
+DVD_CALLS = re.compile(r"^diff --git a/(?:tools/depends/target/libdvd(?:nav|read)/"
+                       r"|xbmc/cores/VideoPlayer/DVDInputStreams/(?:DVDInputStreamNavigator"
+                       r"|DllDvdNav|DVDStateSerializer))|\bdvdnav_[a-z]\w*\s*\(", re.M)
 LIB_MIRROR = "https://mirrors.kodi.tv/build-deps/sources"
 PINNED_LIBS = (
     (FFMPEG_CALLS, "tools/depends/target/ffmpeg/FFMPEG-VERSION",
      ("libavcodec", "libavformat", "libavfilter", "libavutil", "libswscale", "libswresample")),
     (BLURAY_CALLS, "tools/depends/target/libbluray/LIBBLURAY-VERSION", ("src",)),
     (NFS_CALLS, "tools/depends/target/libnfs/LIBNFS-VERSION",
-     ("include", "lib", "mount", "nfs", "nfs4", "nlm", "portmap")))
+     ("include", "lib", "mount", "nfs", "nfs4", "nlm", "portmap")),
+    (DVD_CALLS, "tools/depends/target/libdvdnav/LIBDVDNAV-VERSION", ("src",)),
+    (DVD_CALLS, "tools/depends/target/libdvdread/LIBDVDREAD-VERSION", ("src",)))
 DRM_CALLS = re.compile(r"^diff --git a/xbmc/windowing/gbm/|\bdrmMode\w+\s*\(|\bDRM_MODE_[A-Z_]+",
                        re.M)
 LINUX_TAG = "v6.18"
