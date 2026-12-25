@@ -6138,7 +6138,7 @@ class RefreshTests(unittest.TestCase):
                 ("", "", 1, ask, merge), ("", "", 0, ask, ask),
                 ("", "", 1, f"{patch} {ask}", f"{patch} {merge}"),
                 (" once its wait is over", "", 1, "A video maintainer reviews this.", tier),
-                (" once a tier is set", "", 1, ask, tier),
+                (" once a tier is set", "", 1, "A maintainer for networking reviews this.", tier),
                 (" once it's approved", "", 1, ask, ask),
                 (" once the design is agreed", "", 2, ask, ask),
                 ("", "", 1, settled, merge), (" once it's approved", "", 0, tier, settled),

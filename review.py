@@ -419,8 +419,8 @@ SETTLED_NEXT = "A maintainer can review and merge this."
 MERGE_NEXT = "A maintainer can merge this."
 TIER_NEXT = "A maintainer merges this once its tier allows it."
 # a comma or semicolon brings another step
-NEXT_REVIEW = (r"(?:An?|The) [^.,;]*\b(?:maintainer|reviewer|team member)s? (?:can )?"
-               r"reviews?\b[^.,;]*\.")
+NEXT_REVIEW = (r"(?:An?|The) [^.,;]*\b(?:maintainer|reviewer|team member)s? "
+               r"(?:(?:for|of|in) [^.,;]* )?(?:can )?reviews?\b[^.,;]*\.")
 MERGED_ORIGINAL = re.compile(r"^- \*\*Kodi 22 \(Piers\):\*\* .* Original \[?PR (\d+)\b\S* merged, ",
                              re.M)
 UNREAD_VERDICT = "Review pending"
