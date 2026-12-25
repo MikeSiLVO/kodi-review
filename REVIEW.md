@@ -876,12 +876,19 @@ hold.
   - an answer in `discussion.md` is no reason to leave it out: a question whose answer you could
     not confirm under the `unproven` exit is asked again, and its `settle` gets a second sentence
     with the newest answer: the login without the @, what that person reports, and "not
-    confirmed", such as "somedev reports that it does, not confirmed."
+    confirmed", such as "somedev reports that it does, not confirmed.";
+  - a test that the description lists for that device, operating system, server, add-on or library
+    is no reason to leave it out either. When the check in `settle` asks for a test like it, `settle`
+    gets a second sentence naming the listed test and what its report leaves out for this question,
+    such as "The description lists DV8_TEST.mp4 as played on an Xbox, without its profile or how the
+    colors looked." When the report leaves nothing out, the sentence gives its result and "not
+    confirmed" instead. When `settle` already has the sentence on an answer in `discussion.md`, leave
+    the one on the listed test out.
   Each entry has three fields, in plain words for someone who has not read the code: `question`,
   the open step as one question that names the device, system, server, add-on or library and ends
   in a question mark; `effect`, one sentence saying which answer is the bad one and what users
   would then see; and `settle`, one sentence naming the check or source that answers it, then the
-  claim sentence above when there is one. Empty is the usual case.
+  sentence above on an answer or a listed test when there is one. Empty is the usual case.
 - `dropped`: your record for the next review; nobody else reads it. One entry for every candidate
   that leaves "Deciding each candidate" at a `dropped` exit and is not a sentence in `summary`,
   however quickly you let it go: `id`, the `dropped.json` id for an entry from there and empty
