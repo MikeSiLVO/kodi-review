@@ -4,8 +4,9 @@ import re
 
 PATH = "docs/PULL_REQUEST_TEMPLATE.md"
 LINK = f"https://github.com/xbmc/xbmc/blob/master/{PATH}?plain=1"
-ASK = f"Please add what's missing from the [template]({LINK})"
-LINE = re.compile(r"^- \*\*Template:\*\* .*\n", re.M)
+LINE = re.compile(r"^- \*\*Template:\*\* (.*)\n", re.M)
+NOTICE_LEAD = "\n\n> [!IMPORTANT]\n> **Description incomplete.** "
+NOTICE = re.compile(re.escape(NOTICE_LEAD) + r"(.+)\n(?=\n)")
 HIDDEN = re.compile(r"<!--.*?-->", re.S)
 FENCE = re.compile(r"^(`{3,}|~{3,}).*?^\1", re.S | re.M)
 HEADING = re.compile(r"^(#{1,6}) +(.+)$|^\*\*([^*\n]+)\*\*:?[ \t]*$", re.M)
@@ -51,7 +52,7 @@ def checklist_gaps(asked, boxes):
             if name in line and found and not any(found)]
     lines = [f"{len(gone)} checklist line{'s' * (len(gone) > 1)}"] if gone else []
     boxed = "boxes have" if len(bare) > 1 else "box has"
-    return lines, [f"the {' and '.join(bare)} {boxed} no tick"] if bare else []
+    return lines, [f"The {' and '.join(bare)} {boxed} no tick."] if bare else []
 
 
 def section_gaps(name, text, own):
@@ -59,25 +60,28 @@ def section_gaps(name, text, own):
     asked = [line for _, line in BOX.findall(HIDDEN.sub("", text))]
     boxes = [box for content in own for box in BOX.findall(content)]
     if alike(TYPES, name):
-        return [], [] if any(tick for tick, _ in boxes) else ["no type of change is ticked"]
+        return [], [] if any(tick for tick, _ in boxes) else ["No type of change is ticked."]
     if asked:
         return checklist_gaps(asked, boxes)
     if OPTIONAL.search(name) or any(own) or own and MAY_BE_EMPTY.search(text):
         return [], []
-    return ([], [f'"{name}" is empty']) if own else ([f'"{name}"'], [])
+    return ([], [f'"{name}" is empty.']) if own else ([f'"{name}"'], [])
 
 
 def gaps(body, template):
-    """Say what a description lacks of the template; empty when it is filled in."""
+    """Say what a description lacks of the template and what to add; empty when it is filled in."""
     given = sections(FENCE.sub("code", HIDDEN.sub("", (body or "").replace("\r", ""))))
     found = [section_gaps(name, text, [own for head, own in given if alike(name, head)])
              for name, text in sections(template.replace("\r", ""))]
     gone = [part for lost, _ in found for part in lost]
     said = [part for _, bare in found for part in bare]
-    if not gone:
-        return f"{'; '.join(said)}." if said else ""
-    cut = "; a box that doesn't apply can stay unticked" if "checklist" in " ".join(gone) else ""
-    return "; ".join([f"missing {', '.join(gone)}", *said]) + f". {ASK}{cut}."
+    if gone:
+        listed = " and ".join(filter(None, (", ".join(gone[:-1]), gone[-1])))
+        them = "them" if len(gone) > 1 or listed.endswith("lines") else "it"
+        cut = "; a box that doesn't apply can stay unticked" if "checklist" in listed else ""
+        said = [f"Missing from Kodi's template: {listed}.", *said,
+                f"Please add {them} from the [template]({LINK}){cut}."]
+    return " ".join(said)
 
 
 def template_line(text):

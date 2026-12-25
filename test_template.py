@@ -4,6 +4,7 @@ import unittest
 
 import template
 
+MISSING = "Missing from Kodi's template: "
 GUIDELINES = "My code follows the **[Code Guidelines](https://x.org/CODE_GUIDELINES.md)**"
 READ = "I have read the **[Contributing](https://x.org/CONTRIBUTING.md)** document"
 TEMPLATE = f"""## Description
@@ -58,7 +59,7 @@ class GapTests(unittest.TestCase):
 
     def said(self, body):
         """Return what a description lacks, without the closing ask."""
-        return template.gaps(body, TEMPLATE).split(f" {template.ASK}")[0]
+        return template.gaps(body, TEMPLATE).split(" Please add ")[0]
 
     def test_a_filled_in_description_lacks_nothing(self):
         """Subheadings count as text, and unticked, reworded or shortened lines count as kept."""
@@ -76,40 +77,41 @@ class GapTests(unittest.TestCase):
         wiki = "- [ ] My change requires a change to the documentation, either Doxygen or wiki\n"
         effect, checklist = "## What is the effect on users?\n", FILLED.index("## Checklist")
         for body, expected in (
-                (FILLED.replace(effect, ""), 'missing "What is the effect on users?".'),
+                (FILLED.replace(effect, ""), f'{MISSING}"What is the effect on users?".'),
                 (FILLED.replace("Built and ran it.\n", "").replace("### On Linux\n", ""),
                  '"How has this been tested?" is empty.'),
-                (FILLED.replace("[ X]", "[ ]"), "no type of change is ticked."),
-                (FILLED.replace(tests, ""), "missing 1 checklist line."),
-                (FILLED.replace(tests, "").replace(wiki, ""), "missing 2 checklist lines."),
-                (FILLED[:checklist], "missing the checklist."),
+                (FILLED.replace("[ X]", "[ ]"), "No type of change is ticked."),
+                (FILLED.replace(tests, ""), f"{MISSING}1 checklist line."),
+                (FILLED.replace(tests, "").replace(wiki, ""), f"{MISSING}2 checklist lines."),
+                (FILLED[:checklist], f"{MISSING}the checklist."),
                 (FILLED.replace(f"[x] {READ}", f"[ ] {READ}"),
-                 "the Contributing box has no tick."),
+                 "The Contributing box has no tick."),
                 (FILLED.replace("[x]", "[ ]"),
-                 "the Code Guidelines and Contributing boxes have no tick.")):
+                 "The Code Guidelines and Contributing boxes have no tick.")):
             self.assertEqual(self.said(body), expected)
 
     def test_an_unused_template(self):
         """Free text, no text and the untouched template name everything that is left out."""
-        free = ('missing "Description", "Motivation and context", "How has this been tested?", '
-                '"What is the effect on users?", the checklist; no type of change is ticked.')
+        free = (f'{MISSING}"Description", "Motivation and context", "How has this been tested?", '
+                '"What is the effect on users?" and the checklist. No type of change is ticked.')
         for body in ("It fixes a crash.", "", None, "<!-- ## Description\ntext -->",
                      "```\n## Description\n```"):
             self.assertEqual(self.said(body), free, body)
         self.assertEqual(self.said(TEMPLATE), (
-            '"Description" is empty; "Motivation and context" is empty; "How has this been '
-            'tested?" is empty; no type of change is ticked; the Code Guidelines and '
+            '"Description" is empty. "Motivation and context" is empty. "How has this been '
+            'tested?" is empty. No type of change is ticked. The Code Guidelines and '
             "Contributing boxes have no tick."))
 
     def test_a_box_elsewhere_is_no_checklist_line(self):
         """Boxes of a test plan don't stand in for the checklist."""
         body = FILLED[:FILLED.index("## Checklist")] + "## Test plan\n- [x] All tests cover it\n"
-        self.assertEqual(self.said(body), "missing the checklist.")
+        self.assertEqual(self.said(body), f"{MISSING}the checklist.")
 
     def test_the_ask(self):
         """Only a removed part is asked for, and only a cut checklist brings up unticked boxes."""
         effect = FILLED.replace("## What is the effect on users?\n", "")
-        self.assertTrue(template.gaps(effect, TEMPLATE).endswith(f". {template.ASK}."))
+        self.assertTrue(template.gaps(effect, TEMPLATE).endswith(
+            f". Please add it from the [template]({template.LINK})."))
         cut = template.gaps(FILLED[:FILLED.index("## Checklist")], TEMPLATE)
         self.assertTrue(cut.endswith("; a box that doesn't apply can stay unticked."))
         self.assertNotIn("Please", template.gaps(FILLED.replace("[x]", "[ ]"), TEMPLATE))

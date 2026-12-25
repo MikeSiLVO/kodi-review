@@ -229,7 +229,7 @@ OWN_MARK = re.compile(r"\n\n<!-- kodi-review carried=(\d+) own=(\d+) -->")
 LEFT_OUT = " The first {first} earlier work, up to PR {pr}, and {verb} reviewed here."
 LEFT_OUT_NOTE = re.compile(r" The first (?:commit holds|\d+ commits hold) earlier work, up to "
                            r"[^\n]*?, and (?:is|are)n't reviewed here\.")
-LAYOUT = 1  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
+LAYOUT = 2  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
 LAYOUT_MARK = re.compile(r"\n\n<!-- kodi-review layout=\d+ -->")
 SUMMARY_FOOTER = re.compile(r"\n<sub>Reviewed up to .*?</sub>", re.S)
 ORIGINAL_STATE = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .* Original (?:\[PR \d+\]\([^)\s]*\)"
@@ -2083,7 +2083,7 @@ def cmd_status():
                   "conflicts": pr["mergeable_state"] == "dirty", "labels": labels,
                   "milestone": milestone, "labels_by_team": lacks_write(thread_author(pr))}
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
-                          ("tier", tier_status),
+                          ("tier", tier_status), ("template", template_status),
                           ("reviews", team_reviews), ("builds", review_builds),
                           ("backport", backport_status), ("references", references),
                           ("compat", compat_status)):
@@ -2743,8 +2743,7 @@ def status_lines(status, result):
         lines.append(CONFLICTS_TEXT.format(status["base"]))
     lines.append(tier_line(result, status)[0])
     lines.append(labels_line(status, result))
-    if status.get("labels_by_team"):
-        lines.append(template.template_line((status.get("tier") or {}).get("template")))
+    lines.append(template.template_line(status.get("template")))
     if "kodi22" in result:
         lines.append(kodi22_line(result, status.get("backport")))
     lines.append(master_line(status.get("backport")))
@@ -3368,7 +3367,7 @@ def post_summary(sha, text, final=True, earlier=None):
     if earlier is None:
         earlier = summary_comments(notes=True) if final else []
     request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
-            {"body": f"<!-- kodi-review sha={sha} -->\n{with_layout(text)}"})
+            {"body": f"<!-- kodi-review sha={sha} -->\n{posted_layout(with_layout(text))}"})
     if earlier:
         hide_summaries(earlier)
 
@@ -3961,8 +3960,9 @@ def cmd_copied():
     (say_once if os.environ.get("SOURCE") == "push" else tell)(key, text)
 
 
+@functools.cache
 def policy_files(opened):
-    """Return Kodi's code owners file and the description template of the time given."""
+    """Return Kodi's code owners file and the template of the time given, looked up once a run."""
     owner, name = UPSTREAM.split("/")
     found = graphql(POLICY_QUERY, owner=owner, name=name, opened=opened, path=template.PATH)
     then = found["repository"]["ref"]["target"]["history"]["nodes"][0]
@@ -3970,18 +3970,24 @@ def policy_files(opened):
 
 
 def tier_status(pr):
-    """Return what a tier rests on and what the description lacks; None where no tier applies."""
+    """Return what a tier rests on; None where no tier applies."""
     paths, labels = [f["filename"] for f in changed_files()], [x["name"] for x in pr["labels"]]
     if not tiers.tiered(pr["base"]["ref"], labels, paths):
         return None
-    owners, asked = policy_files(pr["created_at"])
-    author, rules = pr["user"]["login"], tiers.owner_rules(owners)
-    exempt = pr.get("draft") or pr["user"].get("type") == "Bot" or author == WEBLATE
-    body = RABBIT_NOTES.sub("", pr["body"] or "")
+    rules = tiers.owner_rules(policy_files(pr["created_at"])[0])
     return {"label": tiers.label_tier(labels),
             "proposed": tiers.proposed_tier(pr["body"]), "opened": pr["created_at"],
-            "owner": tiers.owns_change(author, paths, rules),
-            "template": "" if exempt else template.gaps(body, asked)}
+            "owner": tiers.owns_change(pr["user"]["login"], paths, rules)}
+
+
+def template_status(pr):
+    """Say what a description lacks of the template; empty for drafts, bots, Weblate, backports."""
+    author = pr.get("user") or {}
+    if (pr["base"]["ref"] != "master" or pr.get("draft") or author.get("type") == "Bot"
+            or author.get("login") == WEBLATE):
+        return ""
+    body = RABBIT_NOTES.sub("", pr.get("body") or "")
+    return template.gaps(body, policy_files(pr["created_at"])[1])
 
 
 def raised_values(patch, pattern, depth):
@@ -5607,15 +5613,14 @@ def refreshed_reviews(body, reviews):
     return with_status_line(body, REVIEWS_LINE, AFTER_REVIEWS, reviews_line(reviews))
 
 
-def refreshed_template(body, pr, lacks, outside):
-    """Return the summary with its Template line refreshed; authors with write access get none."""
-    shown = lacks and (outside or repo_access(thread_author(pr)) not in CAN_ASK)
-    line = template.template_line(lacks) if shown else ""
-    return with_status_line(body, template.LINE, AFTER_TEMPLATE, line)
+def refreshed_template(body, pr):
+    """Return the summary with its Template line refreshed to the description as it is."""
+    return with_status_line(body, template.LINE, AFTER_TEMPLATE,
+                            template.template_line(template_status(pr)))
 
 
 def refreshed_tier(body, pr, reviews, by_team=False):
-    """Return the summary, any size line cut, with its Tier and Template lines and wait redone."""
+    """Return the summary, any size line cut, with its Tier line and the wait on it redone."""
     said = tiers.said_tier(body)
     body = with_status_line(body, SIZE_LINE, AFTER_TIER, "")
     given = REPO not in ADDON_REPOS and (
@@ -5628,7 +5633,6 @@ def refreshed_tier(body, pr, reviews, by_team=False):
         line, wait = tiers.tier_line(*said, dict(facts, by_team=by_team), approvals, now)
     elif facts:
         line, wait = tiers.given_line(facts, approvals, now)
-    body = refreshed_template(body, pr, (facts or {}).get("template"), by_team)
     return with_waits(with_status_line(body, tiers.LINE, AFTER_TIER, line),
                       {w: w == wait for w in tiers.WAITS})
 
@@ -5696,10 +5700,20 @@ def with_waiting(body, text):
 
 
 def edit_summary(summary, body):
-    """Edit a posted summary to a changed text, folding its review away while new code waits."""
+    """Edit a posted summary to a changed text, put back in its posted layout."""
     if body != summary["body"]:
         request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}",
-                {"body": pending_layout(body)})
+                {"body": posted_layout(body)})
+
+
+def posted_layout(body):
+    """Return a summary as posted: pending review folded, Template line boxed under the heading."""
+    line = template.LINE.search(body)
+    body = pending_layout(with_status_line(body, template.LINE, AFTER_TEMPLATE, ""))
+    if not line or not (title := VERDICT_HEADING.search(body)):
+        return body
+    end = (WAITING_BOX.match(body, title.end()) or title).end()
+    return f"{body[:end]}{template.NOTICE_LEAD}{line[1]}\n{body[end:]}"
 
 
 def pending_layout(body):
@@ -5719,7 +5733,10 @@ def pending_layout(body):
 
 
 def plain_layout(body):
-    """Return a pending summary as its review posted it, the waiting box under its verdict."""
+    """Return a posted summary unfolded, waiting box under its verdict, Template box as a line."""
+    if lacks := template.NOTICE.search(body):
+        body = with_status_line(template.NOTICE.sub("", body), template.LINE, AFTER_TEMPLATE,
+                                template.template_line(lacks[1]))
     if not (found := PENDING_LAYOUT.search(body)):
         return body
     count, box, verdict, review = found.groups()
@@ -5890,6 +5907,7 @@ def cmd_refresh():
         body = refreshed_summary(body, problems, labels, by_team)
     reviews = writer_reviews(review_status(pr))
     body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews, by_team)
+    body = refreshed_template(body, pr)
     if pr["base"]["ref"] == "Piers":
         try:
             body = refreshed_backport(body, pr)
@@ -6149,6 +6167,7 @@ def refresh_kept_code(reviewed, mark=None):
         problems = rule_problems(pr)
         body = refreshed_summary(body, problems, [label["name"] for label in pr["labels"]],
                                  labels_by_team(pr, problems, body))
+        body = refreshed_template(body, pr)
         if (facts := moved_commits(pr, marker[1] != head)) is not None:
             body = refreshed_commits(body, facts)
     else:

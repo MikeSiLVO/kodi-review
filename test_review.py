@@ -27,8 +27,7 @@ import review
 RESULT = {"summary": "Fixes the crash.", "verdict": "Ready to merge", "kodi22": "Yes, for 22.0",
           "kodi22_reason": "Piers has the same bug.", "next_step": "A team member merges it.",
           "findings": []}
-OPENED = {"opened": "2026-01-05T12:00:00Z", "label": None, "proposed": None, "owner": False,
-          "template": ""}
+OPENED = {"opened": "2026-01-05T12:00:00Z", "label": None, "proposed": None, "owner": False}
 PATCH = ("diff --git a/a.cpp b/a.cpp\nindex 1..2 100644\n--- a/a.cpp\n+++ b/a.cpp\n"
          "@@ -1 +1,4 @@\n-int   g( int x ){return x;}\n+int g(int x)\n+{\n+  return x;\n+}\n")
 
@@ -670,41 +669,53 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(review.tier_status(dict(pr, base={"ref": base})), expected)
 
     def test_policy_files(self):
-        """The code owners are the current ones, the template the one of the time given."""
+        """Code owners are the current ones, the template that of the time given, asked for once."""
         reply = {"repository": {"owners": {"text": "* @a"}, "ref": {"target": {"history": {
             "nodes": [{"file": {"object": {"text": "## Description"}}}]}}}}}
+        self.addCleanup(review.policy_files.cache_clear)
         with mock.patch.object(review, "graphql", return_value=reply) as graphql:
-            self.assertEqual(review.policy_files(OPENED["opened"]), ("* @a", "## Description"))
+            for _ in range(2):
+                self.assertEqual(review.policy_files(OPENED["opened"]),
+                                 ("* @a", "## Description"))
+        graphql.assert_called_once()
         self.assertEqual(graphql.call_args.kwargs["opened"], OPENED["opened"])
 
     def test_what_a_description_lacks(self):
-        """CodeRabbit's notes fill no section; drafts, bots and Weblate are never asked."""
+        """CodeRabbit's notes fill no section; drafts, bots, Weblate, backports are never asked."""
         notes = ("<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n"
                  "## Summary by CodeRabbit\nText\n"
                  "<!-- end of auto-generated comment: release notes by coderabbit.ai -->")
-        lacks = f'missing "Description". {review.template.ASK}.'
-        for body, author, draft, expected in (
-                (notes, {"login": "dev"}, False, lacks), (None, {"login": "dev"}, False, lacks),
-                ("## Description\nText", {"login": "dev"}, False, ""),
-                (notes, {"login": "dev"}, True, ""), (notes, {"login": "weblate"}, False, ""),
-                (notes, {"login": "x[bot]", "type": "Bot"}, False, "")):
-            pr = {"base": {"ref": "master"}, "labels": [], "user": author, "body": body,
-                  "created_at": OPENED["opened"], "draft": draft}
-            with mock.patch.object(review, "changed_files", return_value=[{"filename": "a.cpp"}]), \
-                    mock.patch.object(review, "policy_files", return_value=("", "## Description")):
-                status = review.tier_status(pr) or {}
-            self.assertEqual(status["template"], expected)
+        lacks = review.template.gaps("", "## Description")
+        for body, change, expected in (
+                (notes, {}, lacks), (None, {}, lacks), ("## Description\nText", {}, ""),
+                (notes, {"base": {"ref": "Piers"}}, ""), (notes, {"draft": True}, ""),
+                (notes, {"user": {"login": "weblate"}}, ""),
+                (notes, {"user": {"login": "x[bot]", "type": "Bot"}}, "")):
+            pr = {"base": {"ref": "master"}, "user": {"login": "dev"}, "body": body,
+                  "created_at": OPENED["opened"], "draft": False} | change
+            with mock.patch.object(review, "policy_files", return_value=("", "## Description")):
+                self.assertEqual(review.template_status(pr), expected)
 
-    def test_template_line(self):
-        """The Template line follows Labels, and only an author without write access gets it."""
-        status = {"tier": dict(OPENED, template="missing 1 checklist line."),
-                  "label_problems": ["no milestone"]}
-        line = "- **Template:** missing 1 checklist line.\n"
-        shown = review.summary_text(RESULT, dict(status, labels_by_team=True), "f" * 40, [], "")
-        self.assertIn(f"team member sets this.\n{line}- **Kodi 22 (Piers):**", shown)
-        self.assertNotIn("Template", review.summary_text(RESULT, status, "f" * 40, [], ""))
-        filled = {"tier": OPENED, "labels_by_team": True}
-        self.assertNotIn("Template", review.summary_text(RESULT, filled, "f" * 40, [], ""))
+    def test_template_box(self):
+        """What a description lacks is posted as a box on top, a line again to every edit."""
+        text = "Missing from Kodi's template: 1 checklist line."
+        plain = f"<!-- kodi-review sha={'f' * 40} -->\n" + review.with_layout(review.summary_text(
+            RESULT, {"template": text, "label_problems": ["no milestone"]}, "f" * 40, [], ""))
+        self.assertIn(f"missing milestone\n- **Template:** {text}\n- **Kodi 22 (Piers):**", plain)
+        title = "### Ready to merge once the labels are right"
+        self.assertIn(f"{title}\n", plain)
+        box = f"{title}\n\n> [!IMPORTANT]\n> **Description incomplete.** {text}\n\n"
+        waiting = review.with_waiting(plain, review.wait_text("draft"))
+        for body, top in ((plain, box), (waiting, f"{box.partition('> [!IMP')[2]}<details>")):
+            shown = review.posted_layout(body)
+            self.assertIn(top, shown)
+            self.assertNotIn("**Template:**", shown)
+            self.assertEqual(shown.count(text), 1)
+            self.assertEqual(review.plain_layout(shown), body)
+        self.assertLess(shown.index("[!NOTE]"), shown.index("[!IMPORTANT]"))
+        filled = review.summary_text(RESULT, {"template": ""}, "f" * 40, [], "")
+        self.assertNotIn("Template", filled)
+        self.assertEqual(review.posted_layout(filled), filled)
 
     def test_a_missing_tier_label(self):
         """A change to master needs exactly one tier label; other branches need none."""
@@ -5966,13 +5977,16 @@ class RefreshTests(unittest.TestCase):
     """Fitting a posted summary to the pull request as it stands now."""
 
     def setUp(self):
-        """Give each refresh no standing reviews and an author who can write unless a test does."""
+        """Give each refresh no reviews, a filled in description, an author who can write."""
         reviews = mock.patch.object(review, "review_status", return_value=[])
         self.reviews = reviews.start()
         self.addCleanup(reviews.stop)
         access = mock.patch.object(review, "repo_access", return_value="write")
         self.access = access.start()
         self.addCleanup(access.stop)
+        lacks = mock.patch.object(review, "template_status", return_value="")
+        self.lacks = lacks.start()
+        self.addCleanup(lacks.stop)
 
     def summary(self, heading, labels_line):
         """Return a finished summary shaped like the bot posts it."""
@@ -6070,22 +6084,14 @@ class RefreshTests(unittest.TestCase):
                                  self.current(ready.format(heading), line))
 
     def test_template_line_follows_the_description(self):
-        """An edit rewrites the Template line or cuts it; an author with write access gets none."""
-        pr = {"labels": [], "body": "", "user": {"login": "fan"}}
-        tier = "- **Tier:** C recommended. It changes playback.\n  - {}\n".format(
-            "Has the approval and time it needs.")
-        labels, approved = "- **Labels:** missing version\n", [{"login": "a", "state": "APPROVED"}]
-        body = self.current("### Ready to merge", tier + labels)
-        whole, some = "missing the checklist.", "missing 1 checklist line."
-        for lacks, access, line in (
-                (whole, "read", f"- **Template:** {whole}\n"),
-                (some, "read", f"- **Template:** {some}\n"), (some, "write", ""),
-                (whole, "none", f"- **Template:** {whole}\n"), ("", "read", "")):
-            self.access.side_effect = {"fan": access}.get
-            with mock.patch.object(review, "tier_status",
-                                   return_value=dict(OPENED, template=lacks)):
-                body = review.refreshed_tier(body, pr, approved)
-            self.assertEqual(body, self.current("### Ready to merge", tier + labels + line), lacks)
+        """An edit adds, rewrites or cuts the Template line where the summary has no Tier line."""
+        labels = "- **Labels:** missing version\n"
+        body = self.current("### Ready to merge", labels)
+        for lacks in ("The checklist is gone.", "1 checklist line is gone.", ""):
+            self.lacks.return_value = lacks
+            body = review.refreshed_template(body, {})
+            line = f"- **Template:** {lacks}\n" if lacks else ""
+            self.assertEqual(body, self.current("### Ready to merge", labels + line), lacks)
 
     def test_a_tier_people_gave_shows_where_the_review_recommended_none(self):
         """A given tier replaces a size line above Labels and updates; no given tier, no line."""
