@@ -36,6 +36,7 @@ BOT_RULES = {"pr.one-addon": "One add-on folder per pull request",
              "pr.title": "Pull request title is not [<id>] <version>",
              "pr.base-branch": "Target is not a Kodi release branch",
              "pr.wrong-repo": "Add-on type belongs in another repository",
+             "pr.two-repos": "Add-on fits two repositories",
              "pr.removal": "Add-on deleted instead of marked broken",
              "pr.older-branch": "Same add-on already submitted to an older branch",
              "addon.url-broken": "Metadata link does not open",
@@ -58,6 +59,7 @@ DEDICATED_REPOS = ("repo-resources", "repo-scrapers", "repo-skins", "repo-webint
 POINT_KINDS = {"xbmc.python.weather": "weather", "xbmc.gui.skin": "skin",
                "xbmc.webinterface": "webinterface", "kodi.resource": "resource",
                "xbmc.metadata.scraper": "metadata"}
+PLUGIN_POINT = "xbmc.python.pluginsource"
 # Kodi 23 (Q) reads the piers mirror until its own exists
 INDEX_STAND_INS = {"q": "piers"}
 RELEASED_RULES = ("addon.version-not-higher",)
@@ -162,6 +164,22 @@ def point_rows(folder, xml, pull):
     by_prefix = wrong_repo(folder, prefix)
     return [row for row in pull if row not in by_prefix] + wrong_repo(folder, kind,
                                                                       f" ({code(point)})")
+
+
+def plugin_rows(folder, xml, pull, known):
+    """Return the rows with the prefix warning on a plugin a hint, or gone if the repo has it."""
+    prefix, home = folder.split(".")[0], PREFIX_REPOS["plugin"]
+    info = manifest(xml)
+    points = [point for point, _ in info["points"]] if info else []
+    if REPO.split("/")[-1] != home or PLUGIN_POINT not in points:
+        return pull
+    misfit = [row for row in wrong_repo(folder, prefix) if row["severity"] == "warning"]
+    rows = [row for row in pull if row not in misfit]
+    if known or rows == pull:
+        return rows
+    return [*rows, bot_row(PULL_CHECK, "pr.two-repos", "hint",
+                           f"{code(folder)} is named as a {prefix} add-on and also has a plugin "
+                           f"entry point; check that xbmc/{home} is where you want it")]
 
 
 def title_rows(meta, commits, addon):
@@ -623,7 +641,9 @@ def check_pull(scratch, meta, base, files, commits):
                                              f"The pull request deletes {folder}; mark it broken "
                                              "in a version bump instead"))
             continue
-        facts["pull"] = point_rows(folder, head_tree / folder / "addon.xml", facts["pull"])
+        manifest_path = head_tree / folder / "addon.xml"
+        facts["pull"] = plugin_rows(folder, manifest_path,
+                                    point_rows(folder, manifest_path, facts["pull"]), bool(copy))
         result = addon_result(head_tree, copy, folder, branch)
         against = copy.sha if copy else base
         extra = [r for tag, link in metadata_links(head_tree / folder / "addon.xml")

@@ -89,6 +89,32 @@ class PullShapeTests(unittest.TestCase):
                 pull = addon.repo_rows(["plugin.a"])
                 self.assertEqual(addon.point_rows("plugin.a", xml, pull), pull)
 
+    def test_plugin_named_as_another_type(self):
+        """In repo-plugins a plugin named as a service gets a hint, none once the repo has it."""
+        other = [addon.bot_row("Pull request", "pr.title", "hint", "t")]
+        service = '<extension point="xbmc.service" library="service.py"/>'
+        plugin = '<extension point="xbmc.python.pluginsource" library="plugin.py"/>'
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(addon, "REPO", "xbmc/repo-plugins"):
+            xml = Path(tmp) / "addon.xml"
+            xml.write_text(f'<addon id="service.a">{service}{plugin}</addon>')
+            pull = other + addon.repo_rows(["service.a"])
+            rows = addon.plugin_rows("service.a", xml, pull, False)
+            self.assertEqual([(r["severity"], r["message"]) for r in rows[1:]],
+                             [("hint", "`service.a` is named as a service add-on and also has a "
+                               "plugin entry point; check that xbmc/repo-plugins is where you "
+                               "want it")])
+            self.assertEqual(addon.plugin_rows("service.a", xml, pull, True), other)
+            self.assertEqual(addon.plugin_rows("plugin.a", xml, other, False), other)
+            skin = addon.repo_rows(["skin.a"])
+            self.assertEqual(addon.plugin_rows("skin.a", xml, skin, False), skin)
+            with mock.patch.object(addon, "REPO", "xbmc/repo-scripts"):
+                pull = addon.repo_rows(["plugin.a"])
+                self.assertEqual(addon.plugin_rows("plugin.a", xml, pull, True), pull)
+            xml.write_text(f'<addon id="service.a">{service}</addon>')
+            pull = addon.repo_rows(["service.a"])
+            self.assertEqual(addon.plugin_rows("service.a", xml, pull, True), pull)
+
     def test_titles(self):
         """Subject and title read [<id>] <version>; v and @<target> pass, other branches do not."""
         base = {"base": {"ref": "matrix"}}
