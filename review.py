@@ -414,10 +414,10 @@ STANDS_REOPENED = (f"{STANDS_MARKER}\nI've reopened this once to ask for feedbac
 STANDS_TEAM = (f"{STANDS_MARKER}\n{{}} It counts until the code changes. If the team is merging "
                "with it, reply saying so and I'll mark it accepted. If the finding is wrong, give "
                "this comment a 👎 and say why.")
-STANDING_ONE = ("**Resolved, still standing:** {}. The code still has it; a maintainer can accept "
-                "it by replying in its thread that the team is merging with it.")
-STANDING_MANY = ("**Resolved, still standing:** the code still has these; a maintainer can accept "
-                 "one by replying in its thread that the team is merging with it.")
+STANDING_ONE = ("**Resolved, still standing:** {}. It is still there; a maintainer can accept it "
+                "by replying in its thread that the team is merging with it.")
+STANDING_MANY = ("**Resolved, still standing:** these are still there; a maintainer can accept one "
+                 "by replying in its thread that the team is merging with it.")
 CLOSED_MEANWHILE = "closed while this review ran"
 CLOSED_SINCE = "closed since this review"
 CLOSED_FOLD = re.compile(r"<details><summary>\d+ findings? closed since this review</summary>\n\n"
