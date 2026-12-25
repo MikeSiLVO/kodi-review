@@ -14,7 +14,9 @@ SAID = re.compile(r"(?:[A-D] (?:set|proposed), )?([A-D])(?: recommended)?\. (.+)
 DESIGNS = "docs/design/"
 AREA = "from an area reviewer"
 PROPOSE = "Add a proposed tier (A, B, C or D) to the description."
-WAITS = APPROVAL, TIME, DESIGN = "it's approved", "its wait is over", "the design is agreed"
+WAITS = APPROVAL, EITHER, TIME, DESIGN = (
+    "it's approved", "it's approved or its wait is over", "its wait is over",
+    "the design is agreed")
 
 
 def tiered(base, labels, paths):
@@ -69,7 +71,7 @@ def needs_small(approvals, owner, opened, now):
     if approvals:
         return "Approved, needs no wait.", ""
     if until := day_after(opened, 2 if owner else 7, now):
-        return f"Needs 1 approval, or no objection by {until}.", APPROVAL
+        return f"Needs 1 approval, or no objection by {until}.", EITHER
     return "Open long enough to need no approval.", ""
 
 

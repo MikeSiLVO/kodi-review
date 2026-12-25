@@ -99,9 +99,9 @@ class NeedsTests(unittest.TestCase):
     def test_small_changes(self):
         """Tier B takes an approval or a week, two days for the code's owner."""
         self.assertEqual(needs("B"), ("Needs 1 approval, or no objection by December 27.",
-                                      tiers.APPROVAL))
+                                      tiers.EITHER))
         self.assertEqual(needs("B", owner=True),
-                         ("Needs 1 approval, or no objection by December 22.", tiers.APPROVAL))
+                         ("Needs 1 approval, or no objection by December 22.", tiers.EITHER))
         self.assertEqual(needs("B", approvals=1), ("Approved, needs no wait.", ""))
         self.assertEqual(needs("B", now=day(12, 28)),
                          ("Open long enough to need no approval.", ""))

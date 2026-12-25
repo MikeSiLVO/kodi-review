@@ -798,7 +798,9 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
   `prior.json` finding still open, nothing in `stands`, no stated side effect and no problem left
   for later to name, open with exactly "No problems found in this change."; it can be the whole
   summary.
-  Otherwise say what the problem is, or the worst ones when there are several. Never write that
+  Otherwise say what the problem is, or the worst ones when there are several. Never write how
+  many problems there are, such as "Two problems remain.": the heading above your text has the
+  count. Never write that
   there are no blocking problems or no other blocking problems: the reader is left to guess which problems do not block. Add a sentence only when it
   settles something still open: a point in the discussion that the code disproves or now settles,
   or that is a preference and no defect, with the reason, a part you skipped that the verdict

@@ -226,12 +226,15 @@ MASTER_LINE = re.compile(r"^- \*\*Open on master:\*\* .*\n", re.M)
 AFTER_MASTER = re.compile(r"^- \*\*(?:Next|Description|Unavailable)\b", re.M)
 MASTERS_MARK = re.compile(r"\n\n<!-- kodi-review masters=[\d,]+ -->$")
 OWN_MARK = re.compile(r"\n\n<!-- kodi-review carried=(\d+) own=(\d+) -->")
+CARRIED_PR = re.compile(r"<!-- kodi-review carried=(\d+) ")
 LEFT_OUT = " The first {first} earlier work, up to PR {pr}, and {verb} reviewed here."
 LEFT_OUT_NOTE = re.compile(r" The first (?:commit holds|\d+ commits hold) earlier work, up to "
                            r"[^\n]*?, and (?:is|are)n't reviewed here\.")
 LAYOUT = 2  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
 LAYOUT_MARK = re.compile(r"\n\n<!-- kodi-review layout=\d+ -->")
 SUMMARY_FOOTER = re.compile(r"\n<sub>Reviewed up to .*?</sub>", re.S)
+FOOTER_COMMIT = re.compile(r"(?<=\n<sub>Reviewed up to )([0-9a-f]{12})"
+                           r"(?:, same code in [0-9a-f]{12})?")
 ORIGINAL_STATE = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .* Original (?:\[PR \d+\]\([^)\s]*\)"
                             r"|PR \d+)) (?:merged|closed unmerged|not merged yet)(?=, )", re.M)
 NO_ORIGINAL = " Original master PR not found."
@@ -413,6 +416,13 @@ CLOSED_FOLD = re.compile(r"<details><summary>\d+ findings? closed since this rev
                          r"(?:- .*\n)+\n</details>\n\n")
 SETTLED_SUMMARY = "Nothing from my earlier reviews is left open."
 SETTLED_NEXT = "A maintainer can review and merge this."
+MERGE_NEXT = "A maintainer can merge this."
+TIER_NEXT = "A maintainer merges this once its tier allows it."
+# a comma or semicolon brings another step
+NEXT_REVIEW = (r"(?:An?|The) [^.,;]*\b(?:maintainer|reviewer|team member)s? (?:can )?"
+               r"reviews?\b[^.,;]*\.")
+MERGED_ORIGINAL = re.compile(r"^- \*\*Kodi 22 \(Piers\):\*\* .* Original \[?PR (\d+)\b\S* merged, ",
+                             re.M)
 UNREAD_VERDICT = "Review pending"
 UNREAD_NEXT = "I'll review the new code before this can merge."
 SETTLED_FOLD = "What I wrote before that"
@@ -497,7 +507,9 @@ OUTSIDE_LEAD = ("**Outside this pull request:** not caused by this change, so pr
                 "blocker.")
 OLD_CODE = "*This code was here before your pull request. It counts because {}.*"
 OUTSIDE_ADVICE = "Worth fixing in a pull request of its own."
-OUTSIDE_OPEN = "Open #{} looks like it fixes this."
+OUTSIDE_FIX = "#{} looks like it fixes this."
+# deprecated
+OLD_OUTSIDE_FIX = re.compile(r"\bOpen (?=\[PR \d+\]\([^)\s]*\) looks like it fixes this\.)")
 KODI22_FACTS = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .*?) "
                           r"(?:Backport: |Original (?:\[?PR |master PR )).*$", re.M)
 OPEN_PRS_LIST = "open-prs.txt"
@@ -2631,7 +2643,10 @@ def left_out_note(facts):
 
 
 def with_own_mark(body, mark):
-    """Return the summary with its own commits mark set, or cut along with the left-out note."""
+    """Return the summary with its own commits mark and wait set, or cut with the left-out note."""
+    was, now = CARRIED_PR.findall(body), CARRIED_PR.findall(mark)
+    if was != now:
+        body = with_waits(body, {MERGED_WAIT.format(pr): pr in now for pr in was + now})
     body = OWN_MARK.sub("", body if mark else LEFT_OUT_NOTE.sub("", body))
     masters = MASTERS_MARK.search(body)
     end = masters.start() if masters else len(body)
@@ -2639,9 +2654,10 @@ def with_own_mark(body, mark):
 
 
 def with_layout(body):
-    """Return the summary with its older fixed lines reworded and the layout's hidden mark."""
+    """Return the summary with older fixed lines reworded, commits and layout mark up to date."""
     for old, new in OLD_LINES.items():
         body = body.replace(old, new)
+    body = with_footer_commit(OLD_OUTSIDE_FIX.sub("", body))
     return SUMMARY_FOOTER.sub(lambda m: f"{m[0]}\n\n<!-- kodi-review layout={LAYOUT} -->",
                               LAYOUT_MARK.sub("", body), count=1)
 
@@ -3125,7 +3141,7 @@ def rule_waits(problems):
 
 
 def settled_verdict(result, status):
-    """Verdict fit to findings; ready waits on checks, builds, conflicts, rules, tier, master."""
+    """Verdict fit to the findings, a ready one naming what a merge still waits on."""
     verdict, findings = result["verdict"], result["findings"]
     minor = all(f["severity"] == "Minor" for f in findings)
     # a Minor still open from an older full review holds up no add-on
@@ -3134,21 +3150,27 @@ def settled_verdict(result, status):
     elif verdict == "Merge after small fixes" and any(f["severity"] != "Minor" for f in findings):
         verdict = "Needs more work"
     if verdict == "Ready to merge":
-        builds = status.get("builds") or {}
-        backport = status.get("backport") or {}
-        tier_wait = tier_line(result, status)[1]
-        waits = [wait for wait, blocked in
-                 ((COMMITS_WAIT, commits_errors(status.get("format") or {})),
-                  (ADDON_WAIT, (status.get("addon") or {}).get("errors")),
-                  (BUILDS_WAIT, builds_blocking(builds)),
-                  (CONFLICTS_WAIT, status.get("conflicts")),
-                  *rule_waits(status.get("label_problems") or []).items(),
-                  (tier_wait, tier_wait),
-                  *((wait, True) for wait in master_waits(backport)),
-                  (MERGED_WAIT.format(backport.get("original")),
-                   backport.get("state") in ("open", "draft"))) if blocked]
-        verdict = ready_text(addon_lead(result) if rules_review() else verdict, waits)
+        verdict = ready_text(addon_lead(result) if rules_review() else verdict,
+                             ready_waits(result, status))
     return verdict
+
+
+def ready_waits(result, status):
+    """List what a merge still waits on: checks, builds, conflicts, rules, tier, other PRs."""
+    backport = status.get("backport") or {}
+    tier_wait = tier_line(result, status)[1]
+    waits = {COMMITS_WAIT: commits_errors(status.get("format") or {}),
+             ADDON_WAIT: (status.get("addon") or {}).get("errors"),
+             BUILDS_WAIT: builds_blocking(status.get("builds") or {}),
+             CONFLICTS_WAIT: status.get("conflicts"),
+             **rule_waits(status.get("label_problems") or []),
+             tier_wait: tier_wait,
+             **dict.fromkeys(master_waits(backport), True),
+             MERGED_WAIT.format(backport.get("original")):
+                 backport.get("state") in ("open", "draft")}
+    carried = CARRIED_PR.findall(status.get("own") or "")
+    return [wait for wait, blocked in waits.items() if blocked] + [
+        MERGED_WAIT.format(pr) for pr in carried]
 
 
 def rules_review():
@@ -3232,7 +3254,7 @@ def aside_item(aside, mark=""):
 
 def open_fix(aside):
     """Name the open PR that looks like a set-aside problem's fix; empty with none."""
-    return OUTSIDE_OPEN.format(aside["open_pr"]) if aside.get("open_pr") else ""
+    return OUTSIDE_FIX.format(aside["open_pr"]) if aside.get("open_pr") else ""
 
 
 def serious_fold(aside):
@@ -5626,6 +5648,36 @@ def refreshed_reviews(body, reviews):
     return with_status_line(body, REVIEWS_LINE, AFTER_REVIEWS, reviews_line(reviews))
 
 
+def refreshed_carried(body):
+    """Return the summary waiting on the merge of the PR whose commits it left out, while open."""
+    needed = {}
+    for number in CARRIED_PR.findall(body):
+        state = pr_state(request("GET", f"/repos/{REPO}/pulls/{number}"))
+        needed[MERGED_WAIT.format(number)] = state in ("open", "draft")
+    return with_waits(body, needed)
+
+
+def refreshed_next(body, approvals):
+    """Return a ready summary, its Next fit to whether it's approved and its master PR merged."""
+    heading, line = READY_HEADING.search(body), NEXT_PARAGRAPH.search(body)
+    if not heading or not line:
+        return body
+    waits, merged = heading[2] or "", MERGED_ORIGINAL.search(body)
+    approved = approvals and tiers.APPROVAL not in waits and tiers.DESIGN not in waits
+    ahead = (SETTLED_NEXT if not approved
+             else TIER_NEXT if tiers.TIME in waits or TIER_LABEL_WAIT in waits else MERGE_NEXT)
+    stale = [f"(?:{'|'.join(map(re.escape, (SETTLED_NEXT, MERGE_NEXT, TIER_NEXT)))})"]
+    if approved:
+        stale.append(NEXT_REVIEW)
+    if merged:
+        stale.append(rf"(?=.*\bPR {merged[1]}\b)(?=.*\b(?:once|after|first|until|when)\b)[^;]*")
+    start, _, said = line[0].partition("**Next:** ")
+    said = [ahead if re.fullmatch("|".join(stale), part) else part
+            for part in re.split(r"(?<=\.) (?=[A-Z])", said)]
+    return (f"{body[:line.start()]}{start}**Next:** {' '.join(dict.fromkeys(said))}"
+            f"{body[line.end():]}")
+
+
 def refreshed_template(body, pr):
     """Return the summary with its Template line refreshed to the description as it is."""
     return with_status_line(body, template.LINE, AFTER_TEMPLATE,
@@ -5690,7 +5742,17 @@ def moved_summary(body, head, mark=None):
     """Return the summary marked as covering the head, own commits mark updated, waiting box cut."""
     body = with_waiting(body, "")
     body = with_own_mark(body, moved_own_mark(body, head) if mark is None else mark)
-    return MARKER.sub(f"<!-- kodi-review sha={head} -->", body, count=1)
+    return with_footer_commit(MARKER.sub(f"<!-- kodi-review sha={head} -->", body, count=1))
+
+
+def with_footer_commit(body):
+    """Return the summary, its footer adding the commit it moved to beside the one reviewed."""
+    marker = MARKER.match(body)
+    if not marker or not marker[1]:
+        return body
+    head = marker[1][:12]
+    return FOOTER_COMMIT.sub(
+        lambda m: m[1] if m[1] == head else f"{m[1]}, same code in {head}", body, count=1)
 
 
 def moved_own_mark(body, head):
@@ -5926,6 +5988,7 @@ def cmd_refresh():
             body = refreshed_backport(body, pr)
         except (urllib.error.URLError, RuntimeError) as err:
             print(f"Could not refresh the master PRs: {err}")
+    body = refreshed_next(refreshed_carried(body), approval_count(reviews))
     if description_edited(pr):
         body = with_status_line(body, DESCRIPTION_LINE, AFTER_DESCRIPTION, DESCRIPTION_TEXT)
     if (marker := MARKER.match(old)) and marker[1] == pr["head"]["sha"]:

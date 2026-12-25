@@ -798,7 +798,7 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(review.masters_mark({"original": None}), "")
 
     def test_own_mark_counts_the_commits_a_review_read(self):
-        """The own commits mark sits ahead of the masters mark, and only when others were left."""
+        """The own commits mark sits ahead of the masters mark, and its PR's wait follows it."""
         carried = {"commits": ["a", "b"], "carried": {"pr": 31402, "commits": 3}}
         mark = review.own_mark(carried)
         self.assertEqual(mark, "<!-- kodi-review carried=31402 own=2 -->")
@@ -807,9 +807,16 @@ class RenderTests(unittest.TestCase):
                     "masters": [{"number": 1, "state": "open", "open": []}]}
         text = review.summary_text(RESULT, {"own": mark, "backport": backport}, "f" * 40, [], "")
         masters = "\n\n<!-- kodi-review masters=1 -->"
+        text = review.unlinked(text)
+        link = " and [PR {0}](https://redirect.github.com/xbmc/xbmc/pull/{0}) is merged\n"
         self.assertTrue(text.endswith(f"</sub>\n\n{mark}{masters}"))
-        self.assertEqual(review.with_own_mark(text, ""), text.replace(f"\n\n{mark}", ""))
+        self.assertIn(link.format(31402), text)
+        self.assertEqual(review.with_own_mark(text, ""),
+                         text.replace(f"\n\n{mark}", "").replace(link.format(31402), "\n"))
         self.assertEqual(review.with_own_mark(review.with_own_mark(text, ""), mark), text)
+        moved = review.with_own_mark(text, mark.replace("31402", "31403"))
+        self.assertIn(link.format(31403), moved)
+        self.assertNotIn("31402", moved)
 
     def test_the_summary_says_which_commits_were_left_out(self):
         """The sentence closes the summary's text and goes with the mark once none are left out."""
@@ -1676,11 +1683,12 @@ class KnowledgeTests(unittest.TestCase):
                  {"title": "Glitch", "severity": "Moderate", "why": "Base b.cpp:9.",
                   "open_pr": 29920}]
         text = review.summary_text(dict(RESULT, set_aside=aside), {}, "f" * 40, [], "")
-        self.assertIn("Crash.</summary>\n\nBase a.cpp:1. Open #31308 looks like it fixes this.\n",
-                      text)
-        self.assertIn("- **Glitch.** Base b.cpp:9. Open #29920 looks like it fixes this.\n", text)
-        self.assertIn("Open [PR 31308](https://redirect.github.com/xbmc/xbmc/pull/31308) looks",
-                      review.unlinked(text))
+        self.assertIn("Crash.</summary>\n\nBase a.cpp:1. #31308 looks like it fixes this.\n", text)
+        self.assertIn("- **Glitch.** Base b.cpp:9. #29920 looks like it fixes this.\n", text)
+        link = "[PR 31308](https://redirect.github.com/xbmc/xbmc/pull/31308) looks like it fixes"
+        self.assertIn(f"a.cpp:1. {link}", review.unlinked(text))
+        old = review.unlinked(text).replace(link, f"Open {link}")
+        self.assertEqual(review.with_layout(old), review.with_layout(review.unlinked(text)))
 
     def test_nothing_standing(self):
         """No Where it stands line drops its divider and heading; the feedback ask gets a line."""
@@ -6097,6 +6105,64 @@ class RefreshTests(unittest.TestCase):
             with mock.patch.object(review, "tier_status", return_value=facts):
                 self.assertEqual(review.refreshed_tier(old, pr, reviews),
                                  self.current(ready.format(heading), line))
+
+    def test_ready_waits_on_the_pull_request_it_carries(self):
+        """A wait on a carried PR is set while that one is open or a draft, and cut once closed."""
+        ready, mark = "### Ready to merge", "\n\n<!-- kodi-review carried=700 own=1 -->"
+        waits = f"{ready} once [PR 700](https://redirect.github.com/xbmc/xbmc/pull/700) is merged"
+        plain, held = (self.current(heading, "") + mark for heading in (ready, waits))
+        for pr, expected in (({"state": "open"}, held), ({"state": "open", "draft": True}, held),
+                             ({"state": "closed"}, plain),
+                             ({"state": "closed", "merged": True}, plain)):
+            for body in (plain, held):
+                with mock.patch.object(review, "request", return_value=pr):
+                    self.assertEqual(review.refreshed_carried(body), expected, pr)
+        with mock.patch.object(review, "request") as request:
+            body = self.current(ready, "")
+            self.assertEqual(review.refreshed_carried(body), body)
+        request.assert_not_called()
+
+    def test_next_drops_what_is_done(self):
+        """An approval ends an ask for a review, a merged original the ask to merge it first."""
+        settled, merge, tier = review.SETTLED_NEXT, review.MERGE_NEXT, review.TIER_NEXT
+        patch = "The author applies the patch above."
+        ask = "A build system maintainer can review and merge it."
+        more = "A video maintainer reviews this, then the author opens the backport."
+        named = "CrystalP reviews the new test."
+        link = "[PR 7](https://redirect.github.com/xbmc/xbmc/pull/7)"
+        after = f"A GUI maintainer reviews this and merges it after {link} has been merged."
+        along = f"A team member merges this along with {link}."
+        original = f"- **Kodi 22 (Piers):** Yes. It crashes. Original {link} {{}}, same changes.\n"
+        merged, waiting = original.format("merged"), original.format("not merged yet")
+        for waits, lines, approvals, said, expected in (
+                ("", "", 1, ask, merge), ("", "", 0, ask, ask),
+                ("", "", 1, f"{patch} {ask}", f"{patch} {merge}"),
+                (" once its wait is over", "", 1, "A video maintainer reviews this.", tier),
+                (" once a tier is set", "", 1, ask, tier),
+                (" once it's approved", "", 1, ask, ask),
+                (" once the design is agreed", "", 2, ask, ask),
+                ("", "", 1, settled, merge), (" once it's approved", "", 0, tier, settled),
+                ("", "", 1, named, named), ("", "", 1, more, more),
+                ("", merged, 0, after, settled), ("", waiting, 0, after, after),
+                ("", merged, 1, f"The author merges {link} first and then this.", merge),
+                ("", merged, 0, along, along)):
+            body, new = (f"### Ready to merge{waits}\nFine.\n\n**Next:** {text}\n\n---\n\n"
+                         f"**Where it stands**\n{lines}" for text in (said, expected))
+            self.assertEqual(review.refreshed_next(body, approvals), new)
+            problems = body.replace("### Ready to merge", "### Needs more work · 1 problem (Minor)")
+            self.assertEqual(review.refreshed_next(problems, approvals), problems)
+
+    def test_the_footer_names_the_commit_a_summary_moved_to(self):
+        """A moved summary names both commits, only the newest move, and one once it's back."""
+        text = ("<!-- kodi-review sha={} -->\n### Ready\n\n<sub>Reviewed up to aaaaaaaaaaaa{}, "
+                "changes since the last review only</sub>")
+        body = plain = text.format("a" * 40, "")
+        for sha, footer in (("b", ", same code in bbbbbbbbbbbb"),
+                            ("c", ", same code in cccccccccccc"), ("a", "")):
+            body = review.moved_summary(body, sha * 40)
+            self.assertEqual(body, text.format(sha * 40, footer))
+            self.assertEqual(review.with_footer_commit(body), body)
+        self.assertEqual(body, plain)
 
     def test_template_line_follows_the_description(self):
         """An edit adds, rewrites or cuts the Template line where the summary has no Tier line."""
