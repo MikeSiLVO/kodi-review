@@ -648,7 +648,7 @@ test("a label, milestone or title change on a reviewed pull request refreshes it
       assert.deepEqual(await followUp("pull_request", changed, REPOS, none, [], [], [], db),
         refresh, changed.action);
     }
-    for (const ignored of [event("labeled", {}, 9), event("edited", { body: { from: "x" } })]) {
+    for (const ignored of [event("labeled", {}, 9), event("edited", { body: { from: "" } })]) {
       assert.equal(await followUp("pull_request", ignored, REPOS, none, [], [], [], db), null);
     }
     const drafted = event("converted_to_draft");
@@ -661,12 +661,12 @@ test("a label, milestone or title change on a reviewed pull request refreshes it
     assert.equal(await followUp("pull_request", event("labeled"), REPOS, none), null);
   });
 
-test("a description edit refreshes a reviewed summary only when it changes the proposed tier",
+test("a description edit refreshes a reviewed summary when the tier or a template part changes",
   async () => {
     const db = store();
     db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/xbmc', 8)");
-    const edit = (from, body) => followUp("pull_request", { action: "edited",
-      changes: { body: { from } }, repository: { full_name: "xbmc/xbmc" },
+    const edit = (from, body, type = "User") => followUp("pull_request", { action: "edited",
+      sender: { type }, changes: { body: { from } }, repository: { full_name: "xbmc/xbmc" },
       pull_request: { number: 8, state: "open", body } }, REPOS, lookup({}), [], [], [], db);
     const tier = (letter) => `Text\r\n\r\n**Proposed tier:** ${letter}\r\n`;
     const heading = (answer) => `## Proposed tier\r\n${answer}\r\n\r\n## Checklist:\r\n`;
@@ -674,9 +674,16 @@ test("a description edit refreshes a reviewed summary only when it changes the p
       [heading("<!--- A: typos -->"), heading("B. Small")], [heading("B"), heading("C")]]) {
       assert.deepEqual(await edit(from, body), [pushRun("refresh")]);
     }
-    for (const [from, body] of [[tier("C"), `${tier("C")}More text`], ["Text", "Other text"],
-      ["**Proposed tier:** C", "**Proposed tier:** C\r\n"],
+    const part = (text) => `## Description\r\nText\r\n\r\n## Testing\r\n${text}\r\n`;
+    for (const [from, body] of [[part("<!--- How? -->"), part("Ran it.")], ["Text", part("")],
+      [part("- [ ] Tests"), part("- [X] Tests")], [part("- [ ] Tests"), part("")],
       [heading("<!--- A: typos -->"), `${heading("")}More text`]]) {
+      assert.deepEqual(await edit(from, body), [pushRun("refresh")]);
+      assert.equal(await edit(from, body, "Bot"), null);
+    }
+    for (const [from, body] of [[tier("C"), `${tier("C")}More text`], ["Text", "Other text"],
+      ["**Proposed tier:** C", "**Proposed tier:** C\r\n"], [part("Ran it."), part("Built.\nRan.")],
+      [part("Ran it."), part("<!--- How? -->\r\nRan it.")]]) {
       assert.equal(await edit(from, body), null);
     }
   });

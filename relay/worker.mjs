@@ -42,6 +42,7 @@ const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$
 const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestoned"]);
 const HIDDEN = /<!--[\s\S]*?-->/g;
 const TIER_ANSWER = /proposed tier\W*([^\n]*)/i;
+const OUTLINED = /^(?:#{1,6} |\*\*[^*]+\*\*:?$|[-*] *\[[ xX]{0,3}\])/;
 const VERDICT_STATES = new Set(["approved", "changes_requested"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
@@ -267,7 +268,7 @@ async function prRuns(payload, get, skinRepo, autoRepo, db) {
   if (skinRepo) return checked ? [run("skin")] : null;
   const runs = checkRuns(payload, checked);
   const ruled = RULE_ACTIONS.has(payload.action) || retitled || retiered(payload)
-    || autoRepo && payload.action === "converted_to_draft";
+    || refilled(payload) || autoRepo && payload.action === "converted_to_draft";
   if (ruled && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
   const automatic = autoRepo && !pr.draft && pr.user?.login !== WEBLATE;
   const unreviewed = automatic && retargeted && db && !await reviewed(db, repo, pr.number);
@@ -291,6 +292,19 @@ function retiered(payload) {
   const proposed = (body) => TIER_ANSWER.exec((body || "").replace(HIDDEN, ""))?.[1].trim();
   return edited(payload, "body")
     && proposed(payload.changes.body.from) !== proposed(payload.pull_request.body);
+}
+
+/** Return a description's headings and checkboxes, with a mark wherever text stands. */
+function outline(body) {
+  return (body || "").replace(HIDDEN, "").split("\n").map((line) => line.trim())
+    .map((line) => (OUTLINED.test(line) ? line : line && "text")).filter(Boolean)
+    .filter((line, i, all) => line !== all[i - 1]).join("\n");
+}
+
+/** Whether a person's edit changes which parts of the description template are filled in. */
+function refilled(payload) {
+  return edited(payload, "body") && payload.sender?.type !== "Bot"
+    && outline(payload.changes.body.from) !== outline(payload.pull_request.body);
 }
 
 /** Return a function giving the inputs an event dispatches a mode, or a held review, with. */

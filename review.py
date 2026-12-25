@@ -27,6 +27,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, NoReturn
 
+import template
 import tiers
 from builds import RERUN, around, code_span, failure_causes, with_names
 
@@ -192,9 +193,10 @@ OLD_WAITS = {"the test builds pass": BUILDS_WAIT, "the conflicts are resolved": 
              "a tier label is set": TIER_LABEL_WAIT,
              "the review its tier needs is done": tiers.APPROVAL}
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
-AFTER_LABELS = re.compile(r"^- \*\*(?:Size|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_LABELS = re.compile(r"^- \*\*(?:Template|Size|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_TEMPLATE = re.compile(r"^- \*\*(?:Kodi 22|Next|Unavailable)\b", re.M)
 SIZE_LINE = re.compile(r"^- \*\*Size:\*\* .*\n", re.M)
-AFTER_TIER = re.compile(r"^- \*\*(?:Labels|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_TIER = re.compile(r"^- \*\*(?:Labels|Template|Kodi 22|Next|Unavailable)\b", re.M)
 BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n(?:  - .*\n)*", re.M)
 FAILING_BUILDS = re.compile(r"^- \*\*Test builds:\*\* failing", re.M)
 NAMED_PATH = re.compile(r"\b((?:xbmc|cmake|tools|addons|system|lib)/[\w./+-]+\.\w+)")
@@ -421,6 +423,12 @@ RELEASES_QUERY = """query($sha: String!) { repository(owner: "xbmc", name: "xbmc
 BODY_EDITS_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) { userContentEdits(first: 100) { nodes { editedAt diff } } } } }"""
+POLICY_QUERY = """query($owner: String!, $name: String!, $opened: GitTimestamp!, $path: String!) {
+  repository(owner: $owner, name: $name) {
+    owners: object(expression: "master:.github/CODEOWNERS") { ... on Blob { text } }
+    ref(qualifiedName: "refs/heads/master") { target { ... on Commit {
+      history(first: 1, until: $opened) { nodes {
+        file(path: $path) { object { ... on Blob { text } } } } } } } } } }"""
 FIXED_NOTE = "**Fixed in `{}`.**\n\n"
 WITHDRAWN_NOTE = "**Withdrawn:** {}\n\n"
 ACCEPTED_NOTE = "**Accepted by {}:** {}\n\n"
@@ -2723,6 +2731,8 @@ def status_lines(status, result):
         lines.append(CONFLICTS_TEXT.format(status["base"]))
     lines.append(tier_line(result, status)[0])
     lines.append(labels_line(status, result))
+    if status.get("labels_by_team"):
+        lines.append(template.template_line((status.get("tier") or {}).get("template")))
     if "kodi22" in result:
         lines.append(kodi22_line(result, status.get("backport")))
     lines.append(master_line(status.get("backport")))
@@ -3938,16 +3948,27 @@ def cmd_copied():
     (say_once if os.environ.get("SOURCE") == "push" else tell)(key, text)
 
 
+def policy_files(opened):
+    """Return Kodi's code owners file and the description template of the time given."""
+    owner, name = UPSTREAM.split("/")
+    found = graphql(POLICY_QUERY, owner=owner, name=name, opened=opened, path=template.PATH)
+    then = found["repository"]["ref"]["target"]["history"]["nodes"][0]
+    return found["repository"]["owners"]["text"], then["file"]["object"]["text"]
+
+
 def tier_status(pr):
-    """Return what a pull request's tier rests on; None where no tier applies."""
+    """Return what a tier rests on and what the description lacks; None where no tier applies."""
     paths, labels = [f["filename"] for f in changed_files()], [x["name"] for x in pr["labels"]]
     if not tiers.tiered(pr["base"]["ref"], labels, paths):
         return None
-    rules = tiers.owner_rules(request("GET", f"/repos/{UPSTREAM}/contents/.github/CODEOWNERS"
-                                             "?ref=master", raw=True).decode())
+    owners, asked = policy_files(pr["created_at"])
+    author, rules = pr["user"]["login"], tiers.owner_rules(owners)
+    exempt = pr.get("draft") or pr["user"].get("type") == "Bot" or author == WEBLATE
+    body = RABBIT_NOTES.sub("", pr["body"] or "")
     return {"label": tiers.label_tier(labels),
             "proposed": tiers.proposed_tier(pr["body"]), "opened": pr["created_at"],
-            "owner": tiers.owns_change(pr["user"]["login"], paths, rules)}
+            "owner": tiers.owns_change(author, paths, rules),
+            "template": "" if exempt else template.gaps(body, asked)}
 
 
 def raised_values(patch, pattern, depth):
@@ -5573,8 +5594,15 @@ def refreshed_reviews(body, reviews):
     return with_status_line(body, REVIEWS_LINE, AFTER_REVIEWS, reviews_line(reviews))
 
 
+def refreshed_template(body, pr, lacks, outside):
+    """Return the summary with its Template line refreshed; authors with write access get none."""
+    shown = lacks and (outside or repo_access(thread_author(pr)) not in CAN_ASK)
+    line = template.template_line(lacks) if shown else ""
+    return with_status_line(body, template.LINE, AFTER_TEMPLATE, line)
+
+
 def refreshed_tier(body, pr, reviews, by_team=False):
-    """Return the summary, any size line cut, with its Tier line and wait refreshed or cut."""
+    """Return the summary, any size line cut, with its Tier and Template lines and wait redone."""
     said = tiers.said_tier(body)
     body = with_status_line(body, SIZE_LINE, AFTER_TIER, "")
     given = REPO not in ADDON_REPOS and (
@@ -5587,6 +5615,7 @@ def refreshed_tier(body, pr, reviews, by_team=False):
         line, wait = tiers.tier_line(*said, dict(facts, by_team=by_team), approvals, now)
     elif facts:
         line, wait = tiers.given_line(facts, approvals, now)
+    body = refreshed_template(body, pr, (facts or {}).get("template"), by_team)
     return with_waits(with_status_line(body, tiers.LINE, AFTER_TIER, line),
                       {w: w == wait for w in tiers.WAITS})
 

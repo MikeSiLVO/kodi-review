@@ -978,8 +978,9 @@ severity, so a `Moderate` or `Serious` finding always gets its concrete change.
 Readers see the `status.json` facts under your review. Use them for `verdict` and `next_step`,
 but do not restate them. The posted review already shows test builds, conflicts, the pull request
 rules (labels and the milestone), formatting, merge and fixup commits and commit subjects, the
-approvals and time the review tier needs, your findings open in a backport's files on the master
-pull requests it carries, and makes `Ready to merge` wait on them. Leave them out of `next_step`,
+approvals and time the review tier needs, what the description leaves out of Kodi's template (no
+finding, and the verdict doesn't wait on it), your findings open in a backport's files on the master
+pull requests it carries, and makes `Ready to merge` wait on the rest. Leave them out of `next_step`,
 also as a condition such as "once the build passes", except for the review or the "once its tier
 allows it" that the `next_step` rule asks for, and choose `verdict` as if they were all in order and those master findings
 settled (the other `status.json` facts still count); a build break you prove from the code is still a finding.
