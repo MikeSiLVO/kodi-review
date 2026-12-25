@@ -93,7 +93,9 @@ SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
 SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
 ADDON_TITLE = re.compile(r"^\*\*Add-on check\*\* · `([^`]+)`", re.M)
-ADDON_COUNTS = re.compile(r"^\*\*Add-on check\*\* · .*\n\n((?:\d+|No) [^.\n]*)\.", re.M)
+PLACES_CUT = "Some places are left out to fit a comment"
+ADDON_COUNTS = re.compile(rf"^\*\*Add-on check\*\* · .*\n\n(?:{PLACES_CUT}.*\n\n)?"
+                          r"((?:\d+|No) [^.\n]*)\.", re.M)
 ADDON_COUNT = re.compile(r"(\d+) ((?:new )?(?:error|warning|hint))s?\b")
 MERGE_FOLD = re.compile(r"<b>Before merging</b></summary>\n(.*?)</details>", re.S)
 MERGE_NOTE = re.compile(r"^- \*\*([^*:]+):\*\* ", re.M)

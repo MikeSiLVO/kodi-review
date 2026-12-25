@@ -21,9 +21,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from review import (AGAIN, CHECK_FEEDBACK_FOOTER, CREDENTIAL, REPO, RUN_DIR, SKIN_ASK, WITHHELD,
-                    asks_again, hide_summaries, joined, paged, plural, pull_mark, request,
-                    skin_build, skin_comments, tell, unlinked)
+from review import (AGAIN, CHECK_FEEDBACK_FOOTER, CREDENTIAL, PLACES_CUT, REPO, RUN_DIR, SKIN_ASK,
+                    WITHHELD, asks_again, hide_summaries, joined, paged, plural, pull_mark,
+                    request, skin_build, skin_comments, tell, unlinked)
 
 KODI_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
 GUI_RELEASES = {"5.17": "omega", "5.18": "piers", "5.19": "q"}
@@ -949,8 +949,7 @@ def skin_part(result, rules, room, run, words=SKIN_WORDS):
             break
         bare.add(kind)
         text = skin_body(result, rules, ROWS_SHOWN, bare, words)[0]
-    note = (f"Some places are left out to fit a comment; the [run's summary]({run}) lists every "
-            "finding.")
+    note = f"{PLACES_CUT}; the [run's summary]({run}) lists every finding."
     head, _, rest = text.partition("\n\n")
     return f"{head}\n\n{note}\n\n{rest}"[:room]
 

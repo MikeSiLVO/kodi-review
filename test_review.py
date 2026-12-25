@@ -6757,6 +6757,8 @@ class AddonReviewTests(unittest.TestCase):
                          [f"**Add-on check:** [2 warnings]{link}"])
         self.assertEqual(self.posted("`script.a` 1.0\n\nNo new problems. 1 fixed.")[1],
                          [f"**Add-on check:** [no new problems]{link}"])
+        cut = f"\n\n{review.PLACES_CUT}; the [run's summary](https://g/1) lists every finding.\n\n"
+        self.assertEqual(self.posted(self.NOTED.replace("\n\n", cut, 1)), self.posted(self.NOTED))
         self.assertEqual(self.posted(self.NOTED, sha="b" * 40), ({}, []))
         for said in ([], None):
             self.assertEqual(review.posted_addon({}, "a" * 40, said), {})
