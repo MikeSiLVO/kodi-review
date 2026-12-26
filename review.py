@@ -408,6 +408,7 @@ RECHECK_FROM = "2026-12-05T04:00:00Z"
 STANDS_MARKER = "<!-- kodi-review stands -->"
 STANDS_UNSEEN = "I didn't see a reply explaining why it was resolved, and it still stands: {}"
 STANDS_ANSWERED = "The explanation given doesn't change it: {}"
+STANDS_UNCHANGED = "nothing in the code, title or description has changed since my last review."
 STANDS_REOPENED = (f"{STANDS_MARKER}\nI've reopened this once to ask for feedback. {{}} It counts "
                    "until the code changes or the team accepts it. Please reply with why you "
                    "closed it and I'll check it again. If the finding is wrong, give this "
@@ -419,6 +420,9 @@ STANDING_ONE = ("**Resolved, still standing:** {}. It is still there; a maintain
                 "by replying in its thread that the team is merging with it.")
 STANDING_MANY = ("**Resolved, still standing:** these are still there; a maintainer can accept one "
                  "by replying in its thread that the team is merging with it.")
+STANDING_LINE = re.compile(r"^- \*\*Resolved, still standing:\*\* .*\n(?:  - .*\n)*", re.M)
+STANDING_LINK = re.compile(r"\[.*?\]\(\S+?#discussion_r\d+\)")
+AFTER_STANDING = re.compile(r"^- \*\*(?!Earlier findings:|Compatibility:)", re.M)
 CLOSED_MEANWHILE = "closed while this review ran"
 CLOSED_SINCE = "closed since this review"
 CLOSED_FOLD = re.compile(r"<details><summary>\d+ findings? closed since this review</summary>\n\n"
@@ -443,9 +447,11 @@ BOT_ACTOR = "kodi-review"
 RELEASES_QUERY = """query($sha: String!) { repository(owner: "xbmc", name: "xbmc") {
   kodi21: ref(qualifiedName: "refs/heads/Omega") { compare(headRef: $sha) { status } }
   kodi22: ref(qualifiedName: "refs/heads/Piers") { compare(headRef: $sha) { status } } } }"""
-BODY_EDITS_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) { userContentEdits(first: 100) { nodes { editedAt diff } } } } }"""
+TEXT_EDITS_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    userContentEdits(first: 100) { nodes { editedAt diff } }
+    timelineItems(last: 100, itemTypes: RENAMED_TITLE_EVENT) {
+      nodes { ... on RenamedTitleEvent { createdAt previousTitle } } } } } }"""
 POLICY_QUERY = """query($owner: String!, $name: String!, $opened: GitTimestamp!, $path: String!) {
   repository(owner: $owner, name: $name) {
     owners: object(expression: "master:.github/CODEOWNERS") { ... on Blob { text } }
@@ -1793,7 +1799,7 @@ def cmd_pr():
         state = "open"
         commit = request("GET", f"/repos/{UPSTREAM}/commits/{os.environ['HEAD_SHA']}")
         owner, name = UPSTREAM.split("/")
-        data = graphql(BODY_EDITS_QUERY, owner=owner, name=name, number=pr["number"])
+        data = graphql(TEXT_EDITS_QUERY, owner=owner, name=name, number=pr["number"])
         edits = data["repository"]["pullRequest"]["userContentEdits"]["nodes"]
         body = body_as_of(edits, commit["commit"]["committer"]["date"], body)
     span = f"{os.environ['BASE_SHA']}...{os.environ['HEAD_SHA']}"
@@ -3566,6 +3572,101 @@ def standing_lines(standing):
     return lines
 
 
+def with_standing(body, added=(), settled=()):
+    """Return the summary with links put on, or settled findings off, its still standing line."""
+    line = STANDING_LINE.search(body)
+    links: dict[str, None] = dict.fromkeys(STANDING_LINK.findall(line[0]) if line else [])
+    links |= dict.fromkeys(added)
+    gone = tuple(f"#discussion_r{f['comment']})" for f in settled)
+    kept = [link for link in links if not link.endswith(gone)]
+    return with_status_line(body, STANDING_LINE, AFTER_STANDING,
+                            listed(STANDING_ONE, STANDING_MANY, kept))
+
+
+def closed_silently(found):
+    """Return the findings the run names that a person closed without a reply and nobody settled."""
+    named = {int(number) for _, number in ASKER.findall(os.environ.get("COMMENT", ""))}
+    return [f for f in found if f["comment"] in named and f.get("recheck") and not f["replied"]]
+
+
+def check_closed():
+    """Check a finding closed without a reply is still so, and no review of a push will check it."""
+    if not closed_silently(earlier_findings(review_threads())):
+        skip_run("No finding closed without a reply is left to check.")
+    if review_due():
+        skip_run("Code was pushed since the last review; its own review checks what was closed.")
+
+
+def texts_as_of(since, facts):
+    """Return the title and trimmed description the pull request had at a given time."""
+    owner, name = UPSTREAM.split("/")
+    data = graphql(TEXT_EDITS_QUERY, owner=owner, name=name, number=facts["number"])
+    pull = data["repository"]["pullRequest"]
+    renamed = [e["previousTitle"] for e in pull["timelineItems"]["nodes"]
+               if e["createdAt"] > since]
+    body = body_as_of(pull["userContentEdits"]["nodes"], since, facts["body"])
+    return {"title": renamed[0] if renamed else facts["title"], "body": trimmed_body(body)}
+
+
+def reworded_since(finding):
+    """Whether commit messages changed since the finding about one was posted."""
+    posted = request("GET", f"/repos/{REPO}/pulls/comments/{finding['comment']}")
+    return messages_changed(posted["original_commit_id"])
+
+
+def spoke_since(closed, said, since):
+    """Whether someone who closed a finding wrote in the conversation after a given time."""
+    closers = {f["resolved_by"] for f in closed}
+    return any((c.get("user") or {}).get("login") in closers and c["created_at"] > since
+               and "path" not in c for c in said)
+
+
+def cmd_closed():
+    """Write silent closes, earlier texts to closed.json; print check on text no review read."""
+    closed, facts = closed_silently(load_prior()), load_facts()
+    said = upstream_comments(facts["number"])
+    last = finished_summary(summary_comments(said=said)) or {"created_at": "", "body": ""}
+    before = texts_as_of(last["created_at"], facts)
+    (RUN_DIR / "closed.json").write_text(
+        json.dumps({"findings": closed, "before": before}, indent=1) + "\n")
+    if (any(before[key] != facts[key] for key in before) or DESCRIPTION_LINE.search(last["body"])
+            or spoke_since(closed, said, last["created_at"])
+            or any(f["message"] and reworded_since(f) for f in closed)):
+        print("check")
+
+
+def closed_result(closed):
+    """Return the check's result, all standing when no text changed; None when it didn't finish."""
+    if os.environ.get("SKIP") == "unchanged":
+        return {"stands": [{"id": f["id"], "reason": STANDS_UNCHANGED} for f in closed]}
+    result = reply_result()
+    return result if "stands" in result else None
+
+
+def cmd_settle_closed():
+    """Settle silently closed findings as checked; list the rest, ask on a lone one; 1 on a leak."""
+    asked = json.loads((RUN_DIR / "closed.json").read_text())["findings"]
+    threads = pr_threads(REPO, int(os.environ["FORK_PR"]))
+    now = {f["id"] for f in closed_silently(earlier_findings(threads))}
+    closed = [f for f in asked if f["id"] in now]
+    result = closed_result(closed)
+    if result is None:
+        print("The check did not finish; the next review checks what was closed.")
+        return
+    fixed = [tid for tid in dict.fromkeys(result.get("fixed") or []) if tid in now]
+    withdrawn = withdrawn_findings(closed, result, now, fixed)
+    standing = standing_findings(closed, result, [*fixed, *withdrawn])
+    if any(CREDENTIAL.search(text)
+           for text in [*withdrawn.values(), *(f["reason"] for f in standing)]):
+        sys.exit("The check's result held a credential, so nothing was posted.")
+    mark_settled(closed, settle_notes(fixed, withdrawn))
+    if reply := standing_reply(standing):
+        post_standing_reply(*reply)
+    summary = finished_summary()
+    if summary and standing:
+        edit_summary(summary, with_standing(summary["body"], standing_lines(standing)))
+
+
 def withdrawable(finding):
     """Whether a review may withdraw the finding: a Serious one only if posted as on older code."""
     text = finding.get("finding") or ""
@@ -3583,6 +3684,14 @@ def withdrawn_findings(prior, result, listed, fixed):
         if tid in listed and tid not in fixed and withdrawable(findings.get(tid) or {}) and reason:
             withdrawn[tid] = reason if reason.endswith(".") else reason + "."
     return withdrawn
+
+
+def settle_notes(fixed, withdrawn):
+    """Map each fixed or withdrawn finding to the note that opens it and its thread's reply."""
+    head = head_name()
+    notes = {tid: (FIXED_NOTE.format(head), f"Fixed in `{head}`.") for tid in fixed}
+    return notes | {tid: (WITHDRAWN_NOTE.format(why), f"Withdrawn. {why}")
+                    for tid, why in withdrawn.items()}
 
 
 def mark_settled(prior, notes):
@@ -3646,9 +3755,7 @@ def cmd_post():
     if any(CREDENTIAL.search(text) for text in texts):
         post_summary(reviewed_sha(), WITHHELD, final=False)
         sys.exit(1)
-    notes = {tid: (FIXED_NOTE.format(head[:12]), f"Fixed in `{head[:12]}`.") for tid in fixed}
-    notes |= {tid: (WITHDRAWN_NOTE.format(why), f"Withdrawn. {why}")
-              for tid, why in withdrawn.items()}
+    notes = settle_notes(fixed, withdrawn)
     marked = mark_settled(prior, notes)
     if len(marked) != len(notes):
         summary = unlinked(summary_text(result, status, head, loose, scope,
@@ -4450,7 +4557,10 @@ def refuse_unneeded(comment, asked, reply):
 
 
 def cmd_trigger():
-    """Exit unless allowed; tell refused asks why, 0 if relay; react bar help, status, pushes."""
+    """Exit unless allowed; tell refused asks why, 0 if relay; react to asks bar help, status."""
+    if os.environ.get("MODE") == "closed":
+        check_closed()
+        return
     if os.environ.get("SOURCE") == "push":
         check_push()
         return
@@ -5944,6 +6054,7 @@ def refreshed_settled(body, since):
     left = list((Counter(left) - Counter(f["finding"][2:].split(":", 1)[0] for f in new))
                 .elements())
     body = with_fewer_open(CLOSED_FOLD.sub("", body), sum(f["older"] for f in new))
+    body = with_standing(body, settled=new)
     verdict, ahead = settled_heading(heading[1], left, reviewed_sha([{"body": body}]))
     body = VERDICT_HEADING.sub(lambda _: f"### {verdict}{problem_count(left)}", body, count=1)
     if verdict in ("Ready to merge", UNREAD_VERDICT):
@@ -6803,6 +6914,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "refresh": cmd_refresh, "explain": cmd_explain,
             "named": cmd_named, "name-causes": cmd_name_causes,
             "messages": cmd_messages, "trial": cmd_trial,
+            "closed": cmd_closed, "settle-closed": cmd_settle_closed,
             "parts": cmd_parts, "part": cmd_part, "merge": cmd_merge,
             "rebased": cmd_rebased, "nothing-new": cmd_nothing_new, "kept": cmd_kept,
             "held": cmd_held, "copied": cmd_copied,

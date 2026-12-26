@@ -7538,6 +7538,170 @@ class StandingTests(unittest.TestCase):
         lines = review.status_lines({"standing": ["[A](a)", "[B](b)"]}, RESULT)
         self.assertEqual(lines[0], review.STANDING_MANY + "\n  - [A](a)\n  - [B](b)")
 
+    SUMMARY = ("<!-- kodi-review sha=" + "a" * 40 + " -->\n### Needs more work · 1 problem "
+               "(Moderate)\nIt leaks.\n\n**Next:** The author frees it.\n\n---\n\n"
+               "**Where it stands**\n- **Earlier findings:** 1 still open\n"
+               "- **Test builds:** passing\n\n<sub>Reviewed up to aaaaaaaaaaaa</sub>")
+
+    def test_only_named_findings_closed_without_a_reply_are_checked(self):
+        """A replied, reopened, settled, older or unnamed finding is left out."""
+        new = review.RECHECK_FROM
+        opened = dict(self.thread("T4", new), isResolved=False)
+        fixed = self.thread("T5", new)
+        fixed["comments"]["nodes"][0]["body"] = "**Fixed in `abc`.**\n\n**Moderate: Leak**"
+        found = review.earlier_findings([
+            self.thread("T1", new), self.thread("T2", new, replies=[("dev", "User", "No.")]),
+            self.thread("T3", "2026-11-30T00:00:00Z"), opened, fixed,
+            self.thread("T6", new, replies=[("kodi-review", "Bot", review.STANDS_MARKER)])], "dev")
+        for named, ids in (("review/11 review/12", ["T1", "T6"]), ("review/12", []), ("", [])):
+            with mock.patch.dict(os.environ, {"COMMENT": named}):
+                self.assertEqual([f["id"] for f in review.closed_silently(found)], ids)
+
+    def test_a_closed_finding_with_a_review_due_is_left_to_it(self):
+        """The check skips when code waits for its review or no finding is left; else it runs."""
+        closed = [self.thread("T1", review.RECHECK_FROM)]
+        for threads, due, skipped in ((closed, True, True), ([], False, True),
+                                      (closed, False, False)):
+            with self.subTest(due=due), \
+                    mock.patch.object(review, "review_threads", return_value=threads), \
+                    mock.patch.object(review, "review_due", return_value=due), \
+                    mock.patch.dict(os.environ, {"MODE": "closed", "SOURCE": "closed",
+                                                 "COMMENT": "review/11"}):
+                if skipped:
+                    with self.assertRaises(SystemExit) as stop:
+                        review.cmd_trigger()
+                    self.assertEqual(stop.exception.code, review.SKIP_EXIT)
+                else:
+                    review.cmd_trigger()
+
+    def closed_check(self, **given):
+        """Return what the prep step prints for a closed finding and the file it writes."""
+        prior = [self.standing(replied=False, resolved_by="dev", message="message" in given)]
+        facts = {"number": 7, "title": "New", "body": "Text now."}
+        said = [{"created_at": "2026-12-21T19:00:00Z", "user": {"type": "Bot"},
+                 "body": self.SUMMARY + given.get("summary", "")}, *given.get("said", [])]
+        pull = {"userContentEdits": {"nodes": given.get("edits", [])},
+                "timelineItems": {"nodes": given.get("renames", [])}}
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "load_prior", return_value=prior), \
+                mock.patch.object(review, "load_facts", return_value=facts), \
+                mock.patch.object(review, "upstream_comments", return_value=said), \
+                mock.patch.object(review, "graphql", return_value={
+                    "repository": {"pullRequest": pull}}), \
+                mock.patch.object(review, "reworded_since", return_value="reworded" in given), \
+                mock.patch.dict(os.environ, {"COMMENT": "review/11"}), \
+                contextlib.redirect_stdout(printed):
+            review.cmd_closed()
+            return printed.getvalue().strip(), json.loads((Path(tmp) / "closed.json").read_text())
+
+    def test_the_model_checks_a_closed_finding_only_when_a_text_changed(self):
+        """A title, description, flagged message or closer's comment since the review brings it."""
+        day = "2026-12-{}T10:00:00Z".format
+        before, after = day(20), day(22)
+        old = {"editedAt": before, "diff": "Text now."}
+        dev = {"login": "dev", "type": "User"}
+        note = {"user": dev, "created_at": after, "body": "It's on purpose."}
+        for changed, extra in (
+                ("", {}), ("", {"edits": [old]}),
+                ("", {"renames": [{"createdAt": before, "previousTitle": "Old"}]}),
+                ("", {"said": [dict(note, created_at=before), dict(note, path="a.cpp"),
+                               dict(note, user=dict(dev, login="other"))]}),
+                ("", {"reworded": True}), ("", {"message": True}),
+                ("check", {"message": True, "reworded": True}), ("check", {"said": [note]}),
+                ("check", {"edits": [dict(old, diff="Text."), dict(old, editedAt=after)]}),
+                ("check", {"renames": [{"createdAt": after, "previousTitle": "Old"}]}),
+                ("check", {"summary": f"\n- {review.DESCRIPTION_TEXT}\n"})):
+            with self.subTest(**extra):
+                self.assertEqual(self.closed_check(**extra)[0], changed)
+        _, kept = self.closed_check(edits=[dict(old, diff="Text."), dict(old, editedAt=after)],
+                                    renames=[{"createdAt": after, "previousTitle": "Old"},
+                                             {"createdAt": day(23), "previousTitle": "Middle"}])
+        self.assertEqual(kept["before"], {"title": "Old", "body": "Text."})
+        self.assertEqual([f["id"] for f in kept["findings"]], ["T1"])
+
+    def settle_closed(self, result=None, skip="", severity="Moderate", resolver="dev", count=1):
+        """Settle closed findings; return the calls sent to GitHub and the queues left on disk."""
+        threads = []
+        for n in range(count):
+            thread = self.thread(f"T{n}", review.RECHECK_FROM, resolver=resolver)
+            thread["comments"]["nodes"][0] |= {"databaseId": 11 + n,
+                                               "body": f"**{severity}: Leak {n}**\n\nDetail."}
+            threads.append(thread)
+        asked = [dict(f, team=resolver != "dev")
+                 for f in review.earlier_findings(threads, "dev")]
+        summary = {"id": 5, "body": self.SUMMARY, "created_at": review.RECHECK_FROM}
+        env = {"COMMENT": " ".join(f"review/{11 + n}" for n in range(count)), "FORK_PR": "7",
+               "HEAD_SHA": "b" * 40, "CAN_RESOLVE": "true", "SKIP": skip,
+               "RESULT": json.dumps(result)}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "pr_threads", return_value=threads), \
+                mock.patch.object(review, "summary_comments", return_value=[summary]), \
+                mock.patch.object(review, "request", return_value={
+                    "body": f"**{severity}: Leak 0**\n\nDetail."}) as request, \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(io.StringIO()):
+            (Path(tmp) / "closed.json").write_text(json.dumps({"findings": asked}))
+            review.cmd_settle_closed()
+            queues = {name: sorted(review.queued_ids(f"{name}.json"))
+                      for name in ("resolve", "reopen")}
+        return [c.args for c in request.call_args_list if c.args[0] != "GET"], queues
+
+    def test_an_unchanged_closed_finding_stands_with_no_model(self):
+        """A lone Moderate one gets a reply, the author's also a reopen; every one is listed."""
+        link = f"https://redirect.github.com/{review.REPO}/pull/7#discussion_r"
+        lead = review.STANDS_UNSEEN.format(review.STANDS_UNCHANGED)
+        for resolver, text, reopen in (("dev", review.STANDS_REOPENED, ["T0"]),
+                                       ("lead", review.STANDS_TEAM, [])):
+            calls, queues = self.settle_closed(skip="unchanged", resolver=resolver)
+            self.assertEqual(calls[0], ("POST", f"/repos/{review.REPO}/pulls/7/comments/11/replies",
+                                        {"body": text.format(lead)}))
+            self.assertEqual(queues, {"resolve": [], "reopen": reopen})
+            self.assertIn("- **Earlier findings:** 1 still open\n- "
+                          + review.STANDING_ONE.format(f"[Moderate: Leak 0]({link}11)")
+                          + "\n- **Test builds:** passing\n", calls[1][2]["body"])
+        for severity, count in (("Minor", 1), ("Moderate", 2)):
+            calls, queues = self.settle_closed(skip="unchanged", severity=severity, count=count)
+            self.assertEqual(([c[0] for c in calls], queues["reopen"]), (["PATCH"], []))
+        self.assertIn(f"\n  - [Moderate: Leak 0]({link}11)\n  - [Moderate: Leak 1]({link}12)\n",
+                      calls[0][2]["body"])
+
+    def test_a_checked_closed_finding_settles_or_stands(self):
+        """Fixed and withdrawn mark the finding, standing lists it, no result does nothing."""
+        none = {"fixed": [], "withdrawn": [], "stands": []}
+        for found, note in (({"fixed": ["T0", "T9"]}, review.FIXED_NOTE.format("b" * 12)),
+                            ({"withdrawn": [{"id": "T0", "reason": "The description names it"}]},
+                             review.WITHDRAWN_NOTE.format("The description names it."))):
+            calls, queues = self.settle_closed(none | found)
+            self.assertEqual([c[:2] for c in calls],
+                             [("PATCH", f"/repos/{review.REPO}/pulls/comments/11")])
+            self.assertTrue(calls[0][2]["body"].startswith(note))
+            self.assertEqual(queues, {"resolve": [11], "reopen": []})
+        stands = none | {"stands": [{"id": "T0", "reason": "The title still says it.",
+                                     "explained": False}]}
+        calls, _ = self.settle_closed(stands, severity="Minor")
+        self.assertIn("**Resolved, still standing:** [Minor: Leak 0]", calls[0][2]["body"])
+        for unfinished in (None, none, {"queued": True}, {"withheld": True}):
+            self.assertEqual(self.settle_closed(unfinished)[0], [])
+
+    def test_a_standing_line_gains_and_loses_findings(self):
+        """Each finding is on the line once, and the line goes with its last one."""
+        first, second = (f"[Minor: F{n}](https://x/pull/7#discussion_r{n})" for n in (1, 12))
+        one = review.with_standing(self.SUMMARY, [first])
+        both = review.with_standing(one, [first, second])
+        self.assertIn(f"- {review.STANDING_MANY}\n  - {first}\n  - {second}\n- **Test", both)
+        self.assertEqual(review.with_standing(both, settled=[{"comment": 12}]), one)
+        self.assertEqual(review.with_standing(both, settled=[{"comment": 2}]), both)
+        self.assertEqual(review.with_standing(one, settled=[{"comment": 1}]), self.SUMMARY)
+        with mock.patch.dict(os.environ, {"FORK_PR": "7"}), \
+                mock.patch.object(review, "code_unchanged", return_value=True):
+            done = review.refreshed_settled(one.replace("(Moderate)", "(Minor)"), [
+                {"comment": 1, "finding": "**Minor: F1**", "older": True, "status": "fixed"}])
+        self.assertNotIn("still standing", done)
+        self.assertIn("### Ready to merge\n", done)
+
     def test_resolve_step_reopens_only_the_queued_resolved_thread(self):
         """A queued thread is reopened when resolved; an unqueued or open one is left alone."""
         threads = [{"id": tid, "isResolved": resolved, "comments": {"nodes": [

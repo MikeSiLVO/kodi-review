@@ -478,7 +478,7 @@ function buildsRows(payload, repo, db, sha, fresh) {
     : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number)];
 }
 
-/** Track a summary, masters, layout, tier day, limit's wait, builds; end wait, set backports due. */
+/** Track summary, masters, layout, tier day, limit, builds; end wait, closes; set backports due. */
 async function trackSummary(payload, repo, db, sha) {
   const { comment, issue: { number } } = payload;
   const from = payload.changes?.body?.from || "";
@@ -504,6 +504,9 @@ async function trackSummary(payload, repo, db, sha) {
     db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
       .bind(comment.node_id, comment.id, repo, number),
     endWait(db, repo, number, sha),
+    // a new review checks closed findings itself
+    ...created ? [db.prepare("DELETE FROM closes WHERE repo = ? AND pr = ?").bind(repo, number)]
+      : [],
     db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number),
     ...facts]);
   return true;
@@ -586,6 +589,7 @@ async function trackThread(event, payload, repo, db) {
       .bind(closed, repo, number),
     db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number),
+    db.prepare("DELETE FROM closes WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("DELETE FROM checked WHERE repo = ? AND pr = ? AND kind = 'commits'")
       .bind(repo, number),
     db.prepare("DELETE FROM backports WHERE repo = ? AND pr = ?").bind(repo, number),
@@ -593,7 +597,32 @@ async function trackThread(event, payload, repo, db) {
   return true;
 }
 
-/** Track bot comments, pushes, closes, reopens, drafts and approvals in the store. */
+/** Whether the event is a person closing a finding of the bot's that no person replied to. */
+function closedSilently({ action, sender, thread, pull_request: pr }) {
+  const [finding, ...replies] = thread?.comments || [];
+  return action === "resolved" && sender?.type !== "Bot" && pr.state === "open"
+    && finding?.user?.login === BOT && FINDING.test(finding.body || "")
+    && !replies.some((reply) => reply.user?.type === "User");
+}
+
+/** Track a finding closed without a reply, moving its PR's check of them on; drop one reopened. */
+async function trackClose(payload, repo, db, now = Date.now()) {
+  const comment = payload.thread?.comments?.[0]?.id;
+  if (payload.action === "unresolved" && comment) {
+    const { meta } = await db.prepare("DELETE FROM closes WHERE comment = ?").bind(comment).run();
+    return meta.changes > 0;
+  }
+  if (!closedSilently(payload)) return false;
+  const { number } = payload.pull_request;
+  const due = noteTime(now + SETTLE.wait * HOUR);
+  await db.batch([
+    db.prepare("INSERT OR REPLACE INTO closes (comment, repo, pr, due) VALUES (?, ?, ?, ?)")
+      .bind(comment, repo, number, due),
+    db.prepare("UPDATE closes SET due = ? WHERE repo = ? AND pr = ?").bind(due, repo, number)]);
+  return true;
+}
+
+/** Track bot comments, pushes, closes, reopens, drafts, approvals and threads in the store. */
 export async function track(event, payload, allowed, db) {
   const repo = payload.repository?.full_name;
   if (!allowed.includes(repo)) return false;
@@ -601,6 +630,7 @@ export async function track(event, payload, allowed, db) {
   if (event === "issue_comment") return trackIssueComment(payload, repo, db);
   if (event === "pull_request" || event === "issues") return trackThread(event, payload, repo, db);
   if (event === "pull_request_review") return trackVerdict(payload, repo, db);
+  if (event === "pull_request_review_thread") return trackClose(payload, repo, db);
   return false;
 }
 
@@ -629,6 +659,9 @@ export async function resumeWaiting(db, send, now = Date.now()) {
   if (!row) return;
   const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "", mode: "review",
     source: "push" });
+  // the review checks closed findings too, unless it finds no new code
+  await db.prepare("UPDATE closes SET due = max(due, ?) WHERE repo = ? AND pr = ?")
+    .bind(noteTime(now + REPORT_TIME), row.repo, row.pr).run();
   if (reply.ok && row.latest) {
     // a push since the read has moved due on and keeps its row
     await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? AND due = ?")
@@ -638,6 +671,25 @@ export async function resumeWaiting(db, send, now = Date.now()) {
       .bind(noteTime(now + REPORT_TIME), row.repo, row.pr).run();
   } else {
     console.log(`${row.repo}#${row.pr}: waiting review not started, ${reply.status}`);
+  }
+}
+
+/** Start the check of each PR's due silently closed findings, unless a review of it waits. */
+export async function closedFindings(db, send, now = Date.now()) {
+  const { results } = await db.prepare("SELECT repo, pr, group_concat(comment) AS comments "
+    + "FROM closes WHERE due <= ? AND NOT EXISTS (SELECT 1 FROM waiting "
+    + "WHERE waiting.repo = closes.repo AND waiting.pr = closes.pr) GROUP BY repo, pr")
+    .bind(noteTime(now)).all();
+  for (const row of results) {
+    const comment = row.comments.split(",").map((id) => `review/${id}`).join(" ");
+    const reply = await send({ pr: String(row.pr), repo: row.repo, comment, mode: "closed",
+      source: "closed" });
+    if (reply.ok) {
+      await db.prepare("DELETE FROM closes WHERE repo = ? AND pr = ? AND due <= ?")
+        .bind(row.repo, row.pr, noteTime(now)).run();
+    } else {
+      console.log(`${row.repo}#${row.pr}: closed findings check not started, ${reply.status}`);
+    }
   }
 }
 
@@ -903,6 +955,7 @@ export default {
         await finishedBuilds(env.DB,
           (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN), run);
         await changedMasters(env.DB, run);
+        await closedFindings(env.DB, run);
         await pollReactions(env);
       }
       return;

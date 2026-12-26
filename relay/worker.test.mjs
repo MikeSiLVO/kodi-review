@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import worker, { actionsClaims, changedMasters, closedFeedback, finishedBuilds, followUp,
+import worker, { actionsClaims, changedMasters, closedFeedback, closedFindings, finishedBuilds, followUp,
   newReactions, resumeWaiting, routed, sweepDue, tierDay, track, trigger,
   verify } from "./worker.mjs";
 
@@ -1575,3 +1575,84 @@ test("a closed or reopened pull request drops its recorded check", async () => {
     pull_request: { number: 8, state: "closed" } }, REPOS, db);
   assert.deepEqual(db.sqlite.prepare("SELECT * FROM checked").all(), []);
 });
+
+/** Return a review thread event on pull request 8, opened by the comment, with later replies. */
+function threadEvent(id, { action = "resolved", by: user = "User", replies = [], body, bot } = {}) {
+  const [first] = [postedFinding(id, body).comment];
+  return { action, repository: { full_name: "xbmc/xbmc" }, sender: { login: "dev", type: user },
+    pull_request: { number: 8, state: "open" }, thread: { node_id: "T", comments: [
+      bot === false ? { ...first, user: { login: "dev", type: "User" } } : first,
+      ...replies.map((type) => ({ body: "Hm.", user: { login: "x", type } }))] } };
+}
+
+test("only a bot finding a person closes without a person's reply is stored, until reopened",
+  async () => {
+    const db = store();
+    const send = (event) => track("pull_request_review_thread", event, REPOS, db);
+    const ids = () => db.sqlite.prepare("SELECT comment FROM closes ORDER BY comment").all()
+      .map((row) => row.comment);
+    for (const [stored, event] of [[true, threadEvent(1)],
+      [true, threadEvent(2, { replies: ["Bot"] })], [false, threadEvent(3, { replies: ["User"] })],
+      [false, threadEvent(4, { by: "Bot" })], [false, threadEvent(5, { bot: false })],
+      [false, threadEvent(6, { body: "**Fixed in `a`.**\n\n**Minor: Name**" })],
+      [false, threadEvent(7, { action: "unresolved" })]]) {
+      assert.equal(await send(event), stored, JSON.stringify(event.thread));
+    }
+    assert.deepEqual(ids(), [1, 2]);
+    assert.equal(await send(threadEvent(1, { action: "unresolved" })), true);
+    assert.deepEqual(ids(), [2]);
+    await track("pull_request", { action: "closed", repository: { full_name: "xbmc/xbmc" },
+      pull_request: { number: 8, state: "closed" } }, REPOS, db);
+    assert.deepEqual(ids(), []);
+  });
+
+test("findings closed on a pull request are checked in one run two hours after the last",
+  async (t) => {
+    t.mock.method(console, "log", () => {});
+    const at = (time) => Date.parse(`2026-12-26T${time}:00Z`);
+    t.mock.timers.enable({ apis: ["Date"], now: at("10:00") });
+    const db = store();
+    const sent = [];
+    let ok = false;
+    const send = async (inputs) => { sent.push(inputs); return { ok, status: 500 }; };
+    await track("pull_request_review_thread", threadEvent(1), REPOS, db);
+    t.mock.timers.setTime(at("11:00"));
+    await track("pull_request_review_thread", threadEvent(2), REPOS, db);
+    await closedFindings(db, send, at("12:59"));
+    assert.equal(sent.length, 0);
+    await closedFindings(db, send, at("13:00"));
+    ok = true;
+    await closedFindings(db, send, at("13:01"));
+    await closedFindings(db, send, at("13:02"));
+    const run = { pr: "8", repo: "xbmc/xbmc", comment: "review/1 review/2", mode: "closed",
+      source: "closed" };
+    assert.deepEqual(sent, [run, run]);
+  });
+
+test("closed findings wait for a waiting or started review, and a new summary drops them",
+  async (t) => {
+    t.mock.method(console, "log", () => {});
+    const db = store();
+    const sent = [];
+    const send = async (inputs) => { sent.push(inputs.mode); return { ok: true }; };
+    const at = (time) => Date.parse(`2026-12-26T${time}:00Z`);
+    const summary = (sha) => `<!-- kodi-review sha=${sha.repeat(40)} -->\n### Ready to merge\nOk.`;
+    const close = () => db.sqlite.exec("INSERT INTO closes VALUES "
+      + "(1, 'xbmc/xbmc', 8, '2026-12-26T12:00:00Z')");
+    close();
+    db.sqlite.exec("INSERT INTO waiting (repo, pr, due, latest, head) VALUES ('xbmc/xbmc', 8, "
+      + "'2026-12-26T12:30:00Z', '2026-12-26T16:00:00Z', 'b')");
+    await closedFindings(db, send, at("12:10"));
+    assert.deepEqual(sent, []);
+    await resumeWaiting(db, send, at("12:30"));
+    await closedFindings(db, send, at("13:59"));
+    assert.deepEqual(sent, ["review"]);
+    await track("issue_comment", { ...botNote(summary("b")), action: "edited",
+      changes: { body: { from: summary("a") } } }, REPOS, db);
+    await closedFindings(db, send, at("14:00"));
+    assert.deepEqual(sent, ["review", "closed"]);
+    close();
+    await track("issue_comment", botNote(summary("c")), REPOS, db);
+    await closedFindings(db, send, at("14:00"));
+    assert.deepEqual(sent, ["review", "closed"]);
+  });

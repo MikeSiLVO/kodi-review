@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS waiting (
   head TEXT,
   PRIMARY KEY (repo, pr)
 );
+CREATE TABLE IF NOT EXISTS closes (
+  comment INTEGER PRIMARY KEY,
+  repo TEXT NOT NULL,
+  pr INTEGER NOT NULL,
+  due TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS seen (
   comment INTEGER NOT NULL,
   reaction TEXT NOT NULL,

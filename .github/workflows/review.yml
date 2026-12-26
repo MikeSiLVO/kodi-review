@@ -29,7 +29,7 @@ on:
         type: boolean
         default: false
       comment:
-        description: "Comment that asked for the review, as issue/ID or review/ID"
+        description: "Comment that asked for the review, as issue/ID or review/ID; the findings to check, each as review/ID, in closed mode"
         required: false
         type: string
       force:
@@ -48,11 +48,11 @@ on:
         type: boolean
         default: false
       mode:
-        description: "Set by the relay: review (one queue), answer, help, status or refuse (a queue per comment), format, skin, addon or refresh (own queues, no model)"
+        description: "Set by the relay: review (one queue), answer, help, status or refuse (a queue per comment), closed (own queue, for findings a person closed without a reply), format, skin, addon or refresh (own queues, no model)"
         required: false
         type: string
       source:
-        description: "Set by the relay: mention, reply (in a finding's thread), push (a push, or a pull request opening, leaving draft, retargeting or a label, milestone or title change), or issue (a skin or help ask on an issue)"
+        description: "Set by the relay: mention, reply (in a finding's thread), push (a push, or a pull request opening, leaving draft, retargeting or a label, milestone or title change), closed (in closed mode), or issue (a skin or help ask on an issue)"
         required: false
         type: string
       wait:
@@ -65,7 +65,7 @@ concurrency:
     kodi-review-${{ inputs.repo }}-${{ inputs.pr }}-${{ (inputs.mode == 'answer'
     || inputs.mode == 'help' || inputs.mode == 'status' || inputs.mode == 'refuse')
     && inputs.comment
-    || inputs.mode == 'format' && 'format'
+    || inputs.mode == 'format' && 'format' || inputs.mode == 'closed' && 'closed'
     || inputs.mode == 'skin' && 'skin' || inputs.mode == 'addon' && 'addon'
     || inputs.mode == 'refresh' && 'refresh' || inputs.sha && github.run_id || 'review' }}
   cancel-in-progress: false
@@ -593,7 +593,8 @@ jobs:
   team:
     if: >-
       github.repository_owner == 'MikeSiLVO' && inputs.sha == ''
-      && (inputs.mode == '' || inputs.mode == 'review' || inputs.mode == 'answer')
+      && (inputs.mode == '' || inputs.mode == 'review' || inputs.mode == 'answer'
+      || inputs.mode == 'closed')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -789,6 +790,26 @@ jobs:
           if [ "$MODE" = format ]; then echo "prepared=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           python3 "$BOT/review.py" pr
           if [ "$MODE" = answer ]; then python3 "$BOT/review.py" question; fi
+          if [ "$MODE" = closed ]; then
+            python3 "$BOT/review.py" prior
+            check=$(python3 "$BOT/review.py" closed)
+            if [ -z "$check" ]; then
+              echo "::notice::No check by the model: nothing it reads changed since the last review"
+              echo "skip=unchanged" >> "$GITHUB_OUTPUT"
+            else
+              python3 "$BOT/review.py" discussion
+              gh pr diff "$UPSTREAM_PR" --repo "$UPSTREAM" > .kodi-review-run/full.diff
+              cp "$BOT/CLOSED.md" "$RUNNER_TEMP/instructions.md"
+              {
+                echo "schema=$(jq -c '.required = ["fixed", "withdrawn", "stands"]
+                  | .properties |= {fixed, withdrawn, stands}' "$BOT/schema.json")"
+                echo "task=Check the closed findings on"
+                echo "files=closed.json pr.json discussion.md full.diff"
+              } >> "$GITHUB_OUTPUT"
+            fi
+            echo "prepared=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           limit=()
           if [ -n "$ADDON_FOLDER" ]; then limit=(-- "$ADDON_FOLDER"); fi
           if [ -z "$REPLAY_SHA" ]; then
@@ -899,9 +920,14 @@ jobs:
               schema=$(jq -c --slurpfile feedback "$BOT/feedback.json" \
                 '.properties.feedback = $feedback[0] | .required += ["feedback"]' <<<"$schema")
             fi
-            if jq -e 'any(.[]; .status == "open")' .kodi-review-run/prior.json > /dev/null 2>&1; then
+            if jq -e 'any(.[]; .status == "open" or .recheck)' .kodi-review-run/prior.json \
+                > /dev/null 2>&1; then
               schema=$(jq -c --slurpfile whole "$BOT/schema.json" \
                 '.properties.withdrawn = $whole[0].properties.withdrawn' <<<"$schema")
+            fi
+            if jq -e 'any(.[]; .recheck)' .kodi-review-run/prior.json > /dev/null 2>&1; then
+              schema=$(jq -c --slurpfile whole "$BOT/schema.json" \
+                '.properties.stands = $whole[0].properties.stands' <<<"$schema")
             fi
             if jq -e '.errors > 0' .kodi-review-run/addon-check.json > /dev/null 2>&1; then
               schema=$(jq -c --slurpfile checks "$BOT/checks.json" \
@@ -1080,7 +1106,7 @@ jobs:
       - name: Run the commits check
         if: >-
           always() && steps.prep.outcome == 'success' && env.MODE != 'answer'
-          && steps.refs.outputs.folder == '' && steps.prep.outputs.skip == ''
+          && env.MODE != 'closed' && steps.refs.outputs.folder == '' && steps.prep.outputs.skip == ''
         env:
           HEAD_SHA: ${{ steps.refs.outputs.head_sha }}
           BASE_SHA: ${{ steps.refs.outputs.base_sha }}
@@ -1125,6 +1151,7 @@ jobs:
             .kodi-review-run/new.diff
             .kodi-review-run/messages.md
             .kodi-review-run/question.json
+            .kodi-review-run/closed.json
             .kodi-review-run/format.json
             .kodi-review-run/addon-check.json
             .kodi-review-run/claims.json
@@ -1274,6 +1301,7 @@ jobs:
           case "$SKIP" in
             kept) python3 bot/review.py kept; exit 0 ;;
             held) python3 bot/review.py held; exit 0 ;;
+            unchanged) python3 bot/review.py settle-closed; exit 0 ;;
             copied:*) python3 bot/review.py copied "${SKIP#copied:}"; exit 0 ;;
             ?*) python3 bot/review.py too-large "$SKIP"; exit 0 ;;
           esac
@@ -1282,6 +1310,11 @@ jobs:
             answer)
               RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py reply
               # a finding the answer settled comes off the summary
+              if [ -f .kodi-review-run/resolve.json ]; then
+                python3 bot/review.py refresh || echo "Could not refresh the summary."
+              fi ;;
+            closed)
+              RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py settle-closed
               if [ -f .kodi-review-run/resolve.json ]; then
                 python3 bot/review.py refresh || echo "Could not refresh the summary."
               fi ;;
