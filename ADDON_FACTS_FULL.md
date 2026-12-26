@@ -2,9 +2,6 @@
 
 These facts bear on the code quality a full review judges. They follow the same kinds and citations as the facts above.
 
-## Abort, services and threads
-
-- unverified: a settings save reloads only the first `xbmcaddon.Addon()` instance created; a long-running service that keeps one instance reads stale settings unless it builds a fresh one in `onSettingsChanged`.
 
 ## Python API behavior
 
