@@ -3537,16 +3537,21 @@ def standing_lines(standing):
     return lines
 
 
+def withdrawable(finding):
+    """Whether a review may withdraw the finding: a Serious one only if posted as on older code."""
+    text = finding.get("finding") or ""
+    severity = PRIOR_SEVERITY.match(text)
+    return bool(severity) and (severity[1] != "Serious" or OLD_CODE.partition("{}")[0] in text)
+
+
 def withdrawn_findings(prior, result, listed, fixed):
-    """Map each listed unfixed non-Serious finding withdrawn with a reason to that reason."""
+    """Map each listed unfixed finding withdrawn with a reason, where allowed, to that reason."""
     findings = {f.get("id"): f for f in prior}
     withdrawn = {}
     for item in result.get("withdrawn") or []:
         tid = item.get("id")
-        severity = PRIOR_SEVERITY.match((findings.get(tid) or {}).get("finding") or "")
         reason = unlinked(str(item.get("reason") or "").strip())
-        if tid in listed and tid not in fixed and severity and severity.group(1) != "Serious" \
-                and reason:
+        if tid in listed and tid not in fixed and withdrawable(findings.get(tid) or {}) and reason:
             withdrawn[tid] = reason if reason.endswith(".") else reason + "."
     return withdrawn
 

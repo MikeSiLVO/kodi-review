@@ -26,18 +26,29 @@ input through the code at head again before you answer.
   here.
 - When the question disputes the finding that `question.md` names, check the claim against the
   code, then settle it one of three ways:
-  - Withdraw it only when the code, `lib/` or `knowledge.md` shows the finding was wrong, or the
+  - Withdraw it only on a ground this item names: the code, `lib/` or `knowledge.md` shows the
+    finding was wrong, or the
     asker shows that the reported result is what the change means to do for that input and it is
     not a crash, data loss, security hole, build break or failure to start. Set `withdraw` to the
     reason in one sentence. Leave `reply` empty unless the comment asks something else; then answer
     only that. A statement of intent that does not name the reported input shows neither, and nor does
     a statement that the input never arrives, even with the test or document it comes from.
 
-    This replaces the grounds above when the asker is the author without write access, whose
-    statements in the thread never settle a finding by themselves. Withdraw only when the code,
+    This replaces the two grounds above when the asker is the author without write access, whose
+    statements in the thread never settle a finding by themselves. Withdraw when the code,
     `lib/` or `knowledge.md` shows the finding was wrong, or when the finding is not `Serious` and
     the description, or a code comment this pull request adds or edits, says its exact case is
     wanted. For a `Minor` finding whose `**Fix:**` starts with "Optional.", text there saying its exact case stays as it is counts too.
+
+    One more ground holds for every asker, the author without write access included: "No longer
+    promised" under `withdrawn`, where the review instructions have it. When it settles the finding,
+    set `withdraw` to the reason it asks for. A comment that says the title, the description, a
+    commit message, an English text for users or a code comment was changed to drop the promise is a
+    dispute under this item, not a claim that the finding is fixed. When only the comment says that the problem is not part
+    of this pull request, and the title, the description, a commit message, an English text for users
+    or a code comment of the change still promises the fix, the finding stands: name that text in
+    `reply`, say that the finding closes once the text no longer promises the fix, and ask for a
+    reply here once it is changed.
   - Accept it when an asker with write access says the team will merge with the problem anyway: a
     decision, not a reason the finding is wrong. Set `accept` to the decision in one sentence and
     leave `reply` empty, even when the comment asks something else.
@@ -48,7 +59,7 @@ input through the code at head again before you answer.
     team will merge with the problem anyway. When the author without write access wants to keep the
     reported behavior or leave it for later, also say how the finding can close. When a line in the
     description could settle it under the grounds for that asker, say what the line has to state and
-    ask for a reply here once it is in. When that author wants this and no such line could settle the finding, say that merging with the problem
+    ask for a reply here once it is in. When that author wants this and neither such a line nor the "No longer promised" ground could settle the finding, say that merging with the problem
     is the team's decision.
 
   No other finding can be settled here; for one, say in the reply whether it still stands.

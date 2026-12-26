@@ -29,8 +29,9 @@ These files in `.kodi-review-run/` were prepared for you:
   with an `id`, `place`, `problem`, `reason` and `proof`.
 - `prior.json`: your earlier findings on this pull request, each with an `id`, its `finding`
   text opening with its severity, the `fix` you suggested in it, and a `status`:
-  `open`, or settled as `fixed`, `withdrawn` (shown wrong, or its case stated as wanted or, for
-  an optional fix, as staying as it is),
+  `open`, or settled as `fixed`, `withdrawn` (shown wrong, its case stated as wanted or, for
+  an optional fix, as staying as it is, or in older code that this pull request no longer promises
+  to fix),
   `accepted` (the team chose to merge with it) or `resolved` (a person closed the thread). A
   `resolved` finding with `recheck` true is not settled: check it for `fixed`, `withdrawn` or
   `stands`. `optional` true marks a finding whose fix you posted as "Optional.". `settled` is the
@@ -332,7 +333,9 @@ The same problem, whatever line it now sits on, is already one of these; it goes
 `covered`, with `proof` naming which. A different problem at the same spot is new.
 - a `prior.json` finding whose text names this candidate's input and wrong result in this same
   code, whatever its `status`, except a `fixed` one whose problem `new.diff` brings back or the
-  code at head still has: that candidate is new. `proof` gives the finding's `id` and quotes its
+  code at head still has, and one withdrawn on the "No longer promised" ground under `withdrawn`
+  that does not meet that ground at head any more, such as when a text promises the fix again:
+  that candidate is new. `proof` gives the finding's `id` and quotes its
   words for the input;
 - one of your findings; another place or input with the same root cause, or another fault in the
   same text, goes in that finding's `problem` instead, under "Each finding";
@@ -595,7 +598,9 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   its reasons standing.
 - These candidates also count even outside `new.diff`, each taken through "Deciding each
   candidate" again: a problem someone raises in `discussion.md`; a break where this change meets
-  a pull request in `related.md`; each `dropped.json` entry; the problems `last-review.md`
+  a pull request in `related.md`; each `dropped.json` entry; each `prior.json` finding withdrawn
+  on the "No longer promised" ground under `withdrawn` that does not meet that ground at head any
+  more; the problems `last-review.md`
   carries, which appear nowhere else: its findings under "Not on a changed line", the problems it
   set aside, and any problem its summary calls real without a finding, other than a break
   "Summary only" sent there; and a problem in what `full.diff` changes that you come across during
@@ -855,6 +860,11 @@ hold.
   rules above decide whether to list it, and `why` says what is wrong.
   Never style, wording or what you checked and found fine. On a re-review with `new.diff`, list
   only problems its changes bring into view and the candidates "Re-reviews" counts outside it.
+  A `prior.json` finding withdrawn on the "No longer promised" ground under `withdrawn`, by this
+  review or, as its `settled` line says, by an earlier review or an answer of yours, is listed too
+  while it meets that ground at head, by the severity rules above. For that finding none of these keeps it out: that the
+  description names the problem as not fixed, that `new.diff` does not touch it, or the `covered`
+  exit under "Already reported".
   Empty is the usual case.
   An entry gets a fourth field, `open_pr`, only when an open pull request looks like it already
   fixes the problem. For each problem you list, search `open-prs.txt` for the path of the file
@@ -962,13 +972,22 @@ hold.
   that input arrives (holding a button now works only on a device that resends its report), the
   finding is not fixed: leave its `id` out. While that finding is open or in `stands`, count it in
   `verdict` and name in `summary` the input that still fails.
-- `withdrawn`: each `prior.json` finding, open or with `recheck` true, that is not Serious and
-  whose exact case the description, or a code comment this pull request adds or edits, states as
-  wanted, or, for a `Minor` finding with `optional` true, says stays as it is: its `id`, and
-  `reason`, one sentence naming the description or the comment's file and what the text says. A
-  general statement that does not name the finding's case does not count; leave the finding out
-  when unsure. A withdrawn finding is settled: never also list it in `fixed` or
+- `withdrawn`: each `prior.json` finding, open or with `recheck` true, that one of the two grounds
+  below settles: its `id`, and `reason`, one sentence that says what the ground asks for. Leave the
+  finding out when unsure. A withdrawn finding is settled: never also list it in `fixed` or
   `stands`, and do not count it as open in `verdict` or `summary`.
+  - Wanted: the finding is not `Serious`, and the description, or a code comment this pull request
+    adds or edits, states its exact case as wanted or, for a `Minor` finding with `optional` true,
+    says that it stays as it is. A general statement that does not name the finding's case does not
+    count. `reason` names the description or the comment's file and what the text says.
+  - No longer promised, for a finding of any severity whose text says "This code was here before
+    your pull request": head still has the problem, and one of the two relations to this change
+    under "On this change's code" holds at head for every input the finding's text names. That is
+    so when a promise in the title, the description, a commit message, or an English text for users
+    or a code comment that the change adds or alters was all that made the older code count, and
+    none of those texts, read as they are now, makes that promise. It is never so for a problem that this change causes, makes worse or makes newly
+    reachable, whatever the texts say. `reason` says that the problem was there before this change
+    and that the pull request no longer says it fixes it.
 - `stands`: each `prior.json` finding with `recheck` true that the code at head still has: its
   `id`; `reason`, one sentence for the person who resolved it saying what in the code still has
   the problem; and `explained`, true when `discussion.md` shows someone explaining why it was

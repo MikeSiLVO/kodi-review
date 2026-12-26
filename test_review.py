@@ -2540,6 +2540,18 @@ class PriorTests(unittest.TestCase):
         self.assertIn("- **Earlier findings:** 1 withdrawn, 1 still open\n", body)
         self.assertIn("### Needs more work · 1 problem (Serious)", body)
 
+    def test_a_serious_finding_is_withdrawn_only_on_older_code(self):
+        """Of two Serious findings a review withdraws, only the one posted as on older code goes."""
+        finding = {"severity": "Serious", "title": "A group's child is freed twice",
+                   "problem": "It crashes.", "fix": "Check first."}
+        texts = {"T1": dict(finding, old_code="your description says this prevents it"),
+                 "T2": finding}
+        prior = [{"id": tid, "finding": review.prior_text(review.finding_text(f))}
+                 for tid, f in texts.items()]
+        result = {"withdrawn": [{"id": tid, "reason": "No longer promised"} for tid in texts]}
+        self.assertEqual(review.withdrawn_findings(prior, result, set(texts), []),
+                         {"T1": "No longer promised."})
+
     def test_a_message_finding_is_marked_and_read_back(self):
         """A finding about a commit message carries a mark its thread reads back as a flag."""
         finding = {"severity": "Minor", "title": "Subject names the wrong function",
