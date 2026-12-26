@@ -5227,6 +5227,88 @@ class TouchesTests(unittest.TestCase):
                                "Stop:\nxbmc/A.cpp:1:void CA::Stop()\n")
 
 
+class TargetTests(unittest.TestCase):
+    """What the target branch changed in a pull request's files after the branch left it."""
+
+    def target(self, renamed="", behind=None):
+        """Run the command against a sample upstream repo and return target.diff, "" without one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "upstream")
+
+            def git(*args):
+                """Run git in the sample upstream repo and return its output."""
+                return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c",
+                                       "user.email=t@t", *args], check=True, capture_output=True,
+                                      text=True).stdout.strip()
+
+            def commit(subject, **files):
+                """Commit the named C++ files under a subject."""
+                for name, text in files.items():
+                    (repo / f"{name}.cpp").write_text(text)
+                git("add", ".")
+                git("commit", "-q", "-m", subject)
+            subprocess.run(["git", "init", "-q", "-b", "master", str(repo)], check=True)
+            commit("start", a="1\n", b="1\n", old="1\n")
+            git("branch", "side")
+            commit("base", c="1\n")
+            base = git("rev-parse", "HEAD")
+            commit("Change a (#5)", a="2\n")
+            git("checkout", "-q", "side")
+            commit("on the side", b="2\n")
+            git("checkout", "-q", "master")
+            git("merge", "-q", "--no-ff", "-m", "Merge pull request #6", "side")
+            commit("Change old", old="2\n")
+            count = git("rev-list", "--count", f"{base}..master")
+            run_dir = Path(tmp, "run")
+            run_dir.mkdir()
+            (run_dir / "full.diff").write_text(
+                f"diff --git a/a.cpp b/a.cpp\n{renamed}@@ -1 +1 @@\n-1\n+3\n"
+                "diff --git a/b.cpp b/b.cpp\n@@ -1 +1 @@\n-1\n+3\n")
+            env = {"BASE_SHA": base, "BASE_REF": "master", "GIT_CONFIG_COUNT": "1",
+                   "BEHIND": count if behind is None else behind,
+                   "GIT_CONFIG_KEY_0": f"url.file://{repo}.insteadOf",
+                   "GIT_CONFIG_VALUE_0": f"https://github.com/{review.UPSTREAM}.git"}
+            with mock.patch.dict(os.environ, env), mock.patch.object(review, "RUN_DIR", run_dir):
+                review.cmd_target()
+            written = run_dir / "target.diff"
+            return written.read_text() if written.exists() else ""
+
+    def test_commits_and_changes_to_the_pull_requests_files(self):
+        """Only the target branch's commits and changes to the pull request's files are listed."""
+        text = self.target()
+        head, *listed = text.split("\n\n")[0].splitlines()
+        self.assertTrue(head.startswith("# Commits on master since the merge base"), head)
+        self.assertEqual([re.sub(r"^[0-9a-f]+ \S+ ", "", line) for line in listed],
+                         ["Merge pull request #6", "b.cpp", "Change a (#5)", "a.cpp"])
+        self.assertEqual([path for _, _, path in review.diff_sections(text)], ["a.cpp", "b.cpp"])
+        self.assertEqual(text.count("\n-1\n+2"), 2)
+
+    def test_a_renamed_files_old_path_counts(self):
+        """The target branch's change to a file the pull request renames is found."""
+        self.assertIn("Change old\nold.cpp", self.target("rename from old.cpp\n"))
+
+    def test_nothing_for_a_branch_that_is_not_behind(self):
+        """A branch with every commit of the target branch fetches and writes nothing."""
+        with mock.patch.object(review, "target_changes") as fetched:
+            self.assertEqual(self.target(behind="0"), "")
+        fetched.assert_not_called()
+
+    def test_a_long_diff_is_cut_with_small_files_first(self):
+        """The files over the limit are cut or left out, and each says so."""
+        diff = "".join(review.file_diff(f"{name}.cpp", f"@@ -1 +1 @@\n+{name * size}") + "\n"
+                       for name, size in (("z", 900), ("a", 5), ("m", 300)))
+        with mock.patch.dict(os.environ, {"BASE_REF": "Piers"}), \
+                mock.patch.object(review, "TARGET_DIFF_LIMIT", 200):
+            text = review.target_text("\nabc 2026-01-01 S\n\na.cpp\n", diff)
+        self.assertTrue(text.startswith("# Commits on Piers since"))
+        sections = {path: text[start:end].rstrip() for start, end, path
+                    in review.diff_sections(text)}
+        self.assertEqual(list(sections), ["a.cpp", "m.cpp", "z.cpp"])
+        self.assertTrue(sections["a.cpp"].endswith("+aaaaa"))
+        self.assertTrue(sections["m.cpp"].endswith("m\n[cut here]"))
+        self.assertTrue(sections["z.cpp"].endswith("[not shown]"))
+
+
 class RenderCommandTests(unittest.TestCase):
     """Rendering a review without posting it."""
 

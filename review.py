@@ -116,6 +116,8 @@ RELATED_LIMIT = 10
 RELATED_NAMES = 5
 RELATED_DIFF_LIMIT = 20_000
 CARRIED_COMMITS = 50
+TARGET_COMMITS = 50
+TARGET_DIFF_LIMIT = 40_000
 TARGET_PAGES = 10
 SOURCES = ("*.c", "*.cc", "*.cpp", "*.h", "*.hpp", "*.inl", "*.m", "*.mm")
 SECTION = re.compile(r'^diff --git "?a/.+ "?b/(.+?)"?$', re.M)
@@ -672,7 +674,7 @@ QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
              "parts.json", "scope.diff", "new.diff", "touches.txt", "tests.txt",
              "feedback.md", "rulings.md", "discussion.md", "piers.txt", "related.md",
-             "original.diff", "full.diff")
+             "target.diff", "original.diff", "full.diff")
 # the action's inputs show in the public run log; these are named for a Read instead
 UNLOGGED = ("dropped.json",)
 # the action passes its inputs as one JSON env var, and Linux refuses one over 128 KiB
@@ -1151,6 +1153,49 @@ def related_diff(row):
             rest += [file_diff(name, patch)] if patch else []
         parts.append(file_diff(name, shown))
     return "\n".join(parts), "\n".join(rest), partial
+
+
+def cmd_target():
+    """Write target.diff, what the target branch changed in this change's files since its base."""
+    diff = (RUN_DIR / "full.diff").read_text(errors="replace")
+    paths = [path for _, _, path in diff_sections(diff)]
+    paths += re.findall(r"^rename from (.+)$", diff, re.M)
+    behind = int(os.environ["BEHIND"])
+    if not paths or not behind:
+        return
+    with tempfile.TemporaryDirectory() as folder:
+        commits, since = target_changes(folder, paths, behind)
+    if since:
+        (RUN_DIR / "target.diff").write_text(target_text(commits, since))
+
+
+def target_changes(folder, paths, behind):
+    """Return target branch's commits to these files since the merge base, and the files' diff."""
+    def run(*args):
+        return subprocess.run(["git", "--literal-pathspecs", "-C", folder, *args], check=True,
+                              stdout=subprocess.PIPE).stdout.decode(errors="replace")
+    run("init", "-q", "--bare")
+    run("remote", "add", "origin", f"https://github.com/{UPSTREAM}.git")
+    run("fetch", "-q", "--no-tags", "--filter=blob:none", f"--depth={behind + 2}", "origin",
+        f"refs/heads/{os.environ['BASE_REF']}")
+    span = os.environ["BASE_SHA"], run("rev-parse", "FETCH_HEAD").strip()
+    commits = run("log", "--first-parent", "-m", "--name-only", "--date=short",
+                  f"--max-count={TARGET_COMMITS}", "--format=%n%h %ad %s", "..".join(span),
+                  "--", *paths)
+    return commits, run("diff", "--no-ext-diff", *span, "--", *paths)
+
+
+def target_text(commits, diff):
+    """Format target.diff: the commits, then each file's change, smallest first, while it fits."""
+    parts, room = [], TARGET_DIFF_LIMIT
+    sections = [(path, diff[start:end].rstrip("\n")) for start, end, path in diff_sections(diff)]
+    for path, section in sorted(sections, key=lambda s: len(s[1])):
+        shown = fitting(section, room, "")
+        parts.append(shown if room > 0 else file_diff(path, shown))
+        room -= len(section)
+    listed = re.sub(r"\n{2,}", "\n", commits).strip()
+    return (f"# Commits on {os.environ['BASE_REF']} since the merge base that change these files, "
+            f"newest first, {TARGET_COMMITS} at most\n{listed}\n\n" + "\n".join(parts) + "\n")
 
 
 def changed_functions(diff):
@@ -7042,7 +7087,7 @@ def log_feedback(title, body, key, login, pr, issue=None):
 
 COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": cmd_last_review,
             "piers": cmd_piers, "related": cmd_related, "carried": cmd_carried, "team": cmd_team,
-            "touches": cmd_touches, "status": cmd_status,
+            "touches": cmd_touches, "target": cmd_target, "status": cmd_status,
             "discussion": cmd_discussion, "post": cmd_post, "render": cmd_render,
             "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,
             "preload": cmd_preload, "keep": cmd_keep, "list-check": cmd_list_check,

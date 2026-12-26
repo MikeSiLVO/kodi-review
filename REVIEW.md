@@ -51,6 +51,11 @@ These files in `.kodi-review-run/` were prepared for you:
 - `related.md`: other open pull requests that change the same files, or by the same author, each
   with its author's login, marked `(team)` for a team member, and with their changes in
   `related/<number>.diff`. "Other open pull requests" under "Where to look" says when to open one.
+- `target.diff`: only when the target branch changed files of this change after this branch left it.
+  First the commits there that did, newest first, each with its hash, date, subject and those files,
+  then all they changed in those files, as one diff. Neither the checkout nor `full.diff` has these
+  changes. Of a file marked `[cut here]` or `[not shown]` you see only a part or nothing. "The
+  target branch" under "Where to look" says what to do with it.
 - `open-prs.txt`: the files that the other open pull requests for this branch or master change,
   one line per file: `#<number> <path> | <title>`. It covers pull requests updated in the last 30
   days and the first 100 files of each. It is long: search it, never read it whole. It serves only
@@ -318,6 +323,22 @@ this change is one. If only the other is a draft, leave the shared id out. If on
 a draft, report it. Otherwise report it only when the other has a lower number. Never review the
 other pull requests themselves.
 
+The target branch: when there is a `target.diff`, follow each change in it into this change's code.
+Merging puts both in one tree, which no prepared file shows. Where that tree would not build, or
+would give a wrong result that the target branch without this change does not give, that is a
+finding at the line in this change where the two meet, at the severity it has once merged. This is
+another exception to judging against the merge base. `problem` names the commit there, by the pull
+request its subject names or else by its hash, and says what that commit changed; `fix` says what
+this change must do with that commit in place, never only to rebase. Three things are no finding
+and go to `dropped` as `preference`: how far this branch is behind, that it needs a rebase, and
+what goes wrong only inside lines that both sides change, which git makes the author settle by
+hand. `summary` and `next_step` leave them out too. When the break depends on code of the target
+branch that `target.diff` does not show, in a file this change leaves alone or one marked as cut,
+the candidate leaves at the `unproven` exit. When a commit there removes a problem of this change,
+so that the merged tree does not have it, the candidate goes to `dropped` as `disproved`, with
+`proof` naming the file and that commit; a `prior.json` finding goes by the `fixed`, `withdrawn`
+and `stands` rules instead.
+
 ## Deciding each candidate
 
 Take every candidate through these steps in order. A candidate leaves at the first exit that
@@ -420,8 +441,8 @@ only when the code proves it.
     without the held lock.
   - A fix that posts, queues or delays work: follow it with what is already queued or running when
     that work runs.
-  - A fix that names a new id, flag or enum value: the value is unused in the tree and in every
-    `related/` diff. Search `open-prs.txt` for the path of the file that defines such values too.
+  - A fix that names a new id, flag or enum value: the value is unused in the tree, in
+    `target.diff` and in every `related/` diff. Search `open-prs.txt` for the path of the file that defines such values too.
     When another open pull request changes that file, and no `related/` diff holds its whole change
     to that file, `fix` also names that pull request by number and says the value
     must differ from any that pull request adds.
@@ -561,7 +582,7 @@ only when you have traced the same input through the base's code: the `-` and co
 
 ### 5. Summary only
 
-A break where this change meets another pull request, other than a shared id, when `related.md`
+A break where this change meets another open pull request, other than a shared id, when `related.md`
 does not mark that pull request's author `(team)`, is no finding: it goes in `summary`, naming
 that pull request and how the two break, where it does not change `verdict` or `kodi22`. This
 exit alone never settles a `prior.json` finding for such a break; the `fixed`, `withdrawn` and
@@ -596,11 +617,12 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
 
 - With `new.diff`, review just these changes and use `full.diff` for context. The verdict in
   `last-review.md` covered the code `new.diff` starts from only: keep it while the changes, the
-  description, the discussion, `related.md`, `prior.json`, `status.json` and the carried code leave
-  its reasons standing.
+  description, the discussion, `related.md`, `target.diff`, `prior.json`, `status.json` and the
+  carried code leave its reasons standing.
 - These candidates also count even outside `new.diff`, each taken through "Deciding each
   candidate" again: a problem someone raises in `discussion.md`; a break where this change meets
-  a pull request in `related.md`; each `dropped.json` entry; each `prior.json` finding withdrawn
+  a pull request in `related.md`; a break where it meets a commit in `target.diff`, which can be
+  newer than your last review; each `dropped.json` entry; each `prior.json` finding withdrawn
   on the "No longer promised" ground under `withdrawn` that does not meet that ground at head any
   more; the problems `last-review.md`
   carries, which appear nowhere else: its findings under "Not on a changed line", the problems it
@@ -612,8 +634,8 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   proves nothing: prove each step again at head.
 - When `new.diff` is empty, the code you review has not changed since your last review: return no
   new findings except for the candidates the item above lists, and keep the verdict unless the
-  description, the discussion, `related.md`, `prior.json`, `status.json` or the carried code
-  changed what the verdict rests on.
+  description, the discussion, `related.md`, `target.diff`, `prior.json`, `status.json` or the
+  carried code changed what the verdict rests on.
 - With `carried`, the carried commits may have changed without showing in `new.diff`, empty or not:
   where a `prior.json` finding or a verdict reason rests on carried code, read that code at head
   and judge that finding or reason afresh.
@@ -754,8 +776,8 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   places, inputs or lost parts with the same root cause may follow. On a re-review with `new.diff`,
   end `problem` with exactly "My last review covered this code and missed it." when both of these
   hold, and leave the sentence out when you cannot tell. The problem and its proof rest on nothing
-  that is new or changed since that review, whether in `new.diff`, the carried code, the
-  description, the commit messages, a comment or another pull request. `last-review.md` neither
+  that is new or changed since that review, whether in `new.diff`, the carried code, the target
+  branch, the description, the commit messages, a comment or another pull request. `last-review.md` neither
   names the problem nor says the part it is in was skipped. When the code at fault does what a
   `fix` in `prior.json` asked for, and following that `fix` is what causes the problem, end
   `problem` with exactly "The fix I suggested earlier caused this." and leave the other sentence
