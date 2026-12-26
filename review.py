@@ -580,14 +580,15 @@ CAUSE_LEAD = "**Cause:**"
 KNOWN_LEAD = "**Known cause:**"
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 2
-LIMIT_NOTE = (f"Active development has reached the limit of {RECHECK_LIMIT} reviews a day on this "
+ASK_LIMIT = 3
+LIMIT_NOTE = ("Active development has reached the limit of {count} reviews a day on this "
               "{place}. I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
 QUEUED_MARKER = "<!-- kodi-review refused queued "
 QUEUED_NOTE = ("The review is queued and will start on its own. I can't say when, and nobody needs "
                "to do anything.")
 RUNNING_STATE = "A review is running now."
-LIMIT_HAD = f"This {{place}} has had its {RECHECK_LIMIT} reviews for the day. "
+LIMIT_HAD = "This {place} has had its {count} reviews for the day. "
 LIMIT_STATE = LIMIT_HAD + "The next one starts after {time} UTC on {day}."
 LIMIT_LEAD = "**Daily limit reached.** "
 # the relay reads the time to start the review from the hidden mark
@@ -600,8 +601,13 @@ NEXT_PUSH_STATE = " The next push that changes code gets a review."
 BEHIND_STATE = "My last review is of `{}`. No review of the newest commit has started yet."
 WAITING_STATE = "My last review is of `{}`, and new code has come since. {}"
 UNREVIEWED_STATE = "I haven't reviewed this yet, and no review is waiting."
-PUSH_WAIT = ("I'll review it on my own once no push has come for two hours, by {time} UTC on {day} "
-             "at the latest.")  # the relay's SETTLE hours
+# the relay's SETTLE hours, the last step's as long as its longest wait
+WAIT_HOURS = {"2": "two", "4": "four", "8": "eight"}
+WAIT_AFTER = "I've done {count} here in the last day, so "
+WAIT_AFTER_ANY = re.compile("^" + WAIT_AFTER.format(count=r"\d+ reviews?"))
+PUSH_WAIT = ("I'll review it on my own once no push has come for {hours} hours, by {time} UTC on "
+             "{day} at the latest.")
+FULL_WAIT = "I'll review it on my own after {time} UTC on {day}."
 LONG_WAIT = "I'll review it on my own by {time} UTC on {day} at the latest."
 START_NOW = "A reviewer (not the author) with write access can start it now with `@kodi-review`."
 WAITING_LEAD = "\n\n> [!NOTE]\n> "
@@ -4024,14 +4030,24 @@ def cmd_messages():
     print(MESSAGES_EFFORT)
 
 
+def pushes_wait_longer():
+    """Whether each review of the day makes a push's next wait longer, in place of a limit."""
+    return REPO in AUTO_REVIEW_REPOS and REPO not in ADDON_REPOS
+
+
+def day_limit():
+    """Return the reviews a day after which the next waits, for asks alone where pushes wait."""
+    return ASK_LIMIT if pushes_wait_longer() else RECHECK_LIMIT
+
+
 def room_at(summaries):
     """Return the first resume step once a daily review slot frees up, or None if one is free."""
     since = datetime.now(timezone.utc) - timedelta(days=1)
     recent = sorted(t for t in (datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
                                 for c in summaries) if t > since)
-    if len(recent) < RECHECK_LIMIT:
+    if len(recent) < day_limit():
         return None
-    free = recent[-RECHECK_LIMIT] + timedelta(days=1)
+    free = recent[-day_limit()] + timedelta(days=1)
     return free + (datetime(2000, 1, 1, tzinfo=timezone.utc) - free) % RESUME_STEP
 
 
@@ -4096,7 +4112,8 @@ def check_recheck():
     if summaries:
         skip_kept_code(summaries)
     wait = os.environ.get("WAIT", "")
-    hold = None if wait == "draft" else daily_hold(summaries, pr, checks)
+    unlimited = wait == "draft" or pushes_wait_longer()
+    hold = None if unlimited else daily_hold(summaries, pr, checks)
     if wait or hold:
         skip_carried_push(summaries)
     if wait == "draft":
@@ -4153,7 +4170,7 @@ def unchanged_own_mark(reviewed, left):
 
 def skip_held(summaries, wait):
     """Skip review of a push that waits, its start shown in the summary unless a note has it."""
-    show_wait(summaries, wait_text(wait))
+    show_wait(summaries, wait_text(wait, asks=not room_at(summaries)))
     skip_run(DRAFT_STATE if wait == "draft" else "The review starts once the pushes settle.")
 
 
@@ -4176,18 +4193,22 @@ def show_wait(summaries, text, checks=()):
     edit_summary(summary, refreshed_addon(body, check_facts(checks[-1])) if checks else body)
 
 
-def wait_text(wait):
-    """Return when a held review starts, by its latest time or "draft"; nothing for another word."""
+def wait_text(wait, asks=True):
+    """Return when a held review starts and, while the day has room, who can start it sooner."""
+    start = f" {START_NOW}" if asks else ""
     if wait == "draft":
-        return f"{PUSH_LEAD}{DRAFT_STATE} {START_NOW}"
-    latest = wait.removeprefix("later ")
+        return f"{PUSH_LEAD}{DRAFT_STATE}{start}"
+    *told, latest = wait.split() or [""]
     try:
         due = datetime.fromisoformat(latest.replace("Z", "+00:00"))
     except ValueError:
         return ""
-    text = PUSH_WAIT if latest == wait else LONG_WAIT
-    when = text.format(time=f"{due:%H:%M}", day=f"{due:%B} {due.day}")
-    return f"{PUSH_LEAD}{when} {START_NOW}"
+    reviews, hours = told if len(told) == 2 else ("", "2")
+    text = (LONG_WAIT if told == ["later"] else PUSH_WAIT if hours in WAIT_HOURS else FULL_WAIT)
+    after = WAIT_AFTER.format(count=plural(int(reviews), "review")) if reviews else ""
+    when = text.format(time=f"{due:%H:%M}", day=f"{due:%B} {due.day}",
+                       hours=WAIT_HOURS.get(hours))
+    return f"{PUSH_LEAD}{after}{when}{start}"
 
 
 def daily_hold(summaries, pr=None, checks=()):
@@ -4196,10 +4217,10 @@ def daily_hold(summaries, pr=None, checks=()):
     if not (room := room_at(sum(others.values(), summaries))):
         return None
     until = f"{room:%Y-%m-%dT%H:%M:%SZ}"
-    free = {"time": f"{room:%H:%M}", "day": f"{room:%B} {room.day}"}
+    free = {"count": day_limit(), "time": f"{room:%H:%M}", "day": f"{room:%B} {room.day}"}
     return (f"limit until={until}",
             LIMIT_NOTE.format(place=limit_place(others), **free),
-            f"{RECHECK_LIMIT} reviews in the last day; the next waits until {room:%H:%M} UTC.",
+            f"{day_limit()} reviews in the last day; the next waits until {room:%H:%M} UTC.",
             LIMIT_WAIT.format(place=limit_place(()), until=until, **free))
 
 
@@ -4224,16 +4245,28 @@ def check_limits(comment, asked):
 
 
 def hold_asked_review():
-    """Hold a review ask by the daily limit in an auto review repo: note it, refuse the ask."""
+    """Hold an ask by the daily limit in an auto review repo: name the push's wait, or note one."""
     if REPO not in AUTO_REVIEW_REPOS:  # a resumed push review there needs an open finding
         return
-    pr, checks = None, []
+    pr, checks, summaries = None, [], summary_comments()
     if check_starts_review():
         pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
         checks = addon_comments()
-    if hold := daily_hold(summary_comments(), pr, checks):
+    if hold := daily_hold(summaries, pr, checks):
+        if waits := push_wait(summaries):
+            refuse(f"asks {hold[0]}", LIMIT_HAD.format(place=limit_place(()), count=day_limit())
+                   + waits)
         say_once(hold[0], hold[1])
         refuse(hold[0], hold[2])
+
+
+def push_wait(summaries):
+    """Return when the newest summary says its push's waiting review starts, or nothing."""
+    box = WAITING_BOX.search((finished_summary(summaries) or {"body": ""})["body"])
+    if not box or not box[1].startswith(PUSH_LEAD):
+        return ""
+    when = WAIT_AFTER_ANY.sub("", box[2]).removesuffix(START_NOW).strip()
+    return when.replace("I'll review it", "I'll review the new code", 1)
 
 
 def say_once(key, text):
@@ -4961,8 +4994,8 @@ def waiting_state(comments):
     due, now = datetime.fromisoformat(until.replace("Z", "+00:00")), datetime.now(timezone.utc)
     if kind == "limit" and due > now:
         place = "add-on" if check_starts_review() else "pull request"
-        return f"limit {until}", LIMIT_STATE.format(place=place, time=f"{due:%H:%M}",
-                                                    day=f"{due:%B} {due.day}")
+        return f"limit {until}", LIMIT_STATE.format(place=place, count=day_limit(),
+                                                    time=f"{due:%H:%M}", day=f"{due:%B} {due.day}")
     return ("queued", QUEUED_NOTE) if now - due < WAITING_LOST else None
 
 

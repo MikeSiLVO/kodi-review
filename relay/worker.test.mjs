@@ -1022,6 +1022,39 @@ test("a re-review waits two hours after the last push, six after the first at mo
   assert.deepEqual([sent, waits()], [[pushRun("review")], []]);
 });
 
+test("each review in the last day makes the next wait longer, to 12 hours", async (t) => {
+  const { db, push, waits } = settling(t, "08:00");
+  const done = (hours) => ({ ...summary("Ready to merge"),
+    created_at: new Date(Date.parse("2026-12-24T08:00:00Z") - hours * 3600000).toISOString() });
+  for (const [ages, wait, told] of [[[], "10:00 14:00", ""], [[25, 24], "10:00 14:00", ""],
+    [[25, 23], "12:00 20:00", "1 4 "], [[5, 1], "16:00 20:00", "2 8 "],
+    [[20, 9, 1], "20:00 20:00", "3 12 "], [[20, 9, 5, 4, 1], "20:00 20:00", "5 12 "]]) {
+    db.sqlite.exec("DELETE FROM waiting");
+    const [, held] = await push("a", { said: [summary("Ready to merge"), ...ages.map(done)] });
+    assert.deepEqual(waits(), [`${wait} 0 a`], String(ages));
+    assert.equal(held.wait, `${told}2026-12-24T${wait.slice(6)}:00Z`);
+  }
+});
+
+test("the week's usage and the day's reviews both count, and the longer wait holds", async (t) => {
+  const { db, push, waits } = settling(t, "08:00");
+  const at = Date.parse("2026-12-24T08:00:00Z") / 1000;
+  const once = { ...summary("Ready to merge"), created_at: "2026-12-24T07:00:00Z" };
+  const plan = (key, value) => db.sqlite.prepare("INSERT OR REPLACE INTO plan VALUES (?, ?)")
+    .run(key, JSON.stringify(value));
+  plan("reading", { used: 0.5, reset: at + 84 * 3600, at });
+  for (const [stage, count, wait, told] of [
+    [{ rate: 0.8, wait: 4, most: 8 }, 1, "12:00 20:00", "1 4 "],
+    [{ rate: 0.8, wait: 6, most: 8 }, 1, "14:00 20:00", "later "],
+    [{ rate: 0.8, wait: 6, most: 12 }, 3, "20:00 20:00", "3 12 "]]) {
+    db.sqlite.exec("DELETE FROM waiting");
+    plan("stages", [stage]);
+    const [, held] = await push("a", { said: Array(count).fill(once) });
+    assert.deepEqual(waits(), [`${wait} 0 a`], JSON.stringify(stage));
+    assert.equal(held.wait, `${told}2026-12-24T20:00:00Z`);
+  }
+});
+
 test("a week using up its share too fast makes re-reviews wait longer, at most to its reset",
   async (t) => {
     const { db, push, waits } = settling(t, "08:00");

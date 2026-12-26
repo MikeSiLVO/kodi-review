@@ -2150,7 +2150,8 @@ class SummaryTests(unittest.TestCase):
                 "body": f"{review.LIMIT_MARKER}until={until} -->"}
         boxed = {"body": review.with_waiting(
             f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine.",
-            review.LIMIT_WAIT.format(place="add-on", time="14:27", day="December 17", until=until))}
+            review.LIMIT_WAIT.format(place="add-on", count=2, time="14:27", day="December 17",
+                                     until=until))}
         line = "**Held by the daily review limit:** until 14:27 UTC on December 17"
         for source, notes, lines in (("push", [self.summary(1), note], [mock.call(line)]),
                                      ("push", [self.summary(1), boxed], [mock.call(line)]),
@@ -3184,11 +3185,11 @@ class TriggerTests(unittest.TestCase):
                 self.assertIn(refusal, refuse.call_args.args[1], case)
 
     def test_review_ask_is_held_by_the_daily_limit(self):
-        """In an auto review repo the daily limit holds a review ask as a push; force skips it."""
+        """In an auto review repo the daily limit holds a review ask; force skips it."""
         now = datetime.now(timezone.utc)
         asked = dict(self.comment(), created_at=f"{now:%Y-%m-%dT%H:%M:%SZ}")
         busy = [("b" * 40, f"{now - timedelta(hours=h):%Y-%m-%dT%H:%M:%SZ}")
-                for h in range(1, review.RECHECK_LIMIT + 1)]
+                for h in range(1, review.ASK_LIMIT + 1)]
         for repo, summaries, force, held in (("xbmc/xbmc", busy, False, True),
                                              ("xbmc/xbmc", busy[1:], False, False),
                                              ("xbmc/xbmc", busy, True, False),
@@ -3204,6 +3205,31 @@ class TriggerTests(unittest.TestCase):
                 self.assertIn("reviews in the last day; the next waits until", str(code))
             else:
                 self.assertIsNone(code, (repo, len(summaries), force))
+
+    def test_a_held_ask_names_the_wait_its_new_code_has(self):
+        """With a push waiting the ask is told its time and leaves the wait alone, else noted."""
+        now = datetime.now(timezone.utc).isoformat()
+        plain = f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine."
+        waits = review.wait_text("3 12 2026-12-25T02:01:24Z", asks=False)
+        for box, said in ((waits, "I'll review the new code on my own after 02:01 UTC on "
+                                  "December 25."),
+                          (review.wait_text("draft"), "This is a draft. I'll review the new code "
+                                                      "once it's marked ready."),
+                          (review.wait_text("true"), None)):
+            summaries = [{"created_at": now, "body": review.with_waiting(plain, box)}]
+            with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                    mock.patch.object(review, "summary_comments",
+                                      return_value=summaries * review.ASK_LIMIT), \
+                    mock.patch.object(review, "say_once") as noted, \
+                    mock.patch.object(review, "refuse", side_effect=SystemExit) as refused, \
+                    self.assertRaises(SystemExit):
+                review.hold_asked_review()
+            key, text = refused.call_args.args
+            self.assertEqual(noted.called, said is None)
+            self.assertEqual(key.startswith("asks limit until="), said is not None)
+            if said:
+                self.assertEqual(text, "This pull request has had its 3 reviews for the day. "
+                                       + said)
 
     def test_large_pull_request_is_refused(self):
         """Review or question over the size limit is refused; docs, Markdown and PO don't count."""
@@ -3718,15 +3744,16 @@ class StateTests(unittest.TestCase):
                          ("status queued aaaaaaaaaaaa", review.QUEUED_NOTE))
         self.assertNotRegex(review.QUEUED_NOTE, r"\d|hour|day")
         note = self.note("limit", 5)
-        box = review.LIMIT_WAIT.format(place="pull request", time="14:52", day="December 25",
+        box = review.LIMIT_WAIT.format(place="pull request", count=3, time="14:52",
+                                       day="December 25",
                                        until=review.LIMIT_UNTIL.findall(note[0])[0])
         for comments in ((done, note), ((review.with_waiting(done[0], box), done[1]),)):
             key, text = self.state(*comments)
             self.assertTrue(key.startswith("status limit 2"), key)
-            self.assertRegex(text, r"^This pull request has had its 2 reviews for the day\. The "
+            self.assertRegex(text, r"^This pull request has had its 3 reviews for the day\. The "
                                    r"next one starts after \d\d:\d\d UTC on \w+ \d+\.$")
-        self.assertIn("This add-on has", self.state(self.note("limit", 5),
-                                                    repo="xbmc/repo-scripts")[1])
+        self.assertIn("This add-on has had its 2 reviews",
+                      self.state(self.note("limit", 5), repo="xbmc/repo-scripts")[1])
         self.assertEqual(self.state(self.note("limit", -1))[1], review.QUEUED_NOTE)
 
     def test_an_old_or_answered_note_no_longer_waits(self):
@@ -5497,10 +5524,11 @@ class FollowUpTests(unittest.TestCase):
                  f"{review.RECHECK_LIMIT} reviews for the day. I'll review the new code after "
                  f"{room:%H:%M} UTC on {room:%B} {room.day}. <!-- kodi-review limit "
                  f"until={room:%Y-%m-%dT%H:%M:%SZ} -->")
-        for wait, once, box in (("draft", done, review.wait_text("draft")), ("", done, limit),
-                                ("", broken, "")):
+        for wait, once, box in (("draft", done, review.wait_text("draft", asks=False)),
+                                ("", done, limit), ("", broken, "")):
             full = once * review.RECHECK_LIMIT
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                    mock.patch.object(review, "pushes_wait_longer", return_value=False), \
                     mock.patch.object(review, "summary_comments", return_value=full), \
                     mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
                     mock.patch.object(review, "code_unchanged", return_value=False), \
@@ -5513,8 +5541,8 @@ class FollowUpTests(unittest.TestCase):
             self.assertEqual(said.called, not box)
 
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
-        """New code after a review gets a recheck, but not yet on a wait; kept code a refresh."""
-        once = [{"created_at": datetime.now(timezone.utc).isoformat(), "body": ""}]
+        """New code gets a recheck whatever the day had, on a wait later; kept code a refresh."""
+        once = [{"created_at": datetime.now(timezone.utc).isoformat(), "body": ""}] * 5
         for unchanged, wait in ((False, ""), (True, ""), (False, LONGER), (True, LONGER)):
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
                     mock.patch.object(review, "review_threads", return_value=[]), \
@@ -5530,7 +5558,7 @@ class FollowUpTests(unittest.TestCase):
                 else:
                     review.cmd_trigger()
             self.assertEqual(shown.call_args_list,
-                             [mock.call(once, review.wait_text(wait))]
+                             [mock.call(once, review.wait_text(wait, asks=False))]
                              if wait and not unchanged else [])
             self.assertEqual(refresh.call_args_list, [mock.call("a" * 40)] if unchanged else [])
 
@@ -5540,7 +5568,6 @@ class FollowUpTests(unittest.TestCase):
         once = [{"created_at": now, "body": f"<!-- kodi-review sha={'a' * 40} -->\nDone"}]
         self.own_mark.return_value = "mark"
         for wait, summaries, due in ((LONGER, once, False), ("draft", once, False),
-                                     ("", once * review.RECHECK_LIMIT, False),
                                      (LONGER, once, True)):
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
                     mock.patch.object(review, "summary_comments", return_value=summaries), \
@@ -5613,8 +5640,8 @@ class FollowUpTests(unittest.TestCase):
                 review.show_wait([{"id": 1, "body": body}], review.wait_text(wait))
             edits = [c.args[2]["body"] for c in request.call_args_list]
             self.assertEqual(edits, [expected] if expected else [], (body, wait))
-        limit = review.LIMIT_WAIT.format(place="pull request", time="14:52", day="December 25",
-                                         until="2026-12-25T14:52:00Z")
+        limit = review.LIMIT_WAIT.format(place="pull request", count=2, time="14:52",
+                                         day="December 25", until="2026-12-25T14:52:00Z")
         full = review.with_waiting(shown, limit)
         self.assertEqual(full, shown.replace(f"{review.PUSH_LEAD}{by}", limit))
         self.assertEqual(review.with_waiting(full, review.wait_text("draft")), draft)
@@ -5624,6 +5651,36 @@ class FollowUpTests(unittest.TestCase):
         with mock.patch.object(review, "request") as request:
             review.show_wait([], "later")
         request.assert_not_called()
+
+    def test_a_wait_names_the_reviews_that_made_it_longer(self):
+        """Past the first step a wait gives its reviews, and hours or, at the last, its end."""
+        by = "by 02:01 UTC on December 25 at the latest."
+        quiet = "I'll review it on my own once no push has come for {} hours, " + by
+        for wait, said in (("2026-12-25T02:01:24Z", quiet.format("two")),
+                           ("1 4 2026-12-25T02:01:24Z",
+                            "I've done 1 review here in the last day, so " + quiet.format("four")),
+                           ("2 8 2026-12-25T02:01:24Z",
+                            "I've done 2 reviews here in the last day, so "
+                            + quiet.format("eight")),
+                           ("4 12 2026-12-25T02:01:24Z",
+                            "I've done 4 reviews here in the last day, so I'll review it on my "
+                            "own after 02:01 UTC on December 25."),
+                           ("later 2026-12-25T02:01:24Z", f"I'll review it on my own {by}")):
+            self.assertEqual(review.wait_text(wait, asks=False), review.PUSH_LEAD + said)
+            self.assertEqual(review.wait_text(wait),
+                             f"{review.PUSH_LEAD}{said} {review.START_NOW}")
+        self.assertEqual([review.wait_text(wait) for wait in ("", "true")], ["", ""])
+
+    def test_a_waiting_push_offers_an_ask_only_while_the_day_has_room(self):
+        """The box leaves out who can start the review once the day has had its reviews."""
+        now = datetime.now(timezone.utc).isoformat()
+        done = {"created_at": now, "body": f"<!-- kodi-review sha={'a' * 40} -->\n### Fine\nOK."}
+        for count, asks in ((review.ASK_LIMIT - 1, True), (review.ASK_LIMIT, False)):
+            with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                    mock.patch.object(review, "show_wait") as shown, \
+                    self.assertRaises(SystemExit):
+                review.skip_held([done] * count, LONGER)
+            self.assertEqual(review.START_NOW in shown.call_args.args[1], asks, count)
 
     def test_code_unchanged_ignores_a_rebase_only(self):
         """Same edits at new line numbers count as unchanged; an edit, error or no commit do not."""

@@ -53,9 +53,12 @@ const WAITING_STARTS = 3;
 // time for a review in parts to finish
 const REPORT_TIME = 90 * 60000;
 const HOUR = 3600000;
-// hours without a push before a re-review starts, and the most after the first push it waits for
-const SETTLE = { wait: 2, most: 6 };
-const WEEK = 7 * 24 * HOUR;
+const DAY = 24 * HOUR;
+const CLOSES_WAIT = 2 * HOUR;
+// by reviews in the last day: hours without a push before the next, most after the first push
+const SETTLE = [{ wait: 2, most: 6 }, { wait: 4, most: 12 }, { wait: 8, most: 12 },
+  { wait: 12, most: 12 }];
+const WEEK = 7 * DAY;
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
 const SWEEP_CRON = "17 4 * * *";
@@ -237,19 +240,19 @@ export function trigger(event, payload, allowed, skinRepos = [], addonRepos = []
   return run.mode === "full" ? { ...run, mode: "review", full_addon: "true" } : run;
 }
 
-/** Return the bot's newest review summary and newest skin check on a pull request, null if none. */
+/** Return the bot's newest summary and skin check, null if none, and its reviews in a day. */
 async function latestChecks(repo, number, get) {
-  const found = { summary: null, skin: null };
+  const said = [];
   for (let page = 1; page <= 5; page++) {
     const items = await get(`/repos/${repo}/issues/${number}/comments?per_page=100&page=${page}`);
-    if (!Array.isArray(items)) return found;
-    for (const c of items.filter((item) => item.user?.login === BOT)) {
-      if (SUMMARY.test(c.body || "")) found.summary = c;
-      if (SKIN_CHECK.test(c.body || "")) found.skin = c;
-    }
-    if (items.length < 100) return found;
+    if (!Array.isArray(items)) break;
+    said.push(...items.filter((item) => item.user?.login === BOT));
+    if (items.length < 100) break;
   }
-  return found;
+  const summaries = said.filter((c) => SUMMARY.test(c.body || ""));
+  return { summary: summaries.at(-1) ?? null,
+    skin: said.findLast((c) => SKIN_CHECK.test(c.body || "")) ?? null,
+    recent: summaries.filter((c) => Date.parse(c.created_at) > Date.now() - DAY).length };
 }
 
 /** Whether the bot has posted a finished review on the pull request. */
@@ -293,13 +296,13 @@ async function reopenRuns(repo, pr, get, db) {
   const row = await db.prepare("SELECT head FROM waiting WHERE repo = ? AND pr = ?")
     .bind(repo, pr.number).first();
   if (row && (!row.head || row.head === pr.head.sha)) return [];
-  const { summary } = await latestChecks(repo, pr.number, get);
+  const { summary, recent } = await latestChecks(repo, pr.number, get);
   const [, read] = SUMMARY.exec(summary?.body || "") || [];
   if (!row && (!read || read === pr.head.sha)) return ["review"];
   // a wait that ran out while closed is over, one still running keeps its latest time
   await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? AND latest <= ?")
     .bind(repo, pr.number, noteTime(Date.now())).run();
-  return [{ mode: "review", wait: await holdPush(db, repo, pr) }];
+  return [{ mode: "review", wait: await holdPush(db, repo, pr, recent) }];
 }
 
 /** Whether the event edits that part of the pull request: its base, title or description. */
@@ -352,7 +355,7 @@ function checkRuns(payload, checked) {
 
 /** Return modes a push starts by latest checks; hold a re-review on a draft or with a store. */
 async function pushRuns(repo, pr, autoRepo, get, db = null) {
-  const { summary, skin } = await latestChecks(repo, pr.number, get);
+  const { summary, skin, recent } = await latestChecks(repo, pr.number, get);
   const modes = [];
   const auto = pr.user?.login !== WEBLATE
     && (summary || !pr.draft && pr.user?.type !== "Bot");
@@ -361,15 +364,17 @@ async function pushRuns(repo, pr, autoRepo, get, db = null) {
   } else if (autoRepo ? auto : summary && OPEN_PROBLEMS.test(summary.body)) {
     // a pull request this new still has its first review running
     const again = summary || Date.now() - Date.parse(pr.created_at) < HOUR;
-    modes.push(db && again ? { mode: "review", wait: await holdPush(db, repo, pr) } : "review");
+    modes.push(db && again
+      ? { mode: "review", wait: await holdPush(db, repo, pr, recent) } : "review");
   }
   if (skin) modes.push("skin");
   return modes;
 }
 
-/** Hold a push's re-review; return latest start, after "later " past usual, "true" for a note's. */
-async function holdPush(db, repo, pr, now = Date.now()) {
-  const times = await settleTimes(db, now);
+/** Hold a re-review; return latest start, led by day's reviews and hours, or "later" by usage. */
+async function holdPush(db, repo, pr, recent, now = Date.now()) {
+  const step = SETTLE[Math.min(recent, SETTLE.length - 1)];
+  const times = await settleTimes(db, step, now);
   const { latest } = await db.prepare("INSERT INTO waiting (repo, pr, due, latest, head) "
     + "VALUES (?, ?, ?, ?, ?) ON CONFLICT (repo, pr) DO UPDATE SET head = excluded.head, starts = 0, "
     + "due = CASE WHEN starts > 0 THEN excluded.due WHEN latest IS NULL THEN due "
@@ -377,22 +382,26 @@ async function holdPush(db, repo, pr, now = Date.now()) {
     + "latest = CASE WHEN starts > 0 THEN excluded.latest ELSE latest END RETURNING latest")
     .bind(repo, pr.number, noteTime(now + times.wait * HOUR), noteTime(now + times.most * HOUR),
       pr.head.sha).first();
+  // a note already names this wait's time
   if (!latest) return "true";
-  return times === SETTLE ? latest : `later ${latest}`;
+  if (times !== step) return `later ${latest}`;
+  return recent ? `${recent} ${step.wait} ${latest}` : latest;
 }
 
-/** Return the hours a re-review waits by the week's usage; to its reset at a stage without any. */
-async function settleTimes(db, now) {
+/** Return hours a re-review waits by day's reviews, longer by week's usage or to its reset. */
+async function settleTimes(db, step, now) {
   const { results } = await db.prepare("SELECT key, value FROM plan").all();
   const { reading, stages = [] } = Object.fromEntries(
     results.map((row) => [row.key, JSON.parse(row.value)]));
-  if (!reading || now >= reading.reset * 1000) return SETTLE;
+  if (!reading || now >= reading.reset * 1000) return step;
   // early in the week a few runs would look like a high rate
   const gone = Math.max(0.1, 1 - (reading.reset - reading.at) * 1000 / WEEK);
   const stage = stages.findLast(({ rate, used = 0 }) => reading.used / gone >= rate
     && reading.used >= used);
   const rest = (reading.reset * 1000 - now) / HOUR;
-  return !stage ? SETTLE : stage.wait ? stage : { wait: rest, most: rest };
+  const { wait = rest, most = rest } = stage ?? step;
+  return wait <= step.wait && most <= step.most ? step
+    : { wait: Math.max(wait, step.wait), most: Math.max(most, step.most) };
 }
 
 /** Return the answer run for a non-stranger's or the author's reply to a bot finding, else null. */
@@ -636,7 +645,7 @@ async function trackClose(payload, repo, db, now = Date.now()) {
   }
   if (!closedSilently(payload)) return false;
   const { number } = payload.pull_request;
-  const due = noteTime(now + SETTLE.wait * HOUR);
+  const due = noteTime(now + CLOSES_WAIT);
   await db.batch([
     db.prepare("INSERT OR REPLACE INTO closes (comment, repo, pr, due) VALUES (?, ?, ?, ?)")
       .bind(comment, repo, number, due),
