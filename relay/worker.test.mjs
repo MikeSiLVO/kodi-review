@@ -886,6 +886,22 @@ test("a queued note stores its time, and an edit of it moves the time on", async
   assert.deepEqual(due(), ["2026-12-18T19:30:00Z"]);
 });
 
+test("a deleted check or summary is no longer read for reactions, and sets no wait", async () => {
+  const db = store();
+  const nodes = () => db.sqlite.prepare("SELECT node FROM findings").all().map((r) => r.node);
+  const box = "> [!NOTE]\n> Later. <!-- kodi-review limit until=2026-12-05T00:00:00Z -->";
+  for (const body of ["<!-- kodi-review addon sha=a@omega -->\nChecked.",
+    `<!-- kodi-review sha=${"a".repeat(40)} -->\n### Review pending\n\n${box}`]) {
+    await track("issue_comment", botNote(body), REPOS, db);
+    assert.deepEqual(nodes(), ["IC_21"]);
+    db.sqlite.exec("DELETE FROM waiting");
+    const deleted = { ...botNote(body), action: "deleted" };
+    assert.equal(await track("issue_comment", deleted, REPOS, db), true);
+    assert.deepEqual(nodes(), []);
+    assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM waiting").get().n, 0);
+  }
+});
+
 test("a limit note stores its pull request until the review is due, and starts it then",
   async (t) => {
     t.mock.method(console, "log", () => {});

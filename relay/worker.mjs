@@ -557,10 +557,15 @@ function noteTime(ms) {
   return `${new Date(ms).toISOString().slice(0, 19)}Z`;
 }
 
-/** Track checks, summaries and waits; new or moved summary ends a wait, queued note holds all. */
+/** Track bot comments, deletes too; new or moved summary ends a wait, queued note holds all. */
 async function trackIssueComment(payload, repo, db) {
   const comment = payload.comment;
   if (comment?.user?.login !== BOT) return false;
+  if (payload.action === "deleted") {
+    const { meta } = await db.prepare("DELETE FROM findings WHERE node = ?")
+      .bind(comment.node_id).run();
+    return meta.changes > 0;
+  }
   const number = payload.issue.number;
   const created = payload.action === "created";
   if (created && CHECK_COMMENT.test(comment.body || "")) {
