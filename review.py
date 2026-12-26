@@ -4165,8 +4165,9 @@ def always_runs(comment):
 
 
 def check_limits(comment, asked):
-    """Check an ask fits: refuse past size limit, hold review past daily unless it always runs."""
-    if refusal := change_refusal():
+    """Check size, bar a reply to a finding, and a review's daily limit unless it always runs."""
+    refusal = change_refusal()
+    if refusal and not (asked == "answer" and answered_finding(comment)):
         refuse("size", refusal)
     if asked == "review" and not always_runs(comment):
         hold_asked_review()
@@ -4208,8 +4209,8 @@ def change_refusal():
 
 
 def may_carry(ours, pr=None):
-    """Whether a Kodi review's change may hold another open PR's commits, going by shared files."""
-    if os.environ.get("MODE", "review") != "review" or REPO in ADDON_REPOS:
+    """Whether a Kodi change may hold another open PR's commits, going by shared files."""
+    if REPO in ADDON_REPOS:
         return False
     pr = pr or request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     return 1 < pr["commits"] <= CARRIED_COMMITS and bool(carried_candidates(

@@ -3225,16 +3225,27 @@ class TriggerTests(unittest.TestCase):
         self.assertEqual(self.run_trigger(self.comment(), files=left_out)[1], None)
 
     def test_large_change_that_may_carry_another_waits_for_its_own_lines(self):
-        """A review over the limit goes on when another PR's files all sit in it; not a question."""
+        """A review or question over the limit goes on when another PR's files all sit in it."""
         large = [{"filename": "xbmc/a.cpp", "additions": review.SIZE_LIMIT, "deletions": 1}]
         for path, mode, body, stops in (("xbmc/a.cpp", "review", "@kodi-review", False),
                                         ("xbmc/b.cpp", "review", "@kodi-review", True),
-                                        ("xbmc/a.cpp", "answer", "@kodi-review why?", True)):
+                                        ("xbmc/a.cpp", "answer", "@kodi-review why?", False),
+                                        ("xbmc/b.cpp", "answer", "@kodi-review why?", True)):
             other = {"number": 6, "headRefOid": "c" * 40, "commits": {"totalCount": 1},
                      "author": None, "files": {"nodes": [{"path": path}]}}
             with mock.patch.object(review, "recent_open_prs", return_value=[other]):
                 code = self.run_trigger(self.comment(body), mode=mode, files=large)[1]
             self.assertEqual("over my limit" in str(code), stops, (path, mode))
+
+    def test_reply_to_a_finding_passes_the_size_limit(self):
+        """A reply under the bot's finding runs whatever the size, one under a person's doesn't."""
+        for login, stops in ((review.BOT_LOGIN, False), ("dev", True)):
+            above = {"user": {"login": login}, "body": "**Minor: Leak**"}
+            with mock.patch.object(review, "change_refusal", return_value="Too large."), \
+                    mock.patch.object(review, "fetch_comment", return_value=above), \
+                    mock.patch.object(review, "refuse") as refused:
+                review.check_limits({"in_reply_to_id": 4}, "answer")
+            self.assertEqual(refused.called, stops, login)
 
     def test_own_commits_over_the_limit_get_the_size_note(self):
         """Lines left after the carried commits count; over the limit a push or an ask is told."""
