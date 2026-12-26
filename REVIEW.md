@@ -302,9 +302,11 @@ Other open pull requests: open a `related/<number>.diff` when its title or files
 suggest the two meet: one renames, removes or changes the meaning of something the other uses,
 both change the same lines, or both add ids to the same file. After `not shown in full`,
 `related.md` names the first few files that diff cuts or leaves out and counts the others; the
-diff marks each with `[cut here` or `[not shown]`. Never conclude from a search of that diff that
-the two do not meet in such a file; a break that depends on a part not shown leaves at the
-`unproven` exit. Where merging both as they stand
+diff marks each with `[cut here` or `[not shown`. When the mark names `related/<number>-rest.diff`,
+that file holds the marked file's whole change: search it for the names that decide whether the two
+meet, before you clear the break or leave it open. Without that name in the mark the part not shown
+is not available: never conclude that the two do not meet in such a file, and a break that depends
+on the part not shown leaves at the `unproven` exit. Where merging both as they stand
 would break the build or behavior, that is a finding at the line in this change where the two
 meet, naming the other pull request, at the severity it would have with both merged. This is an
 exception to judging against the merge base, and the other pull request's code counts as a real
@@ -420,8 +422,8 @@ only when the code proves it.
     that work runs.
   - A fix that names a new id, flag or enum value: the value is unused in the tree and in every
     `related/` diff. Search `open-prs.txt` for the path of the file that defines such values too.
-    When another open pull request changes that file, and `related/<number>.diff` does not exist or
-    cuts or leaves out that file, `fix` also names that pull request by number and says the value
+    When another open pull request changes that file, and no `related/` diff holds its whole change
+    to that file, `fix` also names that pull request by number and says the value
     must differ from any that pull request adds.
 - The unconfirmed input: keep the candidate when all three hold: you traced one specific input
   through this change's code to a wrong result; the only thing you cannot show is that a device,

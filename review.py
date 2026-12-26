@@ -878,17 +878,19 @@ def cmd_related():
     lines = ["Open pull requests that change files this one changes, or by the same author. "
              "`related/<number>.diff` holds their changes to those files, or all of them for the "
              "author's own. Each file in it opens with a `diff --git` line. `not shown in full` "
-             "names the first few files it cuts or leaves out.\n"]
+             "names the first few files it cuts or leaves out; `related/<number>-rest.diff` has "
+             "their whole changes.\n"]
     for row in rows:
         try:
-            text, partial = related_diff(row)
+            text, rest, partial = related_diff(row)
         except OSError:
-            text, partial = "", ["every file"]
+            text, rest, partial = "", "", ["every file"]
         lines.append(related_line(row, partial))
-        if text:
-            dest = RUN_DIR / "related" / f"{row['number']}.diff"
-            dest.parent.mkdir(exist_ok=True)
-            dest.write_text(text)
+        for name, part in ((f"{row['number']}.diff", text), (rest_name(row), rest)):
+            if part:
+                dest = RUN_DIR / "related" / name
+                dest.parent.mkdir(exist_ok=True)
+                dest.write_text(part)
     (RUN_DIR / "related.md").write_text("\n".join(lines) + "\n")
 
 
@@ -1075,22 +1077,42 @@ def recent_open_prs():
     return found
 
 
+def rest_name(row):
+    """Name the file that holds what a related PR's diff cuts or leaves out."""
+    return f"{row['number']}-rest.diff"
+
+
+def file_diff(name, change):
+    """Format one file's change under diff header lines."""
+    return f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n{change}"
+
+
+def fitting(patch, room, whole):
+    """Return as much of a file's change as fits, marked where something is missing."""
+    if patch and len(patch) <= room:
+        return patch
+    if patch and room > 0:
+        return f"{patch[:room]}\n[cut here{whole}]"
+    return f"[not shown{whole if patch else ''}]"
+
+
 def related_diff(row):
-    """Return changes to shared files, or all for the author's own, and the files not in full."""
+    """Return a related PR's diff, whole changes it cuts, and names of files not shown in full."""
     files = request("GET", f"/repos/{UPSTREAM}/pulls/{row['number']}/files?per_page=100")
     wanted = [f for f in files if row["same"] or f["filename"] in row["shared"]]
     wanted.sort(key=lambda f: (f["filename"] not in row["shared"], len(f.get("patch") or "")))
     partial = ["any file past its first 100"] if len(files) == 100 else []
-    parts, room = [], RELATED_DIFF_LIMIT
+    parts, rest, room = [], [], RELATED_DIFF_LIMIT
+    whole = f": the whole change is in related/{rest_name(row)}"
     for f in wanted:
         name, patch = f["filename"], f.get("patch") or ""
-        shown = patch[:max(room, 0)]
+        shown = fitting(patch, room, whole)
         room -= len(patch)
-        if not shown or shown != patch:
+        if shown != patch:
             partial.append(name)
-            shown += "\n[cut here: the rest of this file is not shown]" if shown else "[not shown]"
-        parts.append(f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n{shown}")
-    return "\n".join(parts), partial
+            rest += [file_diff(name, patch)] if patch else []
+        parts.append(file_diff(name, shown))
+    return "\n".join(parts), "\n".join(rest), partial
 
 
 def changed_functions(diff):

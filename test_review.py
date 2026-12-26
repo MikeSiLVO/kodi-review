@@ -296,12 +296,15 @@ class ReferenceTests(unittest.TestCase):
                  {"filename": "own.cpp", "patch": "o"}, {"filename": "small.cpp", "patch": "s" * 5}]
         with mock.patch.object(review, "request", return_value=files), \
                 mock.patch.object(review, "RELATED_DIFF_LIMIT", 20):
-            text, partial = review.related_diff(row)
-        sections = {path: text[start:end].splitlines()[3:]
-                    for start, end, path in review.diff_sections(text)}
-        cut = ["b" * 15, "[cut here: the rest of this file is not shown]"]
+            text, rest, partial = review.related_diff(row)
+        sections, others = ({path: found[start:end].splitlines()[3:]
+                             for start, end, path in review.diff_sections(found)}
+                            for found in (text, rest))
+        whole = ": the whole change is in related/9-rest.diff]"
         self.assertEqual(sections, {"gone.cpp": ["[not shown]"], "small.cpp": ["sssss"],
-                                    "big.cpp": cut, "own.cpp": ["[not shown]"]})
+                                    "big.cpp": ["b" * 15, "[cut here" + whole],
+                                    "own.cpp": ["[not shown" + whole]})
+        self.assertEqual(others, {"big.cpp": ["b" * 30], "own.cpp": ["o"]})
         self.assertEqual(partial, ["gone.cpp", "big.cpp", "own.cpp"])
         listed = review.related_line({**row, "title": "T", "author": "me", "team": False,
                                       "draft": False}, partial)
@@ -313,7 +316,27 @@ class ReferenceTests(unittest.TestCase):
         for count, expected in ((99, []), (100, ["any file past its first 100"])):
             files = [{"filename": f"{n}.cpp", "patch": "x"} for n in range(count)]
             with mock.patch.object(review, "request", return_value=files):
-                self.assertEqual(review.related_diff(row)[1], expected)
+                self.assertEqual(review.related_diff(row)[2], expected)
+
+    def test_what_a_related_diff_cuts_gets_a_file_of_its_own(self):
+        """A related PR whose diff is cut has the whole changes saved beside it."""
+        row = {"number": 9, "title": "T", "author": "other", "team": False, "same": False,
+               "draft": False, "shared": ["a.cpp"]}
+        for limit, names in ((20, ["9.diff"]), (2, ["9-rest.diff", "9.diff"])):
+            with self.subTest(limit), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "RELATED_DIFF_LIMIT", limit), \
+                    mock.patch.object(review, "related_prs", return_value=[row]), \
+                    mock.patch.object(review, "recent_open_prs", return_value=[]), \
+                    mock.patch.object(review, "request", return_value=[
+                        {"filename": "a.cpp", "patch": "-x\n+y"}]):
+                (Path(tmp) / "pr.json").write_text(json.dumps(
+                    {"number": 7, "author": "me", "target": "master"}))
+                (Path(tmp) / "full.diff").write_text("")
+                review.cmd_related()
+                saved = sorted((Path(tmp) / "related").iterdir())
+                self.assertEqual([p.name for p in saved], names)
+                self.assertTrue(saved[0].read_text().endswith("\n-x\n+y"))
 
     def test_a_related_diff_that_fails_to_load_is_marked(self):
         """A related PR whose files can't be fetched is listed with no file shown."""
