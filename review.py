@@ -247,6 +247,7 @@ FOOTER_COMMIT = re.compile(r"(?<=\n<sub>Reviewed up to )([0-9a-f]{12})"
 ORIGINAL_STATE = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .* Original (?:\[PR \d+\]\([^)\s]*\)"
                             r"|PR \d+)) (?:merged|closed unmerged|not merged yet)(?=, )", re.M)
 NO_ORIGINAL = " Original master PR not found."
+FILES_IN_LINE = 3
 STATUS_END = re.compile(r"(?<=\n)(?=\n<sub>Reviewed up to )")
 STANDING_HEAD = "\n---\n\n**Where it stands**\n"
 EMPTY_STANDING = re.compile(re.escape(STANDING_HEAD) + r"(?=\n<sub>Reviewed up to )")
@@ -2659,9 +2660,19 @@ def backport_text(backport):
         return f" Backport: {found or 'none yet'}."
     if backport["original"] is None:
         return NO_ORIGINAL
-    differs = backport["differs"]
-    same = f"changes differ in {', '.join(differs)}" if differs else "same changes"
-    return f" Original PR {backport['original']} {original_state(backport)}, {same}."
+    return (f" Original PR {backport['original']} {original_state(backport)}, "
+            + differing_text(backport["differs"]))
+
+
+def differing_text(differs):
+    """Say whether a backport's changes match its original's, naming many files in a fold."""
+    if not differs:
+        return "same changes."
+    if len(differs) <= FILES_IN_LINE:
+        return f"changes differ in {', '.join(differs)}."
+    names = "<br>".join(f"<code>{name}</code>" for name in differs)
+    return (f"changes differ in {len(differs)} files. "
+            f"<details><summary>Show the files</summary>{names}</details>")
 
 
 def original_state(backport):

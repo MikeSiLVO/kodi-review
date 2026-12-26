@@ -860,6 +860,14 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(review.backport_text({"original": None}),
                          " Original master PR not found.")
 
+    def test_backport_many_files(self):
+        """More than three differing files go in a fold behind their count, on the same line."""
+        many = {"original": 31370, "state": "merged", "differs": ["a.cpp", "b.h", "c.cpp", "d.h"]}
+        self.assertEqual(review.backport_text(many),
+                         " Original PR 31370 merged, changes differ in 4 files. <details>"
+                         "<summary>Show the files</summary><code>a.cpp</code><br><code>b.h</code>"
+                         "<br><code>c.cpp</code><br><code>d.h</code></details>")
+
     def test_open_backport_line(self):
         """An open backport the search found names its PRs alone; otherwise the reason stays."""
         result = {"kodi22": "Backport already open",
