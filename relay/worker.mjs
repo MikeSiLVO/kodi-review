@@ -259,7 +259,7 @@ async function reviewed(db, repo, number) {
   return results.length > 0;
 }
 
-/** Return the runs a pull request event starts, or null; store the wait of a push's re-review. */
+/** Return the runs a pull request event starts, or null; store the wait of a held review. */
 async function prRuns(payload, get, skinRepo, autoRepo, db) {
   const repo = payload.repository.full_name;
   const pr = payload.pull_request;
@@ -272,16 +272,34 @@ async function prRuns(payload, get, skinRepo, autoRepo, db) {
   const ruled = RULE_ACTIONS.has(payload.action) || retitled || retiered(payload)
     || refilled(payload) || autoRepo && payload.action === "converted_to_draft";
   if (ruled && db && await reviewed(db, repo, pr.number)) runs.push("refresh");
-  const automatic = autoRepo && !pr.draft && pr.user?.login !== WEBLATE;
-  const unreviewed = automatic && retargeted && db && !await reviewed(db, repo, pr.number);
-  if (automatic && (AUTO_ACTIONS.has(payload.action) || unreviewed)
-      && pr.user?.type !== "Bot") {
-    runs.push("review");
-  }
+  if (autoRepo) runs.push(...await openRuns(payload, get, db));
   if (payload.action === "synchronize") {
     runs.push(...await pushRuns(repo, pr, autoRepo, get, autoRepo ? db : null));
   }
   return runs.length ? runs.map(run) : null;
+}
+
+/** Return the review a person's PR starts on open, ready or retarget; store a reopen's wait. */
+async function openRuns(payload, get, db) {
+  const { action, pull_request: pr, repository: { full_name: repo } } = payload;
+  if (pr.draft || pr.user?.login === WEBLATE || pr.user?.type === "Bot") return [];
+  if (edited(payload, "base")) return db && !await reviewed(db, repo, pr.number) ? ["review"] : [];
+  if (action === "reopened" && db) return reopenRuns(repo, pr, get, db);
+  return AUTO_ACTIONS.has(action) ? ["review"] : [];
+}
+
+/** Return the review a reopened PR starts, none if a wait covers it; store newer code's wait. */
+async function reopenRuns(repo, pr, get, db) {
+  const row = await db.prepare("SELECT head FROM waiting WHERE repo = ? AND pr = ?")
+    .bind(repo, pr.number).first();
+  if (row && (!row.head || row.head === pr.head.sha)) return [];
+  const { summary } = await latestChecks(repo, pr.number, get);
+  const [, read] = SUMMARY.exec(summary?.body || "") || [];
+  if (!row && (!read || read === pr.head.sha)) return ["review"];
+  // a wait that ran out while closed is over, one still running keeps its latest time
+  await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? AND latest <= ?")
+    .bind(repo, pr.number, noteTime(Date.now())).run();
+  return [{ mode: "review", wait: await holdPush(db, repo, pr) }];
 }
 
 /** Whether the event edits that part of the pull request: its base, title or description. */
@@ -480,7 +498,8 @@ function buildsRows(payload, repo, db, sha, fresh) {
 
 /** Track summary, masters, layout, tier day, limit, builds; end wait, closes; set backports due. */
 async function trackSummary(payload, repo, db, sha) {
-  const { comment, issue: { number } } = payload;
+  const { comment, issue } = payload;
+  const { number } = issue;
   const from = payload.changes?.body?.from || "";
   const created = payload.action === "created";
   const moved = payload.action === "edited" && FINISHED_SUMMARY.exec(from)?.[1] !== sha;
@@ -491,7 +510,7 @@ async function trackSummary(payload, repo, db, sha) {
       "INSERT OR IGNORE INTO backports (repo, pr, master) VALUES (?, ?, ?)")
       .bind(repo, number, Number(master)))] : [];
   const due = LIMIT_BOX.exec(comment.body)?.[1];
-  const held = due && due !== LIMIT_BOX.exec(from)?.[1] ? [holdUntil(db, repo, number, due)] : [];
+  const held = due && due !== LIMIT_BOX.exec(from)?.[1] ? [holdUntil(db, repo, issue, due)] : [];
   const facts = [...masters, ...layoutRows(payload, repo, db, sha),
     ...tierRows(payload, repo, db), ...buildsRows(payload, repo, db, sha, created || moved),
     ...held];
@@ -518,10 +537,10 @@ function endWait(db, repo, number, sha) {
     + "AND (head IS NULL OR head = ?)").bind(repo, number, sha);
 }
 
-/** Return the statement that holds a pull request's review until the time, in place of any wait. */
-function holdUntil(db, repo, number, due) {
-  return db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
-    .bind(repo, number, due);
+/** Return the statement holding a review to a time and an open PR, replacing its wait. */
+function holdUntil(db, repo, issue, due) {
+  return db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due, closed) VALUES (?, ?, ?, ?)")
+    .bind(repo, issue.number, due, issue.state === "closed" ? 1 : 0);
 }
 
 /** Return a time in the form the bot's limit and queued notes carry, which sorts as text. */
@@ -552,7 +571,7 @@ async function trackIssueComment(payload, repo, db) {
   // a queued review that fails again moves its note's time on instead of posting a new note
   if (!due || !(created || (kind === "queued" && payload.action === "edited"))) return false;
   await db.batch([
-    holdUntil(db, repo, number, due),
+    holdUntil(db, repo, payload.issue, due),
     // out of usage for one review is out for all
     ...kind === "queued"
       ? [db.prepare("UPDATE waiting SET due = ? WHERE due < ?").bind(due, due)] : []]);
@@ -569,7 +588,7 @@ async function trackVerdict(payload, repo, db) {
   return meta.changes > 0;
 }
 
-/** Drop builds on push, its wait on draft; close or reopen: mark findings, backports, drop rows. */
+/** Drop builds on push, its wait on draft; close, reopen: mark or drop the PR's rows. */
 async function trackThread(event, payload, repo, db) {
   if (event === "pull_request" && payload.action === "converted_to_draft") {
     const { meta } = await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? "
@@ -588,7 +607,10 @@ async function trackThread(event, payload, repo, db) {
     db.prepare("UPDATE findings SET closed = ? WHERE repo = ? AND pr = ?")
       .bind(closed, repo, number),
     db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
-    db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number),
+    payload.pull_request?.merged
+      ? db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)
+      : db.prepare("UPDATE waiting SET closed = ? WHERE repo = ? AND pr = ?")
+        .bind(closed, repo, number),
     db.prepare("DELETE FROM closes WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("DELETE FROM checked WHERE repo = ? AND pr = ? AND kind = 'commits'")
       .bind(repo, number),
@@ -645,16 +667,17 @@ export async function closedFeedback(event, payload, allowed, db) {
   return down ? { repo, pr: String(number), kind: "closed" } : null;
 }
 
-/** Resume longest due review; end a push's wait, move a note's on; drop due ones at 3 starts. */
+/** Resume open PRs' longest due wait; end a push's, move a note's; drop due ones at 3 starts. */
 export async function resumeWaiting(db, send, now = Date.now()) {
   const { results: spent } = await db.prepare(
-    "DELETE FROM waiting WHERE starts >= ? AND due <= ? RETURNING repo, pr")
+    "DELETE FROM waiting WHERE starts >= ? AND due <= ? AND closed = 0 RETURNING repo, pr")
     .bind(WAITING_STARTS, noteTime(now)).all();
   for (const row of spent) {
     console.log(`${row.repo}#${row.pr}: waiting review dropped, ${WAITING_STARTS} starts`);
   }
   const { results: [row] } = await db.prepare(
-    "SELECT repo, pr, due, latest FROM waiting WHERE due <= ? ORDER BY due LIMIT 1")
+    "SELECT repo, pr, due, latest FROM waiting WHERE due <= ? AND closed = 0 "
+    + "ORDER BY due LIMIT 1")
     .bind(noteTime(now)).all();
   if (!row) return;
   const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "", mode: "review",

@@ -909,9 +909,9 @@ test("a limit note stores its pull request until the review is due, and starts i
     await resumeWaiting(db, send, Date.parse("2026-12-04T18:43:00Z"));
     const run = { pr: "8", repo: "xbmc/xbmc", comment: "", mode: "review", source: "push" };
     assert.deepEqual(sent, [run, run]);
-    const closed = { action: "closed", repository: { full_name: "xbmc/xbmc" },
-      pull_request: { number: 8, state: "closed" } };
-    await track("pull_request", closed, REPOS, db);
+    const merged = { action: "closed", repository: { full_name: "xbmc/xbmc" },
+      pull_request: { number: 8, state: "closed", merged: true } };
+    await track("pull_request", merged, REPOS, db);
     assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM waiting").get().n, 0);
   });
 
@@ -1084,6 +1084,84 @@ test("a push during a limit's wait keeps its time, and one after its start waits
     await push("c");
     assert.deepEqual(waits(), ["14:10 18:10 0 c"]);
   });
+
+/** Return the close, merge or reopen of the pull request the settling store waits on. */
+function thread(db, clock) {
+  const path = "/repos/xbmc/xbmc/issues/8/comments?per_page=100&page=1";
+  return async (time, action, head = "a", said = [summary("Ready to merge")]) => {
+    clock(time);
+    const event = { action: action === "merged" ? "closed" : action,
+      repository: { full_name: "xbmc/xbmc" }, pull_request: { number: 8,
+        state: action === "reopened" ? "open" : "closed", merged: action === "merged",
+        user: { type: "User" }, head: { sha: head.repeat(40) } } };
+    await track("pull_request", event, REPOS, db);
+    const runs = await followUp("pull_request", event, REPOS, lookup({ [path]: said }), [], [],
+      REPOS, db);
+    return runs?.filter((run) => run.mode === "review");
+  };
+}
+
+test("a waiting review pauses while its pull request is closed and keeps its time on a reopen",
+  async (t) => {
+    const { db, push, clock, waits } = settling(t, "08:00");
+    const act = thread(db, clock);
+    const sent = [];
+    const resume = (time) => resumeWaiting(db, async (inputs) => ({ ok: sent.push(inputs) > 0 }),
+      Date.parse(`2026-12-24T${time}:00Z`));
+    await push("b");
+    await act("08:10", "closed", "b");
+    assert.deepEqual(await act("08:11", "reopened", "b"), []);
+    assert.deepEqual(waits(), ["10:00 14:00 0 b"]);
+    await act("08:20", "closed", "b");
+    await resume("11:00");
+    assert.equal(sent.length, 0);
+    assert.deepEqual(await act("11:05", "reopened", "b"), []);
+    await resume("11:06");
+    assert.deepEqual([sent, waits()], [[pushRun("review")], []]);
+    const note = "<!-- kodi-review refused limit until=2026-12-24T18:00:00Z -->\nWaits.";
+    await track("issue_comment", botNote(note), REPOS, db);
+    await act("11:10", "closed", "b");
+    assert.deepEqual(await act("11:11", "reopened", "c"), []);
+    assert.deepEqual(waits(), ["18:00 undefined 0 undefined"]);
+    await act("11:20", "merged", "c");
+    assert.deepEqual(waits(), []);
+  });
+
+test("code pushed while closed waits from the reopening, and unread or read code starts at once",
+  async (t) => {
+    const { db, push, clock, waits } = settling(t, "08:00");
+    const act = thread(db, clock);
+    assert.deepEqual(await act("08:00", "reopened", "a"), [pushRun("review")]);
+    assert.deepEqual(await act("08:00", "reopened", "b", []), [pushRun("review")]);
+    assert.deepEqual(waits(), []);
+    const held = (until) => [{ ...pushRun("review"), wait: `2026-12-24T${until}:00Z` }];
+    assert.deepEqual(await act("08:00", "reopened", "b"), held("14:00"));
+    await act("08:30", "closed", "b");
+    assert.deepEqual(await act("09:00", "reopened", "c"), held("14:00"));
+    assert.deepEqual(waits(), ["11:00 14:00 0 c"]);
+    await act("09:30", "closed", "c");
+    assert.deepEqual(await act("15:00", "reopened", "d"), held("21:00"));
+    assert.deepEqual(waits(), ["17:00 21:00 0 d"]);
+    await push("e");
+    assert.deepEqual(waits(), ["17:00 21:00 0 e"]);
+  });
+
+test("a note posted on a closed pull request waits for the reopen", async (t) => {
+  t.mock.method(console, "log", () => {});
+  const db = store();
+  const note = "<!-- kodi-review refused queued until=2026-12-24T09:00:00Z -->\nQueued.";
+  const sent = [];
+  const resume = () => resumeWaiting(db, async (inputs) => ({ ok: sent.push(inputs) > 0 }),
+    Date.parse("2026-12-24T09:30:00Z"));
+  await track("issue_comment", botNote(note, { number: 8, state: "closed", pull_request: {} }),
+    REPOS, db);
+  await resume();
+  assert.equal(sent.length, 0);
+  await track("pull_request", { action: "reopened", repository: { full_name: "xbmc/xbmc" },
+    pull_request: { number: 8, state: "open" } }, REPOS, db);
+  await resume();
+  assert.equal(sent.length, 1);
+});
 
 test("an approval starts a waiting re-review, a draft drops it, and a limit's wait stays",
   async (t) => {
