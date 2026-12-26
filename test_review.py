@@ -310,6 +310,31 @@ class ReferenceTests(unittest.TestCase):
                                       "draft": False}, partial)
         self.assertTrue(listed.endswith("; not shown in full: gone.cpp, big.cpp, own.cpp"))
 
+    def test_a_related_file_too_large_for_the_list_is_read_from_the_whole_diff(self):
+        """A file listed without its patch comes from the PR's diff, or stays marked without one."""
+        row = {"number": 9, "same": False, "shared": ["big.cpp", "logo.png"]}
+        files = [{"filename": "big.cpp", "changes": 2}, {"filename": "logo.png", "changes": 0},
+                 {"filename": "other.cpp", "changes": 2}]
+        diff = "".join(f"diff --git a/{name} b/{name}\nindex 1..2 100644\n--- a/{name}\n"
+                       f"+++ b/{name}\n@@ -1 +1 @@\n-x\n+y\n" for name in ("big.cpp", "other.cpp"))
+        patch = "@@ -1 +1 @@\n-x\n+y"
+        whole = "[not shown: the whole change is in related/9-rest.diff]"
+        error = urllib.error.HTTPError("u", 406, "Not Acceptable", Message(), None)
+        for reply, limit, big, rest, partial in (
+                (diff.encode(), 99, patch, "", ["logo.png"]),
+                (diff.encode(), 0, whole, review.file_diff("big.cpp", patch),
+                 ["logo.png", "big.cpp"]),
+                (error, 99, "[not shown]", "", ["big.cpp", "logo.png"])):
+            with self.subTest(limit=limit, partial=partial), \
+                    mock.patch.object(review, "request", side_effect=[files, reply]), \
+                    mock.patch.object(review, "RELATED_DIFF_LIMIT", limit), \
+                    mock.patch("builtins.print"):
+                text, others, cut = review.related_diff(row)
+                self.assertIn(review.file_diff("big.cpp", big), text)
+                self.assertNotIn("other.cpp", text)
+                self.assertEqual((others, cut), (rest, partial))
+        error.close()
+
     def test_a_related_diff_of_a_full_page_says_files_may_be_missing(self):
         """A related PR that fills GitHub's page of 100 files is marked as maybe having more."""
         row = {"number": 9, "same": True, "shared": []}

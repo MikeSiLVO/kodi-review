@@ -1113,16 +1113,35 @@ def fitting(patch, room, whole):
     return f"[not shown{whole if patch else ''}]"
 
 
+def whole_patches(repo, number, names):
+    """Return the named files' patches from a PR's whole diff, none when it fails to load."""
+    if not names:
+        return {}
+    try:
+        diff = request("GET", f"/repos/{repo}/pulls/{number}", raw="diff").decode(errors="replace")
+    except OSError as err:
+        print(f"No diff for {', '.join(sorted(names))}: {err}")
+        return {}
+    found = {}
+    for start, end, path in diff_sections(diff):
+        hunk = diff.find("\n@@ ", start, end)
+        if path in names and hunk >= 0:
+            found[path] = diff[hunk + 1:end].rstrip("\n")
+    return found
+
+
 def related_diff(row):
     """Return a related PR's diff, whole changes it cuts, and names of files not shown in full."""
     files = request("GET", f"/repos/{UPSTREAM}/pulls/{row['number']}/files?per_page=100")
     wanted = [f for f in files if row["same"] or f["filename"] in row["shared"]]
-    wanted.sort(key=lambda f: (f["filename"] not in row["shared"], len(f.get("patch") or "")))
+    patches = {f["filename"]: f.get("patch") or "" for f in wanted}
+    large = {f["filename"] for f in wanted if f.get("changes") and not f.get("patch")}
+    patches |= whole_patches(UPSTREAM, row["number"], large)
     partial = ["any file past its first 100"] if len(files) == 100 else []
     parts, rest, room = [], [], RELATED_DIFF_LIMIT
     whole = f": the whole change is in related/{rest_name(row)}"
-    for f in wanted:
-        name, patch = f["filename"], f.get("patch") or ""
+    for name in sorted(patches, key=lambda n: (n not in row["shared"], len(patches[n]))):
+        patch = patches[name]
         shown = fitting(patch, room, whole)
         room -= len(patch)
         if shown != patch:
@@ -2358,16 +2377,8 @@ def comment_lines(findings):
     files = changed_files()
     lines = {f["filename"]: attachable_lines(f.get("patch")) for f in files}
     cut = {f["filename"] for f in files if not f.get("patch")} & {f["path"] for f in findings}
-    if not cut:
-        return lines
-    try:
-        diff = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}", raw="diff")
-    except OSError as err:
-        print(f"No diff for {', '.join(sorted(cut))}: {err}")
-        return lines
-    text = diff.decode(errors="replace")
-    return lines | {path: attachable_lines(text[start:end])
-                    for start, end, path in diff_sections(text) if path in cut}
+    return lines | {path: attachable_lines(patch) for path, patch
+                    in whole_patches(REPO, os.environ["FORK_PR"], cut).items()}
 
 
 def load_result():
