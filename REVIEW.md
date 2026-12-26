@@ -813,8 +813,8 @@ parameters or result format of such an API the base already has, or a rework of 
 request does not otherwise touch. Such a `fix` starts with "Optional.", then says in at most three
 more sentences what stays wrong when the author leaves it, what closing it would take (for example
 "a new artist column"), and that the author can leave it by writing in the description or a code
-comment that this case stays as it is. `summary` and `next_step` do not ask for the large change
-either. The size of a fix only shapes `fix`: it never drops a candidate and never lowers a
+comment that this case stays as it is, then replying to the finding. `summary` and `next_step` do
+not ask for the large change either. The size of a fix only shapes `fix`: it never drops a candidate and never lowers a
 severity, so the `fix` of a `Moderate` or `Serious` finding always says what to change or what must
 hold.
 
