@@ -581,7 +581,7 @@ WAITING_STATE = "My last review is of `{}`, and new code has come since. {}"
 UNREVIEWED_STATE = "I haven't reviewed this yet, and no review is waiting."
 PUSH_WAIT = ("I'll review it on my own once no push has come for two hours, by {time} UTC on {day} "
              "at the latest.")  # the relay's SETTLE hours
-LONG_WAIT = "I'll review it on my own, later than usual this time."
+LONG_WAIT = "I'll review it on my own by {time} UTC on {day} at the latest."
 START_NOW = "A reviewer (not the author) with write access can start it now with `@kodi-review`."
 WAITING_LEAD = "\n\n> [!NOTE]\n> "
 PUSH_LEAD = "**New code since the last review.** "
@@ -3900,16 +3900,16 @@ def show_wait(summaries, text):
 
 
 def wait_text(wait):
-    """Return when a held review starts, by its latest time, "later" or "draft"; else nothing."""
+    """Return when a held review starts, by its latest time or "draft"; nothing for another word."""
     if wait == "draft":
         return f"{PUSH_LEAD}{DRAFT_STATE} {START_NOW}"
-    if wait == "later":
-        return f"{PUSH_LEAD}{LONG_WAIT} {START_NOW}"
+    latest = wait.removeprefix("later ")
     try:
-        due = datetime.fromisoformat(wait.replace("Z", "+00:00"))
+        due = datetime.fromisoformat(latest.replace("Z", "+00:00"))
     except ValueError:
         return ""
-    when = PUSH_WAIT.format(time=f"{due:%H:%M}", day=f"{due:%B} {due.day}")
+    text = PUSH_WAIT if latest == wait else LONG_WAIT
+    when = text.format(time=f"{due:%H:%M}", day=f"{due:%B} {due.day}")
     return f"{PUSH_LEAD}{when} {START_NOW}"
 
 

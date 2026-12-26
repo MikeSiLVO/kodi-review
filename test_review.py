@@ -28,6 +28,7 @@ RESULT = {"summary": "Fixes the crash.", "verdict": "Ready to merge", "kodi22": 
           "kodi22_reason": "Piers has the same bug.", "next_step": "A team member merges it.",
           "findings": []}
 OPENED = {"opened": "2026-01-05T12:00:00Z", "label": None, "proposed": None, "owner": False}
+LONGER = "later 2026-12-26T08:13:00Z"
 PATCH = ("diff --git a/a.cpp b/a.cpp\nindex 1..2 100644\n--- a/a.cpp\n+++ b/a.cpp\n"
          "@@ -1 +1,4 @@\n-int   g( int x ){return x;}\n+int g(int x)\n+{\n+  return x;\n+}\n")
 
@@ -3635,10 +3636,11 @@ class StateTests(unittest.TestCase):
         self.assertEqual(self.state(done, held, head="b")[1], "No automatic review.")
         self.assertEqual(self.state(held, done, head="b")[1],
                          review.BEHIND_STATE.format("a" * 12))
-        boxed = (review.with_waiting(done[0], review.wait_text("later")), done[1])
+        said = review.wait_text(LONGER)
+        boxed = (review.with_waiting(done[0], said), done[1])
         self.assertEqual(self.state(boxed, head="b"),
                          ("status waiting aaaaaaaaaaaa", review.WAITING_STATE.format(
-                             "a" * 12, f"{review.LONG_WAIT} {review.START_NOW}")))
+                             "a" * 12, said.removeprefix(review.PUSH_LEAD))))
         self.assertEqual(self.state(done, draft=True)[1], review.REVIEWED_STATE.format("a" * 12))
         self.assertEqual(self.state(done, head="b", draft=True)[1], review.DRAFT_STATE)
 
@@ -5315,7 +5317,7 @@ class FollowUpTests(unittest.TestCase):
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
         """New code after a review gets a recheck, but not yet on a wait; kept code a refresh."""
         once = [{"created_at": datetime.now(timezone.utc).isoformat(), "body": ""}]
-        for unchanged, wait in ((False, ""), (True, ""), (False, "later"), (True, "later")):
+        for unchanged, wait in ((False, ""), (True, ""), (False, LONGER), (True, LONGER)):
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
                     mock.patch.object(review, "review_threads", return_value=[]), \
                     mock.patch.object(review, "summary_comments", return_value=once), \
@@ -5339,9 +5341,9 @@ class FollowUpTests(unittest.TestCase):
         now = datetime.now(timezone.utc).isoformat()
         once = [{"created_at": now, "body": f"<!-- kodi-review sha={'a' * 40} -->\nDone"}]
         self.own_mark.return_value = "mark"
-        for wait, summaries, due in (("later", once, False), ("draft", once, False),
+        for wait, summaries, due in ((LONGER, once, False), ("draft", once, False),
                                      ("", once * review.RECHECK_LIMIT, False),
-                                     ("later", once, True)):
+                                     (LONGER, once, True)):
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
                     mock.patch.object(review, "summary_comments", return_value=summaries), \
                     mock.patch.object(review, "code_unchanged", return_value=False), \
@@ -5401,10 +5403,11 @@ class FollowUpTests(unittest.TestCase):
         box = ("\n### Ready to merge\n\n> [!NOTE]\n> **New code since the last review.** "
                f"{by}\n\nFine.")
         shown = plain.replace("\n### Ready to merge\nFine.", box)
-        late = shown.replace(by, review.LONG_WAIT + ask)
+        late = shown.replace(by, "I'll review it on my own by 08:13 UTC on December 26 at the "
+                                 "latest." + ask)
         draft = shown.replace(by, review.DRAFT_STATE + ask)
-        for body, wait, expected in ((plain, "2026-12-25T02:01:24Z", shown), (plain, "later", late),
-                                     (shown, "later", late), (plain, "true", None),
+        for body, wait, expected in ((plain, "2026-12-25T02:01:24Z", shown), (plain, LONGER, late),
+                                     (shown, LONGER, late), (plain, "true", None),
                                      (shown, "draft", draft), (draft, "", plain),
                                      (shown, "2026-12-25T02:01:24Z", None)):
             with mock.patch.object(review, "request") as request, \
@@ -6526,7 +6529,7 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual(review.refreshed_settled(once, [first]), once)
             self.assertEqual(review.refreshed_settled(body, []), body)
             twice = review.refreshed_settled(once, [first, second])
-            boxed = review.with_waiting(twice, review.wait_text("later"))
+            boxed = review.with_waiting(twice, review.wait_text(LONGER))
             ready = review.refreshed_settled(boxed, [first, second, third])
         link = f"https://redirect.github.com/{review.REPO}/pull/7#discussion_r"
         self.assertIn("### Merge after small fixes · 2 problems (2 Minor)\nIt leaks.", once)
@@ -6784,7 +6787,7 @@ class RefreshTests(unittest.TestCase):
     def test_a_draft_rewords_the_waiting_box(self):
         """Going back to draft makes the box wait for ready, and adds none; else it stays."""
         body = self.current("### Ready to merge", "").replace("sha= ", f"sha={'b' * 40} ")
-        later = review.with_waiting(body, review.wait_text("later"))
+        later = review.with_waiting(body, review.wait_text(LONGER))
         ready = review.pending_layout(review.with_waiting(body, review.wait_text("draft")))
         posted = review.pending_layout(later)
         self.assertIn("### Review pending\n", posted)

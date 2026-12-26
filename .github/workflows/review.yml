@@ -56,7 +56,7 @@ on:
         required: false
         type: string
       wait:
-        description: "Set by the relay on a push it starts the re-review of later, to its latest start, later, draft until the pull request leaves it, or true when a note already says it waits: only move the summary when no code changed, post the limit or size note, or show the wait in the summary"
+        description: "Set by the relay on a push it starts the re-review of later, to its latest start, with the word later before it when the wait is longer than usual, draft until the pull request leaves it, or true when a note already says it waits: only move the summary when no code changed, post the limit or size note, or show the wait in the summary"
         required: false
         type: string
 

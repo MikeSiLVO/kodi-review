@@ -348,7 +348,7 @@ async function pushRuns(repo, pr, autoRepo, get, db = null) {
   return modes;
 }
 
-/** Hold a push's re-review; return its latest start, "later" past the usual, "true" for a note's. */
+/** Hold a push's re-review; return latest start, after "later " past usual, "true" for a note's. */
 async function holdPush(db, repo, pr, now = Date.now()) {
   const times = await settleTimes(db, now);
   const { latest } = await db.prepare("INSERT INTO waiting (repo, pr, due, latest, head) "
@@ -359,7 +359,7 @@ async function holdPush(db, repo, pr, now = Date.now()) {
     .bind(repo, pr.number, noteTime(now + times.wait * HOUR), noteTime(now + times.most * HOUR),
       pr.head.sha).first();
   if (!latest) return "true";
-  return times === SETTLE ? latest : "later";
+  return times === SETTLE ? latest : `later ${latest}`;
 }
 
 /** Return the hours a re-review waits by the week's usage; to its reset at a stage without any. */

@@ -1013,7 +1013,8 @@ test("a week using up its share too fast makes re-reviews wait longer, at most t
       store("reading", reading);
       const [, held] = await push("a");
       assert.deepEqual(waits(), [`${wait} 0 a`], JSON.stringify(reading));
-      assert.equal(held.wait, wait === "10:00 14:00" ? "2026-12-24T14:00:00Z" : "later");
+      const by = `2026-12-24T${wait.slice(6)}:00Z`;
+      assert.equal(held.wait, wait === "10:00 14:00" ? by : `later ${by}`);
     }
   });
 
