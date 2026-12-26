@@ -892,9 +892,6 @@ jobs:
               if [ -f .kodi-review-run/new.diff ] || [ -z "$ADDON_FOLDER" ]; then
                 python3 "$BOT/review.py" last-review || echo "Last review unavailable"
               fi
-              if [ "$MODE" = review ] && [ "$SOURCE" = push ] && [ -z "$ADDON_FOLDER" ]; then
-                echo "effort=$(python3 "$BOT/review.py" trial)" >> "$GITHUB_OUTPUT"
-              fi
             fi
           elif [ -z "$ADDON_FOLDER" ]; then
             gh api -H "Accept: application/vnd.github.diff" \
