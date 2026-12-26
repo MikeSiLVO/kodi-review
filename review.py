@@ -99,6 +99,8 @@ ADDON_COUNTS = re.compile(rf"^\*\*Add-on check\*\* · .*\n\n(?:{PLACES_CUT}.*\n\
                           r"((?:\d+|No) [^.\n]*)\.", re.M)
 ADDON_COUNT = re.compile(r"(\d+) ((?:new )?(?:error|warning|hint))s?\b")
 COMMENT_LINK = re.compile(r"issuecomment-(\d+)")
+SHORT_LINK = re.compile(r"(?<=\]\()(?=#issuecomment-\d+\))")
+FULL_LINK = re.compile(r"(?<=\]\()https://github\.com/[\w./-]+/pull/\d+(?=#issuecomment-\d+\))")
 MERGE_FOLD = re.compile(r"<b>Before merging</b></summary>\n(.*?)</details>", re.S)
 MERGE_NOTE = re.compile(r"^- \*\*([^*:]+):\*\* ", re.M)
 ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins",
@@ -6034,7 +6036,9 @@ def edit_summary(summary, body):
 
 
 def posted_layout(body):
-    """Return a summary as posted: pending review folded, a box on top for what the PR lacks."""
+    """Return a summary as posted: links full, pending review folded, what the PR lacks boxed."""
+    # a short link leads nowhere in GitHub's notification mails
+    body = SHORT_LINK.sub(lambda _: f"https://github.com/{REPO}/pull/{os.environ['FORK_PR']}", body)
     missing, lacks = tiers.MISSING.search(body), template.LINE.search(body)
     body = with_status_line(body, tiers.MISSING, AFTER_MISSING, "")
     body = pending_layout(with_status_line(body, template.LINE, AFTER_TEMPLATE, ""))
@@ -6063,7 +6067,8 @@ def pending_layout(body):
 
 
 def plain_layout(body):
-    """Return a posted summary unfolded, waiting box under its verdict, the purple box as lines."""
+    """Return a posted summary unfolded: wait under its verdict, box as lines, links short."""
+    body = FULL_LINK.sub("", body)
     if box := ASKS_BOX.search(body):
         missing = f"**Tier missing:** {box[1]}" if box[1] else ""
         body = with_status_line(ASKS_BOX.sub("", body), tiers.MISSING, AFTER_MISSING, missing)

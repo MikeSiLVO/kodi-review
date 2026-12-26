@@ -228,6 +228,7 @@ class RefreshTests(unittest.TestCase):
                 mock.patch.object(commits, "code_unchanged", return_value=unchanged), \
                 mock.patch.object(commits, "left_unread", return_value=unread), \
                 mock.patch.object(commits, "messages_due", return_value=reworded), \
+                mock.patch.dict(commits.os.environ, {"FORK_PR": "7"}), \
                 mock.patch.object(review, "request") as request:
             commits.refresh_summary(dict(checked, posted="#issuecomment-8"), HEAD)
         return [(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list]
@@ -237,9 +238,9 @@ class RefreshTests(unittest.TestCase):
         [(method, path, body)] = self.refresh(facts("pr.merge-commit"), HEAD)
         self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/5"))
         self.assertIn("### Ready to merge once the commits check passes\n", body)
-        self.assertIn("- **Commits check:** [1 error](#issuecomment-8)\n"
-                      "- **Next:** The author rebases to drop the merge commit. A maintainer "
-                      "merges.\n", body)
+        self.assertIn(f"- **Commits check:** [1 error](https://github.com/{review.REPO}/pull/7"
+                      "#issuecomment-8)\n- **Next:** The author rebases to drop the merge commit. "
+                      "A maintainer merges.\n", body)
         self.assertEqual(self.refresh(facts("pr.merge-commit"), "b" * 40), [])
         self.assertEqual(self.refresh({"error": "x"}, HEAD), [])
 

@@ -783,6 +783,21 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("Template", filled)
         self.assertEqual(review.posted_layout(filled), filled)
 
+    def test_links_to_checks_are_posted_in_full(self):
+        """A check's link has the pull request's address once posted, and is short for edits."""
+        plain = (f"<!-- kodi-review sha={'f' * 40} -->\n### Ready to merge\n[This](#issuecomment)."
+                 "\n\n**Where it stands**\n- **Add-on check:** [1 new hint](#issuecomment-5)\n")
+        waiting = review.with_waiting(plain, review.wait_text("draft"))
+        with mock.patch.object(review, "REPO", "xbmc/repo-scripts"), \
+                mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            for body in (plain, waiting):
+                shown = review.posted_layout(body)
+                self.assertIn("[1 new hint](https://github.com/xbmc/repo-scripts/pull/7"
+                              "#issuecomment-5)", shown)
+                self.assertIn("[This](#issuecomment)", shown)
+                self.assertEqual(review.plain_layout(shown), body)
+                self.assertEqual(review.posted_layout(review.plain_layout(shown)), shown)
+
     def test_a_missing_tier_label(self):
         """A change to master needs exactly one tier label; other branches need none."""
         files = [{"filename": "xbmc/a.cpp", "status": "modified"}]
@@ -2835,7 +2850,8 @@ class SettledMeanwhileTests(unittest.TestCase):
         with mock.patch.object(review, "pull_comments", return_value=[check]):
             _, body = self.post([self.thread("T1", self.ACCEPTED),
                                  self.thread("T2", self.WITHDRAWN)], repo="xbmc/repo-scripts")
-        self.assertIn("- **Add-on check:** [1 new hint](#issuecomment-5)\n", body)
+        self.assertIn("- **Add-on check:** [1 new hint](https://github.com/xbmc/repo-scripts/pull/7"
+                      "#issuecomment-5)\n", body)
         self.assertIn("### Needs more work\nTwo are left.", body)
         self.assertIn(review.CLOSED_MEANWHILE, body)
 
@@ -6820,8 +6836,8 @@ class RefreshTests(unittest.TestCase):
                 review.bot_row("Commits", "pr.commit-subject", "warning", "s")]
         failing = self.kept(body, pr, builds, checks=[check({"rows": rows})])
         assert failing is not None
-        self.assertIn("- **Commits check:** [1 error and 1 warning](#issuecomment-6)\n"
-                      "- **Size:**", failing)
+        self.assertIn("- **Commits check:** [1 error and 1 warning](https://github.com/"
+                      f"{review.REPO}/pull/7#issuecomment-6)\n- **Size:**", failing)
         self.assertIn("- **Next:** The author rebases to drop the merge commit. Merge it.", failing)
         unknown = {"user": {"type": "Bot"},
                    "body": f"<!-- kodi-review format sha={'b' * 40} findings=0123456789ab -->"}
@@ -7231,6 +7247,10 @@ class AddonReviewTests(unittest.TestCase):
                  f"{review.WAITING_LEAD}{review.PUSH_LEAD}Soon.\n\nFine.\n\n---\n\n"
                  "**Where it stands**\n- **Add-on check:** [1 new hint](#issuecomment-1)\n\n"
                  "<sub>Reviewed up to aaaaaaaaaaaa</sub>")
+        number = mock.patch.dict(os.environ, {"FORK_PR": "7"})
+        number.start()
+        self.addCleanup(number.stop)
+        page = f"https://github.com/{review.REPO}/pull/7"
         bot, held = {"type": "Bot"}, review.posted_layout(plain)
         self.assertIn(f"### {review.UNREAD_VERDICT}\n", held)
         check = {"id": 9, "user": bot, "body": "**Add-on check** · `script.a` 1.0\n\n2 warnings."}
@@ -7241,8 +7261,8 @@ class AddonReviewTests(unittest.TestCase):
             review.show_check(said, posted)
             [(method, path, sent)] = [c.args for c in request.call_args_list]
             self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/3"))
-            self.assertEqual(sent["body"], held.replace("[1 new hint](#issuecomment-1)",
-                                                        "[2 warnings](#issuecomment-9)"))
+            self.assertEqual(sent["body"], held.replace(f"[1 new hint]({page}#issuecomment-1)",
+                                                        f"[2 warnings]({page}#issuecomment-9)"))
             request.reset_mock()
             review.show_check([], posted)
             review.show_check(said, dict(check, body="<!-- kodi-review addon missing kdk=1 -->\nx"))
@@ -7250,7 +7270,7 @@ class AddonReviewTests(unittest.TestCase):
             review.show_wait(review.summary_comments(said=said), f"{review.PUSH_LEAD}Later.",
                              [check, posted])
             sent = request.call_args.args[2]["body"]
-            self.assertIn("[2 warnings](#issuecomment-9)", sent)
+            self.assertIn(f"[2 warnings]({page}#issuecomment-9)", sent)
             self.assertIn("Later.", sent)
             request.side_effect = urllib.error.URLError("down")
             review.show_check(said, posted)
