@@ -5904,6 +5904,15 @@ class FeedbackTests(unittest.TestCase):
         calls, code = self.run_feedback(state="closed")
         self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 1))
 
+    def test_a_person_on_the_ignore_list_is_told_where_they_gave_the_thumbs_down(self):
+        """An ignored person's 👎 gets a note in the thread or conversation and opens no issue."""
+        note = {"body": review.IGNORED_NOTE.format("dev")}
+        with mock.patch.dict(os.environ, {"IGNORED": "true"}):
+            for kind, path in (("", "pulls/7/comments/5/replies"), ("check", "issues/7/comments")):
+                calls, code = self.run_feedback(kind=kind)
+                self.assertIsNone(code)
+                self.assertEqual(calls, [(("POST", f"/repos/xbmc/xbmc/{path}", note), None)])
+
     def test_a_second_thumbs_down_comments_on_the_findings_issue(self):
         """A 👎 on a finding that already has an open issue adds to it instead of opening one."""
         issues = [{"number": 3, "body": "<!-- feedback xbmc/xbmc#9 -->\nOther."},

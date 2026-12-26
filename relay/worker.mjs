@@ -908,17 +908,29 @@ async function queryGitHub(query, variables, token) {
   return data ?? null;
 }
 
-/** Poll findings for new reactions; record each 👍, and each 👎 once its feedback job starts. */
+/** Send a 👎 to the feedback job, an ignored person's once, marking them told; true if handled. */
+async function sendDown(env, down) {
+  const { reaction: _reaction, seen: _seen, ...inputs } = down;
+  const listed = await env.DB.prepare("SELECT told FROM ignored WHERE login = ?")
+    .bind(down.login).first();
+  if (listed?.told) return true;
+  const reply = await dispatch(env, "feedback.yml",
+    listed ? { ...inputs, ignored: "true" } : inputs);
+  if (!reply.ok) {
+    console.log(`feedback job not started: ${reply.status} ${(await reply.text()).slice(0, 300)}`);
+    return false;
+  }
+  await env.DB.prepare("UPDATE ignored SET told = 1 WHERE login = ?").bind(down.login).run();
+  return true;
+}
+
+/** Poll the bot's comments for new reactions; record each 👍, and each 👎 once it's handled. */
 async function pollReactions(env) {
   const fresh = await newReactions(env.DB,
     (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN));
   const seen = fresh.filter((r) => r.reaction === "up");
   for (const down of fresh.filter((r) => r.reaction === "down").slice(0, POLL_DISPATCHES)) {
-    const { reaction: _reaction, seen: _seen, ...inputs } = down;
-    const reply = await dispatch(env, "feedback.yml", inputs);
-    if (reply.ok) seen.push(down);
-    else console.log(`feedback job not started: ${reply.status} `
-      + (await reply.text()).slice(0, 300));
+    if (await sendDown(env, down)) seen.push(down);
   }
   await markSeen(env.DB, seen);
   if (fresh.length) console.log(`reactions: ${seen.length} of ${fresh.length} new recorded`);

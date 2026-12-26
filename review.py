@@ -504,6 +504,9 @@ LOGGED_SETTLED = ("Thanks, logged in [issue {}]({}) to improve my reviews. This 
                   "closed, so there's nothing left to do here.")
 LOGGED_THREAD = "Thanks, logged in [issue {}]({})."
 LOGGED_LOOSE = "@{}, thanks, your feedback is logged in [issue {}]({})."
+IGNORED_NOTE = (f"{LOGGED_MARK}none -->\n@{{}}, I asked what was wrong after your recent 👎 and "
+                "got no answer, so you're on my ignore list: I no longer log or ask about your "
+                "👎. If a review gets something wrong, say what in a reply and I'll read it.")
 ADDON_ASIDE_TITLE = "Also noticed"
 ADDON_ASIDE_NOTE = ("Spotted along the way. This review checks the add-on rules and looks for "
                     "crashes, hangs, data loss and security problems; it doesn't review the code "
@@ -6533,12 +6536,15 @@ def refresh_kept_code(reviewed, mark=None):
 
 
 def cmd_feedback():
-    """Log a 👎 and ask why once, log a feedback command, or close unexplained 👎 issues."""
+    """Log a 👎 and ask why, tell an ignored person, log a command, or close unexplained 👎."""
     if handler := {"feedback": log_command_feedback,
                    "closed": close_unexplained}.get(os.environ.get("FEEDBACK_KIND", "")):
         handler()
         return
     login, number = os.environ["REACTOR"], int(os.environ["FINDING"])
+    if os.environ.get("IGNORED") == "true":
+        tell_ignored(login, number)
+        return
     thread = request("GET", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}")
     if thread["state"] == "closed":
         skip_run(f"The {thread_noun(thread)} is closed, so the 👎 gets no question or issue.")
@@ -6550,6 +6556,14 @@ def cmd_feedback():
         log_comment_feedback(login, number, thread, access in CAN_ASK)
     else:
         log_finding_feedback(login, number, thread["number"])
+
+
+def tell_ignored(login, number):
+    """Tell an ignored person, in the thread or conversation, that their 👎 don't count."""
+    pr = os.environ["FORK_PR"]
+    path = (f"issues/{pr}/comments" if os.environ.get("FEEDBACK_KIND") == "check"
+            else f"pulls/{pr}/comments/{number}/replies")
+    request("POST", f"/repos/{REPO}/{path}", {"body": IGNORED_NOTE.format(login)})
 
 
 def repo_access(login):

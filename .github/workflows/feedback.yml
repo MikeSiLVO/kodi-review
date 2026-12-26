@@ -23,6 +23,10 @@ on:
         description: "Set by the relay: check for a check or summary comment, feedback for a feedback command, closed for a closed thread, else a finding"
         required: false
         type: string
+      ignored:
+        description: "Set by the relay: true for the first 👎 of a person on the ignore list"
+        required: false
+        type: string
 
 permissions: {}
 
@@ -34,6 +38,7 @@ env:
   COMMENT: ${{ inputs.comment }}
   REACTOR: ${{ inputs.login }}
   FEEDBACK_KIND: ${{ inputs.kind }}
+  IGNORED: ${{ inputs.ignored }}
   ALLOWED_REPOS: >-
     xbmc/xbmc MikeSiLVO/xbmc xbmc/repo-skins MikeSiLVO/repo-skins
     xbmc/repo-scripts MikeSiLVO/repo-scripts xbmc/repo-plugins MikeSiLVO/repo-plugins

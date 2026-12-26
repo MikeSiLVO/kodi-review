@@ -1352,6 +1352,36 @@ test("the minute cron dispatches the feedback job once per new 👎 and only rec
     assert.equal(calls.filter((c) => /redeliver/.test(c.url)).length, 0);
   });
 
+test("a person on the ignore list is told at their first 👎, later ones are only recorded",
+  async (t) => {
+    const db = store();
+    db.sqlite.exec("INSERT INTO ignored (login) VALUES ('dev')");
+    await track("pull_request_review_comment", postedFinding(11), REPOS, db);
+    await track("pull_request_review_comment", postedFinding(12), REPOS, db);
+    const sent = [];
+    let status = 422;
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (String(url).endsWith("/graphql")) {
+        return Response.json({ data: { nodes: [{ down: by("dev"), up: by() },
+          { down: by("dev", "other"), up: by() }] } });
+      }
+      sent.push(JSON.parse(init.body).inputs);
+      return new Response(status === 204 ? null : "no", { status });
+    });
+    t.mock.method(console, "log", () => {});
+    const poll = () => worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+    await poll();
+    assert.equal(db.sqlite.prepare("SELECT told FROM ignored").get().told, 0);
+    sent.length = 0;
+    status = 204;
+    await poll();
+    await poll();
+    assert.deepEqual(sent, [
+      { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev", ignored: "true" },
+      { repo: "xbmc/xbmc", pr: "8", comment: "12", login: "other" }]);
+    assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM seen").get().n, 3);
+  });
+
 test("the minute cron starts a review whose wait is over, and the other cron does not",
   async (t) => {
     const db = store();

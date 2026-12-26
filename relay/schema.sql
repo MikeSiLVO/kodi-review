@@ -41,6 +41,10 @@ CREATE TABLE IF NOT EXISTS seen (
   login TEXT NOT NULL,
   PRIMARY KEY (comment, reaction, login)
 );
+CREATE TABLE IF NOT EXISTS ignored (
+  login TEXT PRIMARY KEY,
+  told INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS backports (
   repo TEXT NOT NULL,
   pr INTEGER NOT NULL,
