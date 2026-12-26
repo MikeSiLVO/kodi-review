@@ -98,6 +98,7 @@ PLACES_CUT = "Some places are left out to fit a comment"
 ADDON_COUNTS = re.compile(rf"^\*\*Add-on check\*\* · .*\n\n(?:{PLACES_CUT}.*\n\n)?"
                           r"((?:\d+|No) [^.\n]*)\.", re.M)
 ADDON_COUNT = re.compile(r"(\d+) ((?:new )?(?:error|warning|hint))s?\b")
+COMMENT_LINK = re.compile(r"issuecomment-(\d+)")
 MERGE_FOLD = re.compile(r"<b>Before merging</b></summary>\n(.*?)</details>", re.S)
 MERGE_NOTE = re.compile(r"^- \*\*([^*:]+):\*\* ", re.M)
 ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins",
@@ -3147,14 +3148,43 @@ def refreshed_addon(body, facts):
 
 def show_check(said, check):
     """Show an add-on check's link and counts in the newest finished summary."""
-    summary, mark = finished_summary(summary_comments(said=said)), ADDON_MARKER.match(check["body"])
-    if not summary or not mark:
+    if not (summary := finished_summary(summary_comments(said=said))):
         return
-    facts = posted_addon({}, mark[2].split("@")[0], [check])
     try:
-        edit_summary(summary, refreshed_addon(summary["body"], facts))
+        edit_summary(summary, refreshed_addon(summary["body"], check_facts(check)))
     except urllib.error.URLError as err:
         print(f"Could not show the check in the summary: {err}")
+
+
+def check_facts(check):
+    """Return an add-on check comment's link, counts and notes; empty if it names no commit."""
+    return posted_addon({}, check_head(check), [check]) if check_head(check) else {}
+
+
+def check_head(check):
+    """Return the commit an add-on check comment is of, or an empty string."""
+    mark = ADDON_MARKER.match(check["body"])
+    return mark[2].split("@")[0] if mark else ""
+
+
+def unread_checks(said, checks):
+    """Return the checks no review read, no older summary links and nobody reacted to."""
+    summaries = summary_comments(said=said)
+    read = {reviewed_sha([c]) for c in summaries}
+    # the newest summary links the check just posted
+    linked = {int(n) for c in summaries[:-1] for n in COMMENT_LINK.findall(c["body"])}
+    return [c for c in checks if check_head(c) not in read and c["id"] not in linked
+            and not c.get("reactions", {}).get("total_count")]
+
+
+def clear_checks(said, checks):
+    """Clear add-on checks: delete unread ones, hide the rest; hide all while a review runs."""
+    unread = unread_checks(said, checks)
+    if unread and under_review():
+        unread = []
+    gone = {c["id"] for c in unread if delete_comment(c)}
+    if left := [c for c in checks if c["id"] not in gone]:
+        hide_summaries(left)
 
 
 def push_format_due(facts, earlier):
@@ -3398,10 +3428,17 @@ def hide_summaries(comments):
             graphql(HIDE_MUTATION, id=comment["node_id"])
         except (RuntimeError, urllib.error.URLError) as err:
             print(f"Could not hide summary {comment['id']}, deleting it: {err}")
-            try:
-                request("DELETE", f"/repos/{REPO}/issues/comments/{comment['id']}")
-            except urllib.error.URLError as refused:
-                print(f"Could not delete summary {comment['id']}: {refused}")
+            delete_comment(comment)
+
+
+def delete_comment(comment):
+    """Delete a comment of the bot's in the conversation; return whether GitHub did."""
+    try:
+        request("DELETE", f"/repos/{REPO}/issues/comments/{comment['id']}")
+    except urllib.error.URLError as err:
+        print(f"Could not delete comment {comment['id']}: {err}")
+        return False
+    return True
 
 
 def post_review(head, comments):
@@ -3979,7 +4016,7 @@ def check_recheck():
     if wait == "draft":
         skip_held(summaries, wait)
     if hold:
-        skip_limited(summaries, hold)
+        skip_limited(summaries, hold, checks)
     if refusal := change_refusal():
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
@@ -4034,22 +4071,23 @@ def skip_held(summaries, wait):
     skip_run(DRAFT_STATE if wait == "draft" else "The review starts once the pushes settle.")
 
 
-def skip_limited(summaries, hold):
-    """Skip a review the daily limit holds, its start in the summary, or in a note without one."""
+def skip_limited(summaries, hold, checks=()):
+    """Skip a review the limit holds; start and last check go in summary, or start in a note."""
     key, note, reason, box = hold
     if finished_summary(summaries):
-        show_wait(summaries, box)
+        show_wait(summaries, box, checks)
     else:
         say_once(key, note)
     skip_run(reason)
 
 
-def show_wait(summaries, text):
-    """Show in the newest finished summary when a push's held review starts; cut it without one."""
+def show_wait(summaries, text, checks=()):
+    """Show in the newest finished summary when a held review starts, or cut it, and last check."""
     summary = finished_summary(summaries)
     if not summary:
         return
-    edit_summary(summary, with_waiting(summary["body"], text))
+    body = with_waiting(summary["body"], text)
+    edit_summary(summary, refreshed_addon(body, check_facts(checks[-1])) if checks else body)
 
 
 def wait_text(wait):

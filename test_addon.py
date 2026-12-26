@@ -606,10 +606,10 @@ class RenderTests(unittest.TestCase):
 
 
 class PostTests(unittest.TestCase):
-    """Posting the check: a new comment hiding older ones, or an edit for nothing new."""
+    """Posting the check: a new comment clearing older ones, or an edit for nothing new."""
 
     def post(self, checked, earlier_facts, source, key="sha=b@omega", asked=""):
-        """Return the requests a post makes and whether it hid; one earlier comment or none."""
+        """Return requests a post makes and whether it cleared the earlier comment, if any."""
         earlier = [{"user": {"type": "Bot"}, "id": 1,
                     "body": f"<!-- kodi-review addon {key} kdk=1 style=1 -->\n"
                             + review.unlinked(addon.addon_text(earlier_facts or {}))}]
@@ -618,7 +618,7 @@ class PostTests(unittest.TestCase):
                 mock.patch.object(addon, "pull_comments",
                                   return_value=earlier if earlier_facts else []) as said, \
                 mock.patch.object(addon, "addon_build", return_value="kdk=2 style=2"), \
-                mock.patch.object(addon, "hide_summaries") as hide, \
+                mock.patch.object(addon, "clear_checks") as clear, \
                 mock.patch.object(addon, "show_check") as show, \
                 mock.patch.object(addon, "request") as request, \
                 mock.patch.dict(addon.os.environ,
@@ -627,31 +627,31 @@ class PostTests(unittest.TestCase):
             addon.cmd_post()
         show.assert_called_once_with(said.return_value, request.return_value)
         return ([(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list],
-                hide.called)
+                any(c.args[1] for c in clear.call_args_list))
 
     def test_push_with_the_same_result_edits_the_last(self):
         """A push differing in footer and run id alone edits the last comment to name the head."""
         earlier = facts(checked="`bbbbbbbbbbbb`", run="https://github.com/a/b/actions/runs/1")
         later = facts(run="https://github.com/a/b/actions/runs/2")
-        [(method, path, body)], hidden = self.post(later, earlier, "push")
+        [(method, path, body)], cleared = self.post(later, earlier, "push")
         self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
         self.assertTrue(body.startswith("<!-- kodi-review addon sha=" + "a" * 40 + " kdk=2"))
         self.assertTrue(body.endswith(" · checked `aaaaaaaaaaaa`.<br>"
                                       f"{review.CHECK_FEEDBACK_FOOTER}</sub>"))
-        self.assertFalse(hidden)
+        self.assertFalse(cleared)
         cut = "Some places are left out; the [run's summary](https://g/a/b/actions/runs/{})"
         self.assertEqual(addon.shown_result(cut.format(1) + "\n\n<sub>one</sub>"),
                          addon.shown_result(cut.format(2) + "\n\n<sub>two</sub>"))
 
-    def test_new_result_or_ask_posts_and_hides(self):
-        """A changed push result or any ask posts and hides the last; with none, posts alone."""
+    def test_new_result_or_ask_posts_and_clears(self):
+        """A changed push result or any ask posts and clears the last; with none, posts alone."""
         fixed = facts(pull=[])
         for checked, source in ((fixed, "push"), (facts(), "comment")):
-            [(method, path, _)], hidden = self.post(checked, facts(), source)
+            [(method, path, _)], cleared = self.post(checked, facts(), source)
             self.assertEqual((method, path), ("POST", f"/repos/{review.REPO}/issues/7/comments"))
-            self.assertTrue(hidden)
-        [(method, _, _)], hidden = self.post(facts(), None, "push")
-        self.assertEqual((method, hidden), ("POST", False))
+            self.assertTrue(cleared)
+        [(method, _, _)], cleared = self.post(facts(), None, "push")
+        self.assertEqual((method, cleared), ("POST", False))
 
     def test_an_unasked_rerun_with_nothing_new_edits_the_last(self):
         """A rerun by hand on the same commit edits when an error went, and posts when one came."""
@@ -660,8 +660,8 @@ class PostTests(unittest.TestCase):
         for checked, earlier, asked, method in (
                 (clean, facts(), "", "PATCH"), (facts(), clean, "", "POST"),
                 (clean, facts(), "issue/5", "POST")):
-            [(used, _, _)], hidden = self.post(checked, earlier, "", key, asked)
-            self.assertEqual((used, hidden), (method, method == "POST"))
+            [(used, _, _)], cleared = self.post(checked, earlier, "", key, asked)
+            self.assertEqual((used, cleared), (method, method == "POST"))
         [(used, _, _)], _ = self.post(clean, facts(), "")
         self.assertEqual(used, "POST")
 

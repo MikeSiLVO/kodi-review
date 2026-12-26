@@ -5347,7 +5347,8 @@ class FollowUpTests(unittest.TestCase):
                     mock.patch.object(review, "say_once") as said, \
                     mock.patch.dict(os.environ, {"SOURCE": "push", "WAIT": wait}):
                 self.assert_skips_push()
-            self.assertEqual(shown.call_args_list, [mock.call(full, box)] if box else [])
+            checks = () if wait else ([],)
+            self.assertEqual(shown.call_args_list, [mock.call(full, box, *checks)] if box else [])
             self.assertEqual(said.called, not box)
 
     def test_auto_repo_push_rechecks_new_code_without_open_findings(self):
@@ -7208,8 +7209,46 @@ class AddonReviewTests(unittest.TestCase):
             review.show_check([], posted)
             review.show_check(said, dict(check, body="<!-- kodi-review addon missing kdk=1 -->\nx"))
             request.assert_not_called()
+            review.show_wait(review.summary_comments(said=said), f"{review.PUSH_LEAD}Later.",
+                             [check, posted])
+            sent = request.call_args.args[2]["body"]
+            self.assertIn("[2 warnings](#issuecomment-9)", sent)
+            self.assertIn("Later.", sent)
             request.side_effect = urllib.error.URLError("down")
             review.show_check(said, posted)
+
+    def test_checks_no_review_read_are_deleted(self):
+        """Older checks go, but one reviewed, linked or reacted to; a running review keeps all."""
+        bot = {"type": "Bot"}
+
+        def said(number, body, **more):
+            return {"id": number, "node_id": f"N{number}", "user": bot, "body": body, **more}
+
+        def check(number, sha, **more):
+            return said(number, f"<!-- kodi-review addon sha={sha * 40}@omega kdk=1 -->\nx", **more)
+
+        def summary(number, sha, link):
+            return said(number, f"<!-- kodi-review sha={sha * 40} -->\n### Done\n[x]"
+                                f"(#issuecomment-{link})")
+        checks = [check(1, "a"), check(2, "b"), check(4, "c"),
+                  check(5, "d", reactions={"total_count": 1}), check(7, "e"),
+                  check(8, "f", reactions={"total_count": 0})]
+        talk = [*checks[:2], summary(3, "a", 4), *checks[2:4], summary(6, "e", 8), *checks[4:]]
+        self.assertEqual([c["id"] for c in review.unread_checks(talk, checks)], [2, 8])
+        down = urllib.error.URLError("down")
+        for running, refused, kept in ((False, None, [1, 4, 5, 7]),
+                                       (True, None, [1, 2, 4, 5, 7, 8]),
+                                       (False, [None, down], [1, 4, 5, 7, 8])):
+            with mock.patch.object(review, "request", side_effect=refused) as request, \
+                    mock.patch.object(review, "under_review", return_value=running), \
+                    mock.patch.object(review, "hide_summaries") as hide:
+                review.clear_checks(talk, checks)
+                self.assertEqual([c["id"] for c in hide.call_args.args[0]], kept)
+                self.assertEqual([c.args for c in request.call_args_list], [] if running else [
+                    ("DELETE", f"/repos/{review.REPO}/issues/comments/{n}") for n in (2, 8)])
+                hide.reset_mock()
+                review.clear_checks([], [])
+                hide.assert_not_called()
 
     def entry(self, text="The ids are shared.", at="2026-12-14T10:00:00Z", **changes):
         """Return a feedback entry as the workflow logs one."""

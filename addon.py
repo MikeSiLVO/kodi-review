@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments, bot_row,
-                    diff_sections, hide_summaries, joined, paged, pull_comments, pull_mark, request,
+                    clear_checks, diff_sections, joined, paged, pull_comments, pull_mark, request,
                     show_check, unlinked)
 from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, INDEX_RETRY_PAUSES, REPORT_LIMIT,
                   SECTION_ICONS, SEVERITY_WORDS, USER_AGENT, OutOfScope, SkinError, check_public,
@@ -797,7 +797,7 @@ def shown_result(text):
 
 
 def cmd_post():
-    """Post check and hide older ones, or edit last; show it in summary; exit 1 on credential."""
+    """Post check and clear older ones, or edit last; show it in summary; exit 1 on credential."""
     facts = load_facts()
     if facts.get("quiet"):
         print(f"Not posting: {facts['error']}")
@@ -811,15 +811,16 @@ def cmd_post():
     last = earlier[-1]["body"] if earlier else ""
     same = (os.environ.get("SOURCE") == "push"
             and shown_result(last.partition("\n")[2]) == shown_result(text))
-    if last and (same or rerun_edits(facts, text, last)):
+    edits = last and (same or rerun_edits(facts, text, last))
+    if edits:
         check = request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}",
                         {"body": body})
     else:
         check = request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
                         {"body": body})
-        if earlier:
-            hide_summaries(earlier)
     show_check(said, check)
+    if not edits:
+        clear_checks(said, earlier)
     if withheld:
         sys.exit(1)
 
