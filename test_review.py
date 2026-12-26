@@ -471,6 +471,19 @@ class LabelTests(unittest.TestCase):
             self.assertEqual(review.build_status({"head": {"sha": "a"}})["causes"], ["cause"])
         causes.assert_called_once_with("u", {"a.cpp"})
 
+    def test_jenkins_cancelled_in_its_queue_is_not_started(self):
+        """A build cancelled before it started counts as not started, linked, and still waits."""
+        statuses = {"statuses": [{"context": "default", "state": "failure", "target_url": "u"}]}
+        with mock.patch.object(review, "request", side_effect=[{"check_runs": []}, statuses]), \
+                mock.patch.object(review, "changed_files", return_value=[]), \
+                mock.patch.object(review, "failure_causes", return_value=None):
+            status = review.build_status({"head": {"sha": "a"}})
+        self.assertEqual(status, {"count": 1, "failing": [], "pending": [],
+                                  "unstarted": ["Jenkins"], "links": {"Jenkins": "u"}})
+        self.assertEqual(review.builds_line(status),
+                         "**Test builds:** not started, cancelled in the queue ([Jenkins](u))")
+        self.assertTrue(review.builds_blocking(status))
+
     def test_review_builds_drop_excerpts(self):
         """The review's build status keeps each cause but not its log excerpt."""
         cause = {"platforms": [["OSX-64", "l"]], "text": "build error", "code": True,

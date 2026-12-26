@@ -36,7 +36,8 @@ const LAYOUT = /<!-- kodi-review layout=(\d+) -->/;
 const TIER_NEEDS = /^- \*\*Tier:\*\* .*\n((?: {2}- .*\n)*)/m;
 const NAMED_DAY = new RegExp("\\b(?:January|February|March|April|May|June|July|August|September"
   + "|October|November|December) \\d{1,2}\\b", "g");
-const PENDING_BUILDS = /^- \*\*Test builds:\*\* (?:pending|not started)/m;
+const SHOWN_BUILDS =
+  /^- \*\*Test builds:\*\* (pending|not started|failing)[^\n]*?(?:\[Jenkins\]\((\S+?)\)[^\n]*)?$/m;
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
 const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$/;
 const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestoned"]);
@@ -464,6 +465,19 @@ function tierRows(payload, repo, db) {
     : db.prepare("DELETE FROM tiers WHERE repo = ? AND pr = ?").bind(repo, number)];
 }
 
+/** Return the statement that watches or drops a summary's builds when they are new or changed. */
+function buildsRows(payload, repo, db, sha, fresh) {
+  const shown = SHOWN_BUILDS.exec(payload.comment.body);
+  const before = SHOWN_BUILDS.exec(payload.changes?.body?.from || "");
+  if (!fresh && shown?.[0] === before?.[0]) return [];
+  const { number } = payload.issue;
+  const ended = shown?.[1] === "pending" ? null : shown?.[2] ?? null;
+  return [shown
+    ? db.prepare("INSERT OR REPLACE INTO builds (repo, pr, sha, url) VALUES (?, ?, ?, ?)")
+      .bind(repo, number, sha, ended)
+    : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number)];
+}
+
 /** Track a summary, masters, layout, tier day, limit's wait, builds; end wait, set backports due. */
 async function trackSummary(payload, repo, db, sha) {
   const { comment, issue: { number } } = payload;
@@ -479,7 +493,8 @@ async function trackSummary(payload, repo, db, sha) {
   const due = LIMIT_BOX.exec(comment.body)?.[1];
   const held = due && due !== LIMIT_BOX.exec(from)?.[1] ? [holdUntil(db, repo, number, due)] : [];
   const facts = [...masters, ...layoutRows(payload, repo, db, sha),
-    ...tierRows(payload, repo, db), ...held];
+    ...tierRows(payload, repo, db), ...buildsRows(payload, repo, db, sha, created || moved),
+    ...held];
   if (!created && !moved) {
     if (facts.length) await db.batch(facts);
     return facts.length > 0;
@@ -488,10 +503,6 @@ async function trackSummary(payload, repo, db, sha) {
     db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)").bind(repo, number),
     db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
       .bind(comment.node_id, comment.id, repo, number),
-    PENDING_BUILDS.test(comment.body)
-      ? db.prepare("INSERT OR REPLACE INTO builds (repo, pr, sha) VALUES (?, ?, ?)")
-        .bind(repo, number, sha)
-      : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
     endWait(db, repo, number, sha),
     db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number),
     ...facts]);
@@ -652,7 +663,8 @@ function buildsQuery(count) {
   const params = ids.map((i) => `$o${i}: String!, $n${i}: String!, $s${i}: GitObjectID!`);
   const fields = ids.map((i) => `b${i}: repository(owner: $o${i}, name: $n${i}) `
     + `{ object(oid: $s${i}) { ... on Commit { statusCheckRollup { contexts(first: 100) { nodes `
-    + "{ ... on CheckRun { name status } ... on StatusContext { context state } } } } } } }");
+    + "{ ... on CheckRun { name status } "
+    + "... on StatusContext { context state targetUrl } } } } } } }");
   return `query(${params.join(", ")}) { ${fields.join(" ")} }`;
 }
 
@@ -664,9 +676,15 @@ function buildsFinished(rollup) {
     check.context ? !BUILDS_UNFINISHED.has(check.state) : check.status === "COMPLETED");
 }
 
-/** Refresh each summary whose pending test builds have finished; drop it once the run starts. */
+/** Whether a commit's Jenkins build is still the one its summary shows the result of. */
+function sameBuild(row, rollup) {
+  return Boolean(row.url) && row.url === rollup.contexts.nodes
+    .find((check) => check.context === "default")?.targetUrl;
+}
+
+/** Refresh summaries whose test builds finished, reruns included; drop each once its run starts. */
 export async function finishedBuilds(db, query, send) {
-  const { results } = await db.prepare("SELECT repo, pr, sha FROM builds").all();
+  const { results } = await db.prepare("SELECT repo, pr, sha, url FROM builds").all();
   for (let start = 0; start < results.length; start += 50) {
     const batch = results.slice(start, start + 50);
     const variables = Object.fromEntries(batch.flatMap((row, i) => {
@@ -675,7 +693,8 @@ export async function finishedBuilds(db, query, send) {
     }));
     const data = await query(buildsQuery(batch.length), variables);
     for (const [i, row] of batch.entries()) {
-      if (!buildsFinished(data?.[`b${i}`]?.object?.statusCheckRollup)) continue;
+      const rollup = data?.[`b${i}`]?.object?.statusCheckRollup;
+      if (!buildsFinished(rollup) || sameBuild(row, rollup)) continue;
       const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "",
         mode: "refresh", source: "push" });
       if (reply.ok) {

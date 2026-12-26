@@ -765,7 +765,35 @@ test("a summary's pending builds refresh it once they finish, until a push or ne
     }
   });
 
-test("a summary moved to a new head waits on that head's builds; other edits change nothing",
+test("a summary that shows a failed or cancelled build waits for a rerun of the same commit",
+  async (t) => {
+    t.mock.method(console, "log", () => {});
+    const db = store();
+    const sha = "a".repeat(40);
+    const link = (build) => `https://jenkins.kodi.tv/job/PR-8/${build}/`;
+    const summary = (builds) => `<!-- kodi-review sha=${sha} -->\n### Ready to merge\n\n`
+      + `**Where it stands**\n- **Test builds:** ${builds}\n  - [TVOS](https://x/1/): broke\n`;
+    const rows = () => db.sqlite.prepare("SELECT url FROM builds").all().map((r) => r.url);
+    const sent = [];
+    const finish = (state, build) => finishedBuilds(db, async () => ({ b0: { object: {
+      statusCheckRollup: { contexts: { nodes: [{ name: "rules", status: "COMPLETED" },
+        { context: "default", state, targetUrl: link(build) }] } } } } }),
+    async (inputs) => { sent.push(inputs.pr); return { ok: true }; });
+    let shown = summary("passing");
+    for (const line of [`failing ([Jenkins](${link(1)}))`,
+      `not started, cancelled in the queue ([Jenkins](${link(1)}))`]) {
+      await track("issue_comment", { ...botNote(summary(line)), action: "edited",
+        changes: { body: { from: shown } } }, REPOS, db);
+      shown = summary(line);
+      assert.deepEqual(rows(), [link(1)], line);
+      for (const [state, build] of [["FAILURE", 1], ["PENDING", 2]]) await finish(state, build);
+      assert.deepEqual(sent, [], line);
+      await finish("FAILURE", 2);
+      assert.deepEqual([sent.splice(0), rows()], [["8"], []], line);
+    }
+  });
+
+test("a summary's edit changes the builds it waits on only when the head or the line changed",
   async () => {
     const db = store();
     const [old, head] = ["a".repeat(40), "b".repeat(40)];
@@ -775,9 +803,13 @@ test("a summary moved to a new head waits on that head's builds; other edits cha
       changes: { body: { from } } });
     const rows = () => db.sqlite.prepare("SELECT sha FROM builds").all().map((r) => r.sha);
     await track("issue_comment", botNote(summary(old, "pending (Jenkins)")), REPOS, db);
+    db.sqlite.prepare("UPDATE builds SET sha = 'kept'").run();
+    await track("issue_comment", edit(summary(old, "pending (Jenkins)"),
+      `${summary(old, "pending (Jenkins)")}- **Size:** large\n`), REPOS, db);
+    assert.deepEqual(rows(), ["kept"]);
     await track("issue_comment", edit(summary(old, "pending (Jenkins)"), summary(old, "passing")),
       REPOS, db);
-    assert.deepEqual(rows(), [old]);
+    assert.deepEqual(rows(), []);
     await track("issue_comment", edit(summary(old, "passing"), summary(head, "pending (Jenkins)")),
       REPOS, db);
     assert.deepEqual(rows(), [head]);

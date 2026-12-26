@@ -178,6 +178,7 @@ COMMITS_WAIT = "the commits check passes"
 ADDON_WAIT = "the add-on check passes"
 BUILDS_WAIT = "the builds pass"
 NOT_STARTED = "not started"
+CANCELLED = ", cancelled in the queue"
 CONFLICTS_WAIT = "it's rebased"
 RULES_WAIT = "the labels are right"
 TIER_LABEL_WAIT = "a tier is set"
@@ -1920,8 +1921,13 @@ def build_status(pr):
               "pending": sorted(n for n, (s, _) in builds.items() if s == "pending"),
               "unstarted": [] if JENKINS in builds or jenkins_skips() else [JENKINS],
               "links": {n: url for n, (_, url) in builds.items() if url}}
-    if "Jenkins" in status["failing"] and "Jenkins" in status["links"]:
-        status["causes"] = jenkins_causes(status["links"]["Jenkins"])
+    if JENKINS in status["failing"] and JENKINS in status["links"]:
+        causes = jenkins_causes(status["links"][JENKINS])
+        if causes is None:
+            status["failing"].remove(JENKINS)
+            status["unstarted"] = [JENKINS]
+        else:
+            status["causes"] = causes
     return status
 
 
@@ -1941,7 +1947,7 @@ def review_builds(pr):
 
 
 def jenkins_causes(url):
-    """Return why each failed Jenkins platform failed; none if Jenkins or PR files can't be read."""
+    """Return Jenkins' failure causes, [] if unreadable, None if cancelled before a platform ran."""
     try:
         return failure_causes(url, {f["filename"] for f in changed_files()})
     except (OSError, ValueError, KeyError, TypeError) as err:
@@ -2728,8 +2734,9 @@ def builds_line(builds):
         return f"**Test builds:** failing ({linked_builds(builds['failing'], links)}){causes}"
     if builds.get("pending"):
         return f"**Test builds:** pending ({linked_builds(builds['pending'], links)})"
-    if builds.get("unstarted"):
-        return f"**Test builds:** {NOT_STARTED} ({', '.join(builds['unstarted'])})"
+    if names := builds.get("unstarted"):
+        cancelled = CANCELLED if any(name in links for name in names) else ""
+        return f"**Test builds:** {NOT_STARTED}{cancelled} ({linked_builds(names, links)})"
     return "**Test builds:** passing" if builds.get("count") else ""
 
 

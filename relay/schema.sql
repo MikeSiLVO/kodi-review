@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS builds (
   repo TEXT NOT NULL,
   pr INTEGER NOT NULL,
   sha TEXT NOT NULL,
+  url TEXT,
   PRIMARY KEY (repo, pr)
 );
 CREATE TABLE IF NOT EXISTS waiting (

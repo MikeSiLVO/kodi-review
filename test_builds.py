@@ -421,6 +421,17 @@ class BuildTests(unittest.TestCase):
         with self.log(*platforms, end="Aborted by a user"):
             self.assertEqual(builds.failure_causes(PR, FILES), [])
 
+    def test_a_build_cancelled_in_the_queue_never_started(self):
+        """A build aborted before a platform started has None for causes, a later abort doesn't."""
+        queue = "Already running 1 builds across all nodes\nQueue task was cancelled\n"
+        ended = "Finished: ABORTED\n"
+        started = "TVOS: started TVOS #5 https://jenkins.kodi.tv/job/TVOS/5/\n"
+        for log, causes in ((queue + ended, None), (started + queue + ended, []),
+                            (queue + "Finished: FAILURE\n", [])):
+            with self.subTest(log), \
+                    mock.patch.object(builds, "fetch", return_value=log.encode()):
+                self.assertEqual(builds.failure_causes(PR, FILES), causes)
+
     def test_an_aborted_platform_says_who_ended_it(self):
         """An aborted platform tells a person's stop from any other, with how long it ran."""
         by_hand = {"_class": "jenkins.model.CauseOfInterruption$UserInterruption"}

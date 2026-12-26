@@ -114,11 +114,13 @@ def build_log(build) -> str:
     return STAMP.sub(b"", log).decode(errors="replace")
 
 
-def failure_causes(url, files):
-    """Say why each failed platform of a PR build failed, grouped by cause, shared ones not code."""
+def failure_causes(url, files) -> Any:
+    """Say why each platform of a PR build failed, by cause; None if cancelled before any ran."""
     if not PR_BUILD.fullmatch(url):
         return []
     log = build_log(url)
+    if cancelled_early(log):
+        return None
     limit = TIME_LIMIT.search(log) if TIMED_OUT.search(log) else None
     groups: dict[tuple[str, bool], dict[str, str]] = {}
     excerpts: dict[tuple[str, bool], str] = {}
@@ -140,6 +142,11 @@ def failure_causes(url, files):
               for (text, code), names in groups.items()]
     mark_shared(causes, files)
     return causes
+
+
+def cancelled_early(log):
+    """Whether a PR build was cancelled before any platform started, such as in Jenkins' queue."""
+    return log.rstrip().endswith("Finished: ABORTED") and not platform_builds(log)
 
 
 def with_names(causes, names):
