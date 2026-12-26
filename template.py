@@ -5,8 +5,6 @@ import re
 PATH = "docs/PULL_REQUEST_TEMPLATE.md"
 LINK = f"https://github.com/xbmc/xbmc/blob/master/{PATH}?plain=1"
 LINE = re.compile(r"^- \*\*Template:\*\* (.*)\n", re.M)
-NOTICE_LEAD = "\n\n> [!IMPORTANT]\n> **Description incomplete.** "
-NOTICE = re.compile(re.escape(NOTICE_LEAD) + r"(.+)\n(?=\n)")
 HIDDEN = re.compile(r"<!--.*?-->", re.S)
 FENCE = re.compile(r"^(`{3,}|~{3,}).*?^\1", re.S | re.M)
 HEADING = re.compile(r"^(#{1,6}) +(.+)$|^\*\*([^*\n]+)\*\*:?[ \t]*$", re.M)

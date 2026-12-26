@@ -651,6 +651,24 @@ class RenderTests(unittest.TestCase):
         status = {"label_problems": [tier], "labels_by_team": True}
         self.assertEqual(review.labels_line(status, RESULT),
                          "**Labels:** missing tier. A team member sets this.")
+        self.assertEqual(review.labels_line(dict(status, boxed=True), RESULT), "")
+        both = dict(status, label_problems=[review.NO_MILESTONE, tier], boxed=True)
+        self.assertEqual(review.labels_line(both, RESULT),
+                         "**Labels:** missing milestone. A team member sets this.")
+
+    def test_a_missing_tier_is_asked_for_once(self):
+        """The box takes the ask off the Labels and Tier lines; without one they keep it."""
+        result = dict(RESULT, tier="C", tier_reason="It changes playback.")
+        status = {"label_problems": [review.NO_TIER_LABEL], "labels_by_team": True, "tier": OPENED}
+        plain = "\n".join(review.status_lines(status, result))
+        self.assertIn(review.tiers.PROPOSE, plain)
+        self.assertNotIn("Tier missing", plain)
+        boxed = "\n".join(review.status_lines(dict(status, boxed=True), result))
+        self.assertNotIn(review.tiers.PROPOSE, boxed)
+        self.assertNotIn("**Labels:**", boxed)
+        self.assertIn(review.tiers.missing_line("C", None, True), boxed)
+        labeled = dict(status, boxed=True, label_problems=[], tier=dict(OPENED, label="C"))
+        self.assertNotIn("Tier missing", "\n".join(review.status_lines(labeled, result)))
 
     def test_write_access_comes_from_the_team_file(self):
         """Someone the team job left out of its file lacks access; with no file nobody does."""
@@ -750,6 +768,17 @@ class RenderTests(unittest.TestCase):
             self.assertEqual(shown.count(text), 1)
             self.assertEqual(review.plain_layout(shown), body)
         self.assertLess(shown.index("[!NOTE]"), shown.index("[!IMPORTANT]"))
+        ask = review.tiers.missing_line("C", None, False)
+        asked = ask.replace("**Tier missing:**", "**Tier missing.**")
+        template = f"- **Template:** {text}\n"
+        for lines, lacks in ((f"- {ask}\n{template}", f">\n> **Description incomplete.** {text}\n"),
+                             (f"- {ask}\n", "")):
+            for body in (plain, waiting):
+                body = body.replace(template, lines)
+                shown = review.posted_layout(body)
+                self.assertIn(f"\n\n> [!IMPORTANT]\n> {asked}\n{lacks}\n", shown)
+                self.assertEqual(shown.count("[!IMPORTANT]"), 1)
+                self.assertEqual(review.plain_layout(shown), body)
         filled = review.summary_text(RESULT, {"template": ""}, "f" * 40, [], "")
         self.assertNotIn("Template", filled)
         self.assertEqual(review.posted_layout(filled), filled)
@@ -6194,7 +6223,7 @@ class RefreshTests(unittest.TestCase):
             self.assertIn("- **Reviews:** approved by dev; approved by lead\n", edited, repo)
 
     def test_a_refresh_says_who_sets_the_labels(self):
-        """An author without write access is told the team sets labels, and asked for a tier."""
+        """The box asks for a missing tier by the author's access; a draft's lines ask instead."""
         tier = ("- **Tier:** C recommended. It changes playback.\n"
                 "  - Has the approval and time it needs.\n")
         ready = "### Ready to merge once the builds pass and {}"
@@ -6203,11 +6232,15 @@ class RefreshTests(unittest.TestCase):
               "milestone": {"title": "Q 23.0"}, "head": {"sha": "a" * 40}, "body": "",
               "base": {"ref": "master"}, "user": {"login": "fan"}}
         self.reviews.return_value = [{"login": "lead", "state": "APPROVED", "team": True}]
-        for access, line in (("write", labels), ("read", labels), ("read", "")):
+        for access, line, draft in (("write", labels, False), ("read", labels, False),
+                                    ("read", "", False), ("write", labels, True),
+                                    ("read", labels, True)):
+            by_team = access == "read"
             ending, row = ((". A team member sets this.", f"  - {review.tiers.PROPOSE}\n")
-                           if access == "read" else ("", ""))
+                           if by_team else ("", ""))
             old = self.summary(ready.format("the labels are right"), tier + line)
             self.access.side_effect = {"fan": access, "lead": "write"}.get
+            pr["draft"] = draft
             with mock.patch.object(review, "summary_comments",
                                    return_value=[{"id": 1, "body": old}]), \
                     mock.patch.object(review, "rule_problems",
@@ -6218,8 +6251,13 @@ class RefreshTests(unittest.TestCase):
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 review.cmd_refresh()
             edited = request.call_args.args[2]["body"]
-            self.assertIn(ready.format("a tier is set") + "\n", edited)
-            self.assertIn(f"{tier}{row}- **Labels:** missing tier{ending}\n- **Next:**", edited)
+            title = ready.format("a tier is set") + "\n"
+            self.assertIn(title, edited)
+            asked = review.tiers.missing_line("C", None, by_team).replace("missing:", "missing.")
+            self.assertEqual(f"{title}\n> [!IMPORTANT]\n> {asked}\n\n" in edited, not draft)
+            self.assertIn(f"{tier}{row}- **Labels:** missing tier{ending}\n- **Next:**" if draft
+                          else f"{tier}- **Next:**", edited)
+            self.assertEqual("missing tier" in edited, draft)
 
     def test_tier_line_follows_labels_and_approvals(self):
         """A label or approval rewrites the Tier line and its wait."""

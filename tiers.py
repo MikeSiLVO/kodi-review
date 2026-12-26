@@ -14,6 +14,9 @@ SAID = re.compile(r"(?:[A-D] (?:set|proposed), )?([A-D])(?: recommended)?\. (.+)
 DESIGNS = "docs/design/"
 AREA = "from an area reviewer"
 PROPOSE = "Add a proposed tier (A, B, C or D) to the description."
+MISSING = re.compile(r"^- \*\*Tier missing:\*\* (.*)\n", re.M)
+POLICY = ("https://github.com/xbmc/xbmc/blob/master/docs/design/process/merge-policy.md"
+          "#merge-and-review-tiers")
 WAITS = APPROVAL, EITHER, TIME, DESIGN = (
     "it's approved", "it's approved or its wait is over", "its wait is over",
     "the design is agreed")
@@ -138,6 +141,19 @@ def given_line(facts, approvals, now):
     tier = facts["label"] or facts["proposed"]
     needs, waits = tier_needs(tier, facts, approvals, now)
     return f"**Tier:** {tier} {'set' if facts['label'] else 'proposed'}.\n  - {needs}", waits
+
+
+def missing_line(letter, proposed, by_team):
+    """Format the Tier missing line: the tiers recommended and proposed, and who acts next."""
+    if proposed:
+        also = f" and I recommend {letter}" if letter not in (None, proposed) else ""
+        ask = "A team member sets it." if by_team else "Please set it."
+        return (f"**Tier missing:** The description proposes [tier]({POLICY}) {proposed}{also}, "
+                f"but the label isn't set yet. {ask}")
+    also = f", and I recommend {letter} here" if letter else ""
+    ask = ("Add the one you propose to the description, and a team member sets the label."
+           if by_team else "Please set the label.")
+    return f"**Tier missing:** Every pull request to master needs a [tier]({POLICY}){also}. {ask}"
 
 
 def said_tier(body):

@@ -195,10 +195,14 @@ OLD_WAITS = {"the test builds pass": BUILDS_WAIT, "the conflicts are resolved": 
              "a tier label is set": TIER_LABEL_WAIT,
              "the review its tier needs is done": tiers.APPROVAL}
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
-AFTER_LABELS = re.compile(r"^- \*\*(?:Template|Size|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_LABELS = re.compile(r"^- \*\*(?:Tier missing|Template|Size|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_MISSING = re.compile(r"^- \*\*(?:Template|Kodi 22|Next|Unavailable)\b", re.M)
 AFTER_TEMPLATE = re.compile(r"^- \*\*(?:Kodi 22|Next|Unavailable)\b", re.M)
+ASKS_LEAD = "\n\n> [!IMPORTANT]\n> "
+ASKS_BOX = re.compile(re.escape(ASKS_LEAD) + r"(?:\*\*Tier missing\.\*\* (.+)\n)?(?:>\n> )?"
+                      r"(?:\*\*Description incomplete\.\*\* (.+)\n)?(?=\n)")
 SIZE_LINE = re.compile(r"^- \*\*Size:\*\* .*\n", re.M)
-AFTER_TIER = re.compile(r"^- \*\*(?:Labels|Template|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_TIER = re.compile(r"^- \*\*(?:Labels|Tier missing|Template|Kodi 22|Next|Unavailable)\b", re.M)
 BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n(?:  - .*\n)*", re.M)
 FAILING_BUILDS = re.compile(r"^- \*\*Test builds:\*\* failing", re.M)
 NAMED_PATH = re.compile(r"\b((?:xbmc|cmake|tools|addons|system|lib)/[\w./+-]+\.\w+)")
@@ -233,7 +237,7 @@ CARRIED_PR = re.compile(r"<!-- kodi-review carried=(\d+) ")
 LEFT_OUT = " The first {first} earlier work, up to PR {pr}, and {verb} reviewed here."
 LEFT_OUT_NOTE = re.compile(r" The first (?:commit holds|\d+ commits hold) earlier work, up to "
                            r"[^\n]*?, and (?:is|are)n't reviewed here\.")
-LAYOUT = 2  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
+LAYOUT = 3  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
 LAYOUT_MARK = re.compile(r"\n\n<!-- kodi-review layout=\d+ -->")
 SUMMARY_FOOTER = re.compile(r"\n<sub>Reviewed up to .*?</sub>", re.S)
 FOOTER_COMMIT = re.compile(r"(?<=\n<sub>Reviewed up to )([0-9a-f]{12})"
@@ -2145,7 +2149,8 @@ def cmd_status():
         milestone = (pr["milestone"] or {}).get("title")
         status = {"state": pr_state(pr), "base": pr["base"]["ref"], "head": pr["head"]["sha"],
                   "conflicts": pr["mergeable_state"] == "dirty", "labels": labels,
-                  "milestone": milestone, "labels_by_team": lacks_write(thread_author(pr))}
+                  "milestone": milestone, "labels_by_team": lacks_write(thread_author(pr)),
+                  "boxed": gets_box(pr)}
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
                           ("tier", tier_status), ("template", template_status),
                           ("reviews", team_reviews), ("builds", review_builds),
@@ -2751,7 +2756,7 @@ def tier_line(result, status):
     recommended, facts = recommended_tier(result), status.get("tier")
     if not recommended or not facts:
         return "", ""
-    facts = dict(facts, by_team=status.get("labels_by_team"))
+    facts = dict(facts, by_team=status.get("labels_by_team") and not status.get("boxed"))
     return tiers.tier_line(*recommended, facts, approval_count(status.get("reviews")),
                            datetime.now(timezone.utc))
 
@@ -2821,6 +2826,7 @@ def status_lines(status, result):
         lines.append(CONFLICTS_TEXT.format(status["base"]))
     lines.append(tier_line(result, status)[0])
     lines.append(labels_line(status, result))
+    lines.append(missing_tier(status, result))
     lines.append(template.template_line(status.get("template")))
     if "kodi22" in result:
         lines.append(kodi22_line(result, status.get("backport")))
@@ -2870,9 +2876,23 @@ def labels_line(status, result):
         map(BACKPORT_LABEL.match, status.get("labels") or []))
     suggested = ((picks.get("type") or []) + (["Type: Backport"] if backport else [])
                  + (picks.get("areas") or []) + chosen)
-    labels = labels_text(status.get("label_problems") or [], suggested,
-                         status.get("labels_by_team"))
+    problems = unboxed(status.get("label_problems") or [], status.get("boxed"))
+    labels = labels_text(problems, suggested, status.get("labels_by_team"))
     return "**Labels:** " + labels if labels else ""
+
+
+def unboxed(problems, boxed):
+    """Return the rule problems for the Labels line, less a missing tier the box asks for."""
+    return [p for p in problems if not (boxed and p == NO_TIER_LABEL)]
+
+
+def missing_tier(status, result):
+    """Format the Tier missing line; empty once a label is set and where there is no box."""
+    if not status.get("boxed") or NO_TIER_LABEL not in (status.get("label_problems") or []):
+        return ""
+    letter, _ = recommended_tier(result) or (None, "")
+    proposed = (status.get("tier") or {}).get("proposed")
+    return tiers.missing_line(letter, proposed, status.get("labels_by_team"))
 
 
 def load_format():
@@ -4227,11 +4247,15 @@ def tier_status(pr):
             "owner": tiers.owns_change(pr["user"]["login"], paths, rules)}
 
 
+def gets_box(pr):
+    """Whether a box may ask for what the pull request lacks: not on a draft, a bot's, Weblate's."""
+    author = pr.get("user") or {}
+    return not (pr.get("draft") or author.get("type") == "Bot" or author.get("login") == WEBLATE)
+
+
 def template_status(pr):
     """Say what a description lacks of the template; empty for drafts, bots, Weblate, backports."""
-    author = pr.get("user") or {}
-    if (pr["base"]["ref"] != "master" or pr.get("draft") or author.get("type") == "Bot"
-            or author.get("login") == WEBLATE):
+    if pr["base"]["ref"] != "master" or not gets_box(pr):
         return ""
     body = RABBIT_NOTES.sub("", pr.get("body") or "")
     return template.gaps(body, policy_files(pr["created_at"])[1])
@@ -5851,15 +5875,24 @@ def labels_by_team(pr, problems, body):
     return bool(wanted) and repo_access(thread_author(pr)) not in CAN_ASK
 
 
-def refreshed_summary(body, problems, labels, by_team=False):
+def refreshed_summary(body, problems, labels, by_team=False, boxed=False):
     """Return summary, Labels and rule waits refreshed; suggestions the labels settle are cut."""
     settled = [kind for kind in (AREA_LABEL, TYPE_LABEL, BACKPORT_LABEL)
                if any(map(kind.match, labels))]
     suggested = [name for name in suggested_labels(body)
                  if name not in labels and not any(kind.match(name) for kind in settled)]
-    text = labels_text(problems, suggested, by_team)
+    text = labels_text(unboxed(problems, boxed), suggested, by_team)
     body = with_status_line(body, LABELS_LINE, AFTER_LABELS, text and f"**Labels:** {text}")
     return with_waits(body, rule_waits(problems))
+
+
+def refreshed_missing(body, pr, problems, by_team):
+    """Return the summary with its Tier missing line redone; cut once labeled or with no box."""
+    line = ""
+    if gets_box(pr) and NO_TIER_LABEL in problems:
+        letter, _ = tiers.said_tier(body) or (None, "")
+        line = tiers.missing_line(letter, tiers.proposed_tier(pr.get("body")), by_team)
+    return with_status_line(body, tiers.MISSING, AFTER_MISSING, line)
 
 
 def refreshed_reviews(body, reviews):
@@ -6001,13 +6034,16 @@ def edit_summary(summary, body):
 
 
 def posted_layout(body):
-    """Return a summary as posted: pending review folded, Template line boxed under the heading."""
-    line = template.LINE.search(body)
+    """Return a summary as posted: pending review folded, a box on top for what the PR lacks."""
+    missing, lacks = tiers.MISSING.search(body), template.LINE.search(body)
+    body = with_status_line(body, tiers.MISSING, AFTER_MISSING, "")
     body = pending_layout(with_status_line(body, template.LINE, AFTER_TEMPLATE, ""))
-    if not line or not (title := VERDICT_HEADING.search(body)):
+    if not (missing or lacks) or not (title := VERDICT_HEADING.search(body)):
         return body
+    asks = ([f"**Tier missing.** {missing[1]}\n"] if missing else []) + (
+        [f"**Description incomplete.** {lacks[1]}\n"] if lacks else [])
     end = (WAITING_BOX.match(body, title.end()) or title).end()
-    return f"{body[:end]}{template.NOTICE_LEAD}{line[1]}\n{body[end:]}"
+    return f"{body[:end]}{ASKS_LEAD}{'>\n> '.join(asks)}{body[end:]}"
 
 
 def pending_layout(body):
@@ -6027,10 +6063,12 @@ def pending_layout(body):
 
 
 def plain_layout(body):
-    """Return a posted summary unfolded, waiting box under its verdict, Template box as a line."""
-    if lacks := template.NOTICE.search(body):
-        body = with_status_line(template.NOTICE.sub("", body), template.LINE, AFTER_TEMPLATE,
-                                template.template_line(lacks[1]))
+    """Return a posted summary unfolded, waiting box under its verdict, the purple box as lines."""
+    if box := ASKS_BOX.search(body):
+        missing = f"**Tier missing:** {box[1]}" if box[1] else ""
+        body = with_status_line(ASKS_BOX.sub("", body), tiers.MISSING, AFTER_MISSING, missing)
+        body = with_status_line(body, template.LINE, AFTER_TEMPLATE,
+                                template.template_line(box[2]))
     if not (found := PENDING_LAYOUT.search(body)):
         return body
     count, box, verdict, review = found.groups()
@@ -6207,9 +6245,11 @@ def cmd_refresh():
     if REPO not in ADDON_REPOS:
         problems = rule_problems(pr)
         by_team = labels_by_team(pr, problems, old)
-        body = refreshed_summary(body, problems, labels, by_team)
+        body = refreshed_summary(body, problems, labels, by_team, gets_box(pr))
+        body = refreshed_missing(body, pr, problems, by_team)
     reviews = writer_reviews(review_status(pr))
-    body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews, by_team)
+    body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews,
+                          by_team and not gets_box(pr))
     body = refreshed_template(body, pr)
     if pr["base"]["ref"] == "Piers":
         try:

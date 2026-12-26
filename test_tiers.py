@@ -185,6 +185,24 @@ class LineTests(unittest.TestCase):
             self.assertIs(text.endswith(f"\n  - {tiers.PROPOSE}"), asked, given)
             self.assertEqual(tiers.LINE.sub("", f"- {text}\n- **Next:** y\n"), "- **Next:** y\n")
 
+    def test_a_missing_label_names_the_tiers_and_who_acts(self):
+        """The ask goes to whoever can answer it: author for a proposal, team for the label."""
+        needs = f"Every pull request to master needs a [tier]({tiers.POLICY})"
+        given = f"The description proposes [tier]({tiers.POLICY})"
+        for letter, proposed, by_team, expected in (
+                ("C", None, True, f"{needs}, and I recommend C here. Add the one you propose to "
+                                  "the description, and a team member sets the label."),
+                ("C", None, False, f"{needs}, and I recommend C here. Please set the label."),
+                (None, None, False, f"{needs}. Please set the label."),
+                ("C", "B", True, f"{given} B and I recommend C, but the label isn't set yet. "
+                                 "A team member sets it."),
+                ("C", "C", False, f"{given} C, but the label isn't set yet. Please set it."),
+                (None, "B", True, f"{given} B, but the label isn't set yet. A team member sets "
+                                  "it.")):
+            line = tiers.missing_line(letter, proposed, by_team)
+            self.assertEqual(line, f"**Tier missing:** {expected}")
+            self.assertTrue(tiers.MISSING.fullmatch(f"- {line}\n"))
+
     def test_the_wait_follows_the_tier_in_force(self):
         """An approval ends the wait of a proposed tier B, though the review recommends C."""
         facts = {"opened": "2026-12-20T12:00:00Z", "label": None, "proposed": "B", "owner": False}
