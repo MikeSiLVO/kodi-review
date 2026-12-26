@@ -355,7 +355,8 @@ LIB_DIR = RUN_DIR / "lib"
 FFMPEG_CALLS = re.compile(r"\b(?:avcodec|avformat|avfilter|avutil|av_frame|av_packet|av_buffer"
                           r"|av_hwdevice|av_hwframe|sws|swr)_\w+\s*\(|\bAV(?:CodecContext|Frame"
                           r"|Packet|FormatContext|Stream|PixelFormat|BufferRef|HWDeviceContext"
-                          r"|HWFramesContext)\b")
+                          r"|HWFramesContext)\b|\bAV_(?:PROFILE|FRAME|CODEC_ID|PIX_FMT|PKT)_\w+"
+                          r"|\bAVCOL_\w+|\bAVDRM\w+|\bav_\w+\s*\(")
 BLURAY_CALLS = re.compile(r"^diff --git a/xbmc/cores/VideoPlayer/DVDInputStreams/DVDInputStreamBlu"
                           r"|\bbd_[a-z]\w*\s*\(|\bBD_(?:EVENT|OVERLAY|VK)_[A-Z]"
                           r"|\bBLURAY_(?:TITLE|DISC|CLIP|STREAM)_INFO\b", re.M)

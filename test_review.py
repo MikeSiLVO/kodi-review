@@ -5023,13 +5023,16 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][-1], "repos/o/bot/actions/artifacts/2/zip")
 
     def test_libs_follow_the_calls_in_the_diff(self):
-        """Libraries come for calls, Kodi files or build files, DVD ones as a pair, DRM for GBM."""
+        """Libraries come for API names, Kodi or build files, DVD ones as a pair, DRM for GBM."""
         depends = "diff --git a/tools/depends/target"
         cases = {f"{depends}/libbluray/005-audio.patch b/x\n": (["LIBBLURAY"], 0),
                  f"{depends}/libnfs/Makefile b/x\n": (["LIBNFS"], 0),
                  f"{depends}/ffmpeg/FFMPEG-VERSION b/x\n": (["FFMPEG"], 0),
                  f"{depends}/libass/Makefile b/x\n": ([], 0),
                  "+  avcodec_send_packet(ctx, pkt);\n": (["FFMPEG"], 0),
+                 "+  if (hints.profile == AV_PROFILE_AAC_HE)\n": (["FFMPEG"], 0),
+                 "+  picture.color_space = AVCOL_SPC_BT709;\n": (["FFMPEG"], 0),
+                 "+  av_dict_set(&opts, key, value, 0);\n": (["FFMPEG"], 0),
                  "+  bd_get_event(m_bd, &m_event);\n": (["LIBBLURAY"], 0),
                  "   case BD_EVENT_POPUP:\n": (["LIBBLURAY"], 0),
                  "diff --git a/xbmc/cores/VideoPlayer/DVDInputStreams/DVDInputStreamBluray.h b/x\n":
