@@ -6540,6 +6540,8 @@ def cmd_feedback():
         return
     login, number = os.environ["REACTOR"], int(os.environ["FINDING"])
     thread = request("GET", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}")
+    if thread["state"] == "closed":
+        skip_run(f"The {thread_noun(thread)} is closed, so the 👎 gets no question or issue.")
     access = repo_access(login)
     if access not in CAN_ASK and login != thread_author(thread):
         skip_run(f"{login} has {access} access and did not open the {thread_noun(thread)}, so "

@@ -5846,13 +5846,13 @@ class FeedbackTests(unittest.TestCase):
 
     def run_feedback(self, access="write", body="**Minor: Leak in #30999**\n\nDetail.", thread=(),
                      repo="xbmc/xbmc", kind="", author="someone", issues=(), pull=True,
-                     comment="5", comments=()):
+                     comment="5", comments=(), state="open"):
         """Run the feedback command; return the requests with their tokens and the exit code."""
         def answer(method, path, _body=None, raw=False, token=None):
             if path.endswith("/permission"):
                 return {"permission": access}
             if path.endswith("/issues/7"):
-                return {"number": 7, "user": {"login": author},
+                return {"number": 7, "user": {"login": author}, "state": state,
                         **({"pull_request": {}} if pull else {})}
             if "/issues?" in path:
                 return list(issues)
@@ -5898,6 +5898,11 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(calls[-1][0][2], {"body": review.FINDING_ASK.format("dev")})
         calls, code = self.run_feedback(access="read")
         self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 2))
+
+    def test_a_thumbs_down_on_a_closed_pull_request_is_ignored(self):
+        """A 👎 whose job starts after the pull request closed opens no issue and asks nothing."""
+        calls, code = self.run_feedback(state="closed")
+        self.assertEqual((code, len(calls)), (review.SKIP_EXIT, 1))
 
     def test_a_second_thumbs_down_comments_on_the_findings_issue(self):
         """A 👎 on a finding that already has an open issue adds to it instead of opening one."""
