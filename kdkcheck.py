@@ -50,6 +50,13 @@ CASES = {
                      "head": "f5dfbab4e0e3ee1fd97f1afb05da117d0460c68c",
                      "base": "a52e842426a85f5cb3d53a5b1ff6b0e8a9f1beed",
                      "files": ["skin.nocturne/addon.xml"]},
+    "mimic-518": {"kind": "link", "repo": "xbmc/repo-skins",
+                  "archive": "https://codeload.github.com/randallspicher/skin.mimic.lr/tar.gz/"
+                             "7efd6fe23cddc966e8ae85a621e4e7bf5f53d392",
+                  "key": "github:randallspicher/skin.mimic.lr@"
+                         "7efd6fe23cddc966e8ae85a621e4e7bf5f53d392",
+                  "shown": "randallspicher/skin.mimic.lr@7efd6fe23cdd",
+                  "base": "3deb73cac37b315ac508dad987ccbe5fdb250733"},
     "estuary-29913": {"kind": "kodi", "repo": "xbmc/xbmc", "branch": "master", "release": "piers",
                       "head": "2428b3d7854768d7381976ef9973f7bb22823156",
                       "base": "c7c26084f84b258fb59bb51a84cd10a70256b26a",
