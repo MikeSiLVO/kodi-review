@@ -215,6 +215,7 @@ AFTER_COMMITS = re.compile(r"^- \*\*(?:Conflicts|Labels|Size|Tier|Kodi 22|Next|U
                            re.M)
 ADDON_LINES = re.compile(r"^- \*\*Add-on check:\*\* .*\n(?:- \*\*Before merging:\*\* .*\n)?", re.M)
 AFTER_ADDON = re.compile(r"^- \*\*(?:Feedback|Conflicts|Unavailable)\b", re.M)
+WRONG_LINES = re.compile(r"^- \*\*Wrong in the add-on check:\*\*.*\n(?:  - .*\n)*", re.M)
 CONFLICTS_LINE = re.compile(r"^- \*\*Conflicts:\*\* .*\n", re.M)
 REVIEWS_LINE = re.compile(r"^- \*\*Reviews:\*\* .*\n", re.M)
 AFTER_REVIEWS = re.compile(r"^- \*\*(?:Test builds|Formatting|Commits check|Add-on check|Conflicts"
@@ -3133,11 +3134,27 @@ def posted_addon(facts, head, said):
 
 
 def refreshed_addon(body, facts):
-    """Return summary with add-on check lines and wait redone, as is if it lists wrong errors."""
-    if "posted" not in facts or "- **Wrong in the add-on check:**" in body:
+    """Return summary, lines and wait redone; unchanged if check judged, no new wait if another."""
+    judged, line = WRONG_LINES.search(body), ADDON_LINES.search(body)
+    if "posted" not in facts or judged and line and f"({facts['posted']})" in line[0]:
         return body
     body = with_status_line(body, ADDON_LINES, AFTER_ADDON, "\n- ".join(addon_lines(facts)))
+    if judged and facts.get("errors") != 0:
+        return body
+    body = WRONG_LINES.sub("", body)
     return with_waits(body, {ADDON_WAIT: facts["errors"]} if "errors" in facts else {})
+
+
+def show_check(said, check):
+    """Show an add-on check's link and counts in the newest finished summary."""
+    summary, mark = finished_summary(summary_comments(said=said)), ADDON_MARKER.match(check["body"])
+    if not summary or not mark:
+        return
+    facts = posted_addon({}, mark[2].split("@")[0], [check])
+    try:
+        edit_summary(summary, refreshed_addon(summary["body"], facts))
+    except urllib.error.URLError as err:
+        print(f"Could not show the check in the summary: {err}")
 
 
 def push_format_due(facts, earlier):

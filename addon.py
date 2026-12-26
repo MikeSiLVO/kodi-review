@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments, bot_row,
-                    diff_sections, hide_summaries, joined, paged, pull_mark, request, unlinked)
+                    diff_sections, hide_summaries, joined, paged, pull_comments, pull_mark, request,
+                    show_check, unlinked)
 from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, INDEX_RETRY_PAUSES, REPORT_LIMIT,
                   SECTION_ICONS, SEVERITY_WORDS, USER_AGENT, OutOfScope, SkinError, check_public,
                   check_sandbox, code, commits_checked, compared, existing, feedback_line,
@@ -796,12 +797,13 @@ def shown_result(text):
 
 
 def cmd_post():
-    """Post check, hide older ones; some reruns or a same-result push edit last; 1 on credential."""
+    """Post check and hide older ones, or edit last; show it in summary; exit 1 on credential."""
     facts = load_facts()
     if facts.get("quiet"):
         print(f"Not posting: {facts['error']}")
         return
-    earlier = addon_comments()
+    said = pull_comments()
+    earlier = addon_comments(said)
     text = unlinked(addon_text(facts))
     withheld = bool(CREDENTIAL.search(text))
     body = (f"<!-- kodi-review addon {facts['key']} {addon_build()} -->\n"
@@ -810,11 +812,14 @@ def cmd_post():
     same = (os.environ.get("SOURCE") == "push"
             and shown_result(last.partition("\n")[2]) == shown_result(text))
     if last and (same or rerun_edits(facts, text, last)):
-        request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}", {"body": body})
+        check = request("PATCH", f"/repos/{REPO}/issues/comments/{earlier[-1]['id']}",
+                        {"body": body})
     else:
-        request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments", {"body": body})
+        check = request("POST", f"/repos/{REPO}/issues/{os.environ['FORK_PR']}/comments",
+                        {"body": body})
         if earlier:
             hide_summaries(earlier)
+    show_check(said, check)
     if withheld:
         sys.exit(1)
 

@@ -615,15 +615,17 @@ class PostTests(unittest.TestCase):
                             + review.unlinked(addon.addon_text(earlier_facts or {}))}]
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(addon, "RUN_DIR", Path(tmp)), \
-                mock.patch.object(addon, "addon_comments",
-                                  return_value=earlier if earlier_facts else []), \
+                mock.patch.object(addon, "pull_comments",
+                                  return_value=earlier if earlier_facts else []) as said, \
                 mock.patch.object(addon, "addon_build", return_value="kdk=2 style=2"), \
                 mock.patch.object(addon, "hide_summaries") as hide, \
+                mock.patch.object(addon, "show_check") as show, \
                 mock.patch.object(addon, "request") as request, \
                 mock.patch.dict(addon.os.environ,
                                 {"FORK_PR": "7", "SOURCE": source, "COMMENT": asked}):
             Path(tmp, "addon.json").write_text(addon.json.dumps(checked))
             addon.cmd_post()
+        show.assert_called_once_with(said.return_value, request.return_value)
         return ([(c.args[0], c.args[1], c.args[2]["body"]) for c in request.call_args_list],
                 hide.called)
 

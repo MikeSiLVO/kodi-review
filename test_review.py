@@ -7153,7 +7153,7 @@ class AddonReviewTests(unittest.TestCase):
                          "**Add-on check:** [2 new hints](#issuecomment-5)")
 
     def test_a_moved_summary_gets_the_new_checks_lines(self):
-        """The lines and the wait follow the new head's check; wrong errors keep the old lines."""
+        """The lines and the wait follow the new head's check."""
         old = (f"<!-- kodi-review sha={'a' * 40} -->\n### {review.ADDON_READY}\nx\n\n---\n\n"
                "**Where it stands**\n- **Add-on check:** [1 new hint](#issuecomment-1)\n"
                "- **Before merging:** [provider name](#issuecomment-1)\n- **Conflicts:** yes\n\n"
@@ -7166,9 +7166,50 @@ class AddonReviewTests(unittest.TestCase):
         clean = review.refreshed_addon(moved, self.posted("`script.a` 1.0\n\nNo new problems.")[0])
         self.assertIn(f"### {review.ADDON_READY}\n", clean)
         self.assertNotIn("Before merging", clean)
-        wrong = old.replace("- **Conflicts", "- **Wrong in the add-on check:** x\n- **Conflicts")
-        self.assertEqual(review.refreshed_addon(wrong, self.posted(self.NOTED)[0]), wrong)
         self.assertEqual(review.refreshed_addon(old, {}), old)
+
+    def test_errors_judged_wrong_stay_until_a_check_has_none(self):
+        """The judged check's lines stay; a newer one's show, without a wait, or end the list."""
+        for listed in ("** x\n", "**\n  - x\n  - y\n"):
+            old = (f"<!-- kodi-review sha={'a' * 40} -->\n### {review.ADDON_READY}\nx\n\n---\n\n"
+                   "**Where it stands**\n- **Add-on check:** [1 new hint](#issuecomment-1)\n"
+                   f"- **Wrong in the add-on check:{listed}- **Conflicts:** yes\n\n"
+                   "<sub>Reviewed up to aaaaaaaaaaaa</sub>")
+            facts = self.posted(self.NOTED)[0]
+            same = dict(facts, posted="#issuecomment-1")
+            self.assertEqual(review.refreshed_addon(old, same), old)
+            newer = review.refreshed_addon(old, facts)
+            self.assertIn("[1 new error and 2 new hints](#issuecomment-5)\n", newer)
+            self.assertIn(f"### {review.ADDON_READY}\n", newer)
+            self.assertIn(f"- **Wrong in the add-on check:{listed}- **Conflicts", newer)
+            clean = self.posted("`script.a` 1.0\n\nNo new problems.")[0]
+            self.assertIn("- **Add-on check:** [no new problems](#issuecomment-5)\n- **Conflicts",
+                          review.refreshed_addon(old, clean))
+
+    def test_a_posted_check_shows_in_a_pending_summary(self):
+        """A held review's summary links the check just posted and stays folded as it was."""
+        plain = (f"<!-- kodi-review sha={'a' * 40} -->\n### {review.ADDON_READY}"
+                 f"{review.WAITING_LEAD}{review.PUSH_LEAD}Soon.\n\nFine.\n\n---\n\n"
+                 "**Where it stands**\n- **Add-on check:** [1 new hint](#issuecomment-1)\n\n"
+                 "<sub>Reviewed up to aaaaaaaaaaaa</sub>")
+        bot, held = {"type": "Bot"}, review.posted_layout(plain)
+        self.assertIn(f"### {review.UNREAD_VERDICT}\n", held)
+        check = {"id": 9, "user": bot, "body": "**Add-on check** · `script.a` 1.0\n\n2 warnings."}
+        mark = f"<!-- kodi-review addon sha={'b' * 40}@omega kdk=1 style=a -->\n"
+        posted = dict(check, body=mark + check["body"])
+        said = [{"id": 3, "user": bot, "body": held}]
+        with mock.patch.object(review, "request") as request:
+            review.show_check(said, posted)
+            [(method, path, sent)] = [c.args for c in request.call_args_list]
+            self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/3"))
+            self.assertEqual(sent["body"], held.replace("[1 new hint](#issuecomment-1)",
+                                                        "[2 warnings](#issuecomment-9)"))
+            request.reset_mock()
+            review.show_check([], posted)
+            review.show_check(said, dict(check, body="<!-- kodi-review addon missing kdk=1 -->\nx"))
+            request.assert_not_called()
+            request.side_effect = urllib.error.URLError("down")
+            review.show_check(said, posted)
 
     def entry(self, text="The ids are shared.", at="2026-12-14T10:00:00Z", **changes):
         """Return a feedback entry as the workflow logs one."""
