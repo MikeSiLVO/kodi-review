@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -71,6 +72,7 @@ LINK_TAGS = ("forum", "source", "website")
 WEB_SCHEMES = ("https", "http")
 QUIET_HOSTS = ("forum.kodi.tv", "kodi.wiki")
 LINK_TIMEOUT = 10
+LINK_PAUSE = 10
 RETRY_STATUSES = (403, 405, 429)
 CHALLENGE_HEADERS = ("cf-mitigated", "x-vercel-mitigated")
 BROWSER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -357,6 +359,19 @@ def open_link(url):
         return resp.geturl()
 
 
+def reach_link(url):
+    """Reach a link, retrying once after a pause if the connection fails; return the final URL."""
+    try:
+        return open_link(url)
+    except (SkinError, OSError) as err:
+        # a failed name lookup arrives as a SkinError raised from the OSError
+        lost = isinstance(err.__cause__ or err, OSError)
+        if isinstance(err, urllib.error.HTTPError) or not lost:
+            raise
+    time.sleep(LINK_PAUSE)
+    return open_link(url)
+
+
 def challenged(err):
     """Whether an error reply is a rate limit or bot check, which a browser gets past."""
     headers = err.headers or {}
@@ -390,7 +405,7 @@ def link_rows(tag, link):
         if quiet(url):
             return []
         try:
-            final = open_link(url)
+            final = reach_link(url)
         except (SkinError, urllib.error.URLError, TimeoutError, OSError, ValueError) as err:
             if isinstance(err, urllib.error.HTTPError) and (quiet(err.url or "")
                                                             or challenged(err)):

@@ -233,6 +233,26 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(rules(rows), ["addon.url-broken"])
         self.assertTrue(rows[0]["message"].endswith("does not open: HTTP 404"))
 
+    def test_no_answer_is_tried_again(self):
+        """A link no server answered is opened once more before it counts as broken."""
+        url, lost = "https://addon.example/", urllib.error.URLError("Network is unreachable")
+        for outcomes, wanted in (([lost, url], []), ([lost, lost], ["addon.url-broken"])):
+            with mock.patch.object(addon, "open_link", side_effect=outcomes), \
+                    mock.patch.object(addon.time, "sleep") as slept:
+                self.assertEqual(rules(addon.link_rows("website", url)), wanted)
+            slept.assert_called_once_with(addon.LINK_PAUSE)
+
+    def test_failed_lookup_is_tried_again(self):
+        """A name lookup that fails once does not make a link broken."""
+        found = [(0, 0, 0, "", ("93.184.215.14", 443))]
+        with mock.patch.object(skin.socket, "getaddrinfo", side_effect=[OSError("again"), found]), \
+                mock.patch.object(addon.time, "sleep") as slept, \
+                mock.patch.object(addon.urllib.request, "build_opener") as opener:
+            answer = opener.return_value.open.return_value.__enter__.return_value
+            answer.geturl.return_value = "https://addon.example/"
+            self.assertEqual(addon.link_rows("website", "https://addon.example/"), [])
+        slept.assert_called_once_with(addon.LINK_PAUSE)
+
     def test_private_address_refused(self):
         """A link to a private address counts as broken without being opened."""
         with mock.patch.object(skin.socket, "getaddrinfo",
