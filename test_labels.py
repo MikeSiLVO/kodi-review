@@ -47,10 +47,10 @@ class PastTests(unittest.TestCase):
         self.assertEqual([asked["ref"], asked["p0"], asked["p1"], "p2" in asked],
                          ["master", "a.cpp", "b.cpp", False])
 
-    def test_two_thirds_of_three_merges_agree(self):
-        """A label needs two-thirds of the merges, and there must be three."""
-        self.assertEqual(labels.agreed_areas(Counter({VIDEO: 2, LINUX: 1}), 3), [VIDEO])
-        self.assertEqual(labels.agreed_areas(Counter({VIDEO: 2}), 2), [])
+    def test_two_thirds_of_five_merges_agree(self):
+        """A label needs two-thirds of the merges, and there must be five."""
+        self.assertEqual(labels.agreed_areas(Counter({VIDEO: 4, LINUX: 3}), 5), [VIDEO])
+        self.assertEqual(labels.agreed_areas(Counter({VIDEO: 4}), 4), [])
 
 
 class AskTests(unittest.TestCase):
@@ -61,7 +61,7 @@ class AskTests(unittest.TestCase):
         pr = {"number": 7, "title": "Fix it", "body": "Before.<!-- hidden -->",
               "base": {"ref": "master"}, "labels": [{"name": name} for name in have]}
         files = files or [changed("a.cpp", 1)]
-        past = (Counter({name: 3 for name in agreed} or {VIDEO: 1, LINUX: 1, "x": 1}), 3)
+        past = (Counter({name: 5 for name in agreed} or {VIDEO: 1, LINUX: 2, "x": 2}), 5)
         with tempfile.TemporaryDirectory() as folder:
             run, output = Path(folder, "run"), Path(folder, "output")
             output.touch()
@@ -86,7 +86,8 @@ class AskTests(unittest.TestCase):
         """Each kind is asked about on its own, and agreeing merges settle the component."""
         picks, asked, text = self.ask([FIX])
         self.assertEqual((picks, list(asked)), ({"areas": []}, ["areas"]))
-        self.assertIn("Of 3 merges that changed these files: `Component: Video` on 1", text)
+        self.assertIn("Of 5 merges that changed these files: ", text)
+        self.assertIn("`Component: Video` on 1", text)
         picks, asked, text = self.ask(agreed=[VIDEO])
         self.assertEqual((picks["areas"], list(asked)), ([VIDEO], ["type"]))
         self.assertNotIn("Past merges", text)

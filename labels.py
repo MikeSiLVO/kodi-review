@@ -14,7 +14,7 @@ from review import (AREA_LABEL, HTML_COMMENT, REPO, RUN_DIR, TYPE_LABEL, UPSTREA
 NONE = "none"
 KINDS = {"type": TYPE_LABEL, "areas": AREA_LABEL}
 AREA_PATHS = 10
-AREA_LEAST = 3
+AREA_LEAST = 5
 AREA_SHARE = 2 / 3
 AREA_LIMIT = 3
 AREA_SINCE = timedelta(days=3 * 365)
@@ -54,7 +54,7 @@ def past_areas(pr, files):
 
 
 def agreed_areas(tally, merges):
-    """Return the labels two-thirds of the merges carry, once there are three merges."""
+    """Return the labels two-thirds of the merges carry, none while there are too few merges."""
     if merges < AREA_LEAST:
         return []
     return [name for name, count in tally.most_common() if count >= AREA_SHARE * merges]
