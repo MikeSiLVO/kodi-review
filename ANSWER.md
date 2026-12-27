@@ -75,15 +75,22 @@ input through the code at head again before you answer.
   your last review. Judge nothing else in the push: its review does that. A part the
   comment keeps on purpose goes by the rule on disputes above: when that rule settles it and head
   fixes the rest, set `withdraw` or `accept`, not `fixed`. A fix alone never settles a finding
-  through those two. Otherwise do one of these:
+  through those two. Otherwise do the first of these that applies:
   - Head no longer has the problem for any of them: set `fixed` to true. Leave `reply` empty unless
     the comment asks something else; then answer only that.
   - The finding is `Minor`, head no longer has the problem for any input or place that the finding's
     own text names, and you found another input or place that still has it: set `fixed` to true as
     well. In `reply`, give each such input or place and its wrong result in one sentence, and say
     that it doesn't keep the finding open. An earlier answer of yours that named it as a reason to
-    keep the finding open changes nothing here. When that input or place would be a `Moderate` or
-    `Serious` problem by itself, the next item applies instead.
+    keep the finding open changes nothing here. This item does not apply when that input or place
+    would be a `Moderate` or `Serious` problem by itself.
+  - What still goes wrong at head is only inputs or places that the finding's own text does not
+    name. For each of them, `full.diff` and the tree show that head leaves nobody worse off than the
+    merge base does for that same input or place, and the title, the description, the commit
+    messages, and the English texts for users and the code comments that the pull request adds or
+    alters promise no other result for it. Set `fixed` to true as well, whatever the finding's severity. In
+    `reply`, give each such input or place and its wrong result in one sentence, and say that it is
+    no worse than before this pull request and doesn't keep the finding open.
   - The change is in head, and head still has the problem for one: leave `fixed` false. Say in
     `reply` which input still goes wrong and the code that shows it, and name the cases the change
     did fix. `fix` says what would close it.
@@ -110,6 +117,8 @@ input through the code at head again before you answer.
     shutdown, data loss, a security hole or a breach of the Add-on rules, wherever it is stated. For
     a breach, when an asker with write access grants the add-on an exception to the rule in words,
     that is a decision: set `accept` to it.
+  - The item under fixed findings that compares with the merge base never applies: skip it and
+    do the first other item that applies.
   - A finding may come from a full review, so one about code quality or a `Minor` one is judged like
     any other, not withdrawn for being outside what the add-on review looks for.
   - For a question about an error in `checks.md`, say what the code shows. When the code proves the

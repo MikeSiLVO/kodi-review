@@ -652,8 +652,12 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   promises included, even when it is the fix you suggested. Judge it against the problem the
   finding describes, not against your fix text: a head that matches your fix still has the
   problem if any case of it remains. For a `Minor` finding, only the inputs and places its own text
-  names are such cases; "Already reported" says where another one goes. Look for a remaining case
-  also outside the lines the fix changed,
+  names are such cases; "Already reported" says where another one goes. For a `Moderate` or
+  `Serious` finding, an input or place its text does not name is no such case when head leaves nobody
+  worse off than the merge base does for that same input or place, and the title, the description,
+  the commit messages, and the English texts for users and the code comments that the change adds or
+  alters promise no other result for it: take that one through "Deciding each candidate" as a
+  candidate of its own. Look for a remaining case also outside the lines the fix changed,
   in every other branch or caller that produces the finding's wrong result. When the fix guards
   only one order of a check that runs either way (A matched against B, or B against A), trace the
   other order with the finding's input.
@@ -1017,7 +1021,8 @@ second way.
   `pr.json` show the fix already in a commit of its own.
 - `fixed`: the `id` of each `prior.json` finding, open or with `recheck` true, that the code at
   head no longer has; for a `Minor` finding, one that head no longer has for any input or place its
-  own text names. Check each one in the code; leave it out when unsure. When head still has
+  own text names, and for any other finding also one where all that is left is what "Re-reviews"
+  calls no such case. Check each one in the code; leave it out when unsure. When head still has
   the problem for one of the finding's inputs and only something outside the tree decides whether
   that input arrives (holding a button now works only on a device that resends its report), the
   finding is not fixed: leave its `id` out. While that finding is open or in `stands`, count it in
