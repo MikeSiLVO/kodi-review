@@ -3834,10 +3834,43 @@ class AnswerTests(unittest.TestCase):
             review.cmd_question()
         saved = json.loads(Path(".kodi-review-run/question.json").read_text())
         self.assertEqual(saved, {"kind": "review", "comment": 3, "finding": 1, "asker": "dev",
-                                 "team": True, "quote": "@kodi-review is this intended?"})
+                                 "team": True, "quote": "@kodi-review is this intended?",
+                                 "left": None})
         text = Path(".kodi-review-run/question.md").read_text()
         self.assertIn("Its first comment is your finding", text)
         self.assertLess(text.index("**Minor: Leak**"), text.index("It is freed later."))
+
+    def test_an_author_is_told_how_many_answers_are_left(self):
+        """An author's last three answers say how many are left unless one settles the finding."""
+        bot = "kodi-review[bot]"
+        finding = self.line_comment(1, bot, "**Minor: Leak**\n\nDetail.", "Bot")
+        asked = self.line_comment(30, "me", "It predates this.", reply_to=1)
+        logged = self.line_comment(20, bot, f"{review.LOGGED_MARK}12 -->\nThanks.", "Bot", 1)
+        env = {"COMMENT": "review/30", "FORK_PR": "7", "SOURCE": "reply",
+               "GITHUB_REPOSITORY_OWNER_ID": "5"}
+        for given, team, asker, left in ((0, (), 9, 4), (2, (), 9, 2), (3, (), 9, 1),
+                                         (4, (), 9, 0), (4, ("me",), 9, None), (4, (), 5, None)):
+            said = [self.line_comment(n, bot, "It stands.", "Bot", 1) for n in range(2, 2 + given)]
+            asked["user"]["id"] = asker
+            with mock.patch.object(review, "request", return_value=asked), \
+                    mock.patch.object(review, "paged", return_value=[finding, *said, logged]), \
+                    mock.patch.object(review, "load_facts", return_value={"author": "me"}), \
+                    mock.patch.object(review, "team_people", return_value=set(team)), \
+                    mock.patch.object(review, "review_due", return_value=False), \
+                    mock.patch.dict(os.environ, env):
+                review.cmd_question()
+            saved = json.loads(Path(".kodi-review-run/question.json").read_text())
+            self.assertEqual(saved["left"], left)
+            text = Path(".kodi-review-run/question.md").read_text()
+            self.assertEqual(review.LAST_ANSWER in text, left == 0)
+            shutil.rmtree(".kodi-review-run")
+            note = review.left_note(saved)
+            self.assertEqual(bool(note), left in (0, 1, 2))
+            for result, line in (({"reply": "It stands."}, note),
+                                 ({"reply": "One more place has it.", "fixed": True}, "")):
+                body = self.run_reply(saved, result, "true")[0][0][2]["body"]
+                self.assertEqual(body, result["reply"] + line)
+                shutil.rmtree(".kodi-review-run")
 
     def test_finding_thread_says_when_newer_code_awaits_review(self):
         """A finding thread notes code pushed since the last review only while it is unreviewed."""

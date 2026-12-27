@@ -95,6 +95,10 @@ input through the code at head again before you answer.
   is still there, a withdrawn one was real) or says the finding was never a problem, trace the finding's input through the code at head, then say in
   `reply` whether head has the problem and name the code that shows it. Never say that the finding
   is open again: you cannot reopen it here.
+- When `question.md` says that this is your last answer to the author, the posted answer ends with an
+  added line saying that your next review of new code checks the finding again: do not repeat that in
+  `reply`. Wherever these rules tell you to ask that author for a reply, leave that out here: a reply
+  would get no answer.
 - On an add-on submission, which has an `addon.md`, the review instructions after this section are
   the add-on review's, with no `lib/`. Read these differences into the rules above:
   - Intent never settles a `Serious` finding, or one of any severity about a crash, a hang at

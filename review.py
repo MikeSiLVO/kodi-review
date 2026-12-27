@@ -496,7 +496,13 @@ SETTLED_REPLIES = {"accept": ACCEPTED_REPLY, "withdraw": WITHDRAWN_REPLY,
                    "fixed": f"Fixed in `{{}}`. {RESOLVE_NOTE}"}
 REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
 FINDING_ASK = "@{} if you can share what doesn't look right here, reply and I'll check it again."
-AUTHOR_ANSWERS = 3
+AUTHOR_ANSWERS = 5
+ANSWERS_LEFT = {2: "<sub>I can answer 2 more replies here.</sub>",
+                1: "<sub>I can answer 1 more reply here.</sub>",
+                0: "> [!NOTE]\n> **That was my last answer in this thread.** My next review of new "
+                   "code checks this finding again, and anyone with write access can still ask me "
+                   "here."}
+LAST_ANSWER = "This is your last answer to the author here, and a line under it will say so."
 SUMMARY_ASK = ("@{} if you can share what doesn't look right in [this review]({}), mention "
                "`@kodi-review` in your reply and I'll look into it.")
 SUMMARY_ASK_AUTHOR = ("@{} if you can share what doesn't look right in [this review]({}), reply "
@@ -4515,12 +4521,18 @@ def author_may_reply(comment):
     pr = request("GET", path)
     if comment["user"]["login"] != pr["user"]["login"]:
         return False
-    said = {c["id"]: c for c in paged(f"{path}/comments")
-            if parent in (c["id"], c.get("in_reply_to_id"))
-            and (c.get("user") or {}).get("login") == BOT_LOGIN
-            and not (c.get("body") or "").startswith(LOGGED_MARK)}
+    thread = [c for c in paged(f"{path}/comments") if parent in (c["id"], c.get("in_reply_to_id"))]
+    said = {c["id"]: c for c in thread if (c.get("user") or {}).get("login") == BOT_LOGIN}
     is_open = parent in said and PRIOR_SEVERITY.match(said[parent]["body"])
-    return bool(is_open) and len(said) <= AUTHOR_ANSWERS
+    return bool(is_open) and answers_left(thread) > 0
+
+
+def answers_left(thread):
+    """How many answers an author without write access has left in a finding's thread."""
+    said = [c for c in thread if c.get("in_reply_to_id")
+            and (c.get("user") or {}).get("login") == BOT_LOGIN
+            and not (c.get("body") or "").startswith(LOGGED_MARK)]
+    return max(0, AUTHOR_ANSWERS - len(said))
 
 
 def skin_comments():
@@ -4808,32 +4820,40 @@ def review_due():
 
 
 def cmd_question():
-    """Write question and thread to question.md; ids, asker, team flag, quote to question.json."""
+    """Write question and thread to question.md; ids, asker, answers left to question.json."""
     kind, number = asking_comment()
     if kind == "issue":
-        asked = fetch_comment(f"/repos/{REPO}/issues/comments/{number}")
+        asked, thread = fetch_comment(f"/repos/{REPO}/issues/comments/{number}"), []
         where, finding = "Asked in the main conversation, so leave withdraw and accept empty.", None
     else:
         asked = fetch_comment(f"/repos/{REPO}/pulls/comments/{number}")
-        where, finding = thread_question(asked)
+        thread = question_thread(asked)
+        where, finding = thread_question(asked, thread)
     login = (asked.get("user") or {}).get("login", "ghost")
     question = (asked.get("body") or "").strip()[:QUOTE_LIMIT]
     RUN_DIR.mkdir(exist_ok=True)
     outsider = login == load_facts().get("author") and login not in team_people()
+    left = answers_left(thread) - 1 if outsider and finding and not always_runs(asked) else None
+    if left == 0:
+        where = f"{LAST_ANSWER} {where}"
     who = f"{login}, the pull request's author without write access" if outsider else login
     heading = (f"Reply from {who}, not mentioning you" if os.environ.get("SOURCE") == "reply"
                else f"Comment from {who}, mentioning you")
     (RUN_DIR / "question.md").write_text(f"{heading}:\n\n{question}\n\n{where}\n")
     (RUN_DIR / "question.json").write_text(json.dumps(
         {"kind": kind, "comment": int(number), "finding": finding, "asker": login,
-         "team": not outsider, "quote": first_words(question)}) + "\n")
+         "team": not outsider, "quote": first_words(question), "left": left}) + "\n")
 
 
-def thread_question(asked):
-    """Describe where a thread question was asked, with the thread; return its open finding."""
+def question_thread(asked):
+    """The thread a review comment was asked in, oldest first."""
     top = asked.get("in_reply_to_id") or asked["id"]
-    thread = sorted((c for c in paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments")
-                     if top in (c["id"], c.get("in_reply_to_id"))), key=lambda c: c["created_at"])
+    return sorted((c for c in paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments")
+                   if top in (c["id"], c.get("in_reply_to_id"))), key=lambda c: c["created_at"])
+
+
+def thread_question(asked, thread):
+    """Describe where a thread question was asked, with the thread; return its open finding."""
     finding = opening_finding(thread, asked)
     line = asked.get("line") or asked.get("original_line")
     where = (f"Asked in the thread on {asked.get('path')}, line {line}. "
@@ -4880,7 +4900,9 @@ def reply_texts(result, asked):
     if result.get("withheld") is True or any(
             CREDENTIAL.search(text) for text in (reply, withdraw, accept)):
         return WITHHELD, "", "", True
-    if settling(asked, result) and not can_resolve():
+    if not settling(asked, result):
+        reply += left_note(asked)
+    elif not can_resolve():
         reply = f"{reply}\n\n{RESOLVE_NOTE}"
     return reply, withdraw, accept, False
 
@@ -4973,6 +4995,12 @@ def stays_quiet(asked, result):
     if asked.get("finding"):
         post_reply(asked, os.environ["FORK_PR"], NO_CHECK)
     return True
+
+
+def left_note(asked):
+    """The line under an answer counting what the author has left; empty above two or unlimited."""
+    note = ANSWERS_LEFT.get(asked.get("left"))
+    return f"\n\n{note}" if note else ""
 
 
 def post_settle(asked, pr, text):
