@@ -3,12 +3,13 @@
 import os
 import sys
 
-from review import (CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_RULES, COMMITS_TITLE, CREDENTIAL,
-                    FORMAT_MARKER, FORMATTING_CHECK, MARKER, REPO, WITHHELD, capped, code_unchanged,
-                    comment_anchor, commits_errors, commits_findings, edit_summary, findings_mark,
+from review import (AFTER_COMMITS, CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_LINE,
+                    COMMITS_RULES, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, FORMATTING_CHECK,
+                    MARKER, REPO, WAITING_BOX, WITHHELD, capped, code_unchanged, comment_anchor,
+                    commits_errors, commits_findings, commits_line, edit_summary, findings_mark,
                     finished_summary, format_comments, format_folds, format_marker, hide_summaries,
-                    left_unread, load_format, messages_due, moved_summary, plural,
-                    push_format_due, refreshed_commits, request, tell_relay, unlinked)
+                    left_unread, load_format, messages_due, moved_summary, plural, push_format_due,
+                    refreshed_commits, request, tell_relay, unlinked, with_status_line)
 
 
 def commits_text(facts, head):
@@ -35,14 +36,17 @@ def formatting_text(rows, facts):
 
 
 def refresh_summary(facts, head):
-    """Refresh finished summary's head and commits line if code is kept and no review is due."""
+    """Refresh summary if code is kept and no review is due, else commits line under a wait box."""
     summary = finished_summary() if "rows" in facts else None
     if not summary or not (marker := MARKER.match(summary["body"])) or not marker[1]:
         return
-    if marker[1] != head and (not code_unchanged(marker[1]) or left_unread([summary])
-                              or messages_due(marker[1])):
-        return
-    edit_summary(summary, refreshed_commits(moved_summary(summary["body"], head), facts))
+    body = summary["body"]
+    if marker[1] == head or (code_unchanged(marker[1]) and not left_unread([summary])
+                             and not messages_due(marker[1])):
+        body = refreshed_commits(moved_summary(body, head), facts)
+    elif WAITING_BOX.search(body):
+        body = with_status_line(body, COMMITS_LINE, AFTER_COMMITS, commits_line(facts))
+    edit_summary(summary, body)
 
 
 def post_check(facts, head, earlier, push):

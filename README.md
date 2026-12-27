@@ -70,7 +70,7 @@ In xbmc/xbmc every pull request out of draft gets the commits check when it open
 
 An error holds a Ready to merge verdict until the check passes. A warning never holds the verdict; when the check found no errors, the review summary's Next line ends by naming the warnings as worth a look before merging.
 
-A check nobody asked for posts a comment only when it finds a problem. A later push with different findings posts a new comment and hides the old one; one with the same findings or none edits the last comment in place to name the new head and its commits. Each run also updates the newest summary's Commits check line, its wait and the author's part of its Next line, while that summary's commit is still the head or makes the same changes.
+A check nobody asked for posts a comment only when it finds a problem. A later push with different findings posts a new comment and hides the old one; one with the same findings or none edits the last comment in place to name the new head and its commits. Each run also updates the newest summary's Commits check line, its wait and the author's part of its Next line, while that summary's commit is still the head or makes the same changes. On a summary whose new code waits for a review, only the Commits check line changes.
 
 Once a day, each open pull request out of draft with activity in the last 30 days is checked when its head has no check yet or was checked before the rules last changed. Such a check posts as a push's check would, but a pull request without a commits check comment gets one only for an error.
 
