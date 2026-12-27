@@ -971,7 +971,9 @@ jobs:
               echo LIST-END > .kodi-review-run/candidates.tsv
               {
                 echo "list=true"
-                echo "schema=$(jq -c 'del(.properties.dropped) | .required -= ["dropped"]' \
+                echo "schema=$(jq -c 'del(.properties.dropped) | .required -= ["dropped"]
+                  | .properties.findings.items |= (.required += ["confidence"]
+                    | .properties.confidence = {type: "integer", minimum: 0, maximum: 100})' \
                   "$BOT/schema.json")"
               } >> "$GITHUB_OUTPUT"
             fi

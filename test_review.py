@@ -4921,6 +4921,26 @@ class LedgerTests(unittest.TestCase):
             self.assertNotIn(b"a.cpp:9", ledger)
             self.assertEqual(review.unseal(ledger), self.DROPPED)
 
+    def test_fix_scores_stay_in_the_encrypted_thinking(self):
+        """The score of each fix leaves the result and is printed only for the encrypted file."""
+        finding = {"path": "a.cpp", "line": 3, "severity": "Minor", "title": "T", "problem": "P",
+                   "fix": "F"}
+        output = dict(RESULT, findings=[dict(finding, confidence=40)])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            execution = Path(tmp, "execution.json")
+            execution.write_text(json.dumps([{"type": "result", "structured_output": output}]))
+            with mock.patch.object(sys, "argv", ["review.py", "keep", str(execution)]):
+                review.cmd_keep()
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(json.loads(Path(tmp, "result.json").read_text())["findings"],
+                             [finding])
+            with mock.patch.object(sys, "argv", ["review.py", "thinking", str(execution)]):
+                review.cmd_thinking()
+        self.assertIn('##### result.json\n{"', out.getvalue())
+        self.assertIn('"confidence": 40', out.getvalue())
+
     def test_keep_seals_the_last_usage_reading_for_the_relay(self):
         """The last usage reading with a reset time goes to the relay, sealed and never printed."""
         def event(**week):

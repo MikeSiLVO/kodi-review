@@ -5663,20 +5663,32 @@ def usage_lines(messages):
     return lines + usage_totals(messages, per_turn, first_usage(messages))
 
 
+def last_result(messages):
+    """Return the structured result a run ended with, or None."""
+    found = [m.get("structured_output") for m in messages
+             if isinstance(m, dict) and m.get("type") == "result"]
+    return found[-1] if found else None
+
+
+def drop_scores(result):
+    """Drop the score of each finding's fix, which only the encrypted thinking keeps."""
+    for finding in result.get("findings") or []:
+        finding.pop("confidence", None)
+
+
 def cmd_keep():
-    """Keep result, withheld or queued marker; seal the ledger and the usage reading apart."""
+    """Keep result less fix scores, or withheld or queued marker; seal ledger and usage apart."""
     try:
         messages = json.loads(Path(sys.argv[2]).read_text())
     except (OSError, IndexError, json.JSONDecodeError):
         messages = []
     seal_reading(messages)
-    found = [m.get("structured_output") for m in messages
-             if isinstance(m, dict) and m.get("type") == "result"]
-    result = found[-1] if found else None
+    result = last_result(messages)
     if result is None and out_of_usage(messages):
         result = {"queued": True}
     kept = None
     if isinstance(result, dict):
+        drop_scores(result)
         kept = ledger_entries(result)
         drop_unlisted_fixes(result.get("set_aside") or [])
     text = json.dumps(result, ensure_ascii=False) if result is not None else ""
@@ -6051,8 +6063,11 @@ def thinking_text(messages):
 
 
 def cmd_thinking():
-    """Print thinking, replies, calls, limits used and candidate list, to encrypt before upload."""
-    print(thinking_text(json.loads(Path(sys.argv[2]).read_text())))
+    """Print thinking, replies, calls, limits, whole result and candidate list, to encrypt."""
+    messages = json.loads(Path(sys.argv[2]).read_text())
+    print(thinking_text(messages))
+    if result := last_result(messages):
+        print(f"\n##### result.json\n{json.dumps(result, ensure_ascii=False)}")
     for path in (RUN_DIR / CANDIDATES, RUN_DIR / LIST_ASKED):
         if path.exists():
             print(f"\n##### {path.name}\n{path.read_text(errors='replace')}")
