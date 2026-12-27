@@ -740,8 +740,9 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
 - Nullable returns used without a check: the const overloads of CFileItem::GetVideoInfoTag(),
   GetMusicInfoTag() and GetPictureInfoTag() return null for an item without that tag; the
   non-const ones create it and never return null. [0] on a list that can be empty.
-- A new test that never exercises the scenario it claims, or leaks advanced settings or temp
-  files into other tests.
+- A new test that never exercises the scenario it claims, or leaves state behind that changes the
+  result of other tests (advanced settings, temp files, a changed timeout), also when a failed
+  assertion ends it before its cleanup.
 
 ## Backports
 
@@ -817,8 +818,8 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   the author, such as "your description says Back returns to the previous window" or "the button
   you add opens this dialog a second time", and do not repeat it in `problem`. Leave `old_code` out
   for every other finding: when the wrong line is one this change adds, alters or removes, even if
-  the failure shows in older code, for carried code, which another pull request adds, and when
-  `message` is true.
+  the failure shows in older code, for an older comment, help text or document that was true until
+  this change, for carried code, which another pull request adds, and when `message` is true.
 
 One finding per root cause: report it once, name in `problem` each other place and input you traced
 to that cause, and make `fix` close all of them. That includes an input you met only while checking
