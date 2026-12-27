@@ -39,7 +39,8 @@ These files in `.kodi-review-run/` were prepared for you:
   decision. `at_head` is only on a finding that an answer of yours settled as `fixed` since your last
   review: true when that commit is the head you review. `answers` lists the newest replies in its
   thread, oldest first, up to your last answer there or, when later, to when it was settled;
-  `discussion.md` leaves those out. What a person wrote in them is a claim, as in `discussion.md`.
+  `discussion.md` leaves those out. The ones by `kodi-review` are yours. What a person wrote in them
+  is a claim, as in `discussion.md`.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
   the whole change merges into Kodi 22, as a cherry-pick would: `Merges into Kodi 22 without
@@ -666,8 +667,9 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   if `new.diff` touches its code. The code that fixes it still gets the check any new code gets for
   other problems it causes.
 - Before you write the `problem` of a finding, compare the code at fault with the `fix` of every
-  `prior.json` finding, whatever its `status`. When that code does what one of them asked for,
-  "Each finding" says which sentence `problem` ends with.
+  `prior.json` finding, whatever its `status`, and with each change that your replies in its
+  `answers` ask for. When that code follows one of them, "Each finding" says which sentence
+  `problem` ends with.
 - When you notice that a `prior.json` finding, whatever its `status`, says something about the code
   that is wrong, such as naming an input that never had the problem, correct it in `summary` in one
   sentence that gives the wrong statement and what the code does: the author or another reviewer
@@ -785,10 +787,10 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
   hold, and leave the sentence out when you cannot tell. The problem and its proof rest on nothing
   that is new or changed since that review, whether in `new.diff`, the carried code, the target
   branch, the description, the commit messages, a comment or another pull request. `last-review.md` neither
-  names the problem nor says the part it is in was skipped. When the code at fault does what a
-  `fix` in `prior.json` asked for, and following that `fix` is what causes the problem, end
-  `problem` with exactly "The fix I suggested earlier caused this." and leave the other sentence
-  out.
+  names the problem nor says the part it is in was skipped. When the code at fault does what you
+  asked for earlier, in the `fix` of a `prior.json` finding or as the change to make in one of your
+  replies in its `answers`, and following that is what causes the problem, end `problem` with
+  exactly "The fix I suggested earlier caused this." and leave the other sentence out.
 - `fix`: the concrete change, or what must hold once it is made, checked against the code: follow
   it through every path that reads or writes the state it changes, not only the path the finding is
   about. When it names a place in the code (where a timer starts, a lock is taken, a check returns),
@@ -1034,13 +1036,16 @@ second way.
     none of those texts, read as they are now, makes that promise. It is never so for a problem that this change causes, makes worse or makes newly
     reachable, whatever the texts say. `reason` says that the problem was there before this change
     and that the pull request no longer says it fixes it.
-- `stands`: each `prior.json` finding with `recheck` true that the code at head still has: its
-  `id`; `reason`, one sentence for the person who resolved it saying what in the code still has
-  the problem; and `explained`, true when `discussion.md` shows someone explaining why it was
-  resolved, in its thread or elsewhere. When `explained` is true, `reason` answers that
-  explanation. Leave the finding out of `stands` when the tree, `lib/` or `knowledge.md` confirms
-  an explanation that it is wrong, or when the explanation says the team will merge with it. Count each finding in `stands` as open, at its severity, in `verdict`
-  and `summary`; a `recheck` finding in neither `fixed` nor `stands` stays settled.
+- `stands`: each `prior.json` finding with `recheck` true that the code at head still has: its `id`;
+  `reason`, one sentence for the person who resolved it saying what in the code still has the
+  problem; and `explained`, true when `discussion.md` shows someone explaining why it was resolved,
+  in its thread or elsewhere. When `explained` is true, `reason` answers that explanation. When the
+  code did what you asked for in that finding's `fix` or in one of your replies in its `answers`,
+  `reason` also says that your fix left the case out, such as "the fix I suggested misses paths with
+  one slash". Leave the finding out of `stands` when the tree, `lib/` or `knowledge.md` confirms an
+  explanation that it is wrong, or when the explanation says the team will merge with it. Count each
+  finding in `stands` as open, at its severity, in `verdict` and `summary`; a `recheck` finding in
+  neither `fixed` nor `stands` stays settled.
 - `labels`: names from `label_choices` that this pull request clearly needs; empty when unsure.
   `Wiki: Needed` when it adds or changes something users,
   skinners or add-on authors set or use: a setting, builtin, info label, skin or Python API, a

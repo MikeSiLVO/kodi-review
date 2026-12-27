@@ -674,8 +674,8 @@ TEAM_LABEL = " (team)"
 REVIEW_STATES = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested",
                  "COMMENTED": "commented", "DISMISSED": "dismissed"}
 BUILD_LOGINS = {"jenkins4kodi"}
-PRIOR_LIMIT = 600
-PRIOR_FIX_LIMIT = 1_000
+SETTLED_LIMIT = 600
+REPLY_LIMIT = 6_000
 ANSWERS_KEPT = 6
 SETTLED_KEPT = 2
 REVIEW_ASK = re.compile(r"[\s,:.!]*(?:review\b|$)", re.I)
@@ -2485,15 +2485,15 @@ def graphql(query, **variables):
 
 
 def prior_text(body):
-    """Return a finding's title and problem, without its folding or fix, capped."""
+    """Return a finding's title and problem, without its folding or fix."""
     body = body.replace("<details><summary>Details</summary>", "").replace("</details>", "")
-    return re.sub(r"\n{3,}", "\n\n", body.split("\n\n**Fix:**", 1)[0]).strip()[:PRIOR_LIMIT]
+    return re.sub(r"\n{3,}", "\n\n", body.split("\n\n**Fix:**", 1)[0]).strip()
 
 
 def prior_fix(body):
-    """Return the fix a finding suggested, without its folding or marks, capped."""
+    """Return the fix a finding suggested, without its folding or marks."""
     fix = body.partition("\n\n**Fix:**")[2].replace("</details>", "")
-    return HTML_COMMENT.sub("", fix).strip()[:PRIOR_FIX_LIMIT]
+    return HTML_COMMENT.sub("", fix).strip()
 
 
 def earlier_findings(threads, author=None, author_team=False, reviewed=None):
@@ -2512,7 +2512,8 @@ def earlier_findings(threads, author=None, author_team=False, reviewed=None):
                  "optional": OPTIONAL_FIX in finding,
                  "replied": any(written_by(c, "User") for c in comments[1:])}
         if settled := status in ANSWER_STATUSES:
-            entry["settled"] = comments[0]["body"].split("\n", 1)[0].replace("**", "")[:PRIOR_LIMIT]
+            first = comments[0]["body"].split("\n", 1)[0]
+            entry["settled"] = first.replace("**", "")[:SETTLED_LIMIT]
         if status == "fixed" and reviewed and (comments[0].get("lastEditedAt") or "") > reviewed:
             entry["at_head"] = comments[0]["body"].startswith(FIXED_NOTE.format(head_name()))
         if answers := answered_replies(comments, settled):
@@ -2529,10 +2530,10 @@ def answered_replies(comments, settled):
     times = [c.get("createdAt") or "" for c in talk
              if written_by(c, "Bot") and c["author"]["login"] == BOT_ACTOR]
     last = max([*times, comments[0].get("lastEditedAt") or "" if settled else ""])
-    kept, size = (SETTLED_KEPT, PRIOR_LIMIT) if settled else (ANSWERS_KEPT, PRIOR_FIX_LIMIT)
     return [{"by": (c["author"] or {}).get("login", "ghost"), "at": c.get("createdAt"),
-             "text": HTML_COMMENT.sub("", c["body"]).strip()[:size]}
-            for c in talk if last and (c.get("createdAt") or "") <= last][-kept:]
+             "text": HTML_COMMENT.sub("", c["body"]).strip()[:REPLY_LIMIT]}
+            for c in talk if last and (c.get("createdAt") or "") <= last][
+                -(SETTLED_KEPT if settled else ANSWERS_KEPT):]
 
 
 def thread_finding(thread):

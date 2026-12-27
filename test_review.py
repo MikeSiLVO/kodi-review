@@ -2625,8 +2625,8 @@ class PriorTests(unittest.TestCase):
             return {"databaseId": 12, "body": body, "createdAt": f"2026-01-0{day}T00:00:00Z",
                     "author": {"login": login, "__typename": kind}}
         logged = f"{review.LOGGED_MARK}5 -->\nThanks, logged."
-        talk = [reply(1, "dev", "Fixed for 720p."),
-                reply(2, "kodi-review", "NTSC still fails.", "Bot"),
+        still = "NTSC still fails. " + "x" * 3000 + "\n\n**Fix:** Add NTSC."
+        talk = [reply(1, "dev", "Fixed for 720p."), reply(2, "kodi-review", still, "Bot"),
                 reply(3, "kodi-review", logged, "Bot"), reply(4, "dev", "Now NTSC too.")]
         opened, settled = self.thread("T1", ["kodi-review"]), self.thread(
             "T2", ["kodi-review"], body=review.fold_finding(
@@ -2636,8 +2636,8 @@ class PriorTests(unittest.TestCase):
         settled["comments"]["nodes"] += [*talk, reply(6, "dev", "Is that so?")]
         found = review.earlier_findings([opened, settled])
         self.assertEqual([[(a["by"], a["text"]) for a in f["answers"]] for f in found],
-                         [[("dev", "Fixed for 720p."), ("kodi-review", "NTSC still fails.")],
-                          [("kodi-review", "NTSC still fails."), ("dev", "Now NTSC too.")]])
+                         [[("dev", "Fixed for 720p."), ("kodi-review", still)],
+                          [("kodi-review", still), ("dev", "Now NTSC too.")]])
         self.assertNotIn("settled", found[0])
         self.assertEqual(found[1]["settled"], "Fixed in `abc`.")
         self.assertNotIn("at_head", found[1])
@@ -2655,15 +2655,17 @@ class PriorTests(unittest.TestCase):
             self.assertIs(found[0].get("at_head"), flag, (reviewed, head))
 
     def test_prior_fix(self):
-        """A finding's fix comes without its folding or marks, cut to length, empty without one."""
+        """A finding's problem and fix come whole, the fix without marks, or empty without one."""
         finding = {"severity": "Minor", "title": "T", "problem": "P.", "fix": "Do\n\nit.",
                    "message": True}
         text = review.finding_text(finding)
         for body in (text, review.fold_finding("**Fixed in `a`.**\n\n", text)):
             self.assertEqual(review.prior_fix(body), "Do\n\nit.")
         self.assertEqual(review.prior_fix("**Minor: T**\n\nP."), "")
-        self.assertEqual(len(review.prior_fix(text + "x" * 2 * review.PRIOR_FIX_LIMIT)),
-                         review.PRIOR_FIX_LIMIT)
+        long = "x" * 3000
+        self.assertEqual(review.prior_fix(f"**Minor: T**\n\nP.\n\n**Fix:** {long}"), long)
+        self.assertEqual(review.prior_text(f"**Minor: T**\n\n{long}\n\n**Fix:** Do it."),
+                         f"**Minor: T**\n\n{long}")
 
     def test_post_marks_listed_only(self):
         """Only listed fixed ids get the note and fold their detail; open ones still count."""
