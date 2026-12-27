@@ -1086,7 +1086,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(block(status)[:2], ["**Test builds:** passing",
                                              "**Commits check:** 1 error"])
         text = review.summary_text(RESULT, status, "f" * 40, [], "")
-        self.assertIn("\n\n**Next:** The author applies the formatting patch. "
+        self.assertIn("\n\n**Next:** The formatting patch has to be applied. "
                       "A team member merges it.\n\n---\n\n", text)
         self.assertIn("1 error\n  <details><summary>Commits check findings</summary>\n\n"
                       "  - x\n\n  </details>\n\n"
@@ -1097,25 +1097,26 @@ class FormatTests(unittest.TestCase):
         self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff</sub>"))
 
     def test_next_asks(self):
-        """Next opens with each error's ask, or nothing; warnings alone close it with a note."""
+        """Next opens with each error's ask, found in both wordings; warnings alone close it."""
         merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
         fixup = review.bot_row("Commits", "pr.fixup-commit", "error", "f")
         copied = dict(review.bot_row("Commits", "pr.copied-commit", "error", "c"), count=9)
-        cases = ((self.facts(PATCH), "The author applies the formatting patch. "),
-                 ({"rows": [merge, merge]}, "The author rebases to drop the merge commits. "),
+        cases = ((self.facts(PATCH), "The formatting patch has to be applied. "),
+                 ({"rows": [merge, merge]},
+                  "The merge commits have to be dropped with a rebase. "),
                  ({"rows": [dict(copied, count=1)]},
-                  "The author rebases to drop the copied commit. "),
-                 ({"rows": [copied]}, "The author rebases to drop the copied commits. "),
+                  "The copied commit has to be dropped with a rebase. "),
+                 ({"rows": [copied]}, "The copied commits have to be dropped with a rebase. "),
                  ({"rows": [copied, merge]},
-                  "The author rebases to drop the merge and copied commits. "),
-                 ({"rows": [fixup]}, "The author squashes the fixup commit. "),
-                 ({"rows": [dict(fixup, count=3)]}, "The author squashes the fixup commits. "),
+                  "The merge and copied commits have to be dropped with a rebase. "),
+                 ({"rows": [fixup]}, "The fixup commit has to be squashed. "),
+                 ({"rows": [dict(fixup, count=3)]}, "The fixup commits have to be squashed. "),
                  (dict(self.facts(PATCH), rows=self.facts(PATCH)["rows"] + [merge]),
-                  "The author applies the formatting patch and rebases to drop the merge "
-                  "commit. "),
+                  "The formatting patch has to be applied and the merge commit dropped with a "
+                  "rebase. "),
                  (dict(self.facts(PATCH), rows=self.facts(PATCH)["rows"] + [merge, fixup, fixup]),
-                  "The author applies the formatting patch, rebases to drop the merge commit and "
-                  "squashes the fixup commits. "),
+                  "The formatting patch has to be applied, the merge commit dropped with a rebase "
+                  "and the fixup commits squashed. "),
                  ({"rows": [review.bot_row("Commits", "pr.commit-subject", "warning", "s")]},
                   ""))
         formatted = review.bot_row("Commits", "format.commit", "warning", "c")
@@ -1129,6 +1130,10 @@ class FormatTests(unittest.TestCase):
             self.assertEqual(review.commits_warning_note(facts), note)
         for facts, opening in cases:
             self.assertEqual(review.commits_next(facts), opening)
+        posted = ("The author applies the formatting patch. ",
+                  "The author applies the formatting patch, rebases to drop the merge and copied "
+                  "commits and squashes the fixup commit. ")
+        for opening in [opening for _, opening in cases] + list(posted):
             line = f"- **Next:** {opening}"
             match = review.NEXT_LINE.match(f"{line}Rest")
             self.assertEqual(match and match.end(), len(line))
@@ -1227,7 +1232,7 @@ class FormatTests(unittest.TestCase):
         self.assertIn("- **Test builds:** pending (Jenkins)\n"
                       "- **Commits check:** [1 error](#issuecomment-4)\n"
                       "- **Size:**", failing)
-        self.assertIn("- **Next:** The author rebases to drop the merge commit. A maintainer "
+        self.assertIn("- **Next:** The merge commit has to be dropped with a rebase. A maintainer "
                       "merges.\n", failing)
         self.assertEqual(review.refreshed_commits(failing, self.facts()), clean)
 
@@ -1237,8 +1242,8 @@ class FormatTests(unittest.TestCase):
         clean = review.summary_text(RESULT, status, "f" * 40, [], "")
         merge = review.bot_row("Commits", "pr.merge-commit", "error", "m")
         failing = review.refreshed_commits(clean, {"rows": [merge]})
-        self.assertIn("\n\n**Next:** The author rebases to drop the merge commit. A team member "
-                      "merges it.\n\n---\n\n", failing)
+        self.assertIn("\n\n**Next:** The merge commit has to be dropped with a rebase. A team "
+                      "member merges it.\n\n---\n\n", failing)
         self.assertEqual(review.refreshed_commits(failing, self.facts()), clean)
         subject = review.bot_row("Commits", "pr.commit-subject", "warning", "s")
         warned = review.refreshed_commits(clean, {"rows": [subject], "posted": "#issuecomment-5"})
@@ -7064,7 +7069,8 @@ class RefreshTests(unittest.TestCase):
         assert failing is not None
         self.assertIn("- **Commits check:** [1 error and 1 warning](https://github.com/"
                       f"{review.REPO}/pull/7#issuecomment-6)\n- **Size:**", failing)
-        self.assertIn("- **Next:** The author rebases to drop the merge commit. Merge it.", failing)
+        self.assertIn("- **Next:** The merge commit has to be dropped with a rebase. Merge it.",
+                      failing)
         unknown = {"user": {"type": "Bot"},
                    "body": f"<!-- kodi-review format sha={'b' * 40} findings=0123456789ab -->"}
         for kept in (self.kept(body, dict(pr, draft=True), builds),

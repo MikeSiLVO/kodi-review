@@ -259,8 +259,11 @@ MERGEABLE_WAIT = 3
 AUTHOR_ASK = (r"(?:applies the formatting patch(?: above)?"
               r"|rebases to drop the (?:merge|copied|merge and copied) commits?"
               r"|squashes the fixup commits?)")
+COMMITS_ASK = (r"(?:formatting patch|(?:merge|copied|merge and copied|fixup) commits?)"
+               r"(?: ha(?:s|ve) to be)? (?:applied|dropped with a rebase|squashed)")
 NEXT_LINE = re.compile(rf"^(- )?\*\*Next:\*\* (?:The author {AUTHOR_ASK}"
-                       rf"(?:(?:, | and ){AUTHOR_ASK})*\. )?", re.M)
+                       rf"(?:(?:, | and ){AUTHOR_ASK})*\. "
+                       rf"|The {COMMITS_ASK}(?:(?:, | and )the {COMMITS_ASK})*\. )?", re.M)
 ADDON_READY = "No rule breaches or serious problems found"
 ADDON_READY_NEW = "No new rule breaches or serious problems found"
 READY_JOINS = {"Ready to merge": " once ", ADDON_READY: "; merge once ",
@@ -270,7 +273,7 @@ READY_HEADING = re.compile(rf"^### ({'|'.join(READY_JOINS)})(?:(?: once|; merge 
 VERDICT_HEADING = re.compile(r"^### (.+?)(?: · (\d+) problems? \(([^)]*)\))?$", re.M)
 CLEAN_LEAD = r"No (?:blocking problems|problems found in this change)\."
 BUILD_LEAD = "The test builds fail on this pull request's code."
-BUILD_NEXT = "The author fixes the build break. "
+BUILD_NEXT = "The build break has to be fixed. "
 ABI = re.compile(r'<backwards-compatibility abi="(?P<value>[\d.]+)"')
 ADDON_VERSION = re.compile(r'<addon id="[\w.]+" version="(?P<value>[\d.]+)"')
 BINARY_MIN = re.compile(r'#define ADDON_(?P<key>(?:GLOBAL|INSTANCE)_VERSION_\w+?)_MIN\s+'
@@ -3070,11 +3073,16 @@ def commits_next(facts):
     merges = sum(r["count"] for r in facts.get("rows") or [] if r["rule"] == "pr.merge-commit")
     copies = sum(r["count"] for r in facts.get("rows") or [] if r["rule"] == "pr.copied-commit")
     fixups = sum(r["count"] for r in facts.get("rows") or [] if r["rule"] == "pr.fixup-commit")
-    asks = ["applies the formatting patch"] * ("format.head" in rules)
+    asks = [("formatting patch", "applied")] * ("format.head" in rules)
     if kinds := ["merge"] * bool(merges) + ["copied"] * bool(copies):
-        asks.append(f"rebases to drop the {joined(kinds)} commit{'s' * (merges + copies > 1)}")
-    asks += [f"squashes the fixup commit{'s' if fixups > 1 else ''}"] * bool(fixups)
-    return f"The author {joined(asks)}. " if asks else ""
+        asks.append((f"{joined(kinds)} commit{'s' * (merges + copies > 1)}",
+                     "dropped with a rebase"))
+    asks += [(f"fixup commit{'s' * (fixups > 1)}", "squashed")] * bool(fixups)
+    if not asks:
+        return ""
+    (what, done), *rest = asks
+    first = f"{what} {'have' if what.endswith('s') else 'has'} to be {done}"
+    return f"The {joined([first] + [f'the {what} {done}' for what, done in rest])}. "
 
 
 def commits_warning_note(facts):

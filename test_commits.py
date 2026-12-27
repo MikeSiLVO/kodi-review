@@ -239,8 +239,8 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/5"))
         self.assertIn("### Ready to merge once the commits check passes\n", body)
         self.assertIn(f"- **Commits check:** [1 error](https://github.com/{review.REPO}/pull/7"
-                      "#issuecomment-8)\n- **Next:** The author rebases to drop the merge commit. "
-                      "A maintainer merges.\n", body)
+                      "#issuecomment-8)\n- **Next:** The merge commit has to be dropped with a "
+                      "rebase. A maintainer merges.\n", body)
         self.assertEqual(self.refresh(facts("pr.merge-commit"), "b" * 40), [])
         self.assertEqual(self.refresh({"error": "x"}, HEAD), [])
 
