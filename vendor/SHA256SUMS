@@ -1,4 +1,4 @@
 2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094  bubblewrap_0.9.0-1ubuntu0.3_amd64.deb
 46e854289b6b1c97e28be5d9293bea61e8633d00d6a65d9513f019c7232696fe  socat_1.8.0.0-4ubuntu0.1_amd64.deb
 0871dd64bfd2e230a8ed6d05edcd94add024f8449f973a19dfec53708917ffc8  kdk/lxml-6.2.1-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl
-d5ef66c5b558d3f71f1cb320a2bc8ca542cdda66956d6b8f8623ddb0226986d8  kdk/kdk-3.6.0+bfcd730-py3-none-any.whl
+ba90b0de04d0422af946febf4f95cb5b37cf2f8669df815261f8cf492a759e3e  kdk/kdk-3.6.0+ff7a380-py3-none-any.whl
