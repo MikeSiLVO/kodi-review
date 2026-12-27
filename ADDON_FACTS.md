@@ -26,6 +26,7 @@ Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts and 
 - verified: view ids differ per skin. `Container.SetViewMode(id)` with an id the current skin's window lacks saves view 0 for that path, which falls back to a list view or any view, over the view the user picked. Kodi already stores the user's own view per path, window and skin, so a plugin setting holding a view id adds nothing and breaks on every other skin. | at: xbmc/windows/GUIMediaWindow.cpp:464-476@Piers, xbmc/view/GUIViewControl.cpp:69-85, 271-280@Piers, xbmc/view/GUIViewState.cpp:535-547@Piers
 - unverified: control ids 13000-13099 in a Python dialog's XML can equal the dialog's own window id and crash Kodi with a stack overflow.
 - unverified: `datetime.strptime` can raise `TypeError: 'NoneType' object is not callable` after its first use in a Kodi session; `time.strptime` or `fromisoformat` avoid it.
+- verified: a header value with a character outside Latin-1, such as a curly quote or a Cyrillic letter pasted with a key, raises `UnicodeEncodeError` when `requests` or `urllib.request` sends it. That is a `ValueError`, not a `RequestException`, `URLError` or `OSError`, so a handler for those misses it. | check: a key or token the user types goes into a header only after a check or inside a handler that catches `ValueError` | at: Lib/http/client.py:putheader@Python 3.14, run with requests 2.32.5
 
 ## JSON-RPC
 
