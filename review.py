@@ -4170,7 +4170,9 @@ def unchanged_own_mark(reviewed, left):
 
 def skip_held(summaries, wait):
     """Skip review of a push that waits, its start shown in the summary unless a note has it."""
-    show_wait(summaries, wait_text(wait, asks=not room_at(summaries)))
+    # the summary's own box may be what names a time set before the push
+    if wait != "true":
+        show_wait(summaries, wait_text(wait, asks=not room_at(summaries)))
     skip_run(DRAFT_STATE if wait == "draft" else "The review starts once the pushes settle.")
 
 

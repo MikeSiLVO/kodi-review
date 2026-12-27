@@ -5682,6 +5682,20 @@ class FollowUpTests(unittest.TestCase):
                 review.skip_held([done] * count, LONGER)
             self.assertEqual(review.START_NOW in shown.call_args.args[1], asks, count)
 
+    def test_a_push_keeps_the_box_of_a_wait_set_before_it(self):
+        """A push on a review already held to a time edits nothing; another wait shows its box."""
+        now = datetime.now(timezone.utc).isoformat()
+        limit = review.LIMIT_WAIT.format(place="pull request", count=2, time="14:52",
+                                         day="December 25", until="2026-12-25T14:52:00Z")
+        body = f"<!-- kodi-review sha={'a' * 40} -->\n### Fine\n\n> [!NOTE]\n> {limit}\n\nOK."
+        for wait, edits in (("true", 0), (LONGER, 1)):
+            with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                    mock.patch.object(review, "request") as request, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}), \
+                    self.assertRaises(SystemExit):
+                review.skip_held([{"id": 1, "created_at": now, "body": body}], wait)
+            self.assertEqual(request.call_count, edits, wait)
+
     def test_code_unchanged_ignores_a_rebase_only(self):
         """Same edits at new line numbers count as unchanged; an edit, error or no commit do not."""
         def patch(start, line):
