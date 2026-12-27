@@ -594,7 +594,13 @@ another by the member names the problem with this input, and calls the problem o
 can wait for a follow-up; and no `(team)` entry after the one that leaves the problem for later
 asks for the fix in this pull request. The problem goes in `summary`, in one sentence that gives
 the input, what users see and that the member, by login, left the problem for later, where it does
-not change `verdict` or `kodi22`. A result worse than the member describes does not leave here.
+not change `verdict` or `kodi22`. Check whether a change of one or two lines would stop that result
+and keep what this pull request fixes. If one does, proven with the checks on a suggested fix under
+"Each finding" and "Prove each one", add one sentence that names it, such as "Taking the lock only
+for existing windows would avoid it.": the member may have expected a larger change. It states the
+change and asks nobody to make it, and `next_step` leaves it out. Without such a change, say
+nothing about a fix.
+A result worse than the member describes does not leave here.
 This exit never settles a `prior.json` finding.
 
 ### Severity of a finding
@@ -854,7 +860,8 @@ hold.
   there are no blocking problems or no other blocking problems: the reader is left to guess which problems do not block. Add a sentence only when it
   settles something still open: a point in the discussion that the code disproves or now settles,
   or that is a preference and no defect, with the reason, a part you skipped that the verdict
-  depends on, a break or a problem left for later that "Summary only" sends here, another input or place of an open finding or of a
+  depends on, a break or a problem left for later that "Summary only" sends here, the small change that
+  "Summary only" has you name for the latter, another input or place of an open finding or of a
   fixed `Minor` one that "Already reported" sends here, a stated side effect that "Never report" sends here, or a wrong
   statement in an earlier finding that "Re-reviews" has you correct. With `carried`, never write
   that the carried commits are another pull request's or reviewed elsewhere; the posted summary adds
