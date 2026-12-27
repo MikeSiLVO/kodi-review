@@ -817,12 +817,35 @@ class PrepTests(unittest.TestCase):
             text = addon.addon_facts_text(result, "omega", tree, ["script.test/icon.png"],
                                           {"piers": False})
         self.assertIn("- Target: omega, Kodi 21 (Omega), Python 3.8", text)
+        self.assertIn("- Kodi's source in kodi/: not fetched", text)
         self.assertIn("- Update of version 1.1.0 on omega", text)
         self.assertIn("- Newer branch piers, Kodi 22 (Piers): has no copy, so its Kodi gets this "
                       "one", text)
         self.assertIn("- xbmc.service: service.py", text)
         self.assertIn("- xbmc.python 3.0.1", text)
         self.assertIn("Left out of full.diff (1):\n- script.test/icon.png", text)
+
+    def test_kodi_source(self):
+        """Kodi's branch for the release goes in kodi/ and is named; a failure names nothing."""
+        def tree(repo, sha, paths, target, dropped):
+            """Stand in for the unpacked tree of Kodi's branch."""
+            self.assertEqual((repo, paths, dropped), ("xbmc/xbmc", ["xbmc"], ("xbmc",)))
+            (target / "xbmc").mkdir(parents=True)
+            (target / "xbmc" / "a.cpp").write_text(sha)
+        for release, branch in (("omega", "Omega"), ("q", "master")):
+            with tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(addon, "RUN_DIR", Path(tmp) / "run"), \
+                    mock.patch.object(addon, "git_tree", side_effect=tree), \
+                    mock.patch.object(addon, "request",
+                                      return_value={"commit": {"sha": "c" * 40}}) as asked:
+                addon.RUN_DIR.mkdir()
+                named = addon.fetch_kodi(release, Path(tmp))
+                self.assertEqual((addon.RUN_DIR / "kodi/xbmc/a.cpp").read_text(), "c" * 40)
+            self.assertEqual(asked.call_args.args[1], f"/repos/xbmc/xbmc/branches/{branch}")
+            self.assertEqual(named, f"branch {branch} at {'c' * 12}")
+        for error in (urllib.error.URLError("down"), skin.SkinError("too large")):
+            with mock.patch.object(addon, "request", side_effect=error):
+                self.assertEqual(addon.fetch_kodi("omega", Path("s")), "")
 
     def test_skin_submissions(self):
         """Open repo-skins pull requests are listed for named skins only; none named, no lookup."""

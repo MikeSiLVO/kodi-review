@@ -82,6 +82,7 @@ BROWSER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, lik
                  "Chrome/130.0 Safari/537.36")
 RELEASE_TITLE = re.compile(r"\[([^\]\s@]+)(?:@([a-z]+))?\] v?(\S+)")
 SKINS_REPO = "xbmc/repo-skins"
+KODI_REPO = "xbmc/xbmc"
 SKIN_ID = re.compile(r"\bskin\.[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*")
 PULL_CHECK = "Pull request"
 LINK_CHECK = "Links"
@@ -984,6 +985,7 @@ def addon_facts_text(result, branch, head_tree, dropped, copies, skins=(), users
     lines = [f"# {info['name'] or folder} ({result['id']}) {result['version']}", "",
              f"- Target: {target}",
              f"- Provider: {result.get('provider') or 'not given'}",
+             f"- Kodi's source in kodi/: {result.get('kodi') or 'not fetched'}",
              copy_line(result, branch)]
     lines += [f"- Newer branch {name}, {RELEASES.get(name, name)}: " + (
               "has its own copy" if own else "has no copy, so its Kodi gets this one")
@@ -1026,6 +1028,19 @@ def checks_text(result):
     return "\n".join(lines) + "\n"
 
 
+def fetch_kodi(release, scratch):
+    """Fetch Kodi's xbmc/ folder for a release into kodi/; name its commit, empty on a failure."""
+    branch = "master" if release == "q" else release.capitalize()
+    try:
+        sha = request("GET", f"/repos/{KODI_REPO}/branches/{branch}")["commit"]["sha"]
+        git_tree(KODI_REPO, sha, ["xbmc"], scratch / "kodi", ("xbmc",))
+        shutil.move(scratch / "kodi", RUN_DIR / "kodi")
+    except (SkinError, subprocess.CalledProcessError, OSError) as err:
+        print(f"No Kodi source: {err!r}")
+        return ""
+    return f"branch {branch} at {sha[:12]}"
+
+
 def review_facts():
     """Return the add-on facts a run reads; full reviews and answers get the code quality ones."""
     text = FACTS_FILE.read_text()
@@ -1035,7 +1050,7 @@ def review_facts():
 
 
 def cmd_prep():
-    """Write the review's add-on inputs: addon.md, full.diff, checks.md, new errors, knowledge."""
+    """Write add-on review inputs: addon.md, full.diff, checks.md, new errors, knowledge, kodi/."""
     folder, target = os.environ["ADDON_FOLDER"], os.environ["BASE_REF"]
     head, branch = os.environ["HEAD_SHA"], checked_release(target)
     base = release_base(os.environ["BASE_SHA"], folder, target)
@@ -1070,6 +1085,7 @@ def cmd_prep():
     raw.unlink()
     (RUN_DIR / "full.diff").write_text(diff)
     skins = skin_submissions(f"{pull_words()}\n{diff}")
+    result["kodi"] = fetch_kodi(branch, scratch)
     (RUN_DIR / "addon.md").write_text(
         addon_facts_text(result, branch, head_tree, dropped, copies, skins,
                          dependents(index, result["id"], branch)))

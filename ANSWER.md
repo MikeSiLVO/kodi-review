@@ -104,7 +104,8 @@ input through the code at head again before you answer.
   `reply`. Wherever these rules tell you to ask that author for a reply, leave that out here: a reply
   would get no answer.
 - On an add-on submission, which has an `addon.md`, the review instructions after this section are
-  the add-on review's, with no `lib/`. Read these differences into the rules above:
+  the add-on review's, and Kodi's source in `kodi/` stands in for `lib/`: where the rules above name
+  `lib/`, read `kodi/`. Read these differences into them:
   - Intent never settles a `Serious` finding, or one of any severity about a crash, a hang at
     shutdown, data loss, a security hole or a breach of the Add-on rules, wherever it is stated. For
     a breach, when an asker with write access grants the add-on an exception to the rule in words,
