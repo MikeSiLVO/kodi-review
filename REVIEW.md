@@ -421,7 +421,7 @@ only when the code proves it.
   from a name.
 - You have no network access. Never claim from memory that a tag, version, release or commit
   exists or does not; only the tree and the files prepared for you count.
-- A suggested fix must change the outcome, keep earlier fixes working, compile against the real
+- A suggested fix must change the outcome, keep earlier fixes working (except one that "Each finding" has you take out again because it caused the problem), compile against the real
   signatures, and leave every input outside the bug's case behaving as before. An input that the
   same cause already sends to the same wrong result is inside that case, even when you met it only
   while checking the fix: never narrow the fix to leave such an input as it is, make the fix cover
@@ -847,6 +847,20 @@ comment that this case stays as it is, then replying to the finding. `summary` a
 not ask for the large change either. The size of a fix only shapes `fix`: it never drops a candidate and never lowers a
 severity, so the `fix` of a `Moderate` or `Serious` finding always says what to change or what must
 hold.
+
+The author decides how far the pull request reaches. When a `Minor` finding has `old_code` and every
+change that closes it goes into a file the pull request does not otherwise change, `fix` starts with
+"Optional." and says what stays wrong, what closing it takes and how the author can leave it, as for a
+large change, however small the change is. When it is small, give it
+after them, with a snippet only where the rules on snippets under "Each finding" allow one, and
+`next_step` names both ways: that change, or the sentence in the description.
+
+When `problem` ends with "The fix I suggested earlier caused this.", look first at taking the code
+of that earlier fix out again. `fix` opens with that when both hold: the finding the earlier fix
+was for is `Minor`; and the pull request changes each file that holds the earlier fix's code for
+nothing else, and no other code of this change relies on it. `fix` then gives the sentence for the description that says the
+earlier finding's case is wanted as it is, and names the change that would complete the code as the
+second way.
 
 ## The rest of the result
 

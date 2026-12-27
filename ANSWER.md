@@ -57,9 +57,11 @@ input through the code at head again before you answer.
     dispute rests on a statement that the input never arrives, say that you could not confirm that
     statement, and tell an asker with write access that the finding closes when they reply that the
     team will merge with the problem anyway. When the author without write access wants to keep the
-    reported behavior or leave it for later, also say how the finding can close. When a line in the
+    reported behavior, leave it for later or keep the pull request from growing, or when following
+    your own earlier fix caused the problem, whoever asks, also say how the finding can close, the way that adds
+    least to the pull request first. When a line in the
     description could settle it under the grounds for that asker, say what the line has to state and
-    ask for a reply here once it is in. When that author wants this and neither such a line nor the "No longer promised" ground could settle the finding, say that merging with the problem
+    ask for a reply here once it is in. When that author wants one of these three things and neither such a line nor the "No longer promised" ground could settle the finding, say that merging with the problem
     is the team's decision.
 
   No other finding can be settled here; for one, say in the reply whether it still stands.
