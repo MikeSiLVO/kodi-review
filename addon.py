@@ -19,18 +19,18 @@ from datetime import date
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from review import (CREDENTIAL, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments, bot_row,
-                    clear_checks, diff_sections, joined, paged, pull_comments, pull_mark, request,
-                    show_check, unlinked)
+from review import (CREDENTIAL, RELEASES, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments,
+                    bot_row, clear_checks, diff_sections, joined, paged, pull_comments, pull_mark,
+                    request, show_check, unlinked)
 from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, INDEX_RETRY_PAUSES, REPORT_LIMIT,
                   SECTION_ICONS, SEVERITY_WORDS, USER_AGENT, OutOfScope, SkinError, check_public,
                   check_sandbox, code, commits_checked, compared, existing, feedback_line,
-                  fetch_index, findings, fold, git_tree, kdk_link, nice, plain, plural, problems,
-                  report_rows, rerun_edits, run_kdk, run_link, sandbox_command, severity_section,
-                  skin_part, verdict)
+                  fetch_index, findings, fold, git_tree, kdk_link, new_sections, nice, plain,
+                  plural, problems, report_rows, rerun_edits, run_kdk, run_link, sandbox_command,
+                  skin_part, spot, verdict)
 
-RELEASES = {"matrix": "Kodi 19 (Matrix)", "nexus": "Kodi 20 (Nexus)",
-            "omega": "Kodi 21 (Omega)", "piers": "Kodi 22 (Piers)", "q": "Kodi 23 (Q)"}
+# what a pull request to a branch of no release is checked for
+CURRENT_RELEASE = "omega"
 ADDON_WORDS = {"title": "Add-on check", "noun": "add-on", "releases": RELEASES, "listed": True}
 BOT_RULES = {"pr.one-addon": "One add-on folder per pull request",
              "pr.single-commit": "One commit per add-on update",
@@ -50,6 +50,9 @@ BOT_RULES = {"pr.one-addon": "One add-on folder per pull request",
 MERGE_NOTES = {"addon.new-submitter": ("New submitter", " Check with the earlier submitter first."),
                "addon.provider-changed": ("Provider name", ""),
                "addon.mark-removed": ("Marked broken", " Check that the reason no longer holds.")}
+# only errors that stop the whole submission, not one part of the add-on
+FRONT_RULES = ("pr.base-branch", "pr.wrong-repo", "addon.missing", "addon.parse",
+               "addon.version-not-higher", "deps.unavailable", "deps.version-unavailable")
 OLD_RELEASES = ("gotham", "helix", "isengard", "jarvis", "krypton", "leia")
 PREFIX_REPOS = {"plugin": "repo-plugins", "script": "repo-scripts", "service": "repo-scripts",
                 "context": "repo-scripts", "screensaver": "repo-scripts",
@@ -115,6 +118,21 @@ def changed_places(files):
     names = [f["filename"] for f in files]
     return sorted({n.split("/")[0] for n in names if "/" in n}), sorted(n for n in names
                                                                          if "/" not in n)
+
+
+def checked_release(target):
+    """Return the release a target branch's add-ons are checked for, the current one if none."""
+    return target if target in RELEASES else CURRENT_RELEASE
+
+
+def target_rows(target):
+    """Flag a target branch that no Kodi release installs add-ons from."""
+    if target in RELEASES:
+        return []
+    return [bot_row(PULL_CHECK, "pr.base-branch", "error",
+                    f"The pull request targets '{target}', which no Kodi release installs from; "
+                    f"start again from a release branch, '{next(iter(RELEASES))}' or newer, and "
+                    f"target that branch; the code review starts then")]
 
 
 def names_release(text, addon, branch):
@@ -237,7 +255,7 @@ def version_above(version, other, scratch):
 def older_branch_rows(meta, folder, version, scratch, pulls):
     """Flag open pull requests to older branches with the same folder tree or version not below."""
     names = list(RELEASES)
-    branch = meta["base"]["ref"]
+    branch = checked_release(meta["base"]["ref"])
     older = names[:names.index(branch)]
     others = [p for p in pulls
               if p["base"]["ref"] in older and p["number"] != meta["number"]
@@ -564,6 +582,11 @@ def base_copy(base, folder, branch, scratch, index):
     return None
 
 
+def release_base(base, folder, target):
+    """Return the commit to read the released copy at: the base, or the current release's head."""
+    return base if target in RELEASES else held_copy(folder, CURRENT_RELEASE) or base
+
+
 def held_copy(folder, branch):
     """Return the branch's head commit when it holds the add-on folder, else None."""
     try:
@@ -655,27 +678,24 @@ def check_addon_pr(scratch):
 
 
 def check_pull(scratch, meta, base, files, commits):
-    """Check a pull request and the first add-on it changes, against the copy its branch serves."""
-    head, branch = meta["head"]["sha"], meta["base"]["ref"]
-    if branch in OLD_RELEASES:
-        raise OutOfScope(f"the pull request targets {branch}; the add-on check covers "
+    """Check a pull request and the first add-on it changes, against the copy users get now."""
+    head, target = meta["head"]["sha"], meta["base"]["ref"]
+    if target in OLD_RELEASES:
+        raise OutOfScope(f"the pull request targets {target}; the add-on check covers "
                          + joined(list(RELEASES.values())))
+    branch = checked_release(target)
     folders, loose = changed_places(files)
-    facts: dict[str, Any] = {"key": f"sha={pull_mark(head, branch)}", "head": head, "base": base,
-                             "branch": branch,
-                             "pull": commit_rows(commits, folders, loose) + repo_rows(folders),
+    facts: dict[str, Any] = {"key": f"sha={pull_mark(head, target)}", "head": head, "base": base,
+                             "branch": target,
+                             "pull": target_rows(target) + commit_rows(commits, folders, loose)
+                                     + repo_rows(folders),
                              "addons": []}
-    if branch not in RELEASES:
-        facts["pull"].insert(0, bot_row(PULL_CHECK, "pr.base-branch", "error",
-                                        f"The pull request targets {branch}, not the branch of a "
-                                        f"Kodi release: {joined(list(RELEASES.values()))}"))
-        return facts
     index = scratch / "index"
     fetch_indexes(index)
     against = base
     for folder in [f for f in folders if not f.startswith(".")][:1]:
         (index / "copies.json").write_text(json.dumps(own_copies(folder, branch)))
-        copy = base_copy(base, folder, branch, scratch, index)
+        copy = base_copy(release_base(base, folder, target), folder, branch, scratch, index)
         head_tree = scratch / "head" / folder
         if not addon_tree(head, folder, head_tree, index):
             if copy and not copy.older:
@@ -751,13 +771,12 @@ def cmd_check():
 def pull_part(facts, rules):
     """Format the pull request's own findings when no add-on folder was checked."""
     rows = facts["pull"]
-    kinds = problems(rows)
+    result = with_front_box({"new": True, "version": "", "rows": rows})
     into = RELEASES.get(facts["branch"], plain(facts["branch"]))
-    parts = [f"**{ADDON_WORDS['title']}** · the pull request into {into}",
-             verdict({"new": True, "version": ""}, rows, [], [], 0, ADDON_WORDS["noun"])]
-    parts += [part for severity in SEVERITY_WORDS
-              if (part := severity_section(kinds, severity, rules, None, set()))]
-    return "\n\n".join(parts)
+    return "\n\n".join([
+        f"**{ADDON_WORDS['title']}** · the pull request into {into}",
+        verdict(result, rows, [], [], 0, ADDON_WORDS["noun"]), *result.get("sections", []),
+        *new_sections(problems(result["rows"]), result, rules, None, set())])
 
 
 def footer(facts):
@@ -769,6 +788,24 @@ def footer(facts):
             f"{feedback_line(rows)}</sub>")
 
 
+def front_rows(rows):
+    """Return the new errors to fix before any other, in the order of their rules."""
+    found = [r for r in rows if r["rule"] in FRONT_RULES
+             and r["status"] == "new" and r["severity"] == "error"]
+    return sorted(found, key=lambda r: FRONT_RULES.index(r["rule"]))
+
+
+def with_front_box(result):
+    """Move the errors to fix before any other out of the findings into a red box."""
+    if not (front := front_rows(result["rows"])):
+        return result
+    lines = [f"> - {f'{place}: ' if (place := spot(r)) else ''}{nice(r['message'])}."
+             for r in front]
+    lead = f"> **Fix {'these' if len(front) > 1 else 'this'} first.**"
+    return {**result, "front": front, "rows": [r for r in result["rows"] if r not in front],
+            "sections": ["\n".join(["> [!CAUTION]", lead, ">", *lines])]}
+
+
 def with_merge_section(result):
     """Move what only whoever merges can act on out of the findings into one open section."""
     moved = [r for r in result["rows"] if r["rule"] in MERGE_NOTES]
@@ -777,7 +814,8 @@ def with_merge_section(result):
     notes = [(MERGE_NOTES[r["rule"]], nice(r["message"])) for r in moved]
     lines = "\n".join(f"- **{label}:** {message}.{ask}" for (label, ask), message in notes)
     return {**result, "rows": [r for r in result["rows"] if r not in moved],
-            "sections": [fold(f"{SECTION_ICONS['info']} <b>Before merging</b>", lines, True, True)]}
+            "sections": [*result.get("sections", []),
+                         fold(f"{SECTION_ICONS['info']} <b>Before merging</b>", lines, True, True)]}
 
 
 def addon_text(facts):
@@ -791,9 +829,9 @@ def addon_text(facts):
             return f"**{title}** · not checked: the pull request changes no add-on folder."
         return f"{pull_part(facts, rules)}\n\n{footer(facts)}"
     room = COMMENT_LIMIT // len(facts["addons"])
-    parts = [skin_part(with_merge_section(
-                           {**result, "branch": facts["branch"],
-                            "rows": result["rows"] + (facts["pull"] if i == 0 else [])}),
+    parts = [skin_part(with_merge_section(with_front_box(
+                           {**result, "branch": checked_release(facts["branch"]),
+                            "rows": result["rows"] + (facts["pull"] if i == 0 else [])})),
                        rules, room, facts.get("run", ""), ADDON_WORDS)
              for i, result in enumerate(facts["addons"])]
     return "\n\n".join([*parts, footer(facts)])
@@ -998,8 +1036,9 @@ def review_facts():
 
 def cmd_prep():
     """Write the review's add-on inputs: addon.md, full.diff, checks.md, new errors, knowledge."""
-    folder, branch = os.environ["ADDON_FOLDER"], os.environ["BASE_REF"]
-    head, base = os.environ["HEAD_SHA"], os.environ["BASE_SHA"]
+    folder, target = os.environ["ADDON_FOLDER"], os.environ["BASE_REF"]
+    head, branch = os.environ["HEAD_SHA"], checked_release(target)
+    base = release_base(os.environ["BASE_SHA"], folder, target)
     scratch = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "addon"
     RUN_DIR.mkdir(exist_ok=True)
     (RUN_DIR / "knowledge.md").write_text(review_facts())

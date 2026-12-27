@@ -722,6 +722,11 @@ class PostTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"COMMENT": env}):
                 done = skin.rerun_edits({"key": "sha=abc@piers", **facts}, body(*kinds), last)
             self.assertEqual(done, edits, (kinds, env, facts))
+        boxed = f"{last}\n\n> [!CAUTION]\n> **Fix this first.**\n>\n> - `a` is missing."
+        with mock.patch.dict(os.environ, {"COMMENT": ""}):
+            for text, before, edits in ((boxed, last, False), (boxed, boxed, True),
+                                        (last, boxed, True)):
+                self.assertEqual(skin.rerun_edits({"key": "sha=abc@piers"}, text, before), edits)
 
     def test_out_of_scope_posts_only_when_asked(self):
         """A pull request the check doesn't cover gets a reason when asked, nothing on a push."""

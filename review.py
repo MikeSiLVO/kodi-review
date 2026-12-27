@@ -106,6 +106,8 @@ MERGE_FOLD = re.compile(r"<b>Before merging</b></summary>\n(.*?)</details>", re.
 MERGE_NOTE = re.compile(r"^- \*\*([^*:]+):\*\* ", re.M)
 ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins",
                "MikeSiLVO/repo-plugins")
+RELEASES = {"matrix": "Kodi 19 (Matrix)", "nexus": "Kodi 20 (Nexus)",
+            "omega": "Kodi 21 (Omega)", "piers": "Kodi 22 (Piers)", "q": "Kodi 23 (Q)"}
 AUTO_REVIEW_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc", "xbmc/repo-scripts", "MikeSiLVO/repo-scripts",
                      "xbmc/repo-plugins", "MikeSiLVO/repo-plugins")
 WEBLATE = "weblate"
@@ -4499,6 +4501,8 @@ def addon_wait(pr, checks):
         return "The pull request is closed or a draft."
     if author.get("type") == "Bot" or author.get("login") == WEBLATE:
         return "A bot opened the pull request."
+    if pr["base"]["ref"] not in RELEASES:
+        return "The pull request targets no branch the add-on review covers."
     marker = ADDON_MARKER.match(checks[-1]["body"]) if checks else None
     if not marker or marker[2] != pull_mark(pr["head"]["sha"], pr["base"]["ref"]):
         return "The add-on check of this commit isn't posted yet."
@@ -4741,11 +4745,28 @@ def refuse_formatted():
                f"The commits check of `{head[:12]}` is already posted: {same[-1]['html_url']}")
 
 
-def refuse_reviewed(comment):
-    """Refuse a review ask a later summary answers, or a needless core one not from the owner."""
-    summaries = summary_comments()
+def refuse_review(comment, asked):
+    """Refuse a review ask on a branch it doesn't cover, or a plain one that nothing calls for."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
-    head = pr["head"]["sha"]
+    if REPO in ADDON_REPOS:
+        refuse_target(pr["base"]["ref"])
+    if asked == "review":
+        refuse_reviewed(comment, pr)
+
+
+def refuse_target(target):
+    """Refuse an add-on review on a branch of no Kodi release it covers."""
+    if target not in RELEASES:
+        first, *_, last = RELEASES.values()
+        refuse(f"target {target}",
+               f"I only review add-ons submitted to the branch of a release from {first} to "
+               f"{last}, and this one targets `{target}`. The review starts on its own once it's "
+               "on one of those.")
+
+
+def refuse_reviewed(comment, pr):
+    """Refuse a review ask a later summary answers, or a needless core one not from the owner."""
+    summaries, head = summary_comments(), pr["head"]["sha"]
     if (reviewed_sha(summaries) == head
             and summaries[-1]["created_at"] >= comment["created_at"]):
         refuse(f"reviewed sha={head}",
@@ -4824,8 +4845,8 @@ def cmd_trigger():
     refuse_unneeded(comment, asked, reply)
     if mode == "refuse":
         sys.exit("Refused by the relay, but this run finds nothing to refuse.")
-    if asked == "review" and os.environ.get("FORCE") != "1":
-        refuse_reviewed(comment)
+    if asked in ("review", "full") and os.environ.get("FORCE") != "1":
+        refuse_review(comment, asked)
     if mode in ("review", "answer"):
         check_limits(comment, asked)
     if asked in ("help", "status"):

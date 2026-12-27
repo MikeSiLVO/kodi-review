@@ -3249,11 +3249,28 @@ class TriggerTests(unittest.TestCase):
                     mock.patch.object(review, "refuse", side_effect=SystemExit) as refuse, \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}), \
                     contextlib.suppress(SystemExit):
-                review.refuse_reviewed(ask)
+                review.refuse_reviewed(ask, pr)
             case = (repo, asker, sha[:1], same, draft)
             self.assertEqual(refuse.called, refusal is not None, case)
             if refusal:
                 self.assertIn(refusal, refuse.call_args.args[1], case)
+
+    def test_an_addon_on_no_release_branch_gets_no_review(self):
+        """Any review ask there is refused by naming the branch; other repos and asks aren't."""
+        for repo, body, base, refused in (
+                ("xbmc/repo-scripts", "@kodi-review", "master", True),
+                ("xbmc/repo-scripts", "@kodi-review full", "leia", True),
+                ("xbmc/repo-scripts", "@kodi-review", "omega", False),
+                ("xbmc/repo-scripts", "@kodi-review why?", "master", False),
+                ("xbmc/xbmc", "@kodi-review", "master", False)):
+            mode = "answer" if "why" in body else "review"
+            with mock.patch.object(review, "REPO", repo):
+                calls, code = self.run_trigger(self.comment(body), base=base, mode=mode,
+                                               full="full" in body)
+            self.assertEqual(f"this one targets `{base}`" in str(code), refused, (repo, body, base))
+            self.assertEqual(code is None, not refused, (repo, body, base))
+            posted = ("POST", f"/repos/{repo}/issues/7/comments") in calls
+            self.assertEqual(posted, refused, (repo, body, base))
 
     def test_review_ask_is_held_by_the_daily_limit(self):
         """In an auto review repo the daily limit holds a review ask; force skips it."""
@@ -7725,8 +7742,10 @@ class AddonReviewTests(unittest.TestCase):
             return review.open_claims(7)
 
     def test_an_automatic_review_waits_for_the_check_not_its_fixes(self):
-        """A check with errors lets it run; no check of the head, a draft, close or bot don't."""
+        """Errors let it run; no check, a wrong branch, a draft, a closed pull or a bot don't."""
+        master = self.pr(base={"ref": "master"})
         cases = [(self.pr(), [self.check()], False), (self.pr(), [], True),
+                 (master, [self.check(mark="a" * 40 + "@master")], True),
                  (self.pr(), [self.check(mark="b" * 40 + "@omega")], True),
                  (self.pr(draft=True), [self.check()], True),
                  (self.pr(state="closed"), [self.check()], True),

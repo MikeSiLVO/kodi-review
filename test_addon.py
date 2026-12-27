@@ -413,6 +413,48 @@ class BaseCopyTests(unittest.TestCase):
         self.assertNotIn("nexus", " ".join(asked))
 
 
+class TargetTests(unittest.TestCase):
+    """The release and copy a pull request is checked against, by its target branch."""
+
+    def check(self, target, held=None):
+        """Check a one-commit submission, asserting it ran for Omega; return its facts and base."""
+        meta = {"number": 7, "title": "[script.test] 1.2.0", "head": {"sha": "h" * 40},
+                "base": {"ref": target}, "user": {"login": "dev"}}
+        result = {**ADDON, "base_facts": None, "from_branch": None, "rows": [], "all": [],
+                  "there": [], "new": True, "release": "omega", "folder": "script.test"}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "index").mkdir()
+            with mock.patch.object(addon, "REPO", "xbmc/repo-scripts"), \
+                    mock.patch.object(addon, "fetch_indexes"), \
+                    mock.patch.object(addon, "own_copies", return_value={}) as copies, \
+                    mock.patch.object(addon, "held_copy", return_value=held), \
+                    mock.patch.object(addon, "base_copy", return_value=None) as base, \
+                    mock.patch.object(addon, "addon_tree", return_value=True), \
+                    mock.patch.object(addon, "metadata_links", return_value=[]), \
+                    mock.patch.object(addon, "provider_rows", return_value=[]), \
+                    mock.patch.object(addon, "paged", return_value=[]), \
+                    mock.patch.object(addon, "commits_checked", return_value="x"), \
+                    mock.patch.object(addon, "addon_result", return_value=result) as run:
+                facts = addon.check_pull(Path(tmp), meta, "base", [
+                    {"filename": "script.test/addon.xml"}], [commit("[script.test] 1.2.0")])
+        self.assertEqual({run.call_args.args[3], copies.call_args.args[1], base.call_args.args[2]},
+                         {"omega"})
+        return facts, base.call_args.args[0]
+
+    def test_checked_for_the_current_release(self):
+        """The add-on is still checked, against the current release's copy, and the target named."""
+        facts, base = self.check("master", held="omega-head")
+        self.assertEqual(rules(facts["pull"]), ["pr.base-branch"])
+        self.assertEqual((facts["key"], base), (f"sha={'h' * 40}@master", "omega-head"))
+        self.assertEqual(len(facts["addons"]), 1)
+        self.assertEqual(self.check("master")[1], "base")
+
+    def test_release_branch(self):
+        """A release branch is checked for its own release, against the copy at the base."""
+        facts, base = self.check("omega", held="omega-head")
+        self.assertEqual((facts["pull"], base), ([], "base"))
+
+
 class IndexTests(unittest.TestCase):
     """Add-on indexes fetched from the Kodi mirror."""
 
@@ -562,8 +604,33 @@ class RenderTests(unittest.TestCase):
                                "The pull request targets master, not a Kodi release branch")
         text = addon.addon_text(facts(branch="master", addons=[], pull=[target]))
         self.assertTrue(text.startswith("**Add-on check** · the pull request into master\n\n"
-                                        "1 error."))
+                                        "1 error.\n\n> [!CAUTION]\n> **Fix this first.**\n>\n"
+                                        "> - The pull request targets master"))
         self.assertIn("no add-on checked", text)
+
+    def test_front_box(self):
+        """New errors that stop the submission go in a box, the rest stay; the count holds all."""
+        broken = [kdk_row("py.syntax", "error", f"{n}.py does not parse", f"{n}.py")
+                  for n in range(5)]
+        rows = [*broken, kdk_row("addon.schema", "error", "bad element"),
+                kdk_row("deps.unavailable", "error", "'script.x' is not in the repository"),
+                kdk_row("py.syntax", "hint", "old.py needs a newer Python"),
+                {**kdk_row("addon.missing", "error", "gone"), "status": "fixed"}]
+        target = addon.target_rows("master")
+        checked = facts(branch="master", pull=target)
+        checked["addons"][0].update(rows=rows, new=True)
+        text = addon.addon_text(checked)
+        head, box, rest = text.split("\n\n", 4)[1], text.split("\n\n")[2], text.split("\n\n", 3)[3]
+        self.assertTrue(head.startswith("8 errors and 1 hint."), head)
+        self.assertEqual([line.split(" ")[2] for line in box.splitlines()[3:]],
+                         ["The", "`addon.xml`"])
+        self.assertIn("> - `addon.xml` line 3: `script.x` is not in the repository.", box)
+        self.assertIn("targets `master`, which no Kodi release installs from; start again from a "
+                      "release branch, `matrix` or newer, and target that branch", box)
+        self.assertIn("🔴 <b>6 other errors, 2 kinds</b>", rest)
+        self.assertNotIn("script.x", rest)
+        self.assertIn("⚪ <b>1 hint, 1 kind</b>", rest)
+        self.assertIsNone(re.search("CAUTION", addon.addon_text(facts())))
 
     def test_reference_follows_the_message(self):
         """A finding's reference sits after its message, outside code, where it gets linked."""

@@ -731,12 +731,15 @@ def where(rows):
     return text + (f" and {rest} more" if rest > 0 else "")
 
 
+def spot(row):
+    """Format the file a row was found in and its line, or an empty string without a file."""
+    return code(row["file"]) + (f" line {row['line']}" if row["line"] else "")
+
+
 def example(kind, rows):
     """Format a kind's rule id, one place it was found at and that place's message."""
-    first = rows[0]
-    where_found = code(first["file"]) + (f" line {first['line']}" if first["line"] else "")
-    message = tidy(kind[0], first["message"])
-    return f"{code(kind[1] or kind[0])} · for example {where_found}: {code(message)}"
+    message = tidy(kind[0], rows[0]["message"])
+    return f"{code(kind[1] or kind[0])} · for example {spot(rows[0])}: {code(message)}"
 
 
 def finding_table(kind, rows, rows_shown=None):
@@ -782,8 +785,7 @@ def kind_list(kind, rows, rules, muted=False):
     rule = code(kind[1] or kind[0])
     lines = []
     for row in sorted(rows, key=lambda r: (r["file"], r["line"])):
-        place = where([row]) if row.get("files") else (
-            code(row["file"]) + (f" line {row['line']}" if row["line"] else ""))
+        place = where([row]) if row.get("files") else spot(row)
         see = f" · {row['see']}" if row.get("see") else ""
         lines.append(f"- {rule} · {place + ': ' if place else ''}"
                      f"{code(tidy(kind[0], row['message']))}{see}")
@@ -895,6 +897,15 @@ def headline(result, words):
     return f"**{words['title']}** · {code(result['id'])} {plain(result['version'])}{compared}"
 
 
+def new_sections(kinds, result, rules, rows_shown, bare):
+    """Format new findings as one section per severity, "other" ones where the box has some too."""
+    boxed = {r["severity"] for r in result.get("front", [])}
+    new = "" if result["new"] else "new "
+    return [part for severity in SEVERITY_WORDS
+            if (part := severity_section(kinds, severity, rules, rows_shown, bare,
+                                         f"other {new}" if severity in boxed else new))]
+
+
 def skin_body(result, rules, rows_shown, bare, words=SKIN_WORDS):
     """Format one skin's or add-on's part, some tables left out; return it with its kinds."""
     new = [r for r in result["rows"] if r["status"] == "new"]
@@ -905,18 +916,16 @@ def skin_body(result, rules, rows_shown, bare, words=SKIN_WORDS):
     listed = result.get("there") if words.get("listed") else None
     kinds, muted_kinds, there_kinds = problems(new), problems(muted), problems(listed or [])
     detail = f": {joined(by_severity(listed))}" if listed else ""
+    front = result.get("front", [])
     parts = [headline(result, words),
-             verdict(result, new, muted, fixed,
+             verdict(result, front + new, muted, fixed,
                      count(listed) if listed else sum(n for _, n, _ in there), words["noun"],
                      detail)]
     if result.get("raised"):
         parts.append("Kodi repo findings that block a submission count as errors.")
     parts += [f"> {nice(notice)}" for notice in result["notices"]]
     parts += result.get("sections", [])
-    for severity in SEVERITY_WORDS:
-        prefix = "" if result["new"] else "new "
-        if part := severity_section(kinds, severity, rules, rows_shown, bare, prefix):
-            parts.append(part)
+    parts += new_sections(kinds, result, rules, rows_shown, bare)
     if fixed:
         parts.append(fold(f"{SECTION_ICONS['fixed']} <b>{count(fixed)} fixed</b>",
                           digest(digest_of(fixed), rules)))
@@ -1040,10 +1049,12 @@ def cmd_render():
 
 
 def problem_counts(text):
-    """Count a posted check's errors and warnings by section and kind, muted and fixed left out."""
+    """Count a posted check's errors and warnings by kind or box line, muted and fixed left out."""
     counts, icon = Counter(), None
     for line in text.splitlines():
-        if section := SECTION_LINE.search(line):
+        if line.startswith("> - "):
+            counts["box", line] += 1
+        elif section := SECTION_LINE.search(line):
             icon = section[1]
         elif icon in (SECTION_ICONS["error"], SECTION_ICONS["warning"]) and (
                 kind := KIND_LINE.match(line)):
