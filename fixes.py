@@ -1,4 +1,4 @@
-"""Fixes: a second look at the fixes a review suggests, before the review is posted."""
+"""Fixes: a second look at the fixes a review or an answer suggests, before it is posted."""
 
 import json
 import os
@@ -11,6 +11,7 @@ from review import RUN_DIR, load_prior
 TEXT_FILE = re.compile(r"\.(?:md|po)$")
 TEXT_TITLE = re.compile(r"\b(?:comments?|commit message|description|docs?|documentation|help text"
                         r"|spelling|typos?)\b", re.I)
+FINDING_TEXT = re.compile(r"\*\*(\w+): (.*?)\*\*\s*(.*)", re.S)
 ASKED, CHANGED = "fixes.json", "changed-fixes.json"
 
 
@@ -36,18 +37,46 @@ def numbered(result):
             for number, finding in enumerate(result.get("findings") or [], 1)]
 
 
+def asked_about():
+    """Return the earlier finding the answered comment is about, or {}."""
+    comment = load(RUN_DIR / "question.json").get("finding")
+    return next((earlier for earlier in load_prior()
+                 if comment and earlier.get("comment") == comment), {})
+
+
+def replied(result):
+    """Return an answer's fix as one finding with the text it goes under, or none without a fix."""
+    fix, about = (result.get("fix") or "").strip(), asked_about()
+    if not fix:
+        return []
+    text = FINDING_TEXT.match(about.get("finding") or "")
+    severity, title, problem = text.groups() if text else ("", "", "")
+    finding = {"id": 1, "path": about.get("path") or "conversation", "line": about.get("line"),
+               "severity": severity, "title": title, "problem": problem,
+               "message": about.get("message", False), "reply": result["reply"], "fix": fix}
+    return [{**finding, "check": needs_check(finding)}]
+
+
+def suggested(result):
+    """Return the findings whose fixes a review or an answer suggests, numbered from 1."""
+    return replied(result) if "reply" in result else numbered(result)
+
+
 def still_open(result):
-    """Return the earlier findings a review leaves open, each with the fix it suggested."""
-    settled = {*(result.get("fixed") or []),
-               *(entry.get("id") for entry in result.get("withdrawn") or [])}
-    stands = {entry.get("id") for entry in result.get("stands") or []}
+    """Return the earlier findings left open, the one answered aside, each with its fix."""
+    if "reply" in result:
+        settled, stands = {asked_about().get("id")}, set()
+    else:
+        settled = {*(result.get("fixed") or []),
+                   *(entry.get("id") for entry in result.get("withdrawn") or [])}
+        stands = {entry.get("id") for entry in result.get("stands") or []}
     return [{"finding": earlier["finding"], "fix": earlier["fix"]} for earlier in load_prior()
             if earlier["id"] in stands
             or earlier["status"] == "open" and earlier["id"] not in settled]
 
 
 def answer_schema(ids):
-    """Return the schema of the check's answer, one entry for each fix to check."""
+    """Return the schema of the check's result, one entry for each fix to check."""
     entry = {"type": "object", "additionalProperties": False,
              "required": ["finding", "checked", "works"],
              "properties": {"finding": {"type": "integer", "enum": ids},
@@ -60,9 +89,9 @@ def answer_schema(ids):
 
 
 def cmd_ask():
-    """Write fixes.json and the answer's schema as a step output, if a fix is to be checked."""
+    """Write fixes.json and the check's schema as a step output, if a fix is to be checked."""
     result = load(RUN_DIR / "result.json")
-    findings = numbered(result)
+    findings = suggested(result)
     ids = [finding["id"] for finding in findings if finding["check"]]
     if not ids:
         return
@@ -95,15 +124,17 @@ def cmd_settle():
 
 
 def cmd_apply():
-    """Put the changed fixes, and the next step that goes with them, into the review's result."""
+    """Put the changed fixes, and the next step that goes with them, into the run's result."""
     path, change = RUN_DIR / "result.json", load(RUN_DIR / CHANGED)
     result, fixes = load(path), change.get("fixes") or {}
-    findings = {str(finding["id"]) for finding in numbered(result) if finding["check"]}
+    findings = {str(finding["id"]) for finding in suggested(result) if finding["check"]}
     if not fixes or not findings.issuperset(fixes):
         return
     for number, fix in fixes.items():
-        result["findings"][int(number) - 1]["fix"] = fix
-    result["next_step"] = change.get("next_step") or result.get("next_step")
+        part = result if "reply" in result else result["findings"][int(number) - 1]
+        part["fix"] = fix
+    if change.get("next_step"):
+        result["next_step"] = change["next_step"]
     path.write_text(json.dumps(result, ensure_ascii=False))
 
 

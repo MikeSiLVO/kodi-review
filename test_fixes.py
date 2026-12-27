@@ -99,6 +99,53 @@ class FixesTests(unittest.TestCase):
         self.assertEqual(json.loads((self.dir / "fixes.json").read_text())["earlier"],
                          [{"finding": "open", "fix": "f"}, {"finding": "stays", "fix": "f"}])
 
+    ANSWER = {"reply": "One case still fails.", "fix": "Lock it.", "withdraw": "", "accept": "",
+              "fixed": False, "acknowledge": False, "praise": False}
+    PRIOR = [{"id": "t1", "comment": 11, "status": "open", "path": "a.cpp", "line": 7,
+              "finding": "**Minor: Race**\n\nTwo threads.", "fix": "old", "message": False},
+             {"id": "t2", "comment": 12, "status": "open", "path": "b.cpp", "line": 9,
+              "finding": "**Minor: Leak**\n\nNever freed.", "fix": "free it", "message": False}]
+
+    def replied(self, about, *entries, **answer):
+        """Ask about the sample answer, settle its check and return the answer's new result."""
+        self.write("prior.json", self.PRIOR)
+        self.write("question.json", {"finding": about})
+        self.write("result.json", self.ANSWER | answer)
+        with mock.patch.object(review, "RUN_DIR", self.dir):
+            fixes.cmd_ask()
+            self.write("result.json", {"fixes": list(entries)})
+            fixes.cmd_settle()
+            self.write("result.json", self.ANSWER | answer)
+            fixes.cmd_apply()
+        return json.loads((self.dir / "result.json").read_text())
+
+    def test_the_fix_of_an_answer_is_checked_with_its_finding(self):
+        """An answer's fix goes along with its finding and reply, other open findings beside it."""
+        fails = {"finding": 1, "checked": "c", "works": False, "fix": "Lock both."}
+        self.assertEqual(self.replied(11, fails), self.ANSWER | {"fix": "Lock both."})
+        asked = json.loads((self.dir / "fixes.json").read_text())
+        self.assertEqual(asked["findings"], [
+            {"id": 1, "path": "a.cpp", "line": 7, "severity": "Minor", "title": "Race",
+             "problem": "Two threads.", "message": False, "reply": "One case still fails.",
+             "fix": "Lock it.", "check": True}])
+        self.assertEqual(asked["earlier"],
+                         [{"finding": "**Minor: Leak**\n\nNever freed.", "fix": "free it"}])
+
+    def test_the_fix_of_an_answer_outside_a_thread_is_checked(self):
+        """An answer in the conversation has no finding, and its fix is checked all the same."""
+        works = {"finding": 1, "checked": "c", "works": True}
+        self.assertEqual(self.replied(None, works), self.ANSWER)
+        asked = json.loads((self.dir / "fixes.json").read_text())
+        self.assertEqual([(f["path"], f["problem"], f["check"]) for f in asked["findings"]],
+                         [("conversation", "", True)])
+        self.assertEqual(len(asked["earlier"]), 2)
+
+    def test_an_answer_without_a_fix_asks_nothing(self):
+        """An answer that suggests no change to the code goes out unchecked."""
+        self.assertEqual(self.replied(11, fix=" "), self.ANSWER | {"fix": " "})
+        self.assertFalse((self.dir / "fixes.json").exists())
+        self.assertEqual(self.outputs(), {})
+
     def test_nothing_to_check_asks_nothing(self):
         """A review with no fix to check, no findings or no readable result starts no check."""
         for result in ({"findings": [finding("Minor", "small", title="Typo")]}, {"findings": []},

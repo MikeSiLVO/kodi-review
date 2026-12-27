@@ -4918,9 +4918,15 @@ def reply_result():
     return result if isinstance(result, dict) else {}
 
 
+def answer_text(result):
+    """Return an answer's reply with its fix under it, either one alone when the other is empty."""
+    reply, fix = ((result.get(part) or "").strip() for part in ("reply", "fix"))
+    return "\n\n".join(filter(None, (reply, fix and f"**Fix:** {fix}")))
+
+
 def reply_texts(result, asked):
     """Return the reply, withdrawal and acceptance to post, and whether a credential leaked."""
-    reply = unlinked((result.get("reply") or "").strip()) or NO_ANSWER
+    reply = unlinked(answer_text(result)) or NO_ANSWER
     withdraw = unlinked((result.get("withdraw") or "").strip())
     accept = unlinked((result.get("accept") or "").strip())
     if result.get("withheld") is True or any(
@@ -5043,7 +5049,7 @@ def cmd_reply():
     if not asked.get("team", True):
         result.pop("accept", None)
     pr = os.environ["FORK_PR"]
-    empty = not (result.get("reply") or "").strip()
+    empty = not answer_text(result)
     settles = settling(asked, result)
     if empty and not settles and stays_quiet(asked, result):
         return

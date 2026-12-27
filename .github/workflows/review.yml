@@ -1141,7 +1141,7 @@ jobs:
         run: |
           python3 "$BOT/review.py" keep "$EXECUTION_FILE"
           if [ -f .kodi-review-run/reading.enc ]; then echo "reading=true" >> "$GITHUB_OUTPUT"; fi
-          if [ "$MODE" = review ] && [ -z "$FOLDER$REPLAY_SHA" ]; then
+          if [[ "$MODE" =~ ^(review|answer)$ ]] && [ -z "$FOLDER$REPLAY_SHA" ]; then
             python3 "$BOT/fixes.py" ask || echo "::warning::The fixes go out unchecked"
           fi
 
@@ -1155,6 +1155,7 @@ jobs:
           retention-days: 3
           path: |
             .kodi-review-run/fixes.json
+            .kodi-review-run/question.md
             .kodi-review-run/pr.json
             .kodi-review-run/full.diff
             .kodi-review-run/target.diff

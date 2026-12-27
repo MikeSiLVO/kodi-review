@@ -4033,12 +4033,19 @@ class AnswerTests(unittest.TestCase):
                 shutil.rmtree(".kodi-review-run")
 
     def test_a_fix_that_fails_leaves_the_finding_open(self):
-        """An answer that names what still goes wrong is posted and changes no finding."""
+        """An answer that names what still goes wrong goes out with its fix; no finding changes."""
         asked = {"kind": "review", "comment": 3, "finding": 1, "asker": "dev", "quote": "q"}
-        calls, _ = self.run_reply(asked, {"reply": "NTSC still fails.", "withdraw": "",
-                                          "accept": "", "fixed": False, "acknowledge": False})
-        self.assertEqual(calls, [("POST", f"/repos/{review.REPO}/pulls/7/comments/3/replies",
-                                  {"body": "NTSC still fails."})])
+        still = {"withdraw": "", "accept": "", "fixed": False, "acknowledge": False}
+        for reply, fix, body in (
+                ("NTSC still fails.", "", "NTSC still fails."),
+                ("NTSC still fails.", "Check the rate.\n",
+                 "NTSC still fails.\n\n**Fix:** Check the rate."),
+                ("", "Check the rate.", "**Fix:** Check the rate.")):
+            with self.subTest(reply=reply, fix=fix):
+                calls, _ = self.run_reply(asked, still | {"reply": reply, "fix": fix})
+                self.assertEqual(calls, [
+                    ("POST", f"/repos/{review.REPO}/pulls/7/comments/3/replies", {"body": body})])
+                shutil.rmtree(".kodi-review-run")
 
     def test_settled_finding_queues_its_thread(self):
         """With a token that may resolve, the reply drops the close note and queues the thread."""

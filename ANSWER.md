@@ -53,16 +53,18 @@ input through the code at head again before you answer.
     decision, not a reason the finding is wrong. Set `accept` to the decision in one sentence and
     leave `reply` empty, even when the comment asks something else.
   - Otherwise say why the finding stands. Say which parts of the dispute the code bears out, such as
-    that the case is narrow, that the base behaves the same or that the fix is large. When the
-    dispute rests on a statement that the input never arrives, say that you could not confirm that
-    statement, and tell an asker with write access that the finding closes when they reply that the
+    that the case is narrow, that the base behaves the same or that the fix the finding suggests is
+    large. When the dispute rests on a statement that the input never arrives, say that you could
+    not confirm that statement, and tell an asker with write access that the finding closes when they reply that the
     team will merge with the problem anyway. When the author without write access wants to keep the
     reported behavior, leave it for later or keep the pull request from growing, or when following
-    your own earlier fix caused the problem, whoever asks, also say how the finding can close, the way that adds
-    least to the pull request first. When a line in the
-    description could settle it under the grounds for that asker, say what the line has to state and
-    ask for a reply here once it is in. When that author wants one of these three things and neither such a line nor the "No longer promised" ground could settle the finding, say that merging with the problem
-    is the team's decision.
+    your own earlier fix caused the problem, whoever asks, also say how the finding can close, the
+    way that adds least to the pull request first; a way that changes the code goes in `fix`, and
+    this order holds within `reply` and within `fix`. When a line in the description could settle it
+    under the grounds for that asker, say what the line has to state and ask for a reply here once
+    it is in. When that author wants one of these three things and neither such a line nor the "No
+    longer promised" ground could settle the finding, say that merging with the problem is the
+    team's decision.
 
   No other finding can be settled here; for one, say in the reply whether it still stands.
 - When the comment says the finding that `question.md` names is fixed, in any words, or asks you to
@@ -83,8 +85,8 @@ input through the code at head again before you answer.
     keep the finding open changes nothing here. When that input or place would be a `Moderate` or
     `Serious` problem by itself, the next item applies instead.
   - The change is in head, and head still has the problem for one: leave `fixed` false. Say in
-    `reply` which input still goes wrong, the code that shows it and what would close it, and name
-    the cases the change did fix.
+    `reply` which input still goes wrong and the code that shows it, and name the cases the change
+    did fix. `fix` says what would close it.
   - The change the comment describes is not in head, and head still has the problem: leave `fixed`
     false, and say in `reply` that the commit `question.md` names as head doesn't have it yet.
   - The comment says the fix is in another pull request: leave `fixed` false, and say in `reply` that
@@ -117,17 +119,30 @@ input through the code at head again before you answer.
   coming, says how an already settled finding was fixed or names you in passing. Set `acknowledge`
   to true and leave `reply` empty; when it thanks or praises you, set `praise` to true as well. A
   dispute or a question in it gets an answer as above.
-- Lead with the answer, then give the detail and the fix the asker needs to act on it. A short code
-  block is welcome when it shows the fix. No greeting, no restating the question, no offer of more
-  help.
+- Lead with the answer, then give the detail the asker needs. No greeting, no restating the
+  question, no offer of more help.
+- Every change to the pull request's code that you suggest goes in `fix`, never in `reply`, with all
+  there is to say about it: where it goes, its cost, its limits, how to test it. `fix` follows the
+  rules that the review instructions give for the `fix` of a finding, except that on your last
+  answer to the author it never asks for a reply, also when it starts with "Optional.". It is
+  posted under `reply` after the word "Fix:", so start it with a sentence, not with code.
+  - Another check may replace `fix` before it is posted, so `reply` has to stay true whatever `fix`
+    ends up saying: say there what goes wrong, never what the change is or that one follows. When the comment only
+    asks how to fix something, `reply` says in one sentence what goes wrong now.
+  - Two ways to close a finding that both change code stand in `fix`, the one that adds least
+    first. Wording for the description, a commit message or a code comment goes in `reply`, unless
+    it is right only together with the change in `fix` or is the author's other way in a `fix` that
+    starts with "Optional."; then it goes in `fix`.
+  - When the asker proposes a change, say in `reply` whether it works and why. `fix` then holds only
+    what has to differ from it.
 - Present a suspected root cause as a guess with a concrete way to test it. A finding never rests
   on a guess.
 
-Return `reply`, with `withdraw` and `accept` as empty strings unless you settle the finding that
-way, and `fixed` false unless you checked its fix and it holds. Never set more than one of
-`withdraw`, `accept` and `fixed`. `acknowledge` is false except for a comment that asks nothing,
-and always false when you set one of those three or write a `reply`. `praise` is false unless
-`acknowledge` is true.
+Return `reply`, with `fix` as an empty string when you suggest no change to the code, `withdraw` and
+`accept` as empty strings unless you settle the finding that way, and `fixed` false unless you
+checked its fix and it holds. Never set more than one of `withdraw`, `accept` and `fixed`.
+`acknowledge` is false except for a comment that asks nothing, and always false when you set one of
+those three or write a `reply` or `fix`. `praise` is false unless `acknowledge` is true.
 
 ---
 

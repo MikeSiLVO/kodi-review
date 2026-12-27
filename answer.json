@@ -1,9 +1,10 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["reply", "withdraw", "accept", "fixed", "acknowledge", "praise"],
+  "required": ["reply", "fix", "withdraw", "accept", "fixed", "acknowledge", "praise"],
   "properties": {
     "reply": {"type": "string", "maxLength": 6000},
+    "fix": {"type": "string", "maxLength": 4000},
     "withdraw": {"type": "string", "maxLength": 300},
     "accept": {"type": "string", "maxLength": 300},
     "fixed": {"type": "boolean"},
