@@ -6934,14 +6934,23 @@ class RefreshTests(unittest.TestCase):
             self.assertIn(f"### Ready to merge{waits}\n", review.refreshed_masters(
                 old, {"original": None, "masters": [master]}))
 
-    def test_named_masters_change_the_backport_files(self):
-        """Master PRs named by people, not bots, that change a backport's files are carried."""
+    def test_named_masters_are_carried(self):
+        """Master PRs people, not bots, name count when half their lines in shared files match."""
+        def changed(path, *lines):
+            """Return a changed file that adds some lines and a brace."""
+            return {"filename": path, "patch": "@@ -1 +1 @@\n" + "\n".join(
+                f"+{line}" for line in (*lines, "}"))}
+        ours = [changed("a.cpp", "int one;", "int  two;", "int three;")]
         pr = {"number": 31171, "title": "[Piers] Fix pool", "body": "Backport of #31066"}
         comments = {"issues": [{"user": {"type": "User"}, "body": "Also #31207 and #31300."},
                                {"user": {"type": "Bot"}, "body": "See #31301."}],
-                    "pulls": [{"user": {"type": "User"}, "body": "Docs in #31066, #31302"}]}
-        files = {"31207": [{"filename": "a.cpp"}], "31300": [{"filename": "b.cpp"}]}
-        bases = {"31207": "master", "31300": "master", "31302": "Piers"}
+                    "pulls": [{"user": {"type": "User"},
+                               "body": "Docs in #31066, #31302, next to #31303"}]}
+        files = {"31207": [changed("a.cpp", "int one;", "int two;", "int four;", "int five;"),
+                           changed("c.cpp", "int six;", "int seven;")],
+                 "31300": [changed("b.cpp", "int one;")],
+                 "31303": [changed("a.cpp", "int one;", "int four;", "int five;")]}
+        bases = {"31207": "master", "31300": "master", "31302": "Piers", "31303": "master"}
 
         def paged(path):
             parts = path.split("/")
@@ -6953,7 +6962,7 @@ class RefreshTests(unittest.TestCase):
         with mock.patch.object(review, "paged", side_effect=paged), \
                 mock.patch.object(review, "request", side_effect=request), \
                 mock.patch.dict(os.environ, {"COMMENTS_FILE": ""}):
-            found = review.named_masters(pr, [{"filename": "a.cpp"}], {"number": 31066})
+            found = review.named_masters(pr, ours, {"number": 31066})
         self.assertEqual([m["number"] for m in found], [31207])
 
     def test_a_lost_label_adds_the_line_and_the_wait_before_a_backport(self):

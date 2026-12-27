@@ -2105,6 +2105,19 @@ def differing_files(ours, theirs):
     return sorted(name for name in a.keys() | b.keys() if a.get(name) != b.get(name))
 
 
+def patch_lines(files):
+    """Return the lines some files add or remove as (file, line) pairs, bar very short ones."""
+    return {(f["filename"], " ".join(line.split())) for f in files
+            for line in normalized_patch(f).splitlines() if len(line[1:].strip()) > 2}
+
+
+def carries(ours, theirs):
+    """Whether a pull request has half or more of another's changed lines in files they share."""
+    paths = {f["filename"] for f in ours}
+    lines = patch_lines(f for f in theirs if f["filename"] in paths)
+    return bool(lines) and 2 * len(lines & patch_lines(ours)) >= len(lines)
+
+
 def find_original(pr):
     """Find the master pull request a backport copies, or None."""
     text = f"{pr['title']}\n{pr['body'] or ''}"
@@ -2168,12 +2181,11 @@ def carried_masters(pr, files, original):
 
 
 def named_masters(pr, files, original):
-    """Return other master PRs a backport's text or people's comments name that change its files."""
+    """Return other master PRs a backport's text or people's comments name and that it carries."""
     texts = [pr["title"], pr["body"] or ""] + [
         c["body"] or "" for c in upstream_comments(pr["number"])
         if (c.get("user") or {}).get("type") != "Bot"]
     skip = {str(pr["number"]), str(original["number"]) if original else ""}
-    paths = {f["filename"] for f in files}
     found = []
     for number in [n for n in dict.fromkeys(n for text in texts for n in KODI_REF.findall(text))
                    if n not in skip][:REFERENCE_LIMIT]:
@@ -2183,7 +2195,7 @@ def named_masters(pr, files, original):
             continue
         if master["base"]["ref"] != "master":
             continue
-        if paths & {f["filename"] for f in paged(f"/repos/{UPSTREAM}/pulls/{number}/files")}:
+        if carries(files, list(paged(f"/repos/{UPSTREAM}/pulls/{number}/files"))):
             found.append(master)
     return found
 
