@@ -2269,8 +2269,23 @@ class UnlinkedTests(unittest.TestCase):
         self.assertTrue(once.endswith(" https://redirect.github.com/xbmc/xbmc/pull/5"))
 
     def test_code_block_kept(self):
-        """A fenced block keeps its mentions and numbers."""
-        text = "```\n@x #123 xbmc/xbmc#5\n```"
+        """A fenced block keeps its mentions, numbers and tags."""
+        text = "```\n@x #123 xbmc/xbmc#5 <vector>\n```"
+        self.assertEqual(review.unlinked(text), text)
+
+    def test_bare_tag_shown(self):
+        """A tag or template argument outside code is escaped, once."""
+        text = "Add <vector> for std::vector<std::string>, not `<map>` or a < b; close </label>."
+        once = review.unlinked(text)
+        self.assertEqual(once, "Add &lt;vector> for std::vector&lt;std::string>, not `<map>` "
+                               "or a < b; close &lt;/label>.")
+        self.assertEqual(review.unlinked(once), once)
+
+    def test_own_tags_kept(self):
+        """The tags of a posted summary, its marks and a URL in angle brackets stay."""
+        text = ("<details open><summary><b>2</b> <code>x</code></summary>\n\n<dl><dd>\n\na<br>b\n\n"
+                "</dd></dl>\n\n</details>\n<sub>See <https://kodi.tv></sub>"
+                "<!-- kodi-review layout=3 -->")
         self.assertEqual(review.unlinked(text), text)
 
     def test_post_unlinks(self):

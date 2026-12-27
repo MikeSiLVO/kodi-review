@@ -334,6 +334,8 @@ REF = re.compile(r"(?<![\w.-])(?:https?://)?(?:www\.)?github\.com/([\w.-]+/[\w.-
                  r"|\b([\w.-]+/[\w.-]+)#(\d+)\b"
                  r"|(?<![\w&/])(?:PR ?#?|#)(\d{3,})\b", re.I)
 MENTION = re.compile(r"(?<![\w/])@(?=[A-Za-z0-9])")
+BARE_TAG = re.compile(r"<(?!/?(?:b|br|code|dd|details|dl|sub|summary)(?: open)?>|https?://)"
+                      r"(?=/?[A-Za-z])")
 CREDENTIAL = re.compile(r"sk-ant-|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_")
 WITHHELD = ("Withheld: the review output contained something that looks like a credential. "
             "Check the run.")
@@ -2688,10 +2690,12 @@ def ref_link(match):
 
 
 def unlinked(text):
-    """Return a copy that pings and backlinks nobody: mentions broken, refs linked by redirect."""
+    """Return a copy that pings and backlinks nobody, with tags the bot never writes escaped."""
     parts = KEPT.split(text)
     for i in range(0, len(parts), 2):
-        parts[i] = MENTION.sub("@\u200b", REF.sub(ref_link, parts[i]))
+        # GitHub drops unknown tags from text, such as <vector> of an include
+        shown = BARE_TAG.sub("&lt;", parts[i])
+        parts[i] = MENTION.sub("@\u200b", REF.sub(ref_link, shown))
     return "".join(parts)
 
 
