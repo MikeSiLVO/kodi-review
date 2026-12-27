@@ -805,8 +805,10 @@ for Piers alone (version numbers, release notes, dependency updates, CI).
     function or a changed class definition, give no code. Unless `fix` starts with "Optional.", say
     what must hold afterwards, where in the code it must hold, and each input, order of events and
     thread it must hold for: every one `problem` names, and every one that broke a change you
-    considered. Check that code which meets all of that closes the finding. One sentence on a way
-    to do it may follow, starting with "For example".
+    considered. When `fix` names more than three things that must hold, write one sentence with what
+    they have in common and give each its own line starting with `- `. Check that code which meets
+    all of that closes the finding. One sentence on a way to do it may follow, starting with "For
+    example".
 
   All these checks, and the rule on suggested fixes under "Prove each one", cover every code change
   you tell the author to make, the "For example" one included, also in `next_step`, `summary`, the
