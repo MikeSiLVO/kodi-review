@@ -4863,11 +4863,22 @@ def reply_texts(result, asked):
     return reply, withdraw, accept, False
 
 
+def post_to_asker(path, body):
+    """Post a reply or reaction to the asking comment; None, noted in the log, once deleted."""
+    try:
+        return request("POST", path, body)
+    except urllib.error.HTTPError as err:
+        if err.code != 404:
+            raise
+        print("The comment this run answers has been deleted, so nothing is posted to it.")
+        return None
+
+
 def post_reply(asked, pr, reply):
-    """Post the reply in the asking review thread, or in the conversation quoting the ask."""
+    """Post the reply in the conversation, or under the asking review comment unless deleted."""
     if asked["kind"] == "review":
-        request("POST", f"/repos/{REPO}/pulls/{pr}/comments/{asked['comment']}/replies",
-                {"body": reply})
+        post_to_asker(f"/repos/{REPO}/pulls/{pr}/comments/{asked['comment']}/replies",
+                      {"body": reply})
     else:
         quote = unlinked(asked.get("quote") or "")
         request("POST", f"/repos/{REPO}/issues/{pr}/comments",
@@ -4901,11 +4912,11 @@ def settle_finding(asked, how, reason):
 
 
 def react(asked, content="+1"):
-    """React to the asking comment, with a thumbs-up by default; return the reaction's path."""
+    """React to the asking comment, by default with a thumbs-up; return the path, None if gone."""
     kind = "pulls" if asked["kind"] == "review" else "issues"
     path = f"{kind}/comments/{asked['comment']}/reactions"
-    made = request("POST", f"/repos/{REPO}/{path}", {"content": content}) or {}
-    return f"{path}/{made.get('id')}"
+    made = post_to_asker(f"/repos/{REPO}/{path}", {"content": content})
+    return f"{path}/{made.get('id')}" if made else None
 
 
 def try_react(asked, content="+1"):

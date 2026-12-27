@@ -3873,6 +3873,30 @@ class AnswerTests(unittest.TestCase):
                 code = stop.code
         return [c.args for c in request.call_args_list], code
 
+    def test_an_answer_to_a_deleted_reply_ends_quietly(self):
+        """A reply deleted during the run gets no answer or thumb, and only a leak fails the run."""
+        asked = {"kind": "review", "comment": 3, "finding": 1, "asker": "dev", "quote": "q"}
+        for result, status, ends in (({"reply": "It stands."}, 404, None),
+                                     ({"acknowledge": True}, 404, None),
+                                     ({"reply": "x", "withheld": True}, 404, 1),
+                                     ({"reply": "It stands."}, 403, "error")):
+            with self.subTest(result=result, status=status):
+                Path(".kodi-review-run").mkdir()
+                Path(".kodi-review-run/question.json").write_text(json.dumps(asked))
+                gone = urllib.error.HTTPError("u", status, "", Message(), None)
+                end = None
+                with mock.patch.object(review, "request", side_effect=gone) as request, \
+                        mock.patch.dict(os.environ, {"FORK_PR": "7", "SOURCE": "reply",
+                                                     "RESULT": json.dumps(result)}):
+                    try:
+                        review.cmd_reply()
+                    except SystemExit as stop:
+                        end = stop.code
+                    except urllib.error.HTTPError:
+                        end = "error"
+                self.assertEqual((end, request.call_count), (ends, 1))
+                shutil.rmtree(".kodi-review-run")
+
     def test_thread_reply_and_withdraw(self):
         """A conceded finding is answered in its thread and withdrawn, its detail folded."""
         asked = {"kind": "review", "comment": 3, "finding": 1, "quote": "q"}
