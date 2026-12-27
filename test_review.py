@@ -1339,14 +1339,16 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][:3], ["gcf", "--binary", "cf"])
 
     def test_commits_come_from_the_pull_request_repository(self):
-        """Commits are fetched from the pull request's repository, never the checkout's origin."""
+        """Commits come from the pull request's repository, never origin; a failed fetch reruns."""
         commits = [{"sha": "b" * 40, "parents": [{"sha": "a" * 40}], "commit": {"message": "Fix"}}]
+        lost = subprocess.CalledProcessError(128, "git", stderr="connection reset")
         env = {"BASE_SHA": "a" * 40, "HEAD_SHA": "b" * 40, "BASE_REF": "Piers",
                "CLANG_FORMAT": "cf"}
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(review, "request", return_value={"commits": commits}), \
-                mock.patch.object(review, "git") as git, \
+                mock.patch.object(review, "git", side_effect=[lost, ""]) as git, \
+                mock.patch.object(review.time, "sleep"), \
                 mock.patch.object(review, "use_base_configs"), \
                 mock.patch.object(review, "format_commit", return_value=""), \
                 mock.patch.object(review.subprocess, "run") as run, \
@@ -1355,6 +1357,7 @@ class FormatTests(unittest.TestCase):
             review.cmd_format()
             facts = json.loads(Path(tmp, "format.json").read_text())
         self.assertEqual(git.call_args.args[4], f"https://github.com/{review.UPSTREAM}.git")
+        self.assertEqual(git.call_count, 2)
         self.assertEqual({k: v for k, v in facts.items() if k != "rows"},
                          {"version": "23.1.3", "checked": 1, "base": env["BASE_SHA"],
                           "target": "Piers", "commits": [], "apply": ""})

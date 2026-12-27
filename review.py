@@ -1851,8 +1851,7 @@ def cmd_format():
                                  text=True, check=True).stdout
         commits = request("GET", f"/repos/{UPSTREAM}/compare/{base}...{head}")["commits"]
         # the Claude step repoints origin at the bot's own repository
-        git("fetch", "-q", "--no-tags", f"--depth={len(commits) + 1}",
-            f"https://github.com/{UPSTREAM}.git", head, base)
+        fetch(f"--depth={len(commits) + 1}", f"https://github.com/{UPSTREAM}.git", head, base)
         use_base_configs(base)
         # a pull request of only reverts restores code as it was reviewed
         restores = all(REVERT.match(c["commit"]["message"]) for c in commits)
