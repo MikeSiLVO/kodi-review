@@ -447,6 +447,7 @@ SETTLED_SUMMARY = "Nothing from my earlier reviews is left open."
 SETTLED_NEXT = "A maintainer can review and merge this."
 MERGE_NEXT = "A maintainer can merge this."
 TIER_NEXT = "A maintainer merges this once its tier allows it."
+DESIGN_NEXT = "The design has to be agreed first. "
 NEXT_TIER = r"(?:An?|The) [^.,;]* merges this once its tier allows it\."
 # a comma or semicolon brings another step
 NEXT_REVIEW = (r"(?:An?|The) [^.,;]*\b(?:maintainer|reviewer|team member)s? "
@@ -2838,7 +2839,7 @@ def tier_line(result, status):
     """Return the Tier line and what a merge waits on for it; empty where no tier applies."""
     recommended, facts = recommended_tier(result), status.get("tier")
     if not recommended or not facts:
-        return "", ""
+        return "", []
     facts = dict(facts, by_team=status.get("labels_by_team") and not status.get("boxed"))
     return tiers.tier_line(*recommended, facts, approval_count(status.get("reviews")),
                            datetime.now(timezone.utc))
@@ -3369,13 +3370,12 @@ def settled_verdict(result, status):
 def ready_waits(result, status):
     """List what a merge still waits on: checks, builds, conflicts, rules, tier, other PRs."""
     backport = status.get("backport") or {}
-    tier_wait = tier_line(result, status)[1]
     waits = {COMMITS_WAIT: commits_errors(status.get("format") or {}),
              ADDON_WAIT: (status.get("addon") or {}).get("errors"),
              BUILDS_WAIT: builds_blocking(status.get("builds") or {}),
              CONFLICTS_WAIT: status.get("conflicts"),
              **rule_waits(status.get("label_problems") or []),
-             tier_wait: tier_wait,
+             **dict.fromkeys(tier_line(result, status)[1], True),
              **dict.fromkeys(master_waits(backport), True),
              MERGED_WAIT.format(backport.get("original")):
                  backport.get("state") in ("open", "draft")}
@@ -3499,11 +3499,12 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     """Format the summary comment: verdict heading, Next, folds, Where it stands."""
     counted = dict(result, findings=result["findings"] + list(still_open))
     said = result["summary"] + (status.get("left_out") or "")
-    parts = [f"### {verdict_line(counted, status)}\n{said}"]
+    verdict = verdict_line(counted, status)
+    parts = [f"### {verdict}\n{said}"]
     if loose:
         parts.append("Not on a changed line:\n\n" + "\n\n".join(loose))
     commits = status.get("format") or {}
-    parts.append(f"**Next:** {commits_next(commits)}{result['next_step']}"
+    parts.append(f"**Next:** {commits_next(commits)}{design_next(verdict)}{result['next_step']}"
                  f"{commits_warning_note(commits)}")
     aside = result.get("set_aside") or []
     parts += addon_aside_fold(aside) if rules_review() else aside_parts(aside)
@@ -6046,7 +6047,7 @@ def refreshed_carried(body):
 def refreshed_next(body, approvals):
     """Return a ready summary, its Next fit to whether it's approved, its waits and master PR."""
     heading, line = READY_HEADING.search(body), NEXT_PARAGRAPH.search(body)
-    if not heading or not line:
+    if not heading or not line or not (start := NEXT_LINE.match(line[0])):
         return body
     waits, merged = heading[2] or "", MERGED_ORIGINAL.search(body)
     approved = approvals and tiers.APPROVAL not in waits and tiers.DESIGN not in waits
@@ -6057,11 +6058,16 @@ def refreshed_next(body, approvals):
         stale += [NEXT_REVIEW, *([NEXT_TIER] if ahead == MERGE_NEXT else [])]
     if merged:
         stale.append(rf"(?=.*\bPR {merged[1]}\b)(?=.*\b(?:once|after|first|until|when)\b)[^;]*")
-    start, _, said = line[0].partition("**Next:** ")
+    said = line[0][start.end():].replace(DESIGN_NEXT, "")
     said = [ahead if re.fullmatch("|".join(stale), part) else part
             for part in re.split(r"(?<=\.) (?=[A-Z])", said)]
-    return (f"{body[:line.start()]}{start}**Next:** {' '.join(dict.fromkeys(said))}"
+    return (f"{body[:line.start()]}{start[0]}{design_next(waits)}{' '.join(dict.fromkeys(said))}"
             f"{body[line.end():]}")
+
+
+def design_next(heading):
+    """Return Next's ask for the design a ready verdict waits on; empty without that wait."""
+    return DESIGN_NEXT if tiers.DESIGN in heading else ""
 
 
 def refreshed_template(body, pr):
@@ -6071,7 +6077,7 @@ def refreshed_template(body, pr):
 
 
 def refreshed_tier(body, pr, reviews, by_team=False):
-    """Return the summary, any size line cut, with its Tier line and the wait on it redone."""
+    """Return the summary, any size line cut, with its Tier line and the waits on it redone."""
     said = tiers.said_tier(body)
     body = with_status_line(body, SIZE_LINE, AFTER_TIER, "")
     given = REPO not in ADDON_REPOS and (
@@ -6079,13 +6085,13 @@ def refreshed_tier(body, pr, reviews, by_team=False):
         or tiers.proposed_tier(pr.get("body")))
     facts = tier_status(pr) if said or given else None
     now, approvals = datetime.now(timezone.utc), approval_count(reviews)
-    line = wait = ""
+    line, waits = "", []
     if facts and said:
-        line, wait = tiers.tier_line(*said, dict(facts, by_team=by_team), approvals, now)
+        line, waits = tiers.tier_line(*said, dict(facts, by_team=by_team), approvals, now)
     elif facts:
-        line, wait = tiers.given_line(facts, approvals, now)
+        line, waits = tiers.given_line(facts, approvals, now)
     return with_waits(with_status_line(body, tiers.LINE, AFTER_TIER, line),
-                      {w: w == wait for w in tiers.WAITS})
+                      {w: w in waits for w in tiers.WAITS})
 
 
 def refreshed_builds(body, builds):

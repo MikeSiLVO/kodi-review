@@ -94,51 +94,51 @@ class NeedsTests(unittest.TestCase):
 
     def test_routine_changes_need_nothing(self):
         """Tier A never waits."""
-        self.assertEqual(needs("A"), ("Needs no approval or wait.", ""))
+        self.assertEqual(needs("A"), ("Needs no approval or wait.", []))
 
     def test_small_changes(self):
         """Tier B takes an approval or a week, two days for the code's owner."""
         self.assertEqual(needs("B"), ("Needs 1 approval, or no objection by December 27.",
-                                      tiers.EITHER))
+                                      [tiers.EITHER]))
         self.assertEqual(needs("B", owner=True),
-                         ("Needs 1 approval, or no objection by December 22.", tiers.EITHER))
-        self.assertEqual(needs("B", approvals=1), ("Approved, needs no wait.", ""))
+                         ("Needs 1 approval, or no objection by December 22.", [tiers.EITHER]))
+        self.assertEqual(needs("B", approvals=1), ("Approved, needs no wait.", []))
         self.assertEqual(needs("B", now=day(12, 28)),
-                         ("Open long enough to need no approval.", ""))
+                         ("Open long enough to need no approval.", []))
 
     def test_usual_changes(self):
         """Tier C takes an approval and a week, in either order."""
         asks = "Needs 1 approval from an area reviewer"
         self.assertEqual(needs("C"), (f"{asks}, and stays open until December 27.",
-                                      tiers.APPROVAL))
-        self.assertEqual(needs("C", now=day(12, 28)), (f"{asks}.", tiers.APPROVAL))
+                                      [tiers.APPROVAL]))
+        self.assertEqual(needs("C", now=day(12, 28)), (f"{asks}.", [tiers.APPROVAL]))
         self.assertEqual(needs("C", approvals=1),
-                         ("Approved. Stays open until December 27.", tiers.TIME))
+                         ("Approved. Stays open until December 27.", [tiers.TIME]))
         self.assertEqual(needs("C", approvals=1, now=day(12, 28)),
-                         ("Has the approval and time it needs.", ""))
+                         ("Has the approval and time it needs.", []))
 
     def test_usual_changes_by_their_owner(self):
         """An owner's tier C change can go without an approval after two weeks."""
         asks = "Needs 1 approval from an area reviewer"
         self.assertEqual(needs("C", owner=True),
                          (f"{asks}, and stays open until December 27, or until January 3 without "
-                          "an approval.", tiers.APPROVAL))
+                          "an approval.", [tiers.APPROVAL]))
         self.assertEqual(needs("C", owner=True, now=day(12, 28)),
                          (f"{asks}. Its code owner can merge without one from January 3.",
-                          tiers.APPROVAL))
+                          [tiers.APPROVAL]))
         self.assertEqual(needs("C", owner=True, now=day(1, 4)),
-                         ("Open long enough for its code owner to merge without an approval.", ""))
+                         ("Open long enough for its code owner to merge without an approval.", []))
 
     def test_design_changes(self):
         """Tier D asks for two approvals and two weeks, and always for its design."""
         self.assertEqual(needs("D"), (
             "Needs an agreed design and 2 approvals, one from an area reviewer. Stays open until "
-            "January 3.", tiers.APPROVAL))
+            "January 3.", [tiers.DESIGN, tiers.APPROVAL]))
         self.assertEqual(needs("D", approvals=1), (
             "Needs an agreed design and 1 more approval. Stays open until January 3.",
-            tiers.APPROVAL))
+            [tiers.DESIGN, tiers.APPROVAL]))
         self.assertEqual(needs("D", approvals=3, now=day(1, 4)),
-                         ("Needs an agreed design.", tiers.DESIGN))
+                         ("Needs an agreed design.", [tiers.DESIGN]))
 
 
 class LineTests(unittest.TestCase):
@@ -155,11 +155,15 @@ class LineTests(unittest.TestCase):
         for given, said in (({}, "C recommended"), ({"proposed": "C"}, "C"),
                             ({"proposed": "B"}, "B proposed, C recommended"),
                             ({"proposed": "B", "label": "C"}, "C"),
-                            ({"proposed": "C", "label": "D"}, "D set, C recommended")):
+                            ({"proposed": "C", "label": "D"},
+                             "D, set by a team member. I recommend C")):
             text = self.line("C", **given)
             self.assertEqual(text.split("\n")[0], f"**Tier:** {said}. It changes playback.")
             self.assertEqual(tiers.said_tier(f"x\n- {text}\n- **Next:** y\n"),
                              ("C", "It changes playback."))
+        # deprecated
+        self.assertEqual(tiers.said_tier("- **Tier:** D set, C recommended. It is C.\n"),
+                         ("C", "It is C."))
 
     def test_a_differing_proposal_lists_the_needs_of_both(self):
         """Each tier's needs get a row until a label settles it; an agreed tier's has no letter."""
@@ -206,7 +210,7 @@ class LineTests(unittest.TestCase):
     def test_the_wait_follows_the_tier_in_force(self):
         """An approval ends the wait of a proposed tier B, though the review recommends C."""
         facts = {"opened": "2026-12-20T12:00:00Z", "label": None, "proposed": "B", "owner": False}
-        for label, wait in ((None, ""), ("C", tiers.TIME)):
+        for label, waits in ((None, []), ("C", [tiers.TIME])):
             line = tiers.tier_line("C", "Why.", dict(facts, label=label), 1, day(12, 21))
-            self.assertEqual(line[1], wait)
+            self.assertEqual(line[1], waits)
         self.assertIsNone(tiers.said_tier("- **Size:** small, 3 lines\n"))

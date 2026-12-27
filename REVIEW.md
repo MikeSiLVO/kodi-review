@@ -971,8 +971,8 @@ hold.
   on; without `new.diff` or `tier_before`, judge it afresh.
 - `tier_reason`: one sentence of at most 25 words naming the fact that decided `tier`: for a
   sensitive area, the area and what changes there, such as "It changes how the video player picks
-  the audio stream, and playback is a sensitive area." Leave out the approvals and the time a tier
-  needs: the posted review adds them. Empty when `tier` is `none`.
+  the audio stream, and playback is a sensitive area." Leave out the approvals, the time and the
+  agreed design document a tier needs: the posted review adds them. Empty when `tier` is `none`.
 - `kodi22`: decided by the code, never by how the author says it was tested. `Yes, for 22.0`
   for a fix to a bug the `piers/` copy also has that is small and changes only the bug's own
   path; `Later, for 22.x` for a worthwhile fix that also changes code other features rely on, so
@@ -1060,12 +1060,12 @@ hold.
 Readers see the `status.json` facts under your review. Use them for `verdict` and `next_step`,
 but do not restate them. The posted review already shows test builds, conflicts, the pull request
 rules (labels and the milestone), formatting, merge and fixup commits and commit subjects, the
-approvals and time the review tier needs, what the description leaves out of Kodi's template (no
+approvals, time and, for tier `D`, agreed design document the review tier needs, what the description leaves out of Kodi's template (no
 finding, and the verdict doesn't wait on it), your findings open in a backport's files on the master
 pull requests it carries, and makes `Ready to merge` wait on the rest. Leave them out of `next_step`,
 also as a condition such as "once the build passes", except for the review or the "once its tier
 allows it" that the `next_step` rule asks for, and choose `verdict` as if they were all in order and those master findings
-settled (the other `status.json` facts still count); a build break you prove from the code is still a finding.
+settled (the other `status.json` facts still count, and so does an open choice under the `verdict` rule, which a missing design document alone is not); a build break you prove from the code is still a finding.
 
 ## Writing
 

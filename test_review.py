@@ -722,8 +722,19 @@ class RenderTests(unittest.TestCase):
                       "  - Has the approval and time it needs.\n"
                       "- **Labels:** missing milestone\n- **Kodi 22 (Piers):**", text)
         for without in (dict(result, tier="none", tier_reason=""), RESULT):
-            self.assertEqual(review.tier_line(without, status), ("", ""))
-        self.assertEqual(review.tier_line(result, {"tier": None}), ("", ""))
+            self.assertEqual(review.tier_line(without, status), ("", []))
+        self.assertEqual(review.tier_line(result, {"tier": None}), ("", []))
+
+    def test_a_tier_that_needs_a_design_asks_for_it_first(self):
+        """A ready review names the design a set tier D needs as its first wait, first in Next."""
+        result = dict(RESULT, tier="C", tier_reason="It changes playback.")
+        ask = f"\n\n**Next:** {review.DESIGN_NEXT}A team member merges it.\n\n"
+        for label, wait in (("D", "the design is agreed and it's approved"),
+                            ("C", "it's approved")):
+            text = review.summary_text(result, {"tier": dict(OPENED, label=label)}, "f" * 40, [],
+                                       "")
+            self.assertTrue(text.startswith(f"### Ready to merge once {wait}\n"), text)
+            self.assertIs(ask in text, label == "D")
 
     def test_a_break_makes_it_the_top_tier(self):
         """A break the review lists or labels outranks the tier it picked, with its own reason."""
@@ -6513,7 +6524,7 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual("missing tier" in edited, draft)
 
     def test_tier_line_follows_labels_and_approvals(self):
-        """A label or approval rewrites the Tier line and its wait."""
+        """A label or approval rewrites the Tier line and its waits."""
         ready = "### Ready to merge once {}"
         tier = "- **Tier:** {}. It changes playback.\n  - {}\n"
         builds, wait = "the builds pass", review.tiers.APPROVAL
@@ -6523,9 +6534,10 @@ class RefreshTests(unittest.TestCase):
         done = "Has the approval and time it needs."
         for facts, reviews, heading, line in (
                 (OPENED, approved, builds, tier.format("C recommended", done)),
-                (dict(OPENED, label="D"), [], f"{builds} and {wait}", tier.format(
-                    "D set, C recommended", "D: needs an agreed design and 2 approvals, one from "
-                                            "an area reviewer.")),
+                (dict(OPENED, label="D"), [], f"{builds}, the design is agreed and {wait}",
+                 tier.format("D, set by a team member. I recommend C",
+                             "D: needs an agreed design and 2 approvals, one from an area "
+                             "reviewer.")),
                 (None, [], builds, "")):
             with mock.patch.object(review, "tier_status", return_value=facts):
                 self.assertEqual(review.refreshed_tier(old, pr, reviews),
@@ -6548,9 +6560,10 @@ class RefreshTests(unittest.TestCase):
         request.assert_not_called()
 
     def test_next_drops_what_is_done(self):
-        """Asks for a review, for the tier's wait or for a master PR go once each is met."""
+        """Asks for a design, a review, the tier's wait or a master PR go once each is met."""
         settled, merge, tier = review.SETTLED_NEXT, review.MERGE_NEXT, review.TIER_NEXT
         patch = "The author applies the patch above."
+        design, built = review.DESIGN_NEXT, "The formatting patch has to be applied."
         ask = "A build system maintainer can review and merge it."
         more = "A video maintainer reviews this, then the author opens the backport."
         named = "CrystalP reviews the new test."
@@ -6567,7 +6580,10 @@ class RefreshTests(unittest.TestCase):
                 (" once a tier is set", "", 1, "A maintainer for networking reviews this.", tier),
                 ("", "", 1, waits_on, merge), (" once its wait is over", "", 1, waits_on, waits_on),
                 (" once it's approved", "", 1, ask, ask),
-                (" once the design is agreed", "", 2, ask, ask),
+                (" once the design is agreed", "", 2, ask, f"{design}{ask}"),
+                (" once the design is agreed", "", 2, f"{built} {design}{ask}",
+                 f"{built} {design}{ask}"),
+                (" once it's approved", "", 0, f"{built} {design}{ask}", f"{built} {ask}"),
                 ("", "", 1, settled, merge), (" once it's approved", "", 0, tier, settled),
                 ("", "", 1, named, named), ("", "", 1, more, more),
                 ("", merged, 0, after, settled), ("", waiting, 0, after, after),
@@ -6606,7 +6622,7 @@ class RefreshTests(unittest.TestCase):
         approved, labels = [{"login": "a", "state": "APPROVED"}], "- **Labels:** missing version\n"
         opened = f"{datetime.now(timezone.utc) - timedelta(days=1):%Y-%m-%dT%H:%M:%SZ}"
         tier = "- **Tier:** {}.\n  - {}\n"
-        waits = f"### Ready to merge once {review.tiers.APPROVAL}"
+        waits = "### Ready to merge once the design is agreed and it's approved"
         body = self.summary("### Ready to merge", labels)
         for repo, pr, reviews, heading, line in (
                 (review.KODI, {"labels": [{"name": "Tier: B"}], "body": "Proposed tier: C"},

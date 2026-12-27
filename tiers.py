@@ -10,16 +10,17 @@ PROPOSED = re.compile(r"^[^\w\n]*(?i:proposed tier)\W*(?:(?i:tier) )?(A(?! [a-z]
                       re.M)
 HIDDEN = re.compile(r"<!--.*?-->", re.S)
 LINE = re.compile(r"^- \*\*Tier:\*\* (.*)\n(?:  - .*\n)*", re.M)
-SAID = re.compile(r"(?:[A-D] (?:set|proposed), )?([A-D])(?: recommended)?\. (.+)")
+SAID = re.compile(r"(?:[A-D] (?:set|proposed), |[A-D], set by a team member\. I recommend )?"
+                  r"([A-D])(?: recommended)?\. (.+)")
 DESIGNS = "docs/design/"
 AREA = "from an area reviewer"
 PROPOSE = "Add a proposed tier (A, B, C or D) to the description."
 MISSING = re.compile(r"^- \*\*Tier missing:\*\* (.*)\n", re.M)
 POLICY = ("https://github.com/xbmc/xbmc/blob/master/docs/design/process/merge-policy.md"
           "#merge-and-review-tiers")
-WAITS = APPROVAL, EITHER, TIME, DESIGN = (
-    "it's approved", "it's approved or its wait is over", "its wait is over",
-    "the design is agreed")
+WAITS = DESIGN, APPROVAL, EITHER, TIME = (
+    "the design is agreed", "it's approved", "it's approved or its wait is over",
+    "its wait is over")
 
 
 def tiered(base, labels, paths):
@@ -102,15 +103,14 @@ def needs_design(approvals, opened, now):
 
 
 def tier_needs(tier, facts, approvals, now):
-    """Say what a tier still needs from people, and what a merge waits on, if anything."""
+    """Say what a tier still needs from people, and list what a merge waits on."""
     opened, owner = datetime.fromisoformat(facts["opened"]), facts["owner"]
+    if tier == "D":
+        return needs_design(approvals, opened, now), [DESIGN] + [APPROVAL] * (approvals < 2)
     if tier == "A":
-        return "Needs no approval or wait.", ""
-    if tier == "B":
-        return needs_small(approvals, owner, opened, now)
-    if tier == "C":
-        return needs_usual(approvals, owner, opened, now)
-    return needs_design(approvals, opened, now), DESIGN if approvals > 1 else APPROVAL
+        return "Needs no approval or wait.", []
+    needs, wait = (needs_small if tier == "B" else needs_usual)(approvals, owner, opened, now)
+    return needs, [wait] if wait else []
 
 
 def needs_row(tier, needs):
@@ -125,7 +125,8 @@ def tier_line(letter, reason, facts, approvals, now):
     said = f"{letter} recommended" if given != letter else letter
     needs, waits = tier_needs(given or letter, facts, approvals, now)
     if given not in (None, letter):
-        said = f"{given} {'set' if facts['label'] else 'proposed'}, {said}"
+        said = (f"{given}, set by a team member. I recommend {letter}" if facts["label"]
+                else f"{given} proposed, {said}")
         needs = needs_row(given, needs)
         if not facts["label"]:
             other = needs_row(letter, tier_needs(letter, facts, approvals, now)[0])
