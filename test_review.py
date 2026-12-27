@@ -5677,17 +5677,18 @@ class FollowUpTests(unittest.TestCase):
         request.assert_not_called()
 
     def test_a_wait_names_the_reviews_that_made_it_longer(self):
-        """Past the first step a wait gives its reviews, and hours or, at the last, its end."""
+        """A wait the count lengthens names its re-reviews, and hours or, at the last, its end."""
         by = "by 02:01 UTC on December 25 at the latest."
         quiet = "I'll review it on my own once no push has come for {} hours, " + by
         for wait, said in (("2026-12-25T02:01:24Z", quiet.format("two")),
-                           ("1 4 2026-12-25T02:01:24Z",
-                            "I've done 1 review here in the last day, so " + quiet.format("four")),
-                           ("2 8 2026-12-25T02:01:24Z",
-                            "I've done 2 reviews here in the last day, so "
+                           ("2 4 2026-12-25T02:01:24Z",
+                            "I've done 2 re-reviews here in the last day, so "
+                            + quiet.format("four")),
+                           ("3 8 2026-12-25T02:01:24Z",
+                            "I've done 3 re-reviews here in the last day, so "
                             + quiet.format("eight")),
                            ("4 12 2026-12-25T02:01:24Z",
-                            "I've done 4 reviews here in the last day, so I'll review it on my "
+                            "I've done 4 re-reviews here in the last day, so I'll review it on my "
                             "own after 02:01 UTC on December 25."),
                            ("later 2026-12-25T02:01:24Z", f"I'll review it on my own {by}")):
             self.assertEqual(review.wait_text(wait, asks=False), review.PUSH_LEAD + said)

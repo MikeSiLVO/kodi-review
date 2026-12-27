@@ -604,7 +604,7 @@ UNREVIEWED_STATE = "I haven't reviewed this yet, and no review is waiting."
 # the relay's SETTLE hours, the last step's as long as its longest wait
 WAIT_HOURS = {"2": "two", "4": "four", "8": "eight"}
 WAIT_AFTER = "I've done {count} here in the last day, so "
-WAIT_AFTER_ANY = re.compile("^" + WAIT_AFTER.format(count=r"\d+ reviews?"))
+WAIT_AFTER_ANY = re.compile("^" + WAIT_AFTER.format(count=r"\d+ (?:re-)?reviews?"))
 PUSH_WAIT = ("I'll review it on my own once no push has come for {hours} hours, by {time} UTC on "
              "{day} at the latest.")
 FULL_WAIT = "I'll review it on my own after {time} UTC on {day}."
@@ -4207,7 +4207,7 @@ def wait_text(wait, asks=True):
         return ""
     reviews, hours = told if len(told) == 2 else ("", "2")
     text = (LONG_WAIT if told == ["later"] else PUSH_WAIT if hours in WAIT_HOURS else FULL_WAIT)
-    after = WAIT_AFTER.format(count=plural(int(reviews), "review")) if reviews else ""
+    after = WAIT_AFTER.format(count=plural(int(reviews), "re-review")) if reviews else ""
     when = text.format(time=f"{due:%H:%M}", day=f"{due:%B} {due.day}",
                        hours=WAIT_HOURS.get(hours))
     return f"{PUSH_LEAD}{after}{when}{start}"

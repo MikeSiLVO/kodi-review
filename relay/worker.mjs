@@ -55,9 +55,9 @@ const REPORT_TIME = 90 * 60000;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
 const CLOSES_WAIT = 2 * HOUR;
-// by reviews in the last day: hours without a push before the next, most after the first push
-const SETTLE = [{ wait: 2, most: 6 }, { wait: 4, most: 12 }, { wait: 8, most: 12 },
-  { wait: 12, most: 12 }];
+// by re-reviews in the last day: hours without a push before the next, most after the first push
+const SETTLE = [{ wait: 2, most: 6 }, { wait: 2, most: 6 }, { wait: 4, most: 12 },
+  { wait: 8, most: 12 }, { wait: 12, most: 12 }];
 const WEEK = 7 * DAY;
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
@@ -240,7 +240,7 @@ export function trigger(event, payload, allowed, skinRepos = [], addonRepos = []
   return run.mode === "full" ? { ...run, mode: "review", full_addon: "true" } : run;
 }
 
-/** Return the bot's newest summary and skin check, null if none, and its reviews in a day. */
+/** Return the bot's newest summary and skin check, null if none, and its re-reviews in a day. */
 async function latestChecks(repo, number, get) {
   const said = [];
   for (let page = 1; page <= 5; page++) {
@@ -252,7 +252,7 @@ async function latestChecks(repo, number, get) {
   const summaries = said.filter((c) => SUMMARY.test(c.body || ""));
   return { summary: summaries.at(-1) ?? null,
     skin: said.findLast((c) => SKIN_CHECK.test(c.body || "")) ?? null,
-    recent: summaries.filter((c) => Date.parse(c.created_at) > Date.now() - DAY).length };
+    recent: summaries.slice(1).filter((c) => Date.parse(c.created_at) > Date.now() - DAY).length };
 }
 
 /** Whether the bot has posted a finished review on the pull request. */
@@ -371,7 +371,7 @@ async function pushRuns(repo, pr, autoRepo, get, db = null) {
   return modes;
 }
 
-/** Hold a re-review; return latest start, led by day's reviews and hours, or "later" by usage. */
+/** Hold a re-review; return latest start, led by count and hours past two, or "later" by usage. */
 async function holdPush(db, repo, pr, recent, now = Date.now()) {
   const step = SETTLE[Math.min(recent, SETTLE.length - 1)];
   const times = await settleTimes(db, step, now);
@@ -385,10 +385,10 @@ async function holdPush(db, repo, pr, recent, now = Date.now()) {
   // a note already names this wait's time
   if (!latest) return "true";
   if (times !== step) return `later ${latest}`;
-  return recent ? `${recent} ${step.wait} ${latest}` : latest;
+  return step.wait > SETTLE[0].wait ? `${recent} ${step.wait} ${latest}` : latest;
 }
 
-/** Return hours a re-review waits by day's reviews, longer by week's usage or to its reset. */
+/** Return hours a re-review waits by the day's count, longer by week's usage or to its reset. */
 async function settleTimes(db, step, now) {
   const { results } = await db.prepare("SELECT key, value FROM plan").all();
   const { reading, stages = [] } = Object.fromEntries(
