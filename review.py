@@ -266,8 +266,9 @@ NEXT_LINE = re.compile(rf"^(- )?\*\*Next:\*\* (?:The author {AUTHOR_ASK}"
                        rf"|The {COMMITS_ASK}(?:(?:, | and )the {COMMITS_ASK})*\. )?", re.M)
 ADDON_READY = "No rule breaches or serious problems found"
 ADDON_READY_NEW = "No new rule breaches or serious problems found"
+ADDON_SETTLED = "No findings left open"
 READY_JOINS = {"Ready to merge": " once ", ADDON_READY: "; merge once ",
-               ADDON_READY_NEW: "; merge once "}
+               ADDON_READY_NEW: "; merge once ", ADDON_SETTLED: "; merge once "}
 READY_HEADING = re.compile(rf"^### ({'|'.join(READY_JOINS)})(?:(?: once|; merge once) (.*))?$",
                            re.M)
 VERDICT_HEADING = re.compile(r"^### (.+?)(?: · (\d+) problems? \(([^)]*)\))?$", re.M)
@@ -2617,16 +2618,17 @@ def settled_meanwhile(prior):
 
 
 def refitted(result, meanwhile, left) -> dict:
-    """Refit a core verdict to the findings still left, and its summary and Next when none are."""
-    if not meanwhile or REPO in ADDON_REPOS or result["verdict"] not in FIX_VERDICTS:
+    """Refit a verdict, with no finding left its text and Next too; an add-on's only with none."""
+    if not meanwhile or result["verdict"] not in FIX_VERDICTS or left and REPO in ADDON_REPOS:
         return result
     if left:
         return result | {"verdict": FIX_VERDICTS[0]}
     # a bold Next here would take the later edits of the real Next line
     before = f"{result['summary']}\n\nNext: {result['next_step']}"
     verdict, ahead = clear_verdict(os.environ["HEAD_SHA"])
+    lead = "" if verdict == ADDON_SETTLED else f"{SETTLED_SUMMARY}\n\n"
     return result | {"verdict": verdict, "next_step": ahead,
-                     "summary": f"{SETTLED_SUMMARY}\n\n{closed_fold(SETTLED_FOLD, before)}"}
+                     "summary": lead + closed_fold(SETTLED_FOLD, before)}
 
 
 def open_severities(prior, settled):
@@ -3359,10 +3361,9 @@ def settled_verdict(result, status):
         verdict = "Merge after small fixes" if minor else "Needs more work"
     elif verdict == "Merge after small fixes" and any(f["severity"] != "Minor" for f in findings):
         verdict = "Needs more work"
-    if verdict == "Ready to merge":
-        verdict = ready_text(addon_lead(result) if rules_review() else verdict,
-                             ready_waits(result, status))
-    return verdict
+    if verdict == "Ready to merge" and rules_review():
+        verdict = addon_lead(result)
+    return ready_text(verdict, ready_waits(result, status)) if verdict in READY_JOINS else verdict
 
 
 def ready_waits(result, status):
@@ -6261,7 +6262,7 @@ def settled_since(summaries):
 def with_settled(body, summaries):
     """Return the summary refitted to findings settled since; as it was if GitHub won't say."""
     heading = VERDICT_HEADING.search(body)
-    if not heading or not heading[2]:
+    if not heading or not heading[2] and heading[1] not in FIX_VERDICTS:
         return body
     try:
         since = settled_since(summaries)
@@ -6276,7 +6277,7 @@ def refreshed_settled(body, since):
     told = CLOSED_FOLD.search(body)
     new = [f for f in since if f"#discussion_r{f['comment']})" not in (told[0] if told else "")]
     heading = VERDICT_HEADING.search(body)
-    if not new or not heading:
+    if not since or not heading or not new and heading[1] not in FIX_VERDICTS:
         return body
     left = [s for n, s in re.findall(r"(?:(\d+) )?(Serious|Moderate|Minor)", heading[3] or "")
             for _ in range(int(n or 1))]
@@ -6286,21 +6287,18 @@ def refreshed_settled(body, since):
     body = with_standing(body, settled=new)
     verdict, ahead = settled_heading(heading[1], left, reviewed_sha([{"body": body}]))
     body = VERDICT_HEADING.sub(lambda _: f"### {verdict}{problem_count(left)}", body, count=1)
-    if verdict in ("Ready to merge", UNREAD_VERDICT):
+    if verdict in ("Ready to merge", ADDON_SETTLED, UNREAD_VERDICT):
         body = with_all_settled(body, ahead)
     return with_closed(body, closed_lines(since), CLOSED_SINCE)
 
 
 def settled_heading(verdict, left, sha):
-    """Verdict and Next that fit the findings left; an add-on's changes only for unread code."""
+    """Verdict and Next that fit the findings left; an add-on's change only once none are."""
     if verdict not in FIX_VERDICTS or left and REPO in ADDON_REPOS:
         return verdict, SETTLED_NEXT
     if left:
         return FIX_VERDICTS[any(s != "Minor" for s in left)], SETTLED_NEXT
-    fitting = clear_verdict(sha)
-    # an add-on's verdict can rest on a team request too
-    held = REPO in ADDON_REPOS and fitting[0] != UNREAD_VERDICT
-    return (verdict, SETTLED_NEXT) if held else fitting
+    return clear_verdict(sha)
 
 
 def closed_lines(findings):
@@ -6334,8 +6332,10 @@ def with_fewer_open(body, settled):
 
 def clear_verdict(sha):
     """Verdict and Next once answers settled all findings; code newer than the commit holds it."""
-    return (("Ready to merge", SETTLED_NEXT) if code_unchanged(sha)
-            else (UNREAD_VERDICT, UNREAD_NEXT))
+    if not code_unchanged(sha):
+        return UNREAD_VERDICT, UNREAD_NEXT
+    # an add-on's written summary can name a team request still unmet
+    return ADDON_SETTLED if REPO in ADDON_REPOS else "Ready to merge", SETTLED_NEXT
 
 
 def with_all_settled(body, advice_now):
@@ -6348,12 +6348,15 @@ def with_all_settled(body, advice_now):
         advice, _, rest = body[ahead.end():].partition("\n")
         # a bold Next here would take the later edits of the real Next line
         before = f"{body[title.end():ahead.start()].strip()}\n\nNext: {advice}"
-        body = (f"{body[:title.end()]}\n{SINCE_SUMMARY}\n\n{closed_fold(SETTLED_FOLD, before)}\n\n"
+        lead = "" if title[1] == ADDON_SETTLED else f"{SINCE_SUMMARY}\n\n"
+        body = (f"{body[:title.end()]}\n{lead}{closed_fold(SETTLED_FOLD, before)}\n\n"
                 f"{ahead[0]}{advice_now}\n{rest}")
     builds, commits = BUILDS_LINE.search(body), COMMITS_LINE.search(body)
+    addon_check = ADDON_LINES.search(body)
     unready = re.compile(r"\*\* (?:failing|pending|not started)")
     body = with_waits(body, {
         COMMITS_WAIT: bool(commits and "error" in commits[0].split("\n", 1)[0]),
+        ADDON_WAIT: bool(addon_check and "error" in addon_check[0].split("\n", 1)[0]),
         BUILDS_WAIT: bool(builds and unready.search(builds[0])),
         CONFLICTS_WAIT: bool(CONFLICTS_LINE.search(body))})
     return with_waiting(body, box[1] if box else "")

@@ -2869,17 +2869,23 @@ class SettledMeanwhileTests(unittest.TestCase):
             self.assertIn("### Needs more work · 2 problems (1 Moderate, 1 Minor)", body)
             self.assertNotIn(review.CLOSED_MEANWHILE, body)
 
-    def test_addon_verdict_stays(self):
-        """An add-on's verdict stays, as it can rest on a team request; the closed fold shows."""
+    def test_addon_verdict_stays_until_all_is_settled(self):
+        """An add-on's verdict and written summary stay until its last finding is settled."""
         check = {"id": 5, "user": {"type": "Bot"}, "body": f"<!-- kodi-review addon sha={'b' * 40}"
                  "@omega kdk=1 style=a -->\n**Add-on check** · `script.a` 1.0\n\n1 new hint."}
+        withdrawn = self.thread("T2", self.WITHDRAWN)
         with mock.patch.object(review, "pull_comments", return_value=[check]):
-            _, body = self.post([self.thread("T1", self.ACCEPTED),
-                                 self.thread("T2", self.WITHDRAWN)], repo="xbmc/repo-scripts")
+            _, body = self.post([self.thread("T1", self.PRIOR[0]["finding"]), withdrawn],
+                                repo="xbmc/repo-scripts")
+            _, done = self.post([self.thread("T1", self.ACCEPTED), withdrawn],
+                                repo="xbmc/repo-scripts")
         self.assertIn("- **Add-on check:** [1 new hint](https://github.com/xbmc/repo-scripts/pull/7"
                       "#issuecomment-5)\n", body)
-        self.assertIn("### Needs more work\nTwo are left.", body)
-        self.assertIn(review.CLOSED_MEANWHILE, body)
+        self.assertIn("### Needs more work · 1 problem (Moderate)\nTwo are left.", body)
+        self.assertIn(f"### {review.ADDON_SETTLED}\n<details><summary>2 findings "
+                      f"{review.CLOSED_MEANWHILE}</summary>", done)
+        self.assertIn(f"{review.SETTLED_FOLD}</summary>\n\nTwo are left.\n\nNext: ", done)
+        self.assertIn(f"**Next:** {review.SETTLED_NEXT}", done)
 
 
 class SameLineTests(unittest.TestCase):
@@ -6886,13 +6892,16 @@ class RefreshTests(unittest.TestCase):
                     self.assertIn(f"\n### {verdict}\n{review.SINCE_SUMMARY}\n", done)
                     self.assertIn(f"**Next:** {ahead}\n", done)
 
-    def test_an_addon_verdict_changes_only_while_newer_code_waits(self):
-        """Closed findings come off an add-on's count; its verdict changes only for unread code."""
-        two = self.reviewed("### Needs more work · 2 problems (1 Serious, 1 Moderate)")
+    def test_an_addon_verdict_changes_only_with_no_finding_left(self):
+        """Closed findings come off an add-on's count; its verdict changes with the last one."""
+        two = self.reviewed("### Needs more work · 2 problems (1 Serious, 1 Moderate)", earlier=(
+            "- **Add-on check:** [1 new error](https://x)\n")).replace("failing", "passing")
         first, second = self.settled(1, "Moderate"), self.settled(2, "Serious", status="fixed")
         for since, unchanged, heading in (
                 ([first], False, "Needs more work · 1 problem (Serious)\nIt leaks."),
-                ([first, second], True, "Needs more work\nIt leaks."),
+                ([first, second], True, f"{review.ADDON_SETTLED}; merge once {review.ADDON_WAIT}\n"
+                                        f"<details><summary>2 findings {review.CLOSED_SINCE}"
+                                        "</summary>"),
                 ([first, second], False, f"{review.UNREAD_VERDICT}\n{review.SINCE_SUMMARY}")):
             with self.subTest(heading=heading), mock.patch.dict(os.environ, {"FORK_PR": "7"}), \
                     mock.patch.object(review, "REPO", "xbmc/repo-scripts"), \
@@ -6901,6 +6910,22 @@ class RefreshTests(unittest.TestCase):
                 self.assertIn(f"\n### {heading}\n", done)
                 self.assertIn(f"{len(since)} finding", done)
                 self.assertIn(review.CLOSED_SINCE, done)
+                self.assertEqual(f"{review.SETTLED_FOLD}</summary>\n\nIt leaks." in done,
+                                 len(since) == 2)
+
+    def test_a_summary_with_only_told_findings_is_still_refit(self):
+        """A fix verdict whose findings are all listed as closed is replaced once, not again."""
+        since = [self.settled(1, "Moderate")]
+        with mock.patch.dict(os.environ, {"FORK_PR": "7"}), \
+                mock.patch.object(review, "code_unchanged", return_value=True), \
+                mock.patch.object(review, "settled_since", return_value=since) as looked:
+            listed = review.with_closed(self.reviewed("### Needs more work"),
+                                        review.closed_lines(since), review.CLOSED_SINCE)
+            done = review.with_settled(listed, [{"body": listed}])
+            self.assertIn("\n### Ready to merge once the builds pass\n", done)
+            self.assertEqual(done.count("F1]"), 1)
+            self.assertEqual(review.with_settled(done, [{"body": done}]), done)
+        looked.assert_called_once()
 
     def test_settled_since_reads_the_edit_time(self):
         """Only findings settled after the summary was posted count, an older review's marked."""
