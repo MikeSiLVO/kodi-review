@@ -132,9 +132,9 @@ class FixesTests(unittest.TestCase):
                          [{"finding": "**Minor: Leak**\n\nNever freed.", "fix": "free it"}])
 
     def test_the_fix_of_an_answer_outside_a_thread_is_checked(self):
-        """An answer in the conversation has no finding, and its fix is checked all the same."""
+        """An answer in the conversation that is only a fix has that fix checked all the same."""
         works = {"finding": 1, "checked": "c", "works": True}
-        self.assertEqual(self.replied(None, works), self.ANSWER)
+        self.assertEqual(self.replied(None, works, reply=""), self.ANSWER | {"reply": ""})
         asked = json.loads((self.dir / "fixes.json").read_text())
         self.assertEqual([(f["path"], f["problem"], f["check"]) for f in asked["findings"]],
                          [("conversation", "", True)])
