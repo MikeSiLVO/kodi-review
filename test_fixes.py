@@ -22,7 +22,8 @@ class FixesTests(unittest.TestCase):
 
     REVIEW = {"verdict": "Needs more work", "next_step": "The author moves the lock.",
               "set_aside": [{"title": "Old"}],
-              "findings": [finding("Minor", "small", 1), finding("Serious", "lock", 2),
+              "findings": [finding("Minor", "small", 1, title="A comment names the wrong lock"),
+                           finding("Serious", "lock", 2),
                            finding("Moderate", "reword", 3, message=True),
                            finding("Moderate", "check", 4)]}
 
@@ -56,8 +57,23 @@ class FixesTests(unittest.TestCase):
         fixes.cmd_apply()
         return json.loads((self.dir / "result.json").read_text())
 
-    def test_only_serious_and_moderate_code_fixes_are_asked_about(self):
-        """Every finding is handed over, Serious and Moderate code ones marked to check."""
+    def test_which_fixes_get_checked(self):
+        """Code fixes of every severity are checked; message ones and Minor ones on texts aren't."""
+        for sample, checked in (
+                (finding("Minor", "f"), True),
+                (finding("Minor", "f", title="Playing a raw URL can lose local trailers"), True),
+                (finding("Minor", "f", title="Header comment still names the old value"), False),
+                (finding("Minor", "f", title="Typo in the new label"), False),
+                (finding("Minor", "f") | {"path": "resources/strings.po"}, False),
+                (finding("Moderate", "f", title="Docs promise a value Kodi refuses"), True),
+                (finding("Serious", "f") | {"path": "docs/README.Ubuntu.md"}, True),
+                (finding("Minor", "f", message=True), False),
+                (finding("Serious", "f", message=True), False)):
+            with self.subTest(sample=sample):
+                self.assertIs(fixes.needs_check(sample), checked)
+
+    def test_the_fixes_to_check_are_asked_about(self):
+        """Every finding is handed over, the ones whose fix gets checked marked."""
         self.write("result.json", self.REVIEW)
         fixes.cmd_ask()
         asked = json.loads((self.dir / "fixes.json").read_text())
@@ -84,8 +100,8 @@ class FixesTests(unittest.TestCase):
                          [{"finding": "open", "fix": "f"}, {"finding": "stays", "fix": "f"}])
 
     def test_nothing_to_check_asks_nothing(self):
-        """A review with only Minor findings, none, or no readable result starts no check."""
-        for result in ({"findings": [finding("Minor", "small")]}, {"findings": []},
+        """A review with no fix to check, no findings or no readable result starts no check."""
+        for result in ({"findings": [finding("Minor", "small", title="Typo")]}, {"findings": []},
                        {"withheld": True}, None):
             with self.subTest(result=result):
                 self.write("result.json", result)

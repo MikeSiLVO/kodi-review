@@ -2,12 +2,15 @@
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 from review import RUN_DIR, load_prior
 
-CHECKED = ("Serious", "Moderate")
+TEXT_FILE = re.compile(r"\.(?:md|po)$")
+TEXT_TITLE = re.compile(r"\b(?:comments?|commit message|description|docs?|documentation|help text"
+                        r"|spelling|typos?)\b", re.I)
 ASKED, CHANGED = "fixes.json", "changed-fixes.json"
 
 
@@ -20,10 +23,16 @@ def load(path):
     return found if isinstance(found, dict) else {}
 
 
+def needs_check(finding):
+    """Whether a finding's fix gets checked: not on a message, nor a Minor one on a text."""
+    return not finding.get("message") and not (finding.get("severity") == "Minor" and (
+        TEXT_FILE.search(finding.get("path") or "")
+        or TEXT_TITLE.search(finding.get("title") or "")))
+
+
 def numbered(result):
     """Return a review's findings with an id by place and whether their fix gets checked."""
-    return [{"id": number, **finding, "check": finding.get("severity") in CHECKED
-             and not finding.get("message")}
+    return [{"id": number, **finding, "check": needs_check(finding)}
             for number, finding in enumerate(result.get("findings") or [], 1)]
 
 
