@@ -436,7 +436,7 @@ UNRESOLVE_MUTATION = """mutation($id: ID!) {
 RECHECK_FROM = "2026-12-05T04:00:00Z"
 STANDS_MARKER = "<!-- kodi-review stands -->"
 STANDS_UNSEEN = "I didn't see a reply explaining why it was resolved, and it still stands: {}"
-STANDS_ANSWERED = "The explanation given doesn't change it: {}"
+STANDS_ANSWERED = "I've checked it again and it still stands: {}"
 STANDS_UNCHANGED = "nothing in the code, title or description has changed since my last review."
 STANDS_REOPENED = (f"{STANDS_MARKER}\nI've reopened this once to ask for feedback. {{}} It counts "
                    "until the code changes or the team accepts it. Please reply with why you "
