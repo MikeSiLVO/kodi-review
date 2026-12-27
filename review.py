@@ -30,6 +30,7 @@ from typing import Any, NoReturn
 import template
 import tiers
 from builds import RERUN, around, code_span, failure_causes, with_names
+from template import joined
 
 API =os.environ.get("GITHUB_API_URL", "https://api.github.com")
 REPO = os.environ.get("REVIEW_REPO") or os.environ.get("GITHUB_REPOSITORY", "")
@@ -199,14 +200,23 @@ OLD_WAITS = {"the test builds pass": BUILDS_WAIT, "the conflicts are resolved": 
              "a tier label is set": TIER_LABEL_WAIT,
              "the review its tier needs is done": tiers.APPROVAL}
 LABELS_LINE = re.compile(r"^- \*\*Labels:\*\* (.*)\n", re.M)
-AFTER_LABELS = re.compile(r"^- \*\*(?:Tier missing|Template|Size|Kodi 22|Next|Unavailable)\b", re.M)
-AFTER_MISSING = re.compile(r"^- \*\*(?:Template|Kodi 22|Next|Unavailable)\b", re.M)
 AFTER_TEMPLATE = re.compile(r"^- \*\*(?:Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_BREAK = re.compile(r"^- \*\*(?:Template|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_MISSING = re.compile(r"^- \*\*(?:Breaking change|Template|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_LABELS = re.compile(r"^- \*\*(?:Tier missing|Breaking change|Template|Size|Kodi 22|Next|"
+                          r"Unavailable)\b", re.M)
 ASKS_LEAD = "\n\n> [!IMPORTANT]\n> "
-ASKS_BOX = re.compile(re.escape(ASKS_LEAD) + r"(?:\*\*Tier missing\.\*\* (.+)\n)?(?:>\n> )?"
-                      r"(?:\*\*Description incomplete\.\*\* (.+)\n)?(?=\n)")
+# each ask of the author: its line, the lines after it, its name there and its title in the box
+ASKS = ((tiers.MISSING, AFTER_MISSING, "Tier missing", "Tier missing"),
+        (template.BREAK_LINE, AFTER_BREAK, "Breaking change", "Breaking change not called out"),
+        (template.LINE, AFTER_TEMPLATE, "Template", "Description incomplete"))
+ASKS_BOX = re.compile(re.escape(ASKS_LEAD) + r"(?:>\n> )?".join(
+    rf"(?:\*\*{title}\.\*\* (.+)\n)?" for *_, title in ASKS) + r"(?=\n)")
+COMPAT_LINE = re.compile(r"^- \*\*Compatibility:\*\*(?: .*\n|\n(?:  - .*\n)+)", re.M)
+COMPAT_ITEM = re.compile(r"^(?:- \*\*Compatibility:\*\*|  -) (.+)$", re.M)
 SIZE_LINE = re.compile(r"^- \*\*Size:\*\* .*\n", re.M)
-AFTER_TIER = re.compile(r"^- \*\*(?:Labels|Tier missing|Template|Kodi 22|Next|Unavailable)\b", re.M)
+AFTER_TIER = re.compile(r"^- \*\*(?:Labels|Tier missing|Breaking change|Template|Kodi 22|Next|"
+                        r"Unavailable)\b", re.M)
 BUILDS_LINE = re.compile(r"^- \*\*Test builds:\*\* .*\n(?:  - .*\n)*", re.M)
 FAILING_BUILDS = re.compile(r"^- \*\*Test builds:\*\* failing", re.M)
 NAMED_PATH = re.compile(r"\b((?:xbmc|cmake|tools|addons|system|lib)/[\w./+-]+\.\w+)")
@@ -280,12 +290,13 @@ ADDON_VERSION = re.compile(r'<addon id="[\w.]+" version="(?P<value>[\d.]+)"')
 BINARY_MIN = re.compile(r'#define ADDON_(?P<key>(?:GLOBAL|INSTANCE)_VERSION_\w+?)_MIN\s+'
                         r'"(?P<value>[\d.]+)"')
 JSONRPC_VERSION = re.compile(r"JSONRPC_VERSION (?P<value>[\d.]+)")
+BREAKS_NOTHING = "existing skins still load"
 COMPAT_MARKS = {
     "addons/xbmc.gui/addon.xml": (
         (ABI, 3, "Skins: xbmc.gui compatibility version {old} to {new}, skins that import a "
                  "version below {new} stop loading"),
-        (ADDON_VERSION, 3, "Skins: xbmc.gui version {old} to {new}, existing skins still load "
-                           "and a skin that imports {new} needs this build or later")),
+        (ADDON_VERSION, 3, "Skins: xbmc.gui version {old} to {new}, " + BREAKS_NOTHING +
+                           " and a skin that imports {new} needs this build or later")),
     "addons/xbmc.python/addon.xml": (
         (ABI, 3, "Python add-ons: xbmc.python compatibility version {old} to {new}, add-ons "
                  "that import a version below {new} stop loading"),),
@@ -2240,6 +2251,7 @@ def cmd_status():
                   "boxed": gets_box(pr)}
         for key, part in (("label_problems", rule_problems), ("label_choices", label_choices),
                           ("tier", tier_status), ("template", template_status),
+                          ("break_contacts", break_contacts),
                           ("reviews", team_reviews), ("builds", review_builds),
                           ("backport", backport_status), ("references", references),
                           ("compat", compat_status)):
@@ -2917,6 +2929,7 @@ def status_lines(status, result):
     lines.append(tier_line(result, status)[0])
     lines.append(labels_line(status, result))
     lines.append(missing_tier(status, result))
+    lines.append(template.break_line(only_breaks(compat), status.get("break_contacts")))
     lines.append(template.template_line(status.get("template")))
     if "kodi22" in result:
         lines.append(kodi22_line(result, status.get("backport")))
@@ -3340,11 +3353,6 @@ def place_findings(findings, lines):
         else:
             loose.append(f"`{finding['path']}:{finding['line']}`\n{finding_text(finding)}")
     return inline, loose
-
-
-def joined(phrases):
-    """Join phrases with commas and a last "and"."""
-    return " and ".join([", ".join(phrases[:-1]), phrases[-1]] if len(phrases) > 2 else phrases)
 
 
 def plural(count, word):
@@ -4387,6 +4395,20 @@ def template_status(pr):
         return ""
     body = RABBIT_NOTES.sub("", pr.get("body") or "")
     return template.gaps(body, policy_files(pr["created_at"])[1])
+
+
+def break_contacts(pr):
+    """Return who to tell of a break, by area; None if already described, off master or unboxed."""
+    if pr["base"]["ref"] != "master" or not gets_box(pr):
+        return None
+    if template.tells_break(RABBIT_NOTES.sub("", pr.get("body") or "")):
+        return None
+    return tiers.area_owners(policy_files(pr["created_at"])[0], pr["user"]["login"])
+
+
+def only_breaks(compat):
+    """Return only the Compatibility items that stop something working, a safe version bump cut."""
+    return [item for item in compat if BREAKS_NOTHING not in item]
 
 
 def raised_values(patch, pattern, depth):
@@ -6104,6 +6126,14 @@ def refreshed_template(body, pr):
                             template.template_line(template_status(pr)))
 
 
+def refreshed_break(body, pr):
+    """Return the summary with its Breaking change line redone from its Compatibility line."""
+    found = COMPAT_LINE.search(body)
+    breaks = only_breaks(COMPAT_ITEM.findall(found[0])) if found else []
+    line = template.break_line(breaks, break_contacts(pr)) if breaks else ""
+    return with_status_line(body, template.BREAK_LINE, AFTER_BREAK, line)
+
+
 def refreshed_tier(body, pr, reviews, by_team=False):
     """Return the summary, any size line cut, with its Tier line and the waits on it redone."""
     said = tiers.said_tier(body)
@@ -6205,13 +6235,13 @@ def posted_layout(body):
     """Return a summary as posted: links full, pending review folded, what the PR lacks boxed."""
     # a short link leads nowhere in GitHub's notification mails
     body = SHORT_LINK.sub(lambda _: f"https://github.com/{REPO}/pull/{os.environ['FORK_PR']}", body)
-    missing, lacks = tiers.MISSING.search(body), template.LINE.search(body)
-    body = with_status_line(body, tiers.MISSING, AFTER_MISSING, "")
-    body = pending_layout(with_status_line(body, template.LINE, AFTER_TEMPLATE, ""))
-    if not (missing or lacks) or not (title := VERDICT_HEADING.search(body)):
+    asks = [f"**{title}.** {line[1]}\n" for pattern, _, _, title in ASKS
+            if (line := pattern.search(body))]
+    for pattern, after, *_ in ASKS:
+        body = with_status_line(body, pattern, after, "")
+    body = pending_layout(body)
+    if not asks or not (title := VERDICT_HEADING.search(body)):
         return body
-    asks = ([f"**Tier missing.** {missing[1]}\n"] if missing else []) + (
-        [f"**Description incomplete.** {lacks[1]}\n"] if lacks else [])
     end = (WAITING_BOX.match(body, title.end()) or title).end()
     return f"{body[:end]}{ASKS_LEAD}{'>\n> '.join(asks)}{body[end:]}"
 
@@ -6236,10 +6266,9 @@ def plain_layout(body):
     """Return a posted summary unfolded: wait under its verdict, box as lines, links short."""
     body = FULL_LINK.sub("", body)
     if box := ASKS_BOX.search(body):
-        missing = f"**Tier missing:** {box[1]}" if box[1] else ""
-        body = with_status_line(ASKS_BOX.sub("", body), tiers.MISSING, AFTER_MISSING, missing)
-        body = with_status_line(body, template.LINE, AFTER_TEMPLATE,
-                                template.template_line(box[2]))
+        body = ASKS_BOX.sub("", body)
+        for text, (pattern, after, name, _) in zip(box.groups(), ASKS, strict=True):
+            body = with_status_line(body, pattern, after, f"**{name}:** {text}" if text else "")
     if not (found := PENDING_LAYOUT.search(body)):
         return body
     count, box, verdict, review = found.groups()
@@ -6423,7 +6452,7 @@ def cmd_refresh():
     reviews = writer_reviews(review_status(pr))
     body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews,
                           by_team and not gets_box(pr))
-    body = refreshed_template(body, pr)
+    body = refreshed_template(refreshed_break(body, pr), pr)
     if pr["base"]["ref"] == "Piers":
         try:
             body = refreshed_backport(body, pr)

@@ -107,6 +107,15 @@ class GapTests(unittest.TestCase):
         body = FILLED[:FILLED.index("## Checklist")] + "## Test plan\n- [x] All tests cover it\n"
         self.assertEqual(self.said(body), f"{MISSING}the checklist.")
 
+    def test_a_breaking_changes_section_is_its_own(self):
+        """A section on breaking changes isn't taken for the types of change, in either text."""
+        section = "## Breaking changes\n{}\n## Types of change\n"
+        asked = TEMPLATE.replace("## Types of change\n", section.format("<!--- What breaks? -->"))
+        filled = FILLED.replace("## Types of change\n", section.format("Skins need 5.20.0."))
+        self.assertEqual(template.gaps(filled, asked), "")
+        self.assertIn(f'{MISSING}"Breaking changes".', template.gaps(FILLED, asked))
+        self.assertEqual(self.said(filled), "")
+
     def test_the_ask(self):
         """Only a removed part is asked for, and only a cut checklist brings up unticked boxes."""
         effect = FILLED.replace("## What is the effect on users?\n", "")
@@ -121,6 +130,47 @@ class GapTests(unittest.TestCase):
         line = template.template_line(template.gaps("", TEMPLATE))
         self.assertTrue(template.LINE.fullmatch(f"- {line}\n"))
         self.assertEqual(template.template_line(""), "")
+
+
+class BreakTests(unittest.TestCase):
+    """What the Breaking change line asks for."""
+
+    def test_a_description_that_names_the_break(self):
+        """A filled heading, a line or a reworded tick names it; a bare tick or a denial doesn't."""
+        tick = "- [{}] **Breaking change** ({})"
+        for body, told in (
+                ("## Breaking changes\nSkins need 5.20.0.", True),
+                ("## Breaking changes\nNone", False), ("**Breaking:** skins", True),
+                ("## Breaking changes\n\n## Testing\nRan it.", False),
+                ("This is a breaking change for skins.", True), ("No breaking changes.", False),
+                ("This is not a breaking change.", False), (None, False),
+                (tick.format("x", "iOS 14 is dropped"), True),
+                (tick.format(" ", "iOS 14 is dropped"), False),
+                (tick.format("x", f"fix or feature that {template.TICK_TEXT}"), False),
+                ("- [x] **Bug fix** (non-breaking change which fixes an issue)", False),
+                ("<!-- Breaking changes: skins -->", False)):
+            self.assertIs(template.tells_break(body), told, body)
+
+    def test_who_is_named(self):
+        """Each area is named once with its owners; one without owners asks for the text only."""
+        contacts = {"skin": ["Hitcher", "jjd-uk"], "pvr": ["ksooo"], "binary": ["garbear"],
+                    "json-rpc": []}
+        listed = ("listed under Compatibility below. Please put them at the top of the description "
+                  'under a "Breaking changes" heading')
+        for breaks, whom, tell in (
+                (["Skins: x", "Skins: y"], " for skins", ", and let Hitcher and jjd-uk know"),
+                (["JSON-RPC clients: x"], " for JSON-RPC clients", ""),
+                (["Users: a", "PVR add-ons: b"], " for users and PVR add-ons",
+                 ", and let ksooo know"),
+                (["Binary add-ons: kodi.binary.instance.pvr minimum 9.2 to 9.3"],
+                 " for binary add-ons", ", and let ksooo and garbear know"),
+                (["ListItem.Foo is gone"], "", "")):
+            line = template.break_line(breaks, contacts)
+            self.assertEqual(line, "**Breaking change:** This pull request has breaking changes"
+                                   f"{whom}, {listed}{tell}.")
+            self.assertTrue(template.BREAK_LINE.fullmatch(f"- {line}\n"))
+        self.assertEqual(template.break_line([], contacts), "")
+        self.assertEqual(template.break_line(["Skins: x"], None), "")
 
 
 if __name__ == "__main__":

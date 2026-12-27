@@ -819,6 +819,35 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("Template", filled)
         self.assertEqual(review.posted_layout(filled), filled)
 
+    def test_break_box(self):
+        """A break the description leaves out is boxed between the tier and the template."""
+        result = dict(RESULT, breaks=["Skins: ListItem.Foo removed"])
+        text = "Missing from Kodi's template: 1 checklist line."
+        status = {"break_contacts": {"skin": ["jjd-uk"]}, "template": text, "boxed": True,
+                  "label_problems": [review.NO_TIER_LABEL]}
+        plain = f"<!-- kodi-review sha={'f' * 40} -->\n" + review.with_layout(
+            review.summary_text(result, status, "f" * 40, [], ""))
+        shown = review.posted_layout(plain)
+        titles = ("**Tier missing.**", "**Breaking change not called out.** This pull request has "
+                  "breaking changes for skins,", f"**Description incomplete.** {text}")
+        self.assertEqual(sorted(titles, key=shown.index), list(titles))
+        self.assertEqual((shown.count("[!IMPORTANT]"), shown.count(">\n> **")), (1, 2))
+        self.assertEqual(review.plain_layout(shown), plain)
+        for lines in (review.status_lines(dict(status, break_contacts=None), result),
+                      review.status_lines(status, RESULT)):
+            self.assertNotIn("Breaking change", "".join(lines))
+
+    def test_who_hears_of_a_break(self):
+        """The areas' owners, unless the description names it or the pull request gets no box."""
+        for change, asked in (({}, True), ({"body": "A breaking change for skins."}, False),
+                              ({"base": {"ref": "Piers"}}, False), ({"draft": True}, False)):
+            pr = {"base": {"ref": "master"}, "user": {"login": "dev"}, "body": "Text",
+                  "created_at": OPENED["opened"], "draft": False} | change
+            with mock.patch.object(review, "policy_files",
+                                   return_value=("/addons/skin.estuary/ @jjd-uk", "")):
+                found = review.break_contacts(pr)
+            self.assertEqual(found and found["skin"], ["jjd-uk"] if asked else None)
+
     def test_links_to_checks_are_posted_in_full(self):
         """A check's link has the pull request's address once posted, and is short for edits."""
         plain = (f"<!-- kodi-review sha={'f' * 40} -->\n### Ready to merge\n[This](#issuecomment)."
@@ -6649,6 +6678,19 @@ class RefreshTests(unittest.TestCase):
             body = review.refreshed_template(body, {})
             line = f"- **Template:** {lacks}\n" if lacks else ""
             self.assertEqual(body, self.current("### Ready to merge", labels + line), lacks)
+
+    def test_break_line_follows_the_description(self):
+        """An edit cuts the Breaking change line; a version bump existing skins survive has none."""
+        safe = f"Skins: xbmc.gui version 5.19.0 to 5.20.0, {review.BREAKS_NOTHING}"
+        for compat, asked in (("** Skins: ListItem.Foo removed\n", True), (f"** {safe}\n", False),
+                              (f"**\n  - {safe}\n  - Skins: ListItem.Foo removed\n", True)):
+            body = self.current("### Ready to merge", "").replace(
+                "- **Test builds:**", f"- **Compatibility:{compat}- **Test builds:**")
+            with mock.patch.object(review, "break_contacts", return_value={}):
+                shown = review.refreshed_break(body, {})
+            self.assertIs("- **Breaking change:** " in shown, asked, compat)
+            with mock.patch.object(review, "break_contacts", return_value=None):
+                self.assertEqual(review.refreshed_break(shown, {}), body)
 
     def test_a_tier_people_gave_shows_where_the_review_recommended_none(self):
         """A given tier replaces a size line above Labels and updates; no given tier, no line."""

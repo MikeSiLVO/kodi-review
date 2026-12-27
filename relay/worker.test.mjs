@@ -662,7 +662,7 @@ test("a label, milestone or title change on a reviewed pull request refreshes it
     assert.equal(await followUp("pull_request", event("labeled"), REPOS, none), null);
   });
 
-test("a description edit refreshes a reviewed summary when the tier or a template part changes",
+test("a description edit refreshes a reviewed summary when a tier, template part or break changes",
   async () => {
     const db = store();
     db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/xbmc', 8)");
@@ -678,6 +678,7 @@ test("a description edit refreshes a reviewed summary when the tier or a templat
     const part = (text) => `## Description\r\nText\r\n\r\n## Testing\r\n${text}\r\n`;
     for (const [from, body] of [[part("<!--- How? -->"), part("Ran it.")], ["Text", part("")],
       [part("- [ ] Tests"), part("- [X] Tests")], [part("- [ ] Tests"), part("")],
+      ["Text", "Text\r\nThis is a breaking change for skins."], ["Text", "Breaking: skins\r\nText"],
       [heading("<!--- A: typos -->"), `${heading("")}More text`]]) {
       assert.deepEqual(await edit(from, body), [pushRun("refresh")]);
       assert.equal(await edit(from, body, "Bot"), null);

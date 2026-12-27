@@ -13,6 +13,12 @@ LINE = re.compile(r"^- \*\*Tier:\*\* (.*)\n(?:  - .*\n)*", re.M)
 SAID = re.compile(r"(?:[A-D] (?:set|proposed), |[A-D], set by a team member\. I recommend )?"
                   r"([A-D])(?: recommended)?\. (.+)")
 DESIGNS = "docs/design/"
+KIT = "xbmc/addons/kodi-dev-kit/include/kodi/"
+# a word for each area a change can break, and a file its code owners have
+AREA_FILES = {"skin": "addons/skin.estuary/addon.xml", "python": "xbmc/interfaces/legacy/Addon.cpp",
+              "json-rpc": "xbmc/interfaces/json-rpc/JSONRPC.cpp",
+              "pvr": f"{KIT}c-api/addon-instance/pvr.h", "binary": f"{KIT}versions.h",
+              "inputstream": f"{KIT}c-api/addon-instance/inputstream.h"}
 AREA = "from an area reviewer"
 PROPOSE = "Add a proposed tier (A, B, C or D) to the description."
 MISSING = re.compile(r"^- \*\*Tier missing:\*\* (.*)\n", re.M)
@@ -56,6 +62,14 @@ def owner_rules(text):
 def path_owners(path, rules):
     """Return the logins that own a path; the last matching rule wins."""
     return next((owners for pattern, owners in reversed(rules) if pattern.match(path)), set())
+
+
+def area_owners(text, author):
+    """Return the code owners of each area a change can break, except whoever made it."""
+    rules, spelled = owner_rules(text), {n.lower(): n for n in re.findall(r"@([\w-]+)", text)}
+    return {word: sorted((spelled[login] for login in path_owners(path, rules) & spelled.keys()
+                          if login != author.lower()), key=str.lower)
+            for word, path in AREA_FILES.items()}
 
 
 def owns_change(login, paths, rules):

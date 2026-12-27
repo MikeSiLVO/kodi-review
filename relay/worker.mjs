@@ -43,7 +43,7 @@ const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$
 const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestoned"]);
 const HIDDEN = /<!--[\s\S]*?-->/g;
 const TIER_ANSWER = /proposed tier\W*([^\n]*)/i;
-const OUTLINED = /^(?:#{1,6} |\*\*[^*]+\*\*:?$|[-*] *\[[ xX]{0,3}\])/;
+const OUTLINED = /^(?:#{1,6} |\*\*[^*]+\*\*:?$|[-*] *\[[ xX]{0,3}\])|breaking(?:[- ]change|:)/i;
 const VERDICT_STATES = new Set(["approved", "changes_requested"]);
 const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
@@ -337,7 +337,7 @@ function retiered(payload) {
     && proposed(payload.changes.body.from) !== proposed(payload.pull_request.body);
 }
 
-/** Return a description's headings and checkboxes, with a mark wherever text stands. */
+/** Return a description's headings, checkboxes and break lines, a mark wherever text stands. */
 function outline(body) {
   return (body || "").replace(HIDDEN, "").split("\n").map((line) => line.trim())
     .map((line) => (OUTLINED.test(line) ? line : line && "text")).filter(Boolean)

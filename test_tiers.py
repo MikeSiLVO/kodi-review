@@ -82,6 +82,14 @@ class OwnerTests(unittest.TestCase):
                             ([pvr, player], False), (["xbmc/utils/StringUtils.cpp"], False)):
             self.assertIs(tiers.owns_change("KSooo", paths, self.rules), owns, paths)
 
+    def test_who_owns_an_area(self):
+        """Each area names its owners as CODEOWNERS spells them, the author left out."""
+        rules = f"/addons/skin.estuary/ @jjd-uk @Hitcher\n/{tiers.KIT} @garbear"
+        owners = tiers.area_owners(rules, "Someone")
+        self.assertEqual(owners["skin"], ["Hitcher", "jjd-uk"])
+        self.assertEqual((owners["binary"], owners["json-rpc"]), (["garbear"], []))
+        self.assertEqual(tiers.area_owners(rules, "hitcher")["skin"], ["jjd-uk"])
+
     def test_a_pattern_without_a_folder_matches_anywhere(self):
         """A bare name matches at any depth, folders with that name included."""
         rules = tiers.owner_rules("*.po @lang\ndocs @writer")
