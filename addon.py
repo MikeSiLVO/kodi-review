@@ -1,6 +1,7 @@
 """Add-on check: kdk's add-on checker on a repo-scripts or repo-plugins PR, plus the bot's rules."""
 
 import base64
+import gzip
 import json
 import os
 import re
@@ -485,6 +486,31 @@ def fetch_indexes(folder):
             shutil.copyfile(stand_in, target)
 
 
+def dependents(index, addon_id, branch):
+    """Return ids of add-ons that import one, on a branch or newer; None if a list won't read."""
+    names, found = list(RELEASES), set()
+    for release in names[names.index(branch):]:
+        try:
+            with gzip.open(index / f"{release}.xml.gz", "rb") as stream:
+                for _, node in ET.iterparse(stream):
+                    if node.tag != "addon":
+                        continue
+                    if any(i.get("addon") == addon_id for i in node.iterfind("requires/import")):
+                        found.add(node.get("id"))
+                    node.clear()
+        except (OSError, EOFError, ET.ParseError):
+            return None
+    return sorted(found)
+
+
+def dependents_lines(users):
+    """Format add-ons that require this one as addon.md rows and count any past the limit."""
+    if users is None:
+        return ["- not looked up"]
+    more = [f"- and {len(users) - PATHS_LISTED} more"] * (len(users) > PATHS_LISTED)
+    return [f"- {user}" for user in users[:PATHS_LISTED] or ["none"]] + more
+
+
 def holds_folder(folder, ref, repo=REPO):
     """Whether a branch or commit has the top-level folder; None on a non-404 HTTP error."""
     try:
@@ -897,7 +923,7 @@ def pull_words():
     return f"{facts.get('title') or ''}\n{facts.get('body') or ''}"
 
 
-def addon_facts_text(result, branch, head_tree, dropped, copies, skins=()):
+def addon_facts_text(result, branch, head_tree, dropped, copies, skins=(), users=None):
     """Format addon.md: the add-on's facts, open skin submissions and what full.diff leaves out."""
     folder = result["folder"]
     info = manifest(head_tree / folder / "addon.xml") or {"name": "", "points": [], "imports": []}
@@ -915,6 +941,7 @@ def addon_facts_text(result, branch, head_tree, dropped, copies, skins=()):
     lines += ["", "Imports:"]
     lines += [f"- {name} {version}" + (" (optional)" if optional else "")
               for name, version, optional in info["imports"]]
+    lines += ["", "Required by, in the Kodi repo:", *dependents_lines(users)]
     if skins:
         lines += ["", f"Open {SKINS_REPO} pull requests for skins this pull request names:"]
         lines += [f"- {skin}" for skin in skins]
@@ -990,7 +1017,8 @@ def cmd_prep():
     (RUN_DIR / "full.diff").write_text(diff)
     skins = skin_submissions(f"{pull_words()}\n{diff}")
     (RUN_DIR / "addon.md").write_text(
-        addon_facts_text(result, branch, head_tree, dropped, copies, skins))
+        addon_facts_text(result, branch, head_tree, dropped, copies, skins,
+                         dependents(index, result["id"], branch)))
 
 
 COMMANDS = {"check": cmd_check, "render": cmd_render, "post": cmd_post, "prep": cmd_prep}

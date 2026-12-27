@@ -1,5 +1,6 @@
 """Offline tests for the add-on check's own rules: pull request shape, titles, links, provider."""
 
+import gzip
 import io
 import re
 import tempfile
@@ -765,6 +766,37 @@ class PrepTests(unittest.TestCase):
                      for skins in (["none open"], [])]
         self.assertIn(f"{head}\n- none open\n", facts[0])
         self.assertNotIn(head, facts[1])
+
+    def test_dependents(self):
+        """Add-ons that import one come from its branch and newer; one bad list gives None."""
+        def listed(*pairs):
+            return gzip.compress(("<addons>" + "".join(
+                f'<addon id="{user}"><requires><import addon="{needed}"/></requires></addon>'
+                for user, needed in pairs) + "</addons>").encode())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            index = Path(tmp)
+            for branch in addon.RELEASES:
+                (index / f"{branch}.xml.gz").write_bytes(listed(("weather.b", "script.test")))
+            (index / "matrix.xml.gz").write_bytes(listed(("weather.old", "script.test")))
+            (index / "piers.xml.gz").write_bytes(listed(("weather.a", "script.test"),
+                                                        ("weather.c", "script.other")))
+            self.assertEqual(addon.dependents(index, "script.test", "omega"),
+                             ["weather.a", "weather.b"])
+            self.assertEqual(addon.dependents(index, "script.none", "omega"), [])
+            (index / "q.xml.gz").write_bytes(b"cut off")
+            self.assertIsNone(addon.dependents(index, "script.test", "omega"))
+
+    def test_facts_list_dependents(self):
+        """The facts list who requires the add-on, none or not looked up, and cut a long list."""
+        result = {**ADDON, "folder": "script.test", "bundled": [], "base_facts": None}
+        many = [f"plugin.{n:02}" for n in range(addon.PATHS_LISTED + 2)]
+        cases = ((["weather.a"], "- weather.a\n"), ([], "- none\n"), (None, "- not looked up\n"),
+                 (many, f"- {many[addon.PATHS_LISTED - 1]}\n- and 2 more\n"))
+        with tempfile.TemporaryDirectory() as tmp:
+            for users, rows in cases:
+                text = addon.addon_facts_text(result, "omega", Path(tmp), [], {}, (), users)
+                self.assertTrue(text.split("Required by, in the Kodi repo:\n")[1].endswith(rows))
 
     def test_full_review_facts(self):
         """The code quality facts join the rest only for a full review or an answer, all of them."""
