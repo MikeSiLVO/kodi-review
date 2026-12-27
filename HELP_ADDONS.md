@@ -10,4 +10,4 @@ Start a comment with one of these:
 
 To dispute one of my findings or ask about it, reply in its thread, no mention needed. The team and the pull request's author get an answer there.
 An add-on already checked at the same commit is checked again only after my checks are updated or the target branch changes. Each pull request gets my check when it opens and after each push or target branch change.
-After my check I review the code too, and again after each push that changes it, unless the pull request is a draft.
+Unless the pull request is a draft, I review the code too after my first check. When a push changes it, I review it again once no push has come for two hours, at most twice a day.

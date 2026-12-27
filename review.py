@@ -581,14 +581,14 @@ KNOWN_LEAD = "**Known cause:**"
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 2
 ASK_LIMIT = 3
-LIMIT_NOTE = ("Active development has reached the limit of {count} reviews a day on this "
+LIMIT_NOTE = ("Active development has reached the limit of {count} a day on this "
               "{place}. I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
 QUEUED_MARKER = "<!-- kodi-review refused queued "
 QUEUED_NOTE = ("The review is queued and will start on its own. I can't say when, and nobody needs "
                "to do anything.")
 RUNNING_STATE = "A review is running now."
-LIMIT_HAD = "This {place} has had its {count} reviews for the day. "
+LIMIT_HAD = "This {place} has had its {count} for the day. "
 LIMIT_STATE = LIMIT_HAD + "The next one starts after {time} UTC on {day}."
 LIMIT_LEAD = "**Daily limit reached.** "
 # the relay reads the time to start the review from the hidden mark
@@ -4040,6 +4040,16 @@ def day_limit():
     return ASK_LIMIT if pushes_wait_longer() else RECHECK_LIMIT
 
 
+def day_allowance():
+    """The daily limit with its noun, re-reviews where a pull request's first isn't counted."""
+    return plural(day_limit(), "re-review" if check_starts_review() else "review")
+
+
+def limited_reviews(summaries):
+    """The pull request's reviews the daily limit counts, without the first on add-on repos."""
+    return summaries[1:] if check_starts_review() else summaries
+
+
 def room_at(summaries):
     """Return the first resume step once a daily review slot frees up, or None if one is free."""
     since = datetime.now(timezone.utc) - timedelta(days=1)
@@ -4172,7 +4182,7 @@ def skip_held(summaries, wait):
     """Skip review of a push that waits, its start shown in the summary unless a note has it."""
     # the summary's own box may be what names a time set before the push
     if wait != "true":
-        show_wait(summaries, wait_text(wait, asks=not room_at(summaries)))
+        show_wait(summaries, wait_text(wait, asks=not room_at(limited_reviews(summaries))))
     skip_run(DRAFT_STATE if wait == "draft" else "The review starts once the pushes settle.")
 
 
@@ -4216,13 +4226,13 @@ def wait_text(wait, asks=True):
 def daily_hold(summaries, pr=None, checks=()):
     """Return the daily limit's note key and text, skip reason and box text while it holds."""
     others = other_reviews(pr, checks) if pr and checks else {}
-    if not (room := room_at(sum(others.values(), summaries))):
+    if not (room := room_at(sum(others.values(), limited_reviews(summaries)))):
         return None
     until = f"{room:%Y-%m-%dT%H:%M:%SZ}"
-    free = {"count": day_limit(), "time": f"{room:%H:%M}", "day": f"{room:%B} {room.day}"}
+    free = {"count": day_allowance(), "time": f"{room:%H:%M}", "day": f"{room:%B} {room.day}"}
     return (f"limit until={until}",
             LIMIT_NOTE.format(place=limit_place(others), **free),
-            f"{day_limit()} reviews in the last day; the next waits until {room:%H:%M} UTC.",
+            f"{day_allowance()} in the last day; the next waits until {room:%H:%M} UTC.",
             LIMIT_WAIT.format(place=limit_place(()), until=until, **free))
 
 
@@ -4255,9 +4265,9 @@ def hold_asked_review():
         pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
         checks = addon_comments()
     if hold := daily_hold(summaries, pr, checks):
-        if waits := push_wait(summaries):
-            refuse(f"asks {hold[0]}", LIMIT_HAD.format(place=limit_place(()), count=day_limit())
-                   + waits)
+        if pushes_wait_longer() and (waits := push_wait(summaries)):
+            refuse(f"asks {hold[0]}",
+                   LIMIT_HAD.format(place=limit_place(()), count=day_allowance()) + waits)
         say_once(hold[0], hold[1])
         refuse(hold[0], hold[2])
 
@@ -4454,13 +4464,15 @@ def addon_wait(pr, checks):
 
 
 def start_review(pr, checks):
-    """Start a checked add-on's automatic review, unless it gets none yet."""
+    """Start a checked add-on's automatic review with its push's wait, unless it gets none yet."""
     if reason := addon_wait(pr, checks):
         print(f"No review started. {reason}")
         return
+    inputs = {"pr": str(pr["number"]), "repo": REPO, "mode": "review", "source": "push"}
+    if wait := os.environ.get("WAIT"):
+        inputs["wait"] = wait
     request("POST", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/review.yml"
-            "/dispatches", {"ref": os.environ["GITHUB_REF_NAME"], "inputs": {
-                "pr": str(pr["number"]), "repo": REPO, "mode": "review", "source": "push"}},
+            "/dispatches", {"ref": os.environ["GITHUB_REF_NAME"], "inputs": inputs},
             token=os.environ["RUN_TOKEN"])
     print("Started the review.")
 
@@ -5007,7 +5019,7 @@ def waiting_state(comments):
     due, now = datetime.fromisoformat(until.replace("Z", "+00:00")), datetime.now(timezone.utc)
     if kind == "limit" and due > now:
         place = "add-on" if check_starts_review() else "pull request"
-        return f"limit {until}", LIMIT_STATE.format(place=place, count=day_limit(),
+        return f"limit {until}", LIMIT_STATE.format(place=place, count=day_allowance(),
                                                     time=f"{due:%H:%M}", day=f"{due:%B} {due.day}")
     return ("queued", QUEUED_NOTE) if now - due < WAITING_LOST else None
 

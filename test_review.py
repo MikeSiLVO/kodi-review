@@ -3744,7 +3744,7 @@ class StateTests(unittest.TestCase):
                          ("status queued aaaaaaaaaaaa", review.QUEUED_NOTE))
         self.assertNotRegex(review.QUEUED_NOTE, r"\d|hour|day")
         note = self.note("limit", 5)
-        box = review.LIMIT_WAIT.format(place="pull request", count=3, time="14:52",
+        box = review.LIMIT_WAIT.format(place="pull request", count="3 reviews", time="14:52",
                                        day="December 25",
                                        until=review.LIMIT_UNTIL.findall(note[0])[0])
         for comments in ((done, note), ((review.with_waiting(done[0], box), done[1]),)):
@@ -3752,7 +3752,7 @@ class StateTests(unittest.TestCase):
             self.assertTrue(key.startswith("status limit 2"), key)
             self.assertRegex(text, r"^This pull request has had its 3 reviews for the day\. The "
                                    r"next one starts after \d\d:\d\d UTC on \w+ \d+\.$")
-        self.assertIn("This add-on has had its 2 reviews",
+        self.assertIn("This add-on has had its 2 re-reviews",
                       self.state(self.note("limit", 5), repo="xbmc/repo-scripts")[1])
         self.assertEqual(self.state(self.note("limit", -1))[1], review.QUEUED_NOTE)
 
@@ -7610,11 +7610,59 @@ class AddonReviewTests(unittest.TestCase):
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 if stops:
                     self.assertRaises(SystemExit, review.check_recheck)
-                    self.assertIn("limit of 2 reviews a day on this add-on, counting #6. ",
+                    self.assertIn("limit of 2 re-reviews a day on this add-on, counting #6. ",
                                   said.call_args.args[1])
                 else:
                     review.check_recheck()
                     said.assert_not_called()
+
+    def test_the_limit_leaves_out_the_first_review_on_addon_repos(self):
+        """An add-on PR's first review isn't counted; its re-reviews and other PRs' reviews are."""
+        now = datetime.now(timezone.utc).isoformat()
+        done = {"created_at": now, "body": f"<!-- kodi-review sha={'a' * 40} -->\n### Fine\nOK."}
+        for repo, count, others, held in (("xbmc/repo-scripts", 2, {}, False),
+                                          ("xbmc/repo-scripts", 3, {}, True),
+                                          ("xbmc/repo-scripts", 2, {6: [done]}, True),
+                                          ("o/r", 2, {}, True)):
+            with mock.patch.object(review, "REPO", repo), \
+                    mock.patch.object(review, "other_reviews", return_value=others):
+                hold = review.daily_hold([done] * count, self.pr(), [self.check()])
+            self.assertEqual(bool(hold), held, (repo, count, others))
+            if hold:
+                said = "2 re-reviews" if repo == "xbmc/repo-scripts" else "2 reviews"
+                self.assertTrue(hold[2].startswith(f"{said} in the last day; "), hold[2])
+                self.assertIn(f" has had its {said} for the day. ", hold[3])
+
+    def test_an_ask_past_an_addons_limit_is_noted_with_the_limits_time(self):
+        """A push's own wait isn't named to a held ask where the limit holds pushes too."""
+        now = datetime.now(timezone.utc).isoformat()
+        body = review.with_waiting(f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nOK.",
+                                   review.wait_text("2026-12-25T02:01:24Z"))
+        with mock.patch.object(review, "REPO", "xbmc/repo-scripts"), \
+                mock.patch.object(review, "request", return_value=self.pr()), \
+                mock.patch.object(review, "addon_comments", return_value=[self.check()]), \
+                mock.patch.object(review, "other_reviews", return_value={}), \
+                mock.patch.object(review, "summary_comments",
+                                  return_value=[{"created_at": now, "body": body}] * 3), \
+                mock.patch.object(review, "say_once") as noted, \
+                mock.patch.object(review, "refuse", side_effect=SystemExit) as refused, \
+                mock.patch.dict(os.environ, {"FORK_PR": "7"}), self.assertRaises(SystemExit):
+            review.hold_asked_review()
+        self.assertTrue(noted.call_args.args[0].startswith("limit until="))
+        self.assertTrue(refused.call_args.args[0].startswith("limit until="))
+
+    def test_the_check_hands_its_pushs_wait_to_the_review(self):
+        """The review a check starts gets the wait the relay gave the check."""
+        env = {"FORK_PR": "7", "GITHUB_REPOSITORY": "o/bot", "GITHUB_REF_NAME": "main",
+               "RUN_TOKEN": "run"}
+        for wait, passed in (("2026-12-25T02:01:24Z", {"wait": "2026-12-25T02:01:24Z"}),
+                             ("true", {"wait": "true"}), ("", {})):
+            with mock.patch.object(review, "request") as request, mock.patch("builtins.print"), \
+                    mock.patch.dict(os.environ, env | {"WAIT": wait}):
+                review.start_review(self.pr(), [self.check()])
+            self.assertEqual(request.call_args.args[2]["inputs"],
+                             {"pr": "7", "repo": review.REPO, "mode": "review", "source": "push",
+                              **passed})
 
     def test_the_check_starts_the_review_on_auto_repos(self):
         """A posted check dispatches one push review on the run's ref; on other repos, none."""

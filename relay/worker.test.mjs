@@ -1038,6 +1038,42 @@ test("a re-review waits two hours after the last push, six after the first at mo
   assert.deepEqual([sent, waits()], [[pushRun("review")], []]);
 });
 
+test("an add-on check gets the wait of the review it starts, always the two-hour step",
+  async (t) => {
+    const { db, clock, waits } = settling(t, "08:00");
+    const repo = "xbmc/repo-scripts";
+    const event = (action, head, pr = {}, changes = {}) => followUp("pull_request",
+      { action, changes, repository: { full_name: repo }, pull_request: { number: 8,
+        state: "open", user: { type: "User" }, created_at: "2026-12-20T00:00:00Z",
+        head: { sha: head.repeat(40) }, ...pr } }, [repo], lookup({
+        [`/repos/${repo}/issues/8/comments?per_page=100&page=1`]: [summary("Ready to merge")] }),
+      [], [repo], [repo], db);
+    const check = (wait) => [{ ...pushRun("addon", "8", repo), ...wait && { wait } }];
+    const retitled = { title: { from: "x" } };
+    assert.deepEqual(await event("synchronize", "a"), check(), "not reviewed yet");
+    assert.deepEqual(await event("synchronize", "a", { created_at: "2026-12-24T07:30:00Z" }),
+      check("2026-12-24T14:00:00Z"), "the first review may be running");
+    db.sqlite.exec("DELETE FROM waiting");
+    db.sqlite.exec(`INSERT INTO reviewed VALUES ('${repo}', 8)`);
+    for (const pr of [{ draft: true }, { user: { type: "Bot" } }, { user: { login: "weblate" } }]) {
+      assert.deepEqual(await event("synchronize", "a", pr), check(), JSON.stringify(pr));
+    }
+    assert.deepEqual([await event("edited", "a", {}, retitled), waits()], [check(), []]);
+    assert.deepEqual(await event("synchronize", "a"), check("2026-12-24T14:00:00Z"));
+    clock("09:30");
+    assert.deepEqual(await event("synchronize", "b"), check("2026-12-24T14:00:00Z"));
+    assert.deepEqual(waits(), ["11:30 14:00 0 b"]);
+    assert.deepEqual(await event("edited", "b", {}, retitled), check("true"));
+    assert.deepEqual(await event("reopened", "b"), check("true"));
+    assert.deepEqual(waits(), ["11:30 14:00 0 b"]);
+    clock("10:00");
+    assert.deepEqual(await event("reopened", "c"), check("2026-12-24T14:00:00Z"));
+    assert.deepEqual(waits(), ["12:00 14:00 0 c"]);
+    db.sqlite.exec("UPDATE waiting SET due = '2026-12-25T06:00:00Z', latest = NULL, head = NULL");
+    assert.deepEqual(await event("synchronize", "d"), check("true"), "held by the daily limit");
+    assert.deepEqual(waits(), ["06:00 undefined 0 d"]);
+  });
+
 test("the wait grows from two re-reviews in the last day on, to 12 hours", async (t) => {
   const { db, push, waits } = settling(t, "08:00");
   const done = (hours) => ({ ...summary("Ready to merge"),

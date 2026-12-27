@@ -285,17 +285,37 @@ async function prRuns(payload, get, skinRepo, autoRepo, db) {
 /** Return the review a person's PR starts on open, ready or retarget; store a reopen's wait. */
 async function openRuns(payload, get, db) {
   const { action, pull_request: pr, repository: { full_name: repo } } = payload;
-  if (pr.draft || pr.user?.login === WEBLATE || pr.user?.type === "Bot") return [];
+  if (noAutoReview(pr)) return [];
   if (edited(payload, "base")) return db && !await reviewed(db, repo, pr.number) ? ["review"] : [];
   if (action === "reopened" && db) return reopenRuns(repo, pr, get, db);
   return AUTO_ACTIONS.has(action) ? ["review"] : [];
 }
 
+/** Whether the pull request gets no automatic review: a draft, or opened by a bot or Weblate. */
+function noAutoReview(pr) {
+  return pr.draft || pr.user?.login === WEBLATE || pr.user?.type === "Bot";
+}
+
+/** Whether the pull request is under an hour old, when its first review may still be running. */
+function isNew(pr) {
+  return Date.now() - Date.parse(pr.created_at) < HOUR;
+}
+
+/** Return the row naming the commit a pull request's stored wait is for, null without one. */
+function waitRow(db, repo, pr) {
+  return db.prepare("SELECT head FROM waiting WHERE repo = ? AND pr = ?")
+    .bind(repo, pr.number).first();
+}
+
+/** Whether a stored wait is for the pull request's newest code; one naming no commit is. */
+function covers(row, pr) {
+  return Boolean(row) && (!row.head || row.head === pr.head.sha);
+}
+
 /** Return the review a reopened PR starts, none if a wait covers it; store newer code's wait. */
 async function reopenRuns(repo, pr, get, db) {
-  const row = await db.prepare("SELECT head FROM waiting WHERE repo = ? AND pr = ?")
-    .bind(repo, pr.number).first();
-  if (row && (!row.head || row.head === pr.head.sha)) return [];
+  const row = await waitRow(db, repo, pr);
+  if (covers(row, pr)) return [];
   const { summary, recent } = await latestChecks(repo, pr.number, get);
   const [, read] = SUMMARY.exec(summary?.body || "") || [];
   if (!row && (!read || read === pr.head.sha)) return ["review"];
@@ -336,15 +356,32 @@ function pushRun(payload) {
     comment: "", source: "push", ...(run.wait ? run : { mode: run }) });
 }
 
-/** Return runs an add-on PR event starts, or null; on auto repos the check starts the review. */
-async function addonRuns(payload, get, autoRepo) {
+/** Return runs an add-on PR event starts, or null; on auto repos store a held review's wait. */
+async function addonRuns(payload, get, autoRepo, db) {
   const checked = CHECK_ACTIONS.has(payload.action) || edited(payload, "base")
     || edited(payload, "title") || autoRepo && payload.action === "ready_for_review";
-  const runs = checked ? ["addon"] : [];
+  const wait = checked && autoRepo && db ? await checkWait(payload, get, db) : "";
+  const runs = checked ? [wait ? { mode: "addon", wait } : "addon"] : [];
   if (payload.action === "synchronize" && !autoRepo) {
     runs.push(...await pushRuns(payload.repository.full_name, payload.pull_request, false, get));
   }
   return runs.length ? runs.map(pushRun(payload)) : null;
+}
+
+/** Return the wait an add-on check gives its review, stored if new; "true" if one stands, or "". */
+async function checkWait({ action, pull_request: pr, repository }, get, db) {
+  const repo = repository.full_name;
+  if (noAutoReview(pr)) return "";
+  if (action === "synchronize") {
+    const again = isNew(pr) || await reviewed(db, repo, pr.number);
+    // the daily limit takes the place of the longer steps
+    return again ? holdPush(db, repo, pr, 0) : "";
+  }
+  if (action === "reopened") {
+    const [run] = await reopenRuns(repo, pr, get, db);
+    return run ? run.wait ?? "" : "true";
+  }
+  return covers(await waitRow(db, repo, pr), pr) ? "true" : "";
 }
 
 /** Return the commits check when a PR leaves draft, or off draft opens, is pushed or retargets. */
@@ -362,9 +399,7 @@ async function pushRuns(repo, pr, autoRepo, get, db = null) {
   if (autoRepo && pr.draft) {
     if (summary && auto) modes.push({ mode: "review", wait: "draft" });
   } else if (autoRepo ? auto : summary && OPEN_PROBLEMS.test(summary.body)) {
-    // a pull request this new still has its first review running
-    const again = summary || Date.now() - Date.parse(pr.created_at) < HOUR;
-    modes.push(db && again
+    modes.push(db && (summary || isNew(pr))
       ? { mode: "review", wait: await holdPush(db, repo, pr, recent) } : "review");
   }
   if (skin) modes.push("skin");
@@ -428,7 +463,7 @@ async function verdictRuns(payload, skinRepo, db) {
   return [{ pr: String(number), repo, comment: "", mode: "refresh", source: "push" }];
 }
 
-/** Return the runs for a pull request event, a reviewer's verdict or a finding's reply, or null. */
+/** Return runs a PR event, verdict or finding reply starts, or null; store a held review's wait. */
 export async function followUp(event, payload, allowed, get, skinRepos = [], addonRepos = [],
   autoRepos = [], db = null) {
   const repo = payload.repository?.full_name;
@@ -436,7 +471,7 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   if (!allowed.includes(repo) || !pr || pr.state !== "open") return null;
   if (event === "pull_request") {
     const autoRepo = autoRepos.includes(repo);
-    return addonRepos.includes(repo) ? addonRuns(payload, get, autoRepo)
+    return addonRepos.includes(repo) ? addonRuns(payload, get, autoRepo, db)
       : prRuns(payload, get, skinRepos.includes(repo), autoRepo, db);
   }
   if (event === "pull_request_review") return verdictRuns(payload, skinRepos.includes(repo), db);
