@@ -458,6 +458,10 @@ STANDS_REOPENED = (f"{STANDS_MARKER}\nI've reopened this once to ask for feedbac
 STANDS_TEAM = (f"{STANDS_MARKER}\n{{}} It counts until the code changes. If the team is merging "
                "with it, reply saying so and I'll mark it accepted. If the finding is wrong, give "
                "this comment a 👎 and say why.")
+SEEN_BOX = ("\n\n> [!NOTE]\n> **Reply seen.** I'll check it in my next review of this pull "
+            "request.")
+STILL_THERE = "I checked this at `{}` and it's still there: {}"
+STILL_COUNTED = "I checked this at `{}` and still count it as open."
 STANDING_ONE = ("**Resolved, still standing:** {}. It is still there; a maintainer can accept it "
                 "by replying in its thread that the team is merging with it.")
 STANDING_MANY = ("**Resolved, still standing:** these are still there; a maintainer can accept one "
@@ -644,6 +648,9 @@ PUSH_WAIT = ("I'll review it on my own once no push has come for {hours} hours, 
 FULL_WAIT = "I'll review it on my own after {time} UTC on {day}."
 LONG_WAIT = "I'll review it on my own by {time} UTC on {day} at the latest."
 START_NOW = "A reviewer (not the author) with write access can start it now with `@kodi-review`."
+# the relay's CLAIMED_WAIT
+CLAIMED_START = ("Once the author has said under every open finding how it was fixed, I start it "
+                 "within about 10 minutes.")
 WAITING_LEAD = "\n\n> [!NOTE]\n> "
 PUSH_LEAD = "**New code since the last review.** "
 WAITING_BOX = re.compile(re.escape(WAITING_LEAD) + r"(\*\*(?:New code since (?:this|the last) "
@@ -708,6 +715,13 @@ MORE_THAN_FIXED = re.compile(r"\?|\b(?:left|leav(?:e|ing)|kept|keep|won.t|disagr
 QUOTE_LINE = re.compile(r"^[ \t]*>[^\n]*", re.M)
 CLAIM_REFS = re.compile(r"https?://\S+|\b[0-9a-f]{7,40}\b")
 SHORT_CLAIM = 60
+DONE_CLAIM = re.compile(r"(?<!not )\b(?:fixed|addressed|corrected|added|removed|changed|updated"
+                        r"|reworded|reworked|documented|done|change pushed)\b", re.I)
+LEAVES_OR_ASKS = re.compile(
+    r"\?|\b(?:leav(?:e|ing) (?:it|this|that|them|as|the)|left (?:it|this|as)|kept (?:it|this)"
+    r"|won.t|will not|rather|disagree|not changed|did not take|would merge|is meant|on purpose"
+    r"|intended|intentional\w*|by design|scope (?:of|creep)|out of scope|follow-up)\b", re.I)
+CLAIM_OPENING = 150
 AGAIN = re.compile(r"\bagain\b", re.I)
 QUOTE_LIMIT = 4000
 PRELOADED = ("question.md", "pr.json", "status.json", "prior.json", "last-review.md",
@@ -2548,18 +2562,39 @@ def earlier_findings(threads, author=None, author_team=False, reviewed=None):
                  "fix": prior_fix(finding),
                  "message": MESSAGE_MARK in comments[0]["body"],
                  "optional": OPTIONAL_FIX in finding,
-                 "replied": any(written_by(c, "User") for c in comments[1:])}
-        if settled := status in ANSWER_STATUSES:
-            first = comments[0]["body"].split("\n", 1)[0]
-            entry["settled"] = first.replace("**", "")[:SETTLED_LIMIT]
-        if status == "fixed" and reviewed and (comments[0].get("lastEditedAt") or "") > reviewed:
-            entry["at_head"] = comments[0]["body"].startswith(FIXED_NOTE.format(head_name()))
-        if answers := answered_replies(comments, settled):
+                 "replied": any(written_by(c, "User") for c in comments[1:]),
+                 **settled_facts(comments[0], status, reviewed)}
+        if answers := answered_replies(comments, status in ANSWER_STATUSES):
             entry["answers"] = answers
         if status == "resolved" and (comments[0].get("createdAt") or "") >= RECHECK_FROM:
             entry.update(recheck_facts(t, author, author_team))
+        if status == "open" and (replies := new_replies(t, author)):
+            entry["unanswered"] = [reply["databaseId"] for reply in replies]
         found.append(entry)
     return found
+
+
+def settled_facts(first, status, reviewed):
+    """Return the line that settled a finding, and whether one fixed since the review is at head."""
+    facts = {}
+    if status in ANSWER_STATUSES:
+        line = first["body"].split("\n", 1)[0]
+        facts["settled"] = line.replace("**", "")[:SETTLED_LIMIT]
+    if status == "fixed" and reviewed and (first.get("lastEditedAt") or "") > reviewed:
+        facts["at_head"] = first["body"].startswith(FIXED_NOTE.format(head_name()))
+    return facts
+
+
+def new_replies(thread, author):
+    """Return the author's replies newer than the bot's last one, bar logs, in a thread."""
+    replies = []
+    for comment in thread["comments"]["nodes"][1:]:
+        login = (comment["author"] or {}).get("login")
+        if login == BOT_ACTOR and not comment["body"].startswith(LOGGED_MARK):
+            replies = []
+        elif author and login == author:
+            replies.append(comment)
+    return replies
 
 
 def answered_replies(comments, settled):
@@ -2583,7 +2618,7 @@ def thread_finding(thread):
     if settled := SETTLED.match(body):
         return SETTLED_STATUS[settled.group(1)], settled.group(2)
     if PRIOR_SEVERITY.match(body):
-        return ("resolved" if thread["isResolved"] else "open"), body
+        return ("resolved" if thread["isResolved"] else "open"), body.replace(SEEN_BOX, "")
     return None
 
 
@@ -3706,7 +3741,7 @@ def post_summary(sha, text, final=True, earlier=None):
 
 def fold_finding(note, body):
     """Fold a settled finding's detail away under its status line and title."""
-    title, _, rest = body.partition("\n")
+    title, _, rest = body.replace(SEEN_BOX, "").partition("\n")
     rest = rest.strip()
     details = f"\n\n<details><summary>Details</summary>\n\n{rest}\n\n</details>" if rest else ""
     return f"{note}{title}{details}"
@@ -3952,7 +3987,7 @@ def mark_settled(prior, notes):
         finding = findings.get(tid) or {}
         path = f"/repos/{REPO}/pulls/comments/{finding.get('comment')}"
         try:
-            body = request("GET", path)["body"]
+            body = unmark_seen(finding, request("GET", path)["body"])
             if not SETTLED.match(body):
                 request("PATCH", path, {"body": fold_finding(note, body)})
             marked.append(tid)
@@ -3963,6 +3998,41 @@ def mark_settled(prior, notes):
         except (urllib.error.URLError, KeyError, TypeError) as err:
             print(f"Could not mark {tid} settled: {err}")
     return marked
+
+
+def unmark_seen(finding, body):
+    """Unmark a seen finding: take the eyes off its replies, return its text without the note."""
+    if SEEN_BOX not in body:
+        return body
+    for number in finding.get("unanswered") or []:
+        if eyes := try_react({"kind": "review", "comment": number}, "eyes"):
+            request("DELETE", f"/repos/{REPO}/{eyes}")
+    return body.replace(SEEN_BOX, "")
+
+
+def open_replies(prior, result, settled):
+    """Pair each finding still open that waits on an answer with one, saying why if known."""
+    here = head_name()
+    reasons = {item.get("id"): str(item.get("reason") or "").strip().rstrip(".")
+               for item in result.get("stands") or []}
+    return [(f, unlinked(STILL_THERE.format(here, f"{reasons[f['id']]}.") if reasons.get(f["id"])
+                         else STILL_COUNTED.format(here)))
+            for f in prior if f.get("unanswered") and f["status"] == "open"
+            and f["id"] not in settled]
+
+
+def answer_open(replies):
+    """Answer the author under findings still open, taking off their seen notes and eyes."""
+    for finding, text in replies:
+        path = f"/repos/{REPO}/pulls/comments/{finding['comment']}"
+        try:
+            request("POST", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments/"
+                    f"{finding['comment']}/replies", {"body": text})
+            body = request("GET", path)["body"]
+            if (plain := unmark_seen(finding, body)) != body:
+                request("PATCH", path, {"body": plain})
+        except urllib.error.URLError as err:
+            print(f"Could not answer under {finding['id']}: {err}")
 
 
 def cmd_post():
@@ -3999,8 +4069,9 @@ def cmd_post():
                                     len(withdrawn)))
     for comment in inline:
         comment["body"] = unlinked(comment["body"])
-    reply = standing_reply(standing)
+    reply, replies = standing_reply(standing), open_replies(prior, result, settled)
     texts = ([summary] + [c["body"] for c in inline] + ([reply[1]] if reply else [])
+             + [text for _, text in replies]
              + list(withdrawn.values()) + [item.get("cause") or "" for item in rulings.values()])
     if any(CREDENTIAL.search(text) for text in texts):
         post_summary(reviewed_sha(), WITHHELD, final=False)
@@ -4015,6 +4086,7 @@ def cmd_post():
         post_review(head, inline)
     if reply:
         post_standing_reply(*reply)
+    answer_open(replies)
     post_summary(head, summary, earlier=earlier)
     page_hold(earlier)
     post_claim_answers(answers, head)
@@ -4280,7 +4352,10 @@ def skip_held(summaries, wait):
     """Skip review of a push that waits, its start shown in the summary unless a note has it."""
     # the summary's own box may be what names a time set before the push
     if wait != "true":
-        show_wait(summaries, wait_text(wait, asks=not room_at(limited_reviews(summaries))))
+        heading = VERDICT_HEADING.search((finished_summary(summaries) or {"body": ""})["body"])
+        show_wait(summaries, wait_text(
+            wait, asks=not room_at(limited_reviews(summaries)),
+            claims=REPO not in ADDON_REPOS and bool(heading and heading[2])))
     skip_run(DRAFT_STATE if wait == "draft" else "The review starts once the pushes settle.")
 
 
@@ -4303,8 +4378,8 @@ def show_wait(summaries, text, checks=()):
     edit_summary(summary, refreshed_addon(body, check_facts(checks[-1])) if checks else body)
 
 
-def wait_text(wait, asks=True):
-    """Return when a held review starts and, while the day has room, who can start it sooner."""
+def wait_text(wait, asks=True, claims=False):
+    """Return when a held review starts and what starts it sooner, an ask or fixes claimed."""
     start = f" {START_NOW}" if asks else ""
     if wait == "draft":
         return f"{PUSH_LEAD}{DRAFT_STATE}{start}"
@@ -4318,6 +4393,8 @@ def wait_text(wait, asks=True):
     after = WAIT_AFTER.format(count=plural(int(reviews), "re-review")) if reviews else ""
     when = text.format(time=f"{due:%H:%M}", day=f"{due:%B} {due.day}",
                        hours=WAIT_HOURS.get(hours))
+    if claims and not told:
+        when += f" {CLAIMED_START}"
     return f"{PUSH_LEAD}{after}{when}{start}"
 
 
@@ -4733,7 +4810,7 @@ def check_format_recheck():
 
 
 def check_asks_here(comment, kind, mention, reply):
-    """Check the comment asks the bot on this PR, else skip; thumbs-up a fix claim due a review."""
+    """Check the comment asks the bot on this PR, else skip; mark and skip a claim due a review."""
     pr_url = comment.get("issue_url") or comment.get("pull_request_url") or ""
     if not (mention or reply) or not pr_url.endswith(f"/{os.environ['FORK_PR']}"):
         skip_run("The comment does not ask the bot anything on this pull request.")
@@ -4742,10 +4819,64 @@ def check_asks_here(comment, kind, mention, reply):
     finding = answered_finding(comment) if kind == "review" else None
     if not finding:
         skip_run("The comment does not reply to a finding of the bot.")
-    if (PRIOR_SEVERITY.match(finding["body"]) and only_claims_fix(comment.get("body") or "")
-            and review_due()):
+    if not PRIOR_SEVERITY.match(finding["body"]):
+        return
+    if says_fixed(comment.get("body") or "") and review_comes_soon(comment):
+        mark_seen(comment, finding)
+        skip_run("The reply says an open finding is fixed; the review about to start checks it.")
+    if only_claims_fix(comment.get("body") or "") and review_due():
         try_react({"kind": kind, "comment": comment["id"]})
         skip_run("The reply says how an open finding was fixed; the review of the push checks it.")
+
+
+def review_comes_soon(comment):
+    """Whether a waiting review reads the author's reply soon; the last fix claimed starts it."""
+    if REPO not in AUTO_REVIEW_REPOS or REPO in ADDON_REPOS:
+        return False
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    author = pr["user"]["login"]
+    if comment["user"]["login"] != author:
+        return False
+    return tell_relay("replied", {"repo": REPO, "pr": pr["number"],
+                                  "claimed": all_claimed(review_threads(), author)}) == "Soon"
+
+
+def all_claimed(threads, author):
+    """Whether the author claims each open finding fixed, its file edited since the last review."""
+    still_open = [t for t in threads if (found := thread_finding(t)) and found[0] == "open"]
+    if not still_open or not all(
+            any(says_fixed(reply["body"]) for reply in new_replies(t, author)) for t in still_open):
+        return False
+    return {t["path"] for t in still_open
+            if MESSAGE_MARK not in t["comments"]["nodes"][0]["body"]} <= edited_files()
+
+
+def edited_files():
+    """Return the files whose edits differ from those last reviewed, rebased or not, if sure."""
+    sha = reviewed_sha()
+    try:
+        before = compared(sha)["files"] if sha else []
+    except OSError:
+        return set()
+    if not before or len(before) >= COMPARE_FILE_LIMIT:
+        return set()
+    then, now = change_shape(before), change_shape(changed_files())
+    return {path for path in then.keys() | now.keys() if then.get(path) != now.get(path)}
+
+
+def says_fixed(body):
+    """Whether a reply opens by saying what was fixed, asks nothing and leaves nothing as it is."""
+    words = spoken(body).strip()
+    return bool(DONE_CLAIM.search(words[:CLAIM_OPENING])) and not LEAVES_OR_ASKS.search(words)
+
+
+def mark_seen(comment, finding):
+    """Mark a reply as seen, with eyes on it and a note under its finding's title."""
+    try_react({"kind": "review", "comment": comment["id"]}, "eyes")
+    if SEEN_BOX not in finding["body"]:
+        title, line_end, rest = finding["body"].partition("\n")
+        request("PATCH", f"/repos/{REPO}/pulls/comments/{finding['id']}",
+                {"body": f"{title}{SEEN_BOX}{line_end}{rest}"})
 
 
 def only_claims_fix(body):
@@ -5972,20 +6103,20 @@ def actions_token():
 
 
 def tell_relay(path, report):
-    """Tell the relay a report under an OIDC token; return False when every try fails."""
+    """Tell the relay a report under an OIDC token; return its reply, empty if every try fails."""
     for attempt in range(1, RELAY_TRIES + 1):
         try:
             ask = urllib.request.Request(
                 f"{RELAY}/{path}", data=json.dumps(report).encode(), method="POST", headers={
                     "Authorization": f"Bearer {actions_token()}", "User-Agent": "kodi-review",
                     "Content-Type": "application/json"})
-            with urllib.request.urlopen(ask, timeout=30):
-                return True
+            with urllib.request.urlopen(ask, timeout=30) as reply:
+                return reply.read().decode()
         except OSError as err:
             print(f"Try {attempt} to tell the relay failed: {err}")
             if attempt < RELAY_TRIES:
                 time.sleep(10 * attempt)
-    return False
+    return ""
 
 
 def unseal(data):

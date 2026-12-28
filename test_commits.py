@@ -192,7 +192,7 @@ class RecordTests(unittest.TestCase):
 
     def test_records_a_checked_head(self):
         """The relay gets the head and rules under an OIDC token addressed to it."""
-        opened, code = self.record(facts(), [b'{"value": "jwt"}', b""])
+        opened, code = self.record(facts(), [b'{"value": "jwt"}', b"Recorded"])
         self.assertIsNone(code)
         token, report = opened
         self.assertEqual(token.full_url, "https://t.example/id?api-version=2.0"
@@ -210,7 +210,8 @@ class RecordTests(unittest.TestCase):
     def test_retries_then_fails(self):
         """A refused report is tried again, and the job fails once the tries run out."""
         down = urllib.error.URLError("down")
-        opened, code = self.record(facts(), [b'{"value": "a"}', down, b'{"value": "b"}', b""])
+        opened, code = self.record(
+            facts(), [b'{"value": "a"}', down, b'{"value": "b"}', b"Recorded"])
         self.assertEqual((len(opened), code), (4, None))
         opened, code = self.record(facts(), [b'{"value": "a"}', down] * review.RELAY_TRIES)
         self.assertEqual(len(opened), 2 * review.RELAY_TRIES)

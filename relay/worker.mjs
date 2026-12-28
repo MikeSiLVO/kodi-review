@@ -57,6 +57,7 @@ const MINUTE = 60000;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
 const CLOSES_WAIT = 2 * HOUR;
+const CLAIMED_WAIT = 10 * MINUTE;
 // by re-reviews in the last day: hours without a push before the next, most after the first push
 const SETTLE = [{ wait: 2, most: 6 }, { wait: 2, most: 6 }, { wait: 4, most: 12 },
   { wait: 8, most: 12 }, { wait: 12, most: 12 }];
@@ -159,6 +160,32 @@ async function recordChecked(report, env) {
     .bind(report.repo, report.pr, report.head, report.rules).run();
   console.log(`${report.repo}#${report.pr}: commits of ${report.head.slice(0, 12)} recorded`);
   return new Response("Recorded", { status: 201 });
+}
+
+/** Record a reply: say if a review on the shortest wait reads it; all fixes claimed start it. */
+async function recordReply(report, env, now = Date.now()) {
+  const { repo, pr, claimed } = report ?? {};
+  if (!env.ALLOWED_REPOS.split(/\s+/).includes(repo) || !Number.isInteger(pr)
+      || typeof claimed !== "boolean") {
+    return new Response("Bad report", { status: 400 });
+  }
+  const row = await env.DB.prepare("SELECT 1 FROM waiting WHERE repo = ? AND pr = ? "
+    + "AND latest IS NOT NULL").bind(repo, pr).first();
+  if (!row || !await shortWait(repo, pr, env, now)) return new Response("Later");
+  if (claimed) {
+    await env.DB.prepare("UPDATE waiting SET due = min(due, ?) WHERE repo = ? AND pr = ?")
+      .bind(noteTime(now + CLAIMED_WAIT), repo, pr).run();
+    console.log(`${repo}#${pr}: every finding claimed fixed, review starts within 10 minutes`);
+  }
+  return new Response("Soon");
+}
+
+/** Whether a pull request's re-review has the shortest wait, by the day's count and the usage. */
+async function shortWait(repo, pr, env, now) {
+  const { recent } = await latestChecks(repo, pr,
+    (path) => readGitHub(path, env.DISPATCH_TOKEN));
+  const step = SETTLE[Math.min(recent, SETTLE.length - 1)];
+  return step.wait === SETTLE[0].wait && await settleTimes(env.DB, step, now) === step;
 }
 
 const ASKS = [["format", FORMAT_ASK], ["help", HELP_ASK], ["status", STATUS_ASK],
@@ -1093,7 +1120,8 @@ export default {
   /** Handle a fetch: record a run's report; track findings; dispatch runs for a signed webhook. */
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
-    const record = { "/checked": recordChecked, "/usage": recordReading }[path];
+    const record = { "/checked": recordChecked, "/usage": recordReading,
+      "/replied": recordReply }[path];
     if (request.method === "POST" && record) {
       if (!await fromWorkflow(request, env)) return new Response("Unauthorized", { status: 401 });
       return record(await request.json().catch(() => null), env);

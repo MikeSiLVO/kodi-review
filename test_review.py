@@ -3201,6 +3201,7 @@ class TriggerTests(unittest.TestCase):
         with mock.patch.object(review, "request", side_effect=reply), \
                 mock.patch.object(review, "skin_build", return_value=build), \
                 mock.patch.object(review, "addon_build", return_value=build), \
+                mock.patch.object(review, "review_comes_soon", return_value=False), \
                 mock.patch.dict(os.environ, {"COMMENT": asker, "FORK_PR": "7", "MODE": mode,
                                              "SOURCE": source, "FORCE": "1" if force else "",
                                              "FULL_ADDON": "1" if full else ""}), \
@@ -6092,6 +6093,148 @@ class FollowUpTests(unittest.TestCase):
                     review.check_asks_here(comment, "review", None, True)
             self.assertEqual([c.args for c in react.call_args_list],
                              [({"kind": "review", "comment": 6}, "+1")] if skips else [])
+
+    def test_a_claimed_fix_is_marked_seen_when_a_review_comes_soon(self):
+        """A claimed fix gets eyes and a note under its finding's title, once; a dispute runs."""
+        opened, seen = "**Minor: A**\n\nB.", f"**Minor: A**{review.SEEN_BOX}\n\nB."
+        fixed = "Fixed in 4b00da3b30, with a test."
+        for body, finding, soon, edits in ((fixed, opened, True, 1), (fixed, seen, True, 0),
+                                           (fixed, opened, False, None),
+                                           ("I'd rather keep it.", opened, True, None)):
+            comment = {"id": 6, "body": body, "pull_request_url": "https://api.github.com/pulls/7"}
+            with mock.patch.object(review, "answered_finding",
+                                   return_value={"id": 4, "body": finding}), \
+                    mock.patch.object(review, "review_comes_soon", return_value=soon), \
+                    mock.patch.object(review, "review_due", return_value=False), \
+                    mock.patch.object(review, "skip_run", side_effect=SystemExit), \
+                    mock.patch.object(review, "request", return_value={"id": 1}) as request, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                if edits is None:
+                    review.check_asks_here(comment, "review", None, True)
+                    request.assert_not_called()
+                    continue
+                self.assertRaises(SystemExit, review.check_asks_here, comment, "review", None, True)
+            base = f"/repos/{review.REPO}/pulls/comments"
+            self.assertEqual([c.args for c in request.call_args_list],
+                             [("POST", f"{base}/6/reactions", {"content": "eyes"}),
+                              ("PATCH", f"{base}/4", {"body": seen})][:1 + edits])
+
+    def test_the_relay_hears_of_the_authors_reply_on_a_core_pull_request(self):
+        """Only the author's reply on a core pull request asks the relay if a review comes soon."""
+        for repo, login, claimed, told_of in (("xbmc/xbmc", "me", True, True),
+                                              ("xbmc/xbmc", "me", False, True),
+                                              ("xbmc/xbmc", "dev", True, False),
+                                              ("xbmc/repo-scripts", "me", True, False)):
+            with mock.patch.object(review, "REPO", repo), \
+                    mock.patch.object(review, "request",
+                                      return_value={"number": 7, "user": {"login": "me"}}), \
+                    mock.patch.object(review, "review_threads", return_value=[]), \
+                    mock.patch.object(review, "all_claimed", return_value=claimed), \
+                    mock.patch.object(review, "tell_relay", return_value="Soon") as told, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                self.assertEqual(review.review_comes_soon({"user": {"login": login}}), told_of)
+                self.assertEqual([c.args for c in told.call_args_list],
+                                 [("replied", {"repo": repo, "pr": 7, "claimed": claimed})]
+                                 if told_of else [])
+                told.return_value = "Later"
+                self.assertFalse(review.review_comes_soon({"user": {"login": login}}))
+
+    def test_every_open_finding_needs_a_claimed_fix_and_an_edit_of_its_file(self):
+        """A reply claiming no fix, no reply at all or an unedited file starts no review early."""
+        def thread(*replies, path="a.cpp", mark="", **changes):
+            said = [("kodi-review", "Bot", f"**Minor: Found**{mark}"),
+                    *(("me", "User", text) for text in replies)]
+            nodes = [{"databaseId": 11, "body": body,
+                      "author": {"login": login, "__typename": kind}} for login, kind, body in said]
+            return {"id": "T1", "isResolved": False, "path": path, "line": 3,
+                    "comments": {"nodes": nodes}} | changes
+        fixed, silent = thread("Fixed in 4b00da3b30."), thread()
+        message = thread("Reworded.", path="b.cpp", mark=f"\n\n{review.MESSAGE_MARK}")
+        for threads, edited, says in (
+                ([fixed], {"a.cpp"}, True), ([fixed], {"c.cpp"}, False), ([fixed], set(), False),
+                ([thread("Bot wrong, me right.")], {"a.cpp"}, False), ([], {"a.cpp"}, False),
+                ([fixed, thread("ok")], {"a.cpp"}, False), ([fixed, silent], {"a.cpp"}, False),
+                ([fixed, thread(isResolved=True)], {"a.cpp"}, True),
+                ([thread("Fixed.", "Tested on Linux too.")], {"a.cpp"}, True),
+                ([fixed, message], {"a.cpp"}, True)):
+            with mock.patch.object(review, "edited_files", return_value=edited):
+                self.assertEqual(review.all_claimed(threads, "me"), says, (threads, edited))
+
+    def test_an_edited_file_differs_from_the_commit_last_reviewed(self):
+        """A file edited, added or dropped since the review counts; nothing does when unsure."""
+        def patches(**files):
+            return [{"filename": f"{name}.cpp", "status": "modified", "patch": f"@@ -1 +1 @@\n+{x}"}
+                    for name, x in files.items()]
+        was, now = patches(a=1, b=1, c=1), patches(a=2, b=1, d=1)
+        for sha, before, edited in (("a" * 40, was, {"a.cpp", "c.cpp", "d.cpp"}),
+                                    ("a" * 40, was * review.COMPARE_FILE_LIMIT, set()),
+                                    ("", was, set())):
+            with mock.patch.object(review, "reviewed_sha", return_value=sha), \
+                    mock.patch.object(review, "compared", return_value={"files": before}), \
+                    mock.patch.object(review, "changed_files", return_value=now):
+                self.assertEqual(review.edited_files(), edited)
+        with mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
+                mock.patch.object(review, "compared", side_effect=urllib.error.URLError("down")):
+            self.assertEqual(review.edited_files(), set())
+
+    def test_a_reply_that_says_what_was_fixed_is_left_to_the_review(self):
+        """A claimed fix counts, however long; a question, a dispute or a part left doesn't."""
+        for body in ("Fixed in 4b00da3b30: `Work()` now checks every item with `CanMarkWatched()`.",
+                     "agreed, change pushed.", "Right, that came with my last change. Fixed as you "
+                     "suggest, with a test.", "Changed as you suggest."):
+            self.assertTrue(review.says_fixed(body), body)
+        for body in ("Fixed, is that enough?", "I'll leave this one.", "Not changed. The title is "
+                     "matched with string 427.", "Fixed the first. I'd rather keep the second.",
+                     "That is meant, and the description says so now.", "> Fixed.\n\nNo.", ""):
+            self.assertFalse(review.says_fixed(body), body)
+
+    def test_the_authors_replies_since_the_bots_last_word_await_an_answer(self):
+        """An open finding lists the author's newer replies, not others' or answered ones."""
+        for logins, waits in ((["me"], [11]), (["me", "me"], [11, 11]), (["me", "kodi-review"], []),
+                              (["me", "kodi-review", "me"], [11]), (["dev"], []), ([], [])):
+            found = review.earlier_findings([self.thread("kodi-review", *logins)], "me")
+            self.assertEqual(found[0].get("unanswered", []), waits, logins)
+
+    def test_a_finding_still_open_answers_its_author_and_loses_the_seen_note(self):
+        """Each open finding awaiting an answer gets one, with the review's reason if it has one."""
+        waiting = {"status": "open", "unanswered": [6]}
+        prior = [dict(waiting, id="T1", comment=1), dict(waiting, id="T2", comment=2),
+                 dict(waiting, id="T3", comment=3), {"id": "T4", "comment": 4, "status": "open"}]
+        result = {"stands": [{"id": "T1", "reason": "a seek past the end still hangs."}]}
+        with mock.patch.dict(os.environ, {"HEAD_SHA": "a" * 40, "FORK_PR": "7"}):
+            replies = review.open_replies(prior, result, ["T3"])
+            here = review.head_name()
+            self.assertEqual([(f["id"], text) for f, text in replies], [
+                ("T1", f"I checked this at `{here}` and it's still there: a seek past the end "
+                       "still hangs."),
+                ("T2", f"I checked this at `{here}` and still count it as open.")])
+            body, seen = "**Minor: A**\n\nB.", f"**Minor: A**{review.SEEN_BOX}\n\nB."
+            with mock.patch.object(review, "request", side_effect=[
+                    None, {"body": seen}, {"id": 9}, None, None]) as request:
+                review.answer_open(replies[:1])
+        base = f"/repos/{review.REPO}/pulls"
+        self.assertEqual([c.args for c in request.call_args_list], [
+            ("POST", f"{base}/7/comments/1/replies", {"body": replies[0][1]}),
+            ("GET", f"{base}/comments/1"),
+            ("POST", f"{base}/comments/6/reactions", {"content": "eyes"}),
+            ("DELETE", f"{base}/comments/6/reactions/9"),
+            ("PATCH", f"{base}/comments/1", {"body": body})])
+
+    def test_a_short_wait_says_claimed_fixes_start_the_review_early(self):
+        """Only the shortest wait with findings open says that claiming all fixed starts it."""
+        now, short = datetime.now(timezone.utc).isoformat(), LONGER.split()[-1]
+        some = " · 2 problems (2 Minor)"
+        for problems, wait, repo, says in ((some, short, "xbmc/xbmc", True),
+                                           ("", short, "xbmc/xbmc", False),
+                                           (some, LONGER, "xbmc/xbmc", False),
+                                           (some, short, "xbmc/repo-scripts", False)):
+            done = {"created_at": now, "body": f"<!-- kodi-review sha={'a' * 40} -->\n"
+                                               f"### Needs more work{problems}\n\nOK."}
+            with mock.patch.object(review, "REPO", repo), \
+                    mock.patch.object(review, "show_wait") as shown, \
+                    self.assertRaises(SystemExit):
+                review.skip_held([done], wait)
+            self.assertEqual(review.CLAIMED_START in shown.call_args.args[1], says, (wait, repo))
 
     def test_only_a_bare_fix_claim_counts_as_one(self):
         """A fix claim counts, unless it asks, declines, explains, keeps a part or points away."""

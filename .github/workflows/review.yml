@@ -97,6 +97,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      id-token: write
     outputs:
       reaction: ${{ steps.mark.outputs.path }}
       eyes: ${{ steps.asked.outputs.eyes }}

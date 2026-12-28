@@ -1723,6 +1723,48 @@ test("a usage reading the review workflow reports is stored; an unproven or bad 
     assert.ok(Math.abs(at - Date.now() / 1000) < 60);
   });
 
+test("a reply is left to a review on the short wait, which starts early on all fixes claimed",
+  async (t) => {
+    const { keys, sign } = await signer();
+    t.mock.method(console, "log", () => {});
+    const jwks = await keys();
+    let reviews = 1;
+    t.mock.method(globalThis, "fetch", async (url) => Response.json(
+      String(url).includes("/jwks") ? jwks : Array.from({ length: reviews }, (_, id) => ({ id,
+        body: `<!-- kodi-review sha=${"a".repeat(40)} -->`, user: { login: "kodi-review[bot]" },
+        created_at: new Date().toISOString() }))));
+    const db = store();
+    const token = await sign(runClaims(Math.floor(Date.now() / 1000)));
+    const report = (claimed, changes = {}) => worker.fetch(new Request(`${RELAY}/replied`, {
+      method: "POST", headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ repo: "xbmc/xbmc", pr: 8, claimed, ...changes }) }),
+    { ...ENV, DB: db });
+    const said = async (...args) => (await report(...args)).text();
+    const due = () => Date.parse(db.sqlite.prepare("SELECT due FROM waiting").get().due);
+    const hold = (hours, latest = "'2099-01-01T00:00:00Z'") => db.sqlite.exec(
+      "INSERT OR REPLACE INTO waiting (repo, pr, due, latest) VALUES ('xbmc/xbmc', 8, "
+      + `'${new Date(Date.now() + hours * 3600000).toISOString().slice(0, 19)}Z', ${latest})`);
+    const minutes = () => Math.round((due() - Date.now()) / 60000);
+    assert.equal(await said(true), "Later");
+    hold(2);
+    assert.equal(await said(false), "Soon");
+    assert.equal(minutes(), 120);
+    assert.equal(await said(true), "Soon");
+    assert.equal(minutes(), 10);
+    hold(0.05);
+    assert.equal(await said(true), "Soon");
+    assert.equal(minutes(), 3);
+    hold(2, "NULL");
+    assert.equal(await said(true), "Later");
+    hold(4);
+    reviews = 3;
+    assert.equal(await said(true), "Later");
+    assert.equal(minutes(), 240);
+    for (const changes of [{ repo: "someone/xbmc" }, { pr: "8" }, { claimed: "yes" }]) {
+      assert.equal((await report(true, changes)).status, 400, JSON.stringify(changes));
+    }
+  });
+
 /** Return a search answer of pull requests numbered as given, each at a head of its digit. */
 function searched(numbers, next = null) {
   return { search: { pageInfo: { hasNextPage: Boolean(next), endCursor: next },

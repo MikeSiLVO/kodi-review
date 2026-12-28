@@ -40,7 +40,8 @@ These files in `.kodi-review-run/` were prepared for you:
   review: true when that commit is the head you review. `answers` lists the newest replies in its
   thread, oldest first, up to your last answer there or, when later, to when it was settled;
   `discussion.md` leaves those out. The ones by `kodi-review` are yours. What a person wrote in them
-  is a claim, as in `discussion.md`.
+  is a claim, as in `discussion.md`. `unanswered` is only on an open finding whose thread has replies
+  by the pull request's author that nobody has answered yet; `discussion.md` holds them.
 - `piers/`: Kodi 22 copies of the touched files. `piers.txt` lists the ones Kodi 22 does not have.
   Lines marked `Not fetched` were not checked. For a master pull request `piers.txt` also says how
   the whole change merges into Kodi 22, as a cherry-pick would: `Merges into Kodi 22 without
@@ -1055,7 +1056,12 @@ second way.
   one slash". Leave the finding out of `stands` when the tree, `lib/` or `knowledge.md` confirms an
   explanation that it is wrong, or when the explanation says the team will merge with it. Count each
   finding in `stands` as open, at its severity, in `verdict` and `summary`; a `recheck` finding in
-  neither `fixed` nor `stands` stays settled.
+  neither `fixed` nor `stands` stays settled. Also list each finding with `unanswered` that you
+  proved again at head, unless it is in `withdrawn`; leave it out when unsure. Its `reason` is the
+  answer to the author's replies, posted in the thread after "it's still there:": what still goes
+  wrong at head and for which input, in one or two sentences, and when a reply says otherwise, what
+  in the code shows the reply is wrong or, for an unconfirmed input the reply says never arrives,
+  that this claim is unproven. Its `explained` is false.
 - `labels`: names from `label_choices` that this pull request clearly needs; empty when unsure.
   `Wiki: Needed` when it adds or changes something users,
   skinners or add-on authors set or use: a setting, builtin, info label, skin or Python API, a
