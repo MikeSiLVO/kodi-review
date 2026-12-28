@@ -1038,7 +1038,11 @@ second way.
   - Wanted: the finding is not `Serious`, and the description, or a code comment this pull request
     adds or edits, states its exact case as wanted or, for a `Minor` finding with `optional` true,
     says that it stays as it is. A general statement that does not name the finding's case does not
-    count. `reason` names the description or the comment's file and what the text says.
+    count. When the text also says what Kodi does there instead of the result the finding reports,
+    such as "the drag scrolls the outer list", that is a claim: trace it through the code at head
+    first, on every platform that handles the input in its own way. When the code does something
+    else on one of them, or you could not trace it, this ground does not settle the finding.
+    `reason` names the description or the comment's file and what the text says.
   - No longer promised, for a finding of any severity whose text says "This code was here before
     your pull request": head still has the problem, and one of the two relations to this change
     under "On this change's code" holds at head for every input the finding's text names. That is

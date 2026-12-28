@@ -40,6 +40,14 @@ input through the code at head again before you answer.
     the description, or a code comment this pull request adds or edits, says its exact case is
     wanted. For a `Minor` finding whose `**Fix:**` starts with "Optional.", text there saying its exact case stays as it is counts too.
 
+    For every asker, intent settles only what the change should do, never what the code does. When
+    the comment, the description or the code comment also says what Kodi does there instead of the
+    reported result, such as "the drag scrolls the outer list", trace that claim through the code at
+    head first, on every platform that handles the input in its own way. When the code does
+    something else on one of them, or you could not trace it, intent does not settle the finding;
+    when no other ground here settles it, say in `reply` what the code does, or which part you
+    could not trace.
+
     One more ground holds for every asker, the author without write access included: "No longer
     promised" under `withdrawn`, where the review instructions have it. When it settles the finding,
     set `withdraw` to the reason it asks for. A comment that says the title, the description, a
