@@ -4349,13 +4349,16 @@ def unchanged_own_mark(reviewed, left):
 
 
 def skip_held(summaries, wait):
-    """Skip review of a push that waits, its start shown in the summary unless a note has it."""
+    """Skip held push's review, show its start unless noted, ask relay to hurry if fixes claimed."""
+    text = (finished_summary(summaries) or {"body": ""})["body"]
     # the summary's own box may be what names a time set before the push
     if wait != "true":
-        heading = VERDICT_HEADING.search((finished_summary(summaries) or {"body": ""})["body"])
-        show_wait(summaries, wait_text(
-            wait, asks=not room_at(limited_reviews(summaries)),
-            claims=REPO not in ADDON_REPOS and bool(heading and heading[2])))
+        heading = VERDICT_HEADING.search(text)
+        text = wait_text(wait, asks=not room_at(limited_reviews(summaries)),
+                         claims=REPO not in ADDON_REPOS and bool(heading and heading[2]))
+        show_wait(summaries, text)
+    if CLAIMED_START in text:
+        cmd_start_claimed()
     skip_run(DRAFT_STATE if wait == "draft" else "The review starts once the pushes settle.")
 
 
@@ -4839,6 +4842,15 @@ def review_comes_soon(comment):
         return False
     return tell_relay("replied", {"repo": REPO, "pr": pr["number"],
                                   "claimed": all_claimed(review_threads(), author)}) == "Soon"
+
+
+def cmd_start_claimed():
+    """Ask the relay to start the waiting review soon if every open finding has a claimed fix."""
+    if REPO not in AUTO_REVIEW_REPOS or REPO in ADDON_REPOS:
+        return
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    if all_claimed(review_threads(), pr["user"]["login"]):
+        tell_relay("replied", {"repo": REPO, "pr": pr["number"], "claimed": True})
 
 
 def all_claimed(threads, author):
@@ -7465,7 +7477,7 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "knowledge": cmd_knowledge, "tests": cmd_tests,
             "help": cmd_help, "state": cmd_state, "resolve": cmd_resolve,
             "feedback": cmd_feedback, "claims": cmd_claims, "rulings": cmd_rulings,
-            "ruling": cmd_ruling, "start": cmd_start,
+            "ruling": cmd_ruling, "start": cmd_start, "start-claimed": cmd_start_claimed,
             "refresh": cmd_refresh, "explain": cmd_explain,
             "named": cmd_named, "name-causes": cmd_name_causes,
             "messages": cmd_messages,

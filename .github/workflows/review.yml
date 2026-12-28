@@ -1225,6 +1225,8 @@ jobs:
     permissions:
       contents: read
       issues: write
+    outputs:
+      settled: ${{ steps.post.outputs.settled }}
     env:
       HEAD_SHA: ${{ needs.review.outputs.head_sha }}
       EFFORT: ${{ needs.review.outputs.effort }}
@@ -1315,11 +1317,13 @@ jobs:
               RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py reply
               # a finding the answer settled comes off the summary
               if [ -f .kodi-review-run/resolve.json ]; then
+                echo "settled=true" >> "$GITHUB_OUTPUT"
                 python3 bot/review.py refresh || echo "Could not refresh the summary."
               fi ;;
             closed)
               RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py settle-closed
               if [ -f .kodi-review-run/resolve.json ]; then
+                echo "settled=true" >> "$GITHUB_OUTPUT"
                 python3 bot/review.py refresh || echo "Could not refresh the summary."
               fi ;;
             review)
@@ -1346,7 +1350,7 @@ jobs:
           GH_TOKEN: ${{ steps.resolver.outputs.token }}
         run: python3 bot/review.py resolve
 
-  # only this job and record may mint the OIDC token; neither runs the model
+  # no job that may mint the OIDC token runs the model
   usage:
     needs: review
     if: ${{ !cancelled() && needs.review.outputs.reading != '' }}
@@ -1402,6 +1406,28 @@ jobs:
 
       - name: Tell the relay the commits are checked
         run: python3 bot/commits.py record
+
+  # the finding just settled may be the last one without a claimed fix
+  claimed:
+    needs: [review, post]
+    if: ${{ !cancelled() && needs.post.outputs.settled == 'true' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the review bot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: bot
+          persist-credentials: false
+
+      - name: Start the waiting review soon if every open finding has a claimed fix
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 bot/review.py start-claimed
 
   unmark:
     needs: [trigger, review, post, check, check-post]

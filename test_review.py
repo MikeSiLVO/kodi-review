@@ -6139,6 +6139,22 @@ class FollowUpTests(unittest.TestCase):
                 told.return_value = "Later"
                 self.assertFalse(review.review_comes_soon({"user": {"login": login}}))
 
+    def test_the_waiting_review_starts_once_every_open_finding_has_a_claimed_fix(self):
+        """The relay is asked only on a core pull request with a fix claimed on each finding."""
+        for repo, claimed, told_of in (("xbmc/xbmc", True, True), ("xbmc/xbmc", False, False),
+                                       ("xbmc/repo-scripts", True, False)):
+            with mock.patch.object(review, "REPO", repo), \
+                    mock.patch.object(review, "request",
+                                      return_value={"number": 7, "user": {"login": "me"}}), \
+                    mock.patch.object(review, "review_threads", return_value=[]), \
+                    mock.patch.object(review, "all_claimed", return_value=claimed), \
+                    mock.patch.object(review, "tell_relay") as told, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                review.cmd_start_claimed()
+            self.assertEqual([c.args for c in told.call_args_list],
+                             [("replied", {"repo": repo, "pr": 7, "claimed": True})]
+                             if told_of else [], (repo, claimed))
+
     def test_every_open_finding_needs_a_claimed_fix_and_an_edit_of_its_file(self):
         """A reply claiming no fix, no reply at all or an unedited file starts no review early."""
         def thread(*replies, path="a.cpp", mark="", **changes):
@@ -6221,7 +6237,7 @@ class FollowUpTests(unittest.TestCase):
             ("PATCH", f"{base}/comments/1", {"body": body})])
 
     def test_a_short_wait_says_claimed_fixes_start_the_review_early(self):
-        """Only the shortest wait with findings open says that claiming all fixed starts it."""
+        """Only the shortest wait with findings open says claims start it; each push checks them."""
         now, short = datetime.now(timezone.utc).isoformat(), LONGER.split()[-1]
         some = " · 2 problems (2 Minor)"
         for problems, wait, repo, says in ((some, short, "xbmc/xbmc", True),
@@ -6232,9 +6248,14 @@ class FollowUpTests(unittest.TestCase):
                                                f"### Needs more work{problems}\n\nOK."}
             with mock.patch.object(review, "REPO", repo), \
                     mock.patch.object(review, "show_wait") as shown, \
-                    self.assertRaises(SystemExit):
-                review.skip_held([done], wait)
-            self.assertEqual(review.CLAIMED_START in shown.call_args.args[1], says, (wait, repo))
+                    mock.patch.object(review, "cmd_start_claimed") as started:
+                self.assertRaises(SystemExit, review.skip_held, [done], wait)
+                self.assertEqual(started.call_count, says, (wait, repo))
+                text = shown.call_args.args[1]
+                self.assertEqual(review.CLAIMED_START in text, says, (wait, repo))
+                done["body"] += f"\n\n> [!NOTE]\n> {text}"
+                self.assertRaises(SystemExit, review.skip_held, [done], "true")
+            self.assertEqual((shown.call_count, started.call_count), (1, 2 * says), (wait, repo))
 
     def test_only_a_bare_fix_claim_counts_as_one(self):
         """A fix claim counts, unless it asks, declines, explains, keeps a part or points away."""
