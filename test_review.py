@@ -16,7 +16,6 @@ import sys
 import tempfile
 import unittest
 import urllib.error
-import urllib.parse
 from datetime import datetime, timedelta, timezone
 from email.message import Message
 from pathlib import Path
@@ -100,9 +99,7 @@ class ReferenceTests(unittest.TestCase):
         refusals = []
 
         def reply(method, path, body=None, raw=False):
-            """Answer as GitHub would for a merged PR, an open one, an issue and no backports."""
-            if path.startswith("/search/"):
-                return {"items": []}
+            """Answer as GitHub would for a merged PR, an open one and an issue."""
             number = path.rsplit("/", 1)[1]
             if number == "29647":
                 refusals.append(urllib.error.HTTPError(path, 404, "Not Found", Message(), None))
@@ -115,7 +112,8 @@ class ReferenceTests(unittest.TestCase):
               "https://github.com/xbmc/xbmc/pull/25630 too. Not #12 or a&#25631."}
         try:
             with mock.patch.object(review, "request", side_effect=reply) as request, \
-                    mock.patch.object(review, "graphql", return_value={"repository": releases}):
+                    mock.patch.object(review, "graphql", return_value={
+                        "repository": releases, "search": {"nodes": []}}) as graphql:
                 found = review.references(pr)
         finally:
             for err in refusals:
@@ -124,28 +122,30 @@ class ReferenceTests(unittest.TestCase):
                                   "kodi22": True}])
         self.assertEqual([c.args[1] for c in request.call_args_list],
                          ["/repos/xbmc/xbmc/pulls/29647", "/repos/xbmc/xbmc/pulls/25630",
-                          "/search/issues?q=" + urllib.parse.quote(
-                              "repo:xbmc/xbmc is:pr is:merged base:Omega 25630") + "&per_page=20",
                           "/repos/xbmc/xbmc/pulls/26000"])
+        self.assertEqual([c.kwargs["q"] for c in graphql.call_args_list if "q" in c.kwargs],
+                         ["repo:xbmc/xbmc is:pr is:merged base:Omega 25630"])
 
     def test_a_merged_backport_counts_for_its_branch(self):
         """A merged backport on a release branch counts; a mention or a failed search does not."""
         searches = []
-
-        def reply(method, path, body=None, raw=False):
-            """Answer a merged PR, then each branch search with a mention or a backport."""
-            if not path.startswith("/search/"):
-                return {"title": "Apply the limit", "merge_commit_sha": "c" * 40,
-                        "merged_at": "2025-01-01T00:00:00Z"}
-            searches.append(urllib.parse.unquote(path))
-            if "base:Omega" in searches[-1]:
-                return {"items": [{"title": "Other fix", "body": "Unlike #29798, this keeps it."}]}
-            return {"items": [{"title": "[backport] Other title", "body": "Backport of #29798"}]}
+        merged = {"title": "Apply the limit", "merge_commit_sha": "c" * 40,
+                  "merged_at": "2025-01-01T00:00:00Z"}
         releases = {"kodi21": {"compare": {"status": "DIVERGED"}},
                     "kodi22": {"compare": {"status": "DIVERGED"}}}
-        with mock.patch.object(review, "request", side_effect=reply), \
+
+        def reply(_query, **variables):
+            """Answer the releases, and each branch search with a mention or a backport."""
+            if "q" not in variables:
+                return {"repository": releases}
+            searches.append(variables["q"])
+            text = (("Other fix", "Unlike #29798, this keeps it.") if "base:Omega" in searches[-1]
+                    else ("[backport] Other title", "Backport of #29798"))
+            return {"search": {"nodes": [{"number": 7, "title": text[0], "body": text[1],
+                                          "state": "MERGED", "isDraft": False, "merged": True}]}}
+        with mock.patch.object(review, "request", return_value=merged), \
                 mock.patch.object(review, "UPSTREAM", "fork/xbmc"), \
-                mock.patch.object(review, "graphql", return_value={"repository": releases}):
+                mock.patch.object(review, "graphql", side_effect=reply):
             found = review.references({"title": "Fix", "body": "Needs #29798"})
         self.assertEqual((found[0]["kodi21"], found[0]["kodi22"]), (False, True))
         self.assertTrue(all("repo:xbmc/xbmc " in query for query in searches))
@@ -6910,6 +6910,39 @@ class RefreshTests(unittest.TestCase):
         link = "[PR 31218](https://redirect.github.com/xbmc/xbmc/pull/31218)"
         self.assertIn(line.format(f" Original {link} not merged yet, same changes."), refreshed)
         self.assertIn(f"### Ready to merge once {link} is merged\n", refreshed)
+
+    def test_find_backports(self):
+        """A Piers PR that says it backports the PR or has its title counts; a mention doesn't."""
+        nodes = [{"number": 31736, "title": "[Backport] Read \"Disc\"", "body": None,
+                  "state": "OPEN", "isDraft": True, "merged": False},
+                 {"number": 31740, "title": "Other", "body": "Backport of #31735 for Piers.",
+                  "state": "MERGED", "isDraft": False, "merged": True},
+                 {"number": 31732, "title": "Lock", "body": "Backport of #31659. See #31735.",
+                  "state": "OPEN", "isDraft": False, "merged": False}]
+        with mock.patch.object(review, "graphql",
+                               return_value={"search": {"nodes": nodes}}) as graphql:
+            found = review.find_backports({"number": 31735, "title": "Read \"Disc\""})
+        self.assertEqual(found, [{"number": 31736, "state": "draft"},
+                                 {"number": 31740, "state": "merged"}])
+        self.assertEqual([c.kwargs["q"] for c in graphql.call_args_list],
+                         ["repo:xbmc/xbmc is:pr base:Piers 31735",
+                          'repo:xbmc/xbmc is:pr base:Piers in:title "Read Disc"'])
+
+    def test_a_refresh_names_backports_opened_since(self):
+        """A master PR's Kodi 22 line gets its backports and states; finding none keeps it."""
+        line = "- **Kodi 22 (Piers):** Later, for 22.x. It changes the pool. Backport: {}.\n"
+        link = "[PR 31736](https://redirect.github.com/xbmc/xbmc/pull/31736)"
+        found = [{"number": 31736, "state": "merged"}]
+        for said, backports, expected in (("none yet", found, f"{link} merged"),
+                                          (f"{link} open", found, f"{link} merged"),
+                                          (f"{link} open", [], f"{link} open")):
+            with mock.patch.object(review, "find_backports", return_value=backports):
+                self.assertEqual(review.refreshed_copies(line.format(said), {}),
+                                 line.format(expected))
+        with mock.patch.object(review, "find_backports") as find:
+            unasked = "- **Kodi 22 (Piers):** No. It is a feature.\n"
+            self.assertEqual(review.refreshed_copies(unasked, {}), unasked)
+        find.assert_not_called()
 
     def test_an_unfound_original_keeps_its_merged_wait(self):
         """A refresh that cannot find the original leaves the wait on its merge as it was."""

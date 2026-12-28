@@ -266,6 +266,7 @@ FOOTER_COMMIT = re.compile(r"(?<=>Reviewed up to )([0-9a-f]{12})(?:, same code i
 ORIGINAL_STATE = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .* Original (?:\[PR \d+\]\([^)\s]*\)"
                             r"|PR \d+)) (?:merged|closed unmerged|not merged yet)(?=, )", re.M)
 NO_ORIGINAL = " Original master PR not found."
+COPIES_NAMED = re.compile(r" Backport: (?:none yet|\[?PR \d.*)\.$", re.M)
 FILES_IN_LINE = 3
 STATUS_END = re.compile(rf"(?<=\n)(?={FOOTER_START})")
 STANDING_HEAD = "\n---\n\n**Where it stands**\n"
@@ -428,6 +429,8 @@ RELATED_QUERY = """query($q: String!, $after: String) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number title isDraft author { login } authorAssociation
       headRefOid baseRefName commits { totalCount } files(first: 100) { nodes { path } } } } } }"""
+SEARCH_QUERY = """query($q: String!) { search(query: $q, type: ISSUE, first: 20) {
+  nodes { ... on PullRequest { number title body state isDraft merged } } } }"""
 PEOPLE_QUERY = """query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     author { login } participants(first: 100) { nodes { login } }
@@ -1712,7 +1715,7 @@ def copies_original():
     try:
         pr = request("GET", f"/repos/{UPSTREAM}/pulls/{os.environ['UPSTREAM_PR']}")
         backport = backport_status(pr)
-    except urllib.error.URLError:
+    except (urllib.error.URLError, RuntimeError):
         return True
     return bool(backport and backport.get("original") and not backport["differs"])
 
@@ -1928,9 +1931,9 @@ def cmd_pr():
 
 
 def search(query, repo=None):
-    """Search the upstream issues and pull requests, or another repository's, first page only."""
-    q = urllib.parse.quote(f"repo:{repo or UPSTREAM} {query}")
-    return request("GET", f"/search/issues?q={q}&per_page=20")["items"]
+    """Search the upstream pull requests, or another repository's, first page only."""
+    found = graphql(SEARCH_QUERY, q=f"repo:{repo or UPSTREAM} is:pr {query}")["search"]["nodes"]
+    return [pr | {"state": pr["state"].lower(), "draft": pr["isDraft"]} for pr in found]
 
 
 def pr_state(pr):
@@ -2132,20 +2135,25 @@ def find_original(pr):
         if original["base"]["ref"] == "master":
             return original
     title = BACKPORT_TAG.sub("", pr["title"]).replace('"', "").strip()
-    for item in search(f'is:pr base:master in:title "{title}"'):
+    for item in search(f'base:master in:title "{title}"'):
         if item["title"].strip().casefold() == title.casefold():
             return request("GET", f"/repos/{UPSTREAM}/pulls/{item['number']}")
     return None
 
 
 def find_backports(pr):
-    """Find the Piers pull requests that mention a master one or share its title."""
-    title = pr["title"].replace('"', "").strip()
-    found = {item["number"]: pr_state(item) for item in search(f"is:pr base:Piers {pr['number']}")}
-    for item in search(f'is:pr base:Piers in:title "{title}"'):
-        if BACKPORT_TAG.sub("", item["title"]).strip().casefold() == title.casefold():
-            found[item["number"]] = pr_state(item)
-    return [{"number": number, "state": state} for number, state in found.items()]
+    """Find the Piers pull requests that copy a master one."""
+    number, title = pr["number"], pr["title"]
+    quoted = title.replace('"', "").strip()
+    items = search(f"base:Piers {number}") + search(f'base:Piers in:title "{quoted}"')
+    found = {item["number"]: pr_state(item) for item in items if copies(item, number, title)}
+    return [{"number": copy, "state": state} for copy, state in found.items()]
+
+
+def copies(item, number, title):
+    """Whether a pull request says it backports another one or has the same title."""
+    return (str(number) in BACKPORT_OF.findall(f"{item['title']}\n{item.get('body') or ''}")
+            or BACKPORT_TAG.sub("", item["title"]).strip().casefold() == title.strip().casefold())
 
 
 def backport_status(pr):
@@ -2234,13 +2242,10 @@ def references(pr):
 def backported(number, title, branch):
     """Whether a merged backport carries a Kodi pull request to a release branch."""
     try:
-        found = search(f"is:pr is:merged base:{branch} {number}", KODI)
-    except urllib.error.HTTPError:
+        found = search(f"is:merged base:{branch} {number}", KODI)
+    except (urllib.error.HTTPError, RuntimeError):
         return False
-    title = title.strip().casefold()
-    return any(str(number) in BACKPORT_OF.findall(f"{item['title']}\n{item.get('body') or ''}")
-               or BACKPORT_TAG.sub("", item["title"]).strip().casefold() == title
-               for item in found)
+    return any(copies(item, number, title) for item in found)
 
 
 def earlier_answers():
@@ -6262,6 +6267,13 @@ def refreshed_backport(body, pr):
     return refreshed_masters(body, backport)
 
 
+def refreshed_copies(body, pr):
+    """Return a master PR's summary with the Piers backports its Kodi 22 line names redone."""
+    if not COPIES_NAMED.search(body) or not (found := find_backports(pr)):
+        return body
+    return COPIES_NAMED.sub(lambda _: unlinked(backport_text({"backports": found})), body)
+
+
 def refreshed_masters(body, backport):
     """Return the summary with a backport's master line, waits, original state and mark redone."""
     body = with_status_line(body, MASTER_LINE, AFTER_MASTER, master_line(backport))
@@ -6540,11 +6552,10 @@ def cmd_refresh():
     body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews,
                           by_team and not gets_box(pr))
     body = refreshed_template(refreshed_break(body, pr), pr)
-    if pr["base"]["ref"] == "Piers":
-        try:
-            body = refreshed_backport(body, pr)
-        except (urllib.error.URLError, RuntimeError) as err:
-            print(f"Could not refresh the master PRs: {err}")
+    try:
+        body = (refreshed_backport if pr["base"]["ref"] == "Piers" else refreshed_copies)(body, pr)
+    except (urllib.error.URLError, RuntimeError) as err:
+        print(f"Could not refresh the backport lines: {err}")
     body = refreshed_next(refreshed_carried(body), approval_count(reviews))
     if description_edited(pr):
         body = with_status_line(body, DESCRIPTION_LINE, AFTER_DESCRIPTION, DESCRIPTION_TEXT)
