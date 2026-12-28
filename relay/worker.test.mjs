@@ -1085,7 +1085,9 @@ test("an add-on check gets the wait of the review it starts, always the two-hour
       [], [repo], [repo], db);
     const check = (wait) => [{ ...pushRun("addon", "8", repo), ...wait && { wait } }];
     const retitled = { title: { from: "x" } };
-    assert.deepEqual(await event("synchronize", "a"), check(), "not reviewed yet");
+    for (const [action, changes] of [["synchronize"], ["edited", retitled]]) {
+      assert.deepEqual(await event(action, "a", {}, changes), check(), "not reviewed yet");
+    }
     assert.deepEqual(await event("synchronize", "a", { created_at: "2026-12-24T07:30:00Z" }),
       check("2026-12-24T14:00:00Z"), "the first review may be running");
     db.sqlite.exec("DELETE FROM waiting");
@@ -1093,7 +1095,9 @@ test("an add-on check gets the wait of the review it starts, always the two-hour
     for (const pr of [{ draft: true }, { user: { type: "Bot" } }, { user: { login: "weblate" } }]) {
       assert.deepEqual(await event("synchronize", "a", pr), check(), JSON.stringify(pr));
     }
-    assert.deepEqual([await event("edited", "a", {}, retitled), waits()], [check(), []]);
+    assert.deepEqual([await event("edited", "a", {}, retitled), waits()], [check("true"), []]);
+    assert.deepEqual(await event("edited", "a", {}, { ...retitled, base: { ref: { from: "x" } } }),
+      check(), "retargeted too");
     assert.deepEqual(await event("synchronize", "a"), check("2026-12-24T14:00:00Z"));
     clock("09:30");
     assert.deepEqual(await event("synchronize", "b"), check("2026-12-24T14:00:00Z"));

@@ -400,9 +400,9 @@ async function addonRuns(payload, get, autoRepo, db) {
   return runs.length ? runs.map(pushRun(payload)) : null;
 }
 
-/** Return the wait an add-on check gives its review, stored if new; "true" if one stands, or "". */
-async function checkWait({ action, pull_request: pr, repository }, get, db) {
-  const repo = repository.full_name;
+/** Return an add-on check's review wait, stored if new: a time, "true" to start none, or "". */
+async function checkWait(payload, get, db) {
+  const { action, pull_request: pr, repository: { full_name: repo } } = payload;
   if (noAutoReview(pr)) return "";
   if (action === "synchronize") {
     const again = isNew(pr) || await reviewed(db, repo, pr.number);
@@ -413,7 +413,10 @@ async function checkWait({ action, pull_request: pr, repository }, get, db) {
     const [run] = await reopenRuns(repo, pr, get, db);
     return run ? run.wait ?? "" : "true";
   }
-  return covers(await waitRow(db, repo, pr), pr) ? "true" : "";
+  if (covers(await waitRow(db, repo, pr), pr)) return "true";
+  // the check may read a push made right after the new title
+  const retitled = edited(payload, "title") && !edited(payload, "base");
+  return retitled && await reviewed(db, repo, pr.number) ? "true" : "";
 }
 
 /** Return the commits check when a PR leaves draft, or off draft opens, is pushed or retargets. */
