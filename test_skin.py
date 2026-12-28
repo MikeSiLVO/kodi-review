@@ -524,10 +524,10 @@ class RenderTests(unittest.TestCase):
     def test_headline_names_the_release_once(self):
         """A release branch goes by its full name; a Kodi pull request adds its release after."""
         result = {"id": "skin.test", "version": "1.2.0", "new": False}
-        self.assertEqual(skin.headline({**result, "release": "q", "branch": "q"}, skin.SKIN_WORDS),
+        self.assertEqual(skin.headline({**result, "release": "q", "branch": "q"}),
                          "**Skin check** · `skin.test` 1.2.0 against the version on Kodi 23 (Q)")
         self.assertEqual(
-            skin.headline({**result, "release": "piers", "branch": "master"}, skin.SKIN_WORDS),
+            skin.headline({**result, "release": "piers", "branch": "master"}),
             "**Skin check** · `skin.test` 1.2.0 against the version on master · Kodi 22 (Piers)")
 
     def test_new_skin_counts_everything(self):

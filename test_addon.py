@@ -13,6 +13,7 @@ from unittest import mock
 import addon
 import review
 import skin
+import steps
 
 ADDON = {"id": "script.test", "version": "1.2.0", "provider": "someone"}
 METADATA = ('<addon id="script.test" version="1.2.0"><extension point="xbmc.addon.metadata">'
@@ -60,7 +61,7 @@ class PullShapeTests(unittest.TestCase):
         with mock.patch.object(addon, "REPO", "xbmc/repo-plugins"):
             rows = addon.repo_rows(folders)
         self.assertEqual([(r["severity"], r["message"].split()[0]) for r in rows],
-                         [("warning", "`script.b`"), ("error", "`resource.images.c`")])
+                         [("warning", "'script.b'"), ("error", "'resource.images.c'")])
         with mock.patch.object(addon, "REPO", "MikeSiLVO/repo-scripts"):
             rows = addon.repo_rows(["plugin.video.a", "script.b"])
         self.assertEqual([(r["severity"], r["rule"]) for r in rows], [("warning", "pr.wrong-repo")])
@@ -76,8 +77,8 @@ class PullShapeTests(unittest.TestCase):
             with mock.patch.object(addon, "REPO", "xbmc/repo-plugins"):
                 rows = addon.point_rows("plugin.weather.a", xml, other)
                 self.assertEqual([(r["severity"], r["message"]) for r in rows[1:]],
-                                 [("warning", "`plugin.weather.a` is a weather add-on "
-                                   "(`xbmc.python.weather`), which goes to xbmc/repo-scripts")])
+                                 [("warning", "'plugin.weather.a' is a weather add-on "
+                                   "('xbmc.python.weather'), which goes to xbmc/repo-scripts")])
                 self.assertEqual(rows[0], other[0])
                 self.assertEqual(addon.point_rows("weather.a", xml, other), other)
             with mock.patch.object(addon, "REPO", "xbmc/repo-scripts"):
@@ -102,7 +103,7 @@ class PullShapeTests(unittest.TestCase):
             pull = other + addon.repo_rows(["service.a"])
             rows = addon.plugin_rows("service.a", xml, pull, False)
             self.assertEqual([(r["severity"], r["message"]) for r in rows[1:]],
-                             [("hint", "`service.a` is named as a service add-on and also has a "
+                             [("hint", "'service.a' is named as a service add-on and also has a "
                                "plugin entry point; check that xbmc/repo-plugins is where you "
                                "want it")])
             self.assertEqual(addon.plugin_rows("service.a", xml, pull, True), other)
@@ -314,9 +315,9 @@ class PendingDependencyTests(unittest.TestCase):
                  self.pull(10, "q", f"[{self.DEP}] 0.3.0", "q"),
                  self.pull(11, "piers", f"[{self.DEP}] 0.2.39", "p")]
         held = {"q": "0.3.0", "p": "0.2.39"}
-        self.assertEqual(self.find(pulls, held=held), "PR 11 submits 0.2.39 to piers")
-        self.assertEqual(self.find(pulls, needed=None, held=held),
-                         "PR 11 submits 0.2.39 to piers")
+        note = f"PR 11 submits {self.DEP} 0.2.39 to piers"
+        self.assertEqual(self.find(pulls, held=held), note)
+        self.assertEqual(self.find(pulls, needed=None, held=held), note)
         self.assertIsNone(self.find(pulls, needed="0.2.40", held=held))
         self.assertIsNone(self.find(pulls, held={"q": "0.3.0"}))
         pulls[2]["draft"] = True
@@ -326,11 +327,11 @@ class PendingDependencyTests(unittest.TestCase):
         """An older branch's submission counts only when no branch up to the target has a copy."""
         pulls = [self.pull(12, "omega", f"[{self.DEP}] 0.2.40", "o")]
         held = {"o": "0.2.40"}
-        self.assertEqual(self.find(pulls, held=held), "PR 12 submits 0.2.40 to omega")
+        note = f"PR 12 submits {self.DEP} 0.2.40 to omega"
+        self.assertEqual(self.find(pulls, held=held), note)
         self.assertIsNone(self.find(pulls, held=held, copies={"piers": True}))
         self.assertIsNone(self.find(pulls, held=held, copies={"piers": None}))
-        self.assertEqual(self.find(pulls, held=held, copies={"q": True}),
-                         "PR 12 submits 0.2.40 to omega")
+        self.assertEqual(self.find(pulls, held=held, copies={"q": True}), note)
 
     def test_dependency_repo(self):
         """A submission is looked up in and named with its type's repository, none if unknown."""
@@ -341,7 +342,7 @@ class PendingDependencyTests(unittest.TestCase):
                 mock.patch.object(addon, "version_above", side_effect=self.above):
             self.assertEqual(addon.pending_submission(self.DEP, "0.2.39", "piers", [],
                                                       Path("scratch")),
-                             "xbmc/repo-scripts#13 submits 0.2.39 to piers")
+                             f"xbmc/repo-scripts#13 submits {self.DEP} 0.2.39 to piers")
             listed.assert_called_once_with("/repos/xbmc/repo-scripts/pulls?state=open")
             version.assert_called_once_with("p", self.DEP, "xbmc/repo-scripts")
             self.assertIsNone(addon.pending_submission("inputstream.adaptive", "21.0.0", "piers",
@@ -367,6 +368,7 @@ class PendingDependencyTests(unittest.TestCase):
         find.assert_called_once_with(self.DEP, "0.2.39", "piers", [], Path("scratch"))
         self.assertEqual(new["message"], "dep 0.2.39 is needed; PR 11 submits 0.2.39 to piers")
         self.assertEqual(there["message"], "dep is missing; PR 11 submits 0.2.39 to piers")
+        self.assertEqual(new["note"], "PR 11 submits 0.2.39 to piers")
         self.assertEqual((fixed["message"], other["message"]), ("dep is missing", "no version"))
 
 
@@ -573,117 +575,52 @@ def facts(**changes):
               "notices": [], "new": False,
               "head": {"errors": 1, "warnings": 0, "hints": 1, "muted": 0},
               "base": {"errors": 0, "warnings": 0, "hints": 0, "muted": 0},
-              "base_facts": ADDON, "rows": rows, "existing": [], "all": rows}
+              "base_facts": ADDON, "from_branch": None, "rows": rows, "there": [], "all": rows}
     title = addon.bot_row(addon.PULL_CHECK, "pr.title", "hint",
                           "The pull request title is 'Update', not '[script.test] 1.2.0'")
-    return {"key": "sha=" + "a" * 40, "branch": "omega", "checked": "`aaaaaaaaaaaa`",
-            "pull": [title], "addons": [result], "rules": addon.BOT_RULES, "run": "https://run",
-            **changes}
+    return {"key": "sha=" + "a" * 40, "head": "a" * 40, "base": "b" * 40, "branch": "omega",
+            "source": {"branch": "fix", "fork": "someone/repo-scripts"}, "commits": 1,
+            "checked": "`aaaaaaaaaaaa`", "pull": [title], "addons": [result],
+            "rules": addon.BOT_RULES, "run": "https://run", **changes}
 
 
 class RenderTests(unittest.TestCase):
-    """The add-on check comment and run summary."""
+    """What the comment makes of the check's own findings, and the run summary."""
 
-    def test_comment(self):
-        """The comment opens with title and verdict and folds hints and pull request findings."""
-        text = addon.addon_text(facts())
-        self.assertTrue(text.startswith("**Add-on check** · `script.test` 1.2.0 against the "
-                                        "version on Kodi 21 (Omega)\n\n"
-                                        "1 new error and 2 new hints."))
-        self.assertIn("⚪ <b>2 new hints, 2 kinds</b>", text)
-        self.assertIn("<b>Pull request</b> · Pull request title is not \\[&lt;id&gt;\\] "
-                      "&lt;version&gt; <code>1</code>\n- `pr.title` · "
-                      "`The pull request title is 'Update', not '[script.test] 1.2.0'`", text)
-        self.assertTrue(text.endswith("<sub>[kdk 3.3.1+abc1234](https://github.com/MikeSiLVO/kdk/"
-                                      "commit/abc1234) · checked `aaaaaaaaaaaa`.<br>"
-                                      f"{review.CHECK_FEEDBACK_FOOTER}</sub>"))
+    def shown(self, rows):
+        """Return the comment with these findings on the pull request alone."""
+        return review.unlinked(addon.addon_text(facts(pull=rows, addons=[])))
 
-    def test_pull_request_alone(self):
-        """Without an add-on checked, the comment carries the pull request's findings alone."""
-        target = addon.bot_row(addon.PULL_CHECK, "pr.base-branch", "error",
-                               "The pull request targets master, not a Kodi release branch")
-        text = addon.addon_text(facts(branch="master", addons=[], pull=[target]))
-        self.assertTrue(text.startswith("**Add-on check** · the pull request into master\n\n"
-                                        "1 error.\n\n> [!CAUTION]\n> **Fix this first.**\n>\n"
-                                        "> - The pull request targets master"))
-        self.assertIn("no add-on checked", text)
+    def test_every_rule_has_its_texts(self):
+        """Each rule says what to do, but the commit steps and merge notes, which have their own."""
+        self.assertEqual([rule for rule, texts in addon.BOT_RULES.items() if "fix" not in texts],
+                         ["pr.single-commit", "pr.merge-commit", *steps.MERGE_NOTES])
+        for rule, texts in addon.BOT_RULES.items():
+            self.assertTrue(texts.get("fix", "x")[-1] != "." and texts.get("why", ".")[-1] == ".",
+                            rule)
+            self.assertIn(texts.get("shows", "message"),
+                          ("places", "subject", "fact", "message"), rule)
 
-    def test_front_box(self):
-        """New errors that stop the submission go in a box, the rest stay; the count holds all."""
-        broken = [kdk_row("py.syntax", "error", f"{n}.py does not parse", f"{n}.py")
-                  for n in range(5)]
-        rows = [*broken, kdk_row("addon.schema", "error", "bad element"),
-                kdk_row("deps.unavailable", "error", "'script.x' is not in the repository"),
-                kdk_row("py.syntax", "hint", "old.py needs a newer Python"),
-                {**kdk_row("addon.missing", "error", "gone"), "status": "fixed"}]
-        target = addon.target_rows("master")
-        checked = facts(branch="master", pull=target)
-        checked["addons"][0].update(rows=rows, new=True)
-        text = addon.addon_text(checked)
-        head, box, rest = text.split("\n\n", 4)[1], text.split("\n\n")[2], text.split("\n\n", 3)[3]
-        self.assertTrue(head.startswith("8 errors and 1 hint."), head)
-        self.assertEqual([line.split(" ")[2] for line in box.splitlines()[3:]],
-                         ["The", "`addon.xml`"])
-        self.assertIn("> - `addon.xml` line 3: `script.x` is not in the repository.", box)
-        self.assertIn("targets `master`, which no Kodi release installs from; start again from a "
-                      "release branch, `matrix` or newer, and target that branch", box)
-        self.assertIn("🔴 <b>6 other errors, 2 kinds</b>", rest)
-        self.assertNotIn("script.x", rest)
-        self.assertIn("⚪ <b>1 hint, 1 kind</b>", rest)
-        self.assertIsNone(re.search("CAUTION", addon.addon_text(facts())))
+    def test_findings_on_the_pull_request(self):
+        """The messages read as sentences there, with names in code."""
+        with mock.patch.object(addon, "REPO", "xbmc/repo-plugins"):
+            wrong = addon.repo_rows(["resource.images.c"])
+        self.assertIn("own repository.** `resource.images.c` is a resource add-on, which goes to "
+                      "xbmc/repo-resources.<br>", self.shown(wrong))
+        self.assertIn("No Kodi release installs from `master`.",
+                      self.shown(addon.target_rows("master")))
+        rows = addon.title_rows({"base": {"ref": "omega"}, "title": "Update"},
+                                [commit("Up")], ADDON)
+        self.assertIn("is `Update`, not `[script.test] 1.2.0`.", self.shown(rows))
 
-    def test_reference_follows_the_message(self):
-        """A finding's reference sits after its message, outside code, where it gets linked."""
-        older = addon.bot_row(addon.PULL_CHECK, "pr.older-branch", "error",
-                              "PR 3007 submits it", see="PR 3007")
-        text = review.unlinked(addon.addon_text(facts(pull=[older])))
-        self.assertIn("- `pr.older-branch` · `PR 3007 submits it` · "
-                      "[PR 3007](https://redirect.github.com/", text)
-
-    def test_merge_section(self):
-        """Notes for whoever merges share an open section above the findings, out of the counts."""
-        rows = [addon.bot_row(addon.PULL_CHECK, "addon.new-submitter", "hint",
-                              "someone submitted it last, in PR 357 ('[a] 1'); this one is by b"),
-                addon.bot_row(addon.PULL_CHECK, "addon.mark-removed", "hint", "the version is")]
-        text = review.unlinked(addon.addon_text(facts(pull=rows)))
-        self.assertIn("1 new error and 1 new hint.\n\n<details open><summary>ℹ️ <b>Before merging"
-                      "</b></summary>\n\n<dl><dd>\n\n- **New submitter:** someone submitted it "
-                      "last, in [PR 357](https://redirect.github.com/", text)
-        self.assertIn("(`[a] 1`); this one is by b. Check with the earlier submitter first.\n"
-                      "- **Marked broken:** the version is. Check that the reason no longer holds."
-                      "\n\n</dd></dl>\n\n</details>\n\n<details open><summary>🔴", text)
-        self.assertNotIn("addon.new-submitter", text)
-        self.assertNotIn("Before merging", addon.addon_text(facts()))
-
-    def test_not_checked(self):
-        """A failed check states its reason."""
-        text = addon.addon_text({"key": "run=1", "error": "the pull request targets leia"})
-        self.assertEqual(text, "**Add-on check** · not checked: the pull request targets leia.")
-
-    def test_already_there_listed(self):
-        """Findings the branch's copy had too get severity sections with places, errors open."""
-        old = kdk_row("lang.code-unknown", "error", "no Kodi language is named prs",
-                      "resources/language/resource.language.prs")
+    def test_already_there(self):
+        """Findings the branch's copy had too are those neither new nor muted."""
+        old = kdk_row("lang.code-unknown", "error", "no Kodi language is named prs")
         new = kdk_row("addon.schema", "error", "bad element")
-        result = {**facts()["addons"][0], "rows": [new], "all": [old, new, {**new, "muted": True}]}
-        result["there"] = addon.unchanged(result["all"], result["rows"])
-        self.assertEqual([r["rule"] for r in result["there"]], ["lang.code-unknown"])
-        text = addon.addon_text(facts(addons=[result], pull=[]))
-        self.assertIn("1 new error. 1 already there before 1.2.0: 1 error.", text)
-        self.assertIn("<details open><summary>🔴 <b>1 error already there, 1 kind</b></summary>",
-                      text)
-        self.assertIn("- `lang.code-unknown` · `resources/language/resource.language.prs` line 3: "
-                      "`no Kodi language is named prs`", text)
-
-    def test_short_warnings_already_there_stay_closed(self):
-        """Warnings the branch's copy had too stay closed, however few."""
-        old = kdk_row("lang.code-unknown", "warning", "no Kodi language is named prs")
-        new = kdk_row("addon.schema", "error", "bad element")
-        result = {**facts()["addons"][0], "rows": [new], "all": [old, new]}
-        result["there"] = addon.unchanged(result["all"], result["rows"])
-        text = addon.addon_text(facts(addons=[result], pull=[]))
-        self.assertIn("<details><summary>🟡 <b>1 warning already there, 1 kind</b></summary>",
-                      text)
+        there = addon.unchanged([old, new, {**new, "muted": True}], [new])
+        self.assertEqual(rules(there), ["lang.code-unknown"])
+        text = addon.addon_text(facts(addons=[{**facts()["addons"][0], "there": there}]))
+        self.assertIn("<b>1 older problem</b> · there before 1.2.0</summary>", text)
 
     def test_report(self):
         """The report gives each add-on's counts and the pull request's findings."""
@@ -698,9 +635,11 @@ class PostTests(unittest.TestCase):
 
     def post(self, checked, earlier_facts, source, key="sha=b@omega", asked=""):
         """Return requests a post makes and whether it cleared the earlier comment, if any."""
+        text = earlier_facts if isinstance(earlier_facts, str) else (
+            addon.found_mark(earlier_facts or {})
+            + review.unlinked(addon.addon_text(earlier_facts or {})))
         earlier = [{"user": {"type": "Bot"}, "id": 1,
-                    "body": f"<!-- kodi-review addon {key} kdk=1 style=1 -->\n"
-                            + review.unlinked(addon.addon_text(earlier_facts or {}))}]
+                    "body": f"<!-- kodi-review addon {key} kdk=1 style=1 -->\n{text}"}]
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(addon, "RUN_DIR", Path(tmp)), \
                 mock.patch.object(addon, "pull_comments",
@@ -718,8 +657,9 @@ class PostTests(unittest.TestCase):
                 any(c.args[1] for c in clear.call_args_list))
 
     def test_push_with_the_same_result_edits_the_last(self):
-        """A push differing in footer and run id alone edits the last comment to name the head."""
-        earlier = facts(checked="`bbbbbbbbbbbb`", run="https://github.com/a/b/actions/runs/1")
+        """A push differing in commits and run id alone edits the last comment to name the head."""
+        earlier = facts(checked="`bbbbbbbbbbbb`", head="b" * 40,
+                        run="https://github.com/a/b/actions/runs/1")
         later = facts(run="https://github.com/a/b/actions/runs/2")
         [(method, path, body)], cleared = self.post(later, earlier, "push")
         self.assertEqual((method, path), ("PATCH", f"/repos/{review.REPO}/issues/comments/1"))
@@ -752,6 +692,19 @@ class PostTests(unittest.TestCase):
             self.assertEqual((used, cleared), (method, method == "POST"))
         [(used, _, _)], _ = self.post(clean, facts(), "")
         self.assertEqual(used, "POST")
+        other = facts()
+        other["addons"][0]["rows"][0]["rule"] = "addon.empty-element"
+        [(used, _, _)], _ = self.post(other, facts(), "", key)
+        self.assertEqual(used, "POST")
+
+    def test_a_rerun_over_the_older_layout(self):
+        """A last check without counts per rule is compared by its totals."""
+        older = "**Add-on check** · `script.test` 1.2.0\n\n1 new error.\n\n<details open><summary>"
+        kinds = "🔴 <b>1 new error, 1 kind</b></summary>\n\n<b>License</b> · No id <code>1</code>\n"
+        for said, method in ((older + kinds, "PATCH"), (older, "POST")):
+            [(used, _, body)], _ = self.post(facts(), said, "", facts()["key"])
+            self.assertEqual(used, method)
+            self.assertIn(" -->\n<!-- kodi-review found new error/addon.schema=1 hint/", body)
 
 
 class ResultTests(unittest.TestCase):
@@ -927,14 +880,6 @@ class PrepTests(unittest.TestCase):
                          "- New to piers, so full.diff holds every file; its users get version "
                          "1.1.0 from omega now, which the add-on check compared with")
         self.assertEqual(addon.copy_line({"base_facts": None}, "piers"), "- New to this branch")
-
-    def test_headline_names_an_older_copy(self):
-        """A submission new to its branch names the older branch's version it updates."""
-        result = {**ADDON, "new": False, "release": "piers", "branch": "piers",
-                  "from_branch": "omega", "base_facts": {"version": "1.1.0"}}
-        self.assertEqual(skin.headline(result, addon.ADDON_WORDS),
-                         "**Add-on check** · `script.test` 1.2.0, updates 1.1.0 from "
-                         "Kodi 21 (Omega), new to Kodi 22 (Piers)")
 
     def test_checks_list_new_and_old_findings_from_the_repo_root(self):
         """The checks file lists new and already-there findings, errors first, one line each."""

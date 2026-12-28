@@ -20,39 +20,16 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from review import (CREDENTIAL, RELEASES, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments,
-                    bot_row, clear_checks, diff_sections, joined, paged, pull_comments, pull_mark,
-                    request, show_check, unlinked)
-from skin import (ADDON_XML_LIMIT, COMMENT_LIMIT, INDEX_RETRY_PAUSES, REPORT_LIMIT,
-                  SECTION_ICONS, SEVERITY_WORDS, USER_AGENT, OutOfScope, SkinError, check_public,
-                  check_sandbox, code, commits_checked, compared, existing, feedback_line,
-                  fetch_index, findings, fold, git_tree, kdk_link, new_sections, nice, plain,
-                  plural, problems, report_rows, rerun_edits, run_kdk, run_link, sandbox_command,
-                  skin_part, spot, verdict)
+                    bot_row, clear_checks, diff_sections, found_counts, joined, paged, plural,
+                    pull_comments, pull_mark, request, show_check, unlinked)
+from skin import (ADDON_XML_LIMIT, INDEX_RETRY_PAUSES, REPORT_LIMIT, SEVERITY_WORDS, USER_AGENT,
+                  OutOfScope, SkinError, check_public, check_sandbox, commits_checked, compared,
+                  fetch_index, findings, git_tree, problem_counts, quiet_rerun, report_rows,
+                  run_kdk, run_link, sandbox_command)
+from steps import BOT_RULES, addon_text, found_mark
 
 # what a pull request to a branch of no release is checked for
 CURRENT_RELEASE = "omega"
-ADDON_WORDS = {"title": "Add-on check", "noun": "add-on", "releases": RELEASES, "listed": True}
-BOT_RULES = {"pr.one-addon": "One add-on folder per pull request",
-             "pr.single-commit": "One commit per add-on update",
-             "pr.merge-commit": "Merge commit in the pull request",
-             "pr.commit-subject": "Commit subject is not [<id>] <version>",
-             "pr.title": "Pull request title is not [<id>] <version>",
-             "pr.base-branch": "Target is not a Kodi release branch",
-             "pr.wrong-repo": "Add-on type belongs in another repository",
-             "pr.two-repos": "Add-on fits two repositories",
-             "pr.removal": "Add-on deleted instead of marked broken",
-             "pr.older-branch": "Same add-on already submitted to an older branch",
-             "addon.url-broken": "Metadata link does not open",
-             "addon.url-redirect": "Metadata link redirects elsewhere",
-             "addon.new-submitter": "Someone else submitted this add-on before",
-             "addon.provider-changed": "Provider name changed",
-             "addon.mark-removed": "Broken mark removed"}
-MERGE_NOTES = {"addon.new-submitter": ("New submitter", " Check with the earlier submitter first."),
-               "addon.provider-changed": ("Provider name", ""),
-               "addon.mark-removed": ("Marked broken", " Check that the reason no longer holds.")}
-# only errors that stop the whole submission, not one part of the add-on
-FRONT_RULES = ("pr.base-branch", "pr.wrong-repo", "addon.missing", "addon.parse",
-               "addon.version-not-higher", "deps.unavailable", "deps.version-unavailable")
 OLD_RELEASES = ("gotham", "helix", "isengard", "jarvis", "krypton", "leia")
 PREFIX_REPOS = {"plugin": "repo-plugins", "script": "repo-scripts", "service": "repo-scripts",
                 "context": "repo-scripts", "screensaver": "repo-scripts",
@@ -99,7 +76,7 @@ VERSION_ORDER = ("import sys; from kdk.addoncheck.versions import parse; "
 FACTS_FILE = Path(__file__).resolve().parent / "ADDON_FACTS.md"
 FULL_FACTS_FILE = FACTS_FILE.with_name("ADDON_FACTS_FULL.md")
 FOOTER = re.compile(r"\n\n<sub>[^\n]*</sub>\Z")
-RUN_ID = re.compile(r"/actions/runs/\d+")
+PER_RUN = re.compile(r"(?<=/actions/runs/)\d+|(?<=/blob/)[0-9a-f]{40}(?=/)")
 
 
 def pull_request():
@@ -131,9 +108,7 @@ def target_rows(target):
     if target in RELEASES:
         return []
     return [bot_row(PULL_CHECK, "pr.base-branch", "error",
-                    f"The pull request targets '{target}', which no Kodi release installs from; "
-                    f"start again from a release branch, '{next(iter(RELEASES))}' or newer, and "
-                    f"target that branch; the code review starts then")]
+                    f"No Kodi release installs from '{target}'")]
 
 
 def names_release(text, addon, branch):
@@ -168,7 +143,7 @@ def wrong_repo(folder, kind, shown=""):
         return []
     severity = "error" if home in DEDICATED_REPOS else "warning"
     return [bot_row(PULL_CHECK, "pr.wrong-repo", severity,
-                    f"{code(folder)} is a {kind} add-on{shown}, which goes to xbmc/{home}")]
+                    f"'{folder}' is a {kind} add-on{shown}, which goes to xbmc/{home}")]
 
 
 def repo_rows(folders):
@@ -185,8 +160,7 @@ def point_rows(folder, xml, pull):
     if not kind or kind == prefix:
         return pull
     by_prefix = wrong_repo(folder, prefix)
-    return [row for row in pull if row not in by_prefix] + wrong_repo(folder, kind,
-                                                                      f" ({code(point)})")
+    return [row for row in pull if row not in by_prefix] + wrong_repo(folder, kind, f" ('{point}')")
 
 
 def plugin_rows(folder, xml, pull, known):
@@ -201,7 +175,7 @@ def plugin_rows(folder, xml, pull, known):
     if known or rows == pull:
         return rows
     return [*rows, bot_row(PULL_CHECK, "pr.two-repos", "hint",
-                           f"{code(folder)} is named as a {prefix} add-on and also has a plugin "
+                           f"'{folder}' is named as a {prefix} add-on and also has a plugin "
                            f"entry point; check that xbmc/{home} is where you want it")]
 
 
@@ -269,13 +243,13 @@ def older_branch_rows(meta, folder, version, scratch, pulls):
             rows.append(bot_row(PULL_CHECK, "pr.older-branch", "error",
                                 f"PR {number} submits the same {folder} to {where}, which "
                                 f"{RELEASES[branch]} installs also get; submit to {branch} only "
-                                f"when the code differs", see=f"PR {number}"))
+                                f"when the code differs"))
         elif (held := addon_version(sha, folder)) and version_above(version, held,
                                                                     scratch) is False:
             rows.append(bot_row(PULL_CHECK, "pr.older-branch", "warning",
                                 f"PR {number} submits version {held} to {where}, not below this "
                                 f"{version}, so users moving to {RELEASES[branch]} with that "
-                                f"build keep it", see=f"PR {number}"))
+                                f"build keep it"))
     return rows
 
 
@@ -299,7 +273,7 @@ def pending_submission(dep, needed, branch, pulls, scratch):
         # a newer branch's own copy shadows the older branch's for the target's users
         if all(holds_folder(dep, newer, repo) is False
                for newer in reach[reach.index(where) + 1:]):
-            return f"{name}{pull['number']} submits {held} to {where}"
+            return f"{name}{pull['number']} submits {dep} {held} to {where}"
     return None
 
 
@@ -320,6 +294,7 @@ def note_pending(result, xml, branch, pulls, scratch):
             print(f"No open submission of {dep} looked up: {err!r}")
     for row in rows.values():
         if note := notes.get(row["subject"]):
+            row["note"] = note
             row["message"] += f"; {note}"
 
 
@@ -668,14 +643,18 @@ def addon_result(head_tree, copy, folder, release):
             "from_branch": copy.older if copy else None,
             "head": totals(head_run), "base": totals(base_run) if base_run else None,
             "base_facts": report_facts(base_run, folder) if base_run else None,
-            "rows": rows, "existing": existing(head_rows, rows) if base_run else [],
-            "there": unchanged(head_rows, rows) if base_run else [],
+            "rows": rows, "there": unchanged(head_rows, rows) if base_run else [],
             "all": head_rows}
 
 
 def check_addon_pr(scratch):
     """Check the run's open pull request as GitHub reports it."""
     return check_pull(scratch, *pull_request())
+
+
+def source_of(head):
+    """Return the branch and fork a pull request's head is on, empty where GitHub names none."""
+    return {"branch": head.get("ref") or "", "fork": (head.get("repo") or {}).get("full_name", "")}
 
 
 def check_pull(scratch, meta, base, files, commits):
@@ -687,7 +666,8 @@ def check_pull(scratch, meta, base, files, commits):
     branch = checked_release(target)
     folders, loose = changed_places(files)
     facts: dict[str, Any] = {"key": f"sha={pull_mark(head, target)}", "head": head, "base": base,
-                             "branch": target,
+                             "branch": target, "source": source_of(meta["head"]),
+                             "commits": len(commits),
                              "pull": target_rows(target) + commit_rows(commits, folders, loose)
                                      + repo_rows(folders),
                              "addons": []}
@@ -730,7 +710,7 @@ def check_pull(scratch, meta, base, files, commits):
 
 
 def addon_rules(scratch):
-    """Return the rule descriptions by id: kdk's add-on rules over the bot's own."""
+    """Return the texts of each rule by id: kdk's add-on rules over the bot's own."""
     out = scratch / "rules"
     out.mkdir(parents=True, exist_ok=True)
     try:
@@ -739,7 +719,9 @@ def addon_rules(scratch):
         listed = json.loads(done.stdout)["addon_rules"]
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, KeyError, TypeError):
         listed = []
-    return {**BOT_RULES, **{r["id"]: r.get("description", "") for r in listed if r.get("id")}}
+    texts = ("description", "fix", "why", "shows")
+    return {**BOT_RULES, **{r["id"]: {key: r[key] for key in texts if r.get(key)}
+                            for r in listed if r.get("id")}}
 
 
 def cmd_check():
@@ -769,78 +751,9 @@ def cmd_check():
             f.write(report)
 
 
-def pull_part(facts, rules):
-    """Format the pull request's own findings when no add-on folder was checked."""
-    rows = facts["pull"]
-    result = with_front_box({"new": True, "version": "", "rows": rows})
-    into = RELEASES.get(facts["branch"], plain(facts["branch"]))
-    return "\n\n".join([
-        f"**{ADDON_WORDS['title']}** · the pull request into {into}",
-        verdict(result, rows, [], [], 0, ADDON_WORDS["noun"]), *result.get("sections", []),
-        *new_sections(problems(result["rows"]), result, rules, None, set())])
-
-
-def footer(facts):
-    """Name the kdk versions that checked and the commits checked; ask for feedback on findings."""
-    addons = facts.get("addons", [])
-    names = ", ".join(kdk_link(kdk) for kdk in sorted({a["kdk"] for a in addons if a["kdk"]}))
-    rows = facts.get("pull", []) + [r for a in addons for r in a["rows"] + a.get("there", [])]
-    return (f"<sub>{names or 'no add-on checked'} · checked {facts.get('checked', '')}."
-            f"{feedback_line(rows)}</sub>")
-
-
-def front_rows(rows):
-    """Return the new errors to fix before any other, in the order of their rules."""
-    found = [r for r in rows if r["rule"] in FRONT_RULES
-             and r["status"] == "new" and r["severity"] == "error"]
-    return sorted(found, key=lambda r: FRONT_RULES.index(r["rule"]))
-
-
-def with_front_box(result):
-    """Move the errors to fix before any other out of the findings into a red box."""
-    if not (front := front_rows(result["rows"])):
-        return result
-    lines = [f"> - {f'{place}: ' if (place := spot(r)) else ''}{nice(r['message'])}."
-             for r in front]
-    lead = f"> **Fix {'these' if len(front) > 1 else 'this'} first.**"
-    return {**result, "front": front, "rows": [r for r in result["rows"] if r not in front],
-            "sections": ["\n".join(["> [!CAUTION]", lead, ">", *lines])]}
-
-
-def with_merge_section(result):
-    """Move what only whoever merges can act on out of the findings into one open section."""
-    moved = [r for r in result["rows"] if r["rule"] in MERGE_NOTES]
-    if not moved:
-        return result
-    notes = [(MERGE_NOTES[r["rule"]], nice(r["message"])) for r in moved]
-    lines = "\n".join(f"- **{label}:** {message}.{ask}" for (label, ask), message in notes)
-    return {**result, "rows": [r for r in result["rows"] if r not in moved],
-            "sections": [*result.get("sections", []),
-                         fold(f"{SECTION_ICONS['info']} <b>Before merging</b>", lines, True, True)]}
-
-
-def addon_text(facts):
-    """Format the add-on check comment from addon.json."""
-    title = ADDON_WORDS["title"]
-    if "error" in facts:
-        return f"**{title}** · not checked: {facts['error']}."
-    rules = facts.get("rules") or BOT_RULES
-    if not facts.get("addons"):
-        if not facts.get("pull"):
-            return f"**{title}** · not checked: the pull request changes no add-on folder."
-        return f"{pull_part(facts, rules)}\n\n{footer(facts)}"
-    room = COMMENT_LIMIT // len(facts["addons"])
-    parts = [skin_part(with_merge_section(with_front_box(
-                           {**result, "branch": checked_release(facts["branch"]),
-                            "rows": result["rows"] + (facts["pull"] if i == 0 else [])})),
-                       rules, room, facts.get("run", ""), ADDON_WORDS)
-             for i, result in enumerate(facts["addons"])]
-    return "\n\n".join([*parts, footer(facts)])
-
-
 def report_text(facts):
     """Format the run summary report: every finding on the head side, new ones marked."""
-    lines = [f"# {ADDON_WORDS['title']}", ""]
+    lines = ["# Add-on check", ""]
     if "error" in facts:
         return "\n".join([*lines, f"Not checked: {facts['error']}.", ""])
     if facts.get("pull"):
@@ -872,8 +785,25 @@ def cmd_render():
 
 
 def shown_result(text):
-    """Return a check's text without the footer and run ids, which every run changes."""
-    return RUN_ID.sub("/actions/runs/", FOOTER.sub("", text))
+    """Return a check's text without the footer, run ids and linked commits, which runs change."""
+    return PER_RUN.sub("", FOOTER.sub("", text))
+
+
+def pressing_counts(body):
+    """Count a posted check's new errors and warnings per rule; None in the older layout."""
+    if (found := found_counts(body)) is None:
+        return None
+    return Counter({kind: n for kind, n in found[1].items() if kind[0] != "hint"})
+
+
+def rerun_edits(facts, text, last):
+    """Whether an unasked rerun on the last check's commit edits it: no new error or warning."""
+    if not quiet_rerun(facts, last):
+        return False
+    now, before = pressing_counts(text) or Counter(), pressing_counts(last)
+    if before is None:
+        return now.total() <= problem_counts(last).total()
+    return now <= before
 
 
 def cmd_post():
@@ -884,7 +814,7 @@ def cmd_post():
         return
     said = pull_comments()
     earlier = addon_comments(said)
-    text = unlinked(addon_text(facts))
+    text = f"{found_mark(facts)}{unlinked(addon_text(facts))}"
     withheld = bool(CREDENTIAL.search(text))
     body = (f"<!-- kodi-review addon {facts['key']} {addon_build()} -->\n"
             f"{WITHHELD if withheld else text}")
@@ -1069,10 +999,10 @@ def cmd_prep():
         check_sandbox(scratch / "probe")
         result = addon_result(head_tree, copy, folder, branch)
         (RUN_DIR / "checks.md").write_text(checks_text(result))
-        rules = Counter(r["rule"] for r in result["rows"]
-                        if r["status"] == "new" and r["severity"] == "error")
+        rules = {r["rule"]: 1 for r in result["rows"]
+                 if r["status"] == "new" and r["severity"] == "error"}
         (RUN_DIR / "addon-check.json").write_text(
-            json.dumps({"errors": rules.total(), "rules": rules}) + "\n")
+            json.dumps({"errors": len(rules), "rules": rules}) + "\n")
     except (SkinError, subprocess.CalledProcessError, OSError, ValueError) as err:
         print(f"The add-on check did not run: {err!r}")
         result = {**report_facts({}, folder), "folder": folder, "bundled": [],

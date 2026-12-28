@@ -94,7 +94,8 @@ SUBJECT_PREFIX = re.compile(r'(?:(?:Revert|Reapply) ")*'
 SKIN_MARKER = re.compile(r"<!-- kodi-review skin (\w+)=(\S+)(.*?) -->")
 SKIN_REPOS = ("xbmc/repo-skins", "MikeSiLVO/repo-skins")
 ADDON_MARKER = re.compile(r"<!-- kodi-review addon (\w+)=(\S+)(.*?) -->")
-ADDON_TITLE = re.compile(r"^\*\*Add-on check\*\* · `([^`]+)`", re.M)
+ADDON_TITLE = re.compile(r"^(?:\*\*Add-on check\*\* · |### Add-on check.*\n\n)`([^`]+)`", re.M)
+ADDON_FOUND = re.compile(r"^<!-- kodi-review found( new)?((?: \w+/[\w.-]+=\d+)*) -->$", re.M)
 PLACES_CUT = "Some places are left out to fit a comment"
 ADDON_COUNTS = re.compile(rf"^\*\*Add-on check\*\* · .*\n\n(?:{PLACES_CUT}.*\n\n)?"
                           r"((?:\d+|No) [^.\n]*)\.", re.M)
@@ -102,8 +103,9 @@ ADDON_COUNT = re.compile(r"(\d+) ((?:new )?(?:error|warning|hint))s?\b")
 COMMENT_LINK = re.compile(r"issuecomment-(\d+)")
 SHORT_LINK = re.compile(r"(?<=\]\()(?=#issuecomment-\d+\))")
 FULL_LINK = re.compile(r"(?<=\]\()https://github\.com/[\w./-]+/pull/\d+(?=#issuecomment-\d+\))")
-MERGE_FOLD = re.compile(r"<b>Before merging</b></summary>\n(.*?)</details>", re.S)
-MERGE_NOTE = re.compile(r"^- \*\*([^*:]+):\*\* ", re.M)
+MERGE_NOTES = re.compile(r"<b>Before merging</b></summary>\n(?s:.*?)</details>"
+                         r"|^> \*\*Before merging\*\*\n(?:> .*\n?)+", re.M)
+MERGE_NOTE = re.compile(r"^(?:> )?- \*\*([^*:]+):\*\* ", re.M)
 ADDON_REPOS = ("xbmc/repo-scripts", "MikeSiLVO/repo-scripts", "xbmc/repo-plugins",
                "MikeSiLVO/repo-plugins")
 RELEASES = {"matrix": "Kodi 19 (Matrix)", "nexus": "Kodi 20 (Nexus)",
@@ -1698,11 +1700,11 @@ def head_split(patched, apply):
     return (shown, later) if len(matched) == len(heads) else None
 
 
-def bot_row(check, rule, severity, message, file="", see="", subject=""):
+def bot_row(check, rule, severity, message, file="", subject=""):
     """Return a finding the bot makes itself, shaped like a new row of kdk compare."""
     return {"check": check, "rule": rule, "subject": subject, "severity": severity, "file": file,
             "line": 0, "message": message, "muted": False, "reason": "", "status": "new",
-            "count": 1, "see": see}
+            "count": 1}
 
 
 def copies_original():
@@ -3262,6 +3264,29 @@ def posted_format(facts, head):
     return dict(facts, posted=comment_anchor(posted[-1])) if posted else facts
 
 
+def found_counts(body):
+    """Return a check's "new " or "" and findings per severity and rule; None without the line."""
+    if not (found := ADDON_FOUND.search(body)):
+        return None
+    counts = Counter()
+    for item in found[2].split():
+        kind, _, number = item.partition("=")
+        counts[tuple(kind.split("/"))] = int(number)
+    return "new " if found[1] else "", counts
+
+
+def noun_counts(body):
+    """Count a check's new kinds by severity, older layout's findings; None without count lines."""
+    if found := found_counts(body):
+        return Counter(found[0] + severity for severity, _ in found[1])
+    if not (lines := ADDON_COUNTS.findall(body)):
+        return None
+    counts = Counter()
+    for number, noun in ADDON_COUNT.findall("\n".join(lines)):
+        counts[noun] += int(number)
+    return counts
+
+
 def posted_addon(facts, head, said):
     """Return the add-on check's facts, counts and notes from its newest comment of the head."""
     posted = [c for c in addon_comments(said or [])
@@ -3269,15 +3294,12 @@ def posted_addon(facts, head, said):
     if not posted:
         return facts
     body, link = posted[-1]["body"], comment_anchor(posted[-1])
-    if not (found := ADDON_COUNTS.findall(body)):
+    if (counts := noun_counts(body)) is None:
         return dict(facts, posted=link, counts=None)
-    counts = Counter()
-    for number, noun in ADDON_COUNT.findall("\n".join(found)):
-        counts[noun] += int(number)
     return dict(facts, posted=link, counts=counts,
                 errors=sum(n for noun, n in counts.items() if noun.endswith("error")),
-                notes=[note.lower() for fold in MERGE_FOLD.findall(body)
-                       for note in MERGE_NOTE.findall(fold)])
+                notes=[note.lower() for notes in MERGE_NOTES.finditer(body)
+                       for note in MERGE_NOTE.findall(notes[0])])
 
 
 def refreshed_addon(body, facts):
@@ -4603,7 +4625,7 @@ def addon_build():
     here = Path(__file__).resolve().parent
     wheels = sorted((here / "vendor" / "kdk").glob("kdk-*.whl"))
     kdk = wheels[-1].name.split("-")[1] if wheels else "none"
-    code = b"".join((here / name).read_bytes() for name in ("addon.py", "skin.py"))
+    code = b"".join((here / name).read_bytes() for name in ("addon.py", "skin.py", "steps.py"))
     return f"kdk={kdk} style={hashlib.sha256(code).hexdigest()[:12]}"
 
 

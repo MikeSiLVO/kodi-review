@@ -28,7 +28,6 @@ from review import (AGAIN, CHECK_FEEDBACK_FOOTER, CREDENTIAL, PLACES_CUT, REPO, 
 KODI_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
 GUI_RELEASES = {"5.17": "omega", "5.18": "piers", "5.19": "q"}
 RELEASE_NAMES = {"omega": "Kodi 21 (Omega)", "piers": "Kodi 22 (Piers)", "q": "Kodi 23 (Q)"}
-SKIN_WORDS = {"title": "Skin check", "noun": "skin", "releases": RELEASE_NAMES}
 KODI_PATHS = ("system", "addons/resource.language.en_gb", "addons/xbmc.gui",
               "xbmc/GUIInfoManager.cpp")
 DEFAULT_SKIN = "addons/skin.estuary"
@@ -42,7 +41,7 @@ COMMENT_LIMIT = 60_000
 PLACES_SHOWN = 10
 ROWS_SHOWN = 25
 UNFOLDED_UP_TO = 3
-SECTION_ICONS = {"error": "🔴", "warning": "🟡", "hint": "⚪", "fixed": "✅", "info": "ℹ️"}
+SECTION_ICONS = {"error": "🔴", "warning": "🟡", "hint": "⚪", "fixed": "✅"}
 SEVERITY_WORDS = {"error": "Error", "warning": "Warning", "hint": "Hint"}
 SECTION_LINE = re.compile(r"<summary>(?:(\S+) )?<b>\d+ [^<]*</b></summary>$")
 KIND_LINE = re.compile(r"^(?:<details><summary>)?<b>(.+?</b> · .+) <code>(\d+)</code>")
@@ -786,9 +785,8 @@ def kind_list(kind, rows, rules, muted=False):
     lines = []
     for row in sorted(rows, key=lambda r: (r["file"], r["line"])):
         place = where([row]) if row.get("files") else spot(row)
-        see = f" · {row['see']}" if row.get("see") else ""
         lines.append(f"- {rule} · {place + ': ' if place else ''}"
-                     f"{code(tidy(kind[0], row['message']))}{see}")
+                     f"{code(tidy(kind[0], row['message']))}")
     head = [kind_summary(kind, rows, rules, muted)] + ([muted_as(rows)] if muted else [])
     return "\n\n".join(head) + "\n" + "\n".join(dict.fromkeys(lines))
 
@@ -800,9 +798,8 @@ def kind_fold(kind, rows, rules, rows_shown, table, muted=False):
     if placed:
         body = example(kind, rows)
     else:
-        messages = sorted({(tidy(kind[0], r["message"]), r.get("see", "")) for r in rows})
-        body = "\n".join([code(kind[1] or kind[0]), "",
-                          *(f"- {code(m)}" + (f" · {see}" if see else "") for m, see in messages)])
+        messages = sorted({tidy(kind[0], r["message"]) for r in rows})
+        body = "\n".join([code(kind[1] or kind[0]), "", *(f"- {code(m)}" for m in messages)])
     if muted:
         body = f"{muted_as(rows)}\n\n{body}"
     if table and placed:
@@ -815,32 +812,33 @@ def few(kinds):
     return sum(len(rows) for _, rows in kinds) <= UNFOLDED_UP_TO
 
 
-def section_kinds(kinds, rules, rows_shown, bare, tag, muted=False):
+def section_kinds(kinds, rules, rows_shown, bare, muted=False):
     """Format a section's kinds as lines when it holds few rows, else as a fold each."""
     if few(kinds):
         return "\n\n".join(kind_list(k, rows, rules, muted) for k, rows in kinds)
-    return "\n".join(kind_fold(k, rows, rules, rows_shown, ((tag, *k) if tag else k) not in bare,
-                               muted) for k, rows in kinds)
+    return "\n".join(kind_fold(k, rows, rules, rows_shown,
+                               (("muted", *k) if muted else k) not in bare, muted)
+                     for k, rows in kinds)
 
 
-def severity_section(kinds, severity, rules, rows_shown, bare, prefix="", suffix="", tag=""):
-    """Format a severity's kinds as indented fold under counts; errors, few new warnings open."""
+def severity_section(kinds, severity, rules, rows_shown, bare, prefix=""):
+    """Format a severity's kinds as an indented fold under counts; errors, few warnings open."""
     members = [(k, rows) for k, rows in kinds if k[2] == severity]
     if not members:
         return ""
     total = sum(count(r) for _, r in members)
-    title = (f"{SECTION_ICONS[severity]} <b>{plural(total, prefix + severity)}{suffix}, "
+    title = (f"{SECTION_ICONS[severity]} <b>{plural(total, prefix + severity)}, "
              f"{plural(len(members), 'kind')}</b>")
-    inner = section_kinds(members, rules, rows_shown, bare, tag)
-    opened = severity == "error" or severity == "warning" and not tag and few(members)
+    inner = section_kinds(members, rules, rows_shown, bare)
+    opened = severity == "error" or severity == "warning" and few(members)
     return fold(title, inner, opened=opened, indent=True)
 
 
-def muted_section(kinds, rules, rows_shown, bare, noun):
-    """Format the kinds the skin or add-on muted as a closed indented fold under their count."""
+def muted_section(kinds, rules, rows_shown, bare):
+    """Format the kinds the skin muted as a closed indented fold under their count."""
     total = sum(count(rows) for _, rows in kinds)
-    inner = section_kinds(kinds, rules, rows_shown, bare, "muted", muted=True)
-    return fold(f"<b>{total} muted by the {noun}</b>", inner, indent=True)
+    inner = section_kinds(kinds, rules, rows_shown, bare, muted=True)
+    return fold(f"<b>{total} muted by the skin</b>", inner, indent=True)
 
 
 def digest(kinds, rules):
@@ -865,99 +863,76 @@ def by_severity(rows, prefix=""):
             if (n := count([r for r in rows if r["severity"] == severity]))]
 
 
-def verdict(result, new, muted, fixed, there, noun, detail=""):
-    """Say what is new, then what was fixed, muted and already there, the last split when given."""
+def verdict(result, new, muted, fixed, there):
+    """Say what is new, then what was fixed, muted and already there."""
     found = joined(by_severity(new, "" if result["new"] else "new "))
     if not found:
         found = "no problems" if result["new"] else "no new problems"
     extras = [f"{count(fixed)} fixed" if fixed else "",
-              f"{count(muted)} muted by the {noun}" if muted else "",
-              f"{there} already there before {result['version'] or 'this version'}{detail}"
+              f"{count(muted)} muted by the skin" if muted else "",
+              f"{there} already there before {result['version'] or 'this version'}"
               if there else ""]
     extras = [e for e in extras if e]
     return found[0].upper() + found[1:] + "." + (f" {', '.join(extras).capitalize()}."
                                                  if extras else "")
 
 
-def headline(result, words):
+def headline(result):
     """Open a part with the check, the version and the release it was checked for."""
-    release = words["releases"].get(result["release"], result["release"])
+    release = RELEASE_NAMES.get(result["release"], result["release"])
     branch = result.get("branch")
-    place = words["releases"].get(branch, plain(branch or "the base"))
-    if older := result.get("from_branch"):
-        held = (result.get("base_facts") or {}).get("version")
-        compared = (f", updates {plain(held) if held else 'the copy'} from "
-                    f"{words['releases'].get(older, plain(older))}, new to {release}")
-    elif result["new"]:
-        compared = f", a new {words['noun']} · {release}"
+    place = RELEASE_NAMES.get(branch, plain(branch or "the base"))
+    if result["new"]:
+        compared = f", a new skin · {release}"
     elif place == release:
         compared = f" against the version on {place}"
     else:
         compared = f" against the version on {place} · {release}"
-    return f"**{words['title']}** · {code(result['id'])} {plain(result['version'])}{compared}"
+    return f"**Skin check** · {code(result['id'])} {plain(result['version'])}{compared}"
 
 
-def new_sections(kinds, result, rules, rows_shown, bare):
-    """Format new findings as one section per severity, "other" ones where the box has some too."""
-    boxed = {r["severity"] for r in result.get("front", [])}
-    new = "" if result["new"] else "new "
-    return [part for severity in SEVERITY_WORDS
-            if (part := severity_section(kinds, severity, rules, rows_shown, bare,
-                                         f"other {new}" if severity in boxed else new))]
-
-
-def skin_body(result, rules, rows_shown, bare, words=SKIN_WORDS):
-    """Format one skin's or add-on's part, some tables left out; return it with its kinds."""
+def skin_body(result, rules, rows_shown, bare):
+    """Format one skin's part, some tables left out; return it with its new and muted kinds."""
     new = [r for r in result["rows"] if r["status"] == "new"]
     muted = [r for r in result["rows"] if r["status"] == "muted"]
     fixed = [r for r in result["rows"] if r["status"] == "fixed" and not r["muted"]]
     there = [((c, r, s), n, []) for c, r, s, n in result.get("existing", [])]
     there.sort(key=lambda k: (k[0][2] != "error", -k[1]))
-    listed = result.get("there") if words.get("listed") else None
-    kinds, muted_kinds, there_kinds = problems(new), problems(muted), problems(listed or [])
-    detail = f": {joined(by_severity(listed))}" if listed else ""
-    front = result.get("front", [])
-    parts = [headline(result, words),
-             verdict(result, front + new, muted, fixed,
-                     count(listed) if listed else sum(n for _, n, _ in there), words["noun"],
-                     detail)]
+    kinds, muted_kinds = problems(new), problems(muted)
+    parts = [headline(result),
+             verdict(result, new, muted, fixed, sum(n for _, n, _ in there))]
     if result.get("raised"):
         parts.append("Kodi repo findings that block a submission count as errors.")
     parts += [f"> {nice(notice)}" for notice in result["notices"]]
-    parts += result.get("sections", [])
-    parts += new_sections(kinds, result, rules, rows_shown, bare)
+    parts += [part for severity in SEVERITY_WORDS
+              if (part := severity_section(kinds, severity, rules, rows_shown, bare,
+                                           "" if result["new"] else "new "))]
     if fixed:
         parts.append(fold(f"{SECTION_ICONS['fixed']} <b>{count(fixed)} fixed</b>",
                           digest(digest_of(fixed), rules)))
     if muted:
-        parts.append(muted_section(muted_kinds, rules, rows_shown, bare, words["noun"]))
-    if listed:
-        parts += [part for severity in SEVERITY_WORDS
-                  if (part := severity_section(there_kinds, severity, rules, rows_shown, bare,
-                                               suffix=" already there", tag="there"))]
-    elif there:
+        parts.append(muted_section(muted_kinds, rules, rows_shown, bare))
+    if there:
         total = sum(n for _, n, _ in there)
         parts.append(fold(f"<b>{total} already there before {plain(result['version'])}</b>",
                           digest(there, rules)))
-    return "\n\n".join(parts), kinds, muted_kinds, there_kinds
+    return "\n\n".join(parts), kinds, muted_kinds
 
 
-def skin_part(result, rules, room, run, words=SKIN_WORDS):
-    """Format a part to fit, cutting rows, then tables: muted, already there, new, errors last."""
-    text, kinds, muted, there = skin_body(result, rules, None, set(), words)
+def skin_part(result, rules, room, run):
+    """Format a skin's part to fit, cutting rows, then tables: muted, new, errors last."""
+    text, kinds, muted = skin_body(result, rules, None, set())
     if len(text) <= room:
         return text
-    text = skin_body(result, rules, ROWS_SHOWN, set(), words)[0]
+    text = skin_body(result, rules, ROWS_SHOWN, set())[0]
     order = [("muted", *k) for k, _ in sorted(muted, key=lambda k: count(k[1]))]
-    order += [("there", *k) for k, _ in sorted(there, key=lambda k: (k[0][2] == "error",
-                                                                     count(k[1])))]
     order += [k for k, _ in sorted(kinds, key=lambda k: (k[0][2] == "error", count(k[1])))]
     bare = set()
     for kind in order:
         if len(text) <= room - 200:
             break
         bare.add(kind)
-        text = skin_body(result, rules, ROWS_SHOWN, bare, words)[0]
+        text = skin_body(result, rules, ROWS_SHOWN, bare)[0]
     note = f"{PLACES_CUT}; the [run's summary]({run}) lists every finding."
     head, _, rest = text.partition("\n\n")
     return f"{head}\n\n{note}\n\n{rest}"[:room]
@@ -1062,14 +1037,16 @@ def problem_counts(text):
     return counts
 
 
+def quiet_rerun(facts, last):
+    """Whether nobody asked for the run and it checked the last check's commit."""
+    return not (os.environ.get("COMMENT") or "error" in facts) and (
+        f" {facts['key']} " in last.partition("\n")[0])
+
+
 def rerun_edits(facts, text, last):
     """Whether an unasked rerun on the last check's commit edits it: no new error or warning."""
-    if os.environ.get("COMMENT") or "error" in facts:
-        return False
-    if f" {facts['key']} " not in last.partition("\n")[0]:
-        return False
     # an edit notifies nobody
-    return problem_counts(text) <= problem_counts(last)
+    return quiet_rerun(facts, last) and problem_counts(text) <= problem_counts(last)
 
 
 def cmd_post():
