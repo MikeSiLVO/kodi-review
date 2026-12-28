@@ -252,9 +252,11 @@ AFTER_MASTER = re.compile(r"^- \*\*(?:Next|Description|Unavailable)\b", re.M)
 MASTERS_MARK = re.compile(r"\n\n<!-- kodi-review masters=[\d,]+ -->$")
 OWN_MARK = re.compile(r"\n\n<!-- kodi-review carried=(\d+) own=(\d+) -->")
 CARRIED_PR = re.compile(r"<!-- kodi-review carried=(\d+) ")
-LEFT_OUT = " The first {first} earlier work, up to PR {pr}, and {verb} reviewed here."
-LEFT_OUT_NOTE = re.compile(r" The first (?:commit holds|\d+ commits hold) earlier work, up to "
-                           r"[^\n]*?, and (?:is|are)n't reviewed here\.")
+LEFT_OUT = "The first {first} earlier work, up to PR {pr}, and {verb} reviewed here."
+LEFT_OUT_NOTE = re.compile(r"(?: |\n\n)The first (?:commit holds|\d+ commits hold) earlier work, "
+                           r"up to [^\n]*?, and (?:is|are)n't reviewed here\.")
+# a list item takes in every line up to the next blank one
+LIST_AT_END = re.compile(r"(?:^|\n) *(?:[-*+]|\d+[.)]) [^\n]*(?:\n[^\n]+)*$")
 LAYOUT = 3  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
 LAYOUT_MARK = re.compile(r"\n\n<!-- kodi-review layout=\d+ -->")
 REPLY_LINE = "Disagree or have a question? Reply under the finding."
@@ -2832,6 +2834,12 @@ def left_out_note(facts):
                            pr=carried["pr"], verb="isn't" if count == 1 else "aren't")
 
 
+def with_left_out(text, note):
+    """Return a summary's text closed by the left-out note, in its own paragraph after a list."""
+    gap = "\n\n" if LIST_AT_END.search(text) else " "
+    return f"{text}{gap}{note}" if note else text
+
+
 def with_own_mark(body, mark):
     """Return the summary with its own commits mark and wait set, or cut with the left-out note."""
     was, now = CARRIED_PR.findall(body), CARRIED_PR.findall(mark)
@@ -3566,7 +3574,7 @@ def footer_parts(reviewed, findings, loose):
 def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), withdrawn=0):
     """Format the summary comment: verdict heading, Next, folds, Where it stands."""
     counted = dict(result, findings=result["findings"] + list(still_open))
-    said = result["summary"] + (status.get("left_out") or "")
+    said = with_left_out(result["summary"], status.get("left_out"))
     verdict = verdict_line(counted, status)
     parts = [f"### {verdict}\n{said}"]
     if loose:
