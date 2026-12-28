@@ -1181,6 +1181,55 @@ test("a first review starts at once, and a push while it runs waits", async (t) 
   assert.deepEqual(waits(), ["10:00 14:00 0 a"]);
 });
 
+test("no review of a pull request starts while another one of it runs", async (t) => {
+  const { db, waits } = settling(t, "08:00");
+  let looked = 0;
+  const running = new Set(["xbmc/xbmc#8", "xbmc/repo-scripts#8"]);
+  const underWay = async () => { looked++; return running; };
+  const event = (action, { repo = "xbmc/xbmc", changes = {}, ...pr } = {}) => followUp(
+    "pull_request", { action, changes, repository: { full_name: repo }, pull_request: { number: 8,
+      state: "open", user: { type: "User" }, created_at: "2026-12-20T00:00:00Z",
+      head: { sha: "b".repeat(40) }, ...pr } }, [...REPOS, "xbmc/repo-scripts"], lookup({}), [],
+    ["xbmc/repo-scripts"], [...REPOS, "xbmc/repo-scripts"], db, underWay);
+  const held = (run) => ({ ...run, wait: "2026-12-24T14:00:00Z" });
+  for (const action of ["synchronize", "ready_for_review", "reopened"]) {
+    assert.deepEqual(await event(action), [pushRun("format"), held(pushRun("review"))], action);
+    assert.deepEqual(waits(), ["10:00 14:00 0 b"], action);
+    db.sqlite.exec("DELETE FROM waiting");
+  }
+  const repo = "xbmc/repo-scripts";
+  const check = pushRun("addon", "8", repo);
+  assert.deepEqual(await event("synchronize", { repo }), [held(check)]);
+  assert.deepEqual(await event("synchronize", { repo, draft: true }), [check]);
+  looked = 0;
+  assert.deepEqual(await event("opened"), [pushRun("format"), pushRun("review")]);
+  const retarget = { changes: { base: { ref: { from: "Piers" } } } };
+  assert.deepEqual(await event("edited", retarget), [pushRun("format"), pushRun("review")]);
+  assert.equal(looked, 0);
+  running.clear();
+  db.sqlite.exec("DELETE FROM waiting");
+  assert.deepEqual(await event("synchronize"), [pushRun("format"), pushRun("review")]);
+  assert.deepEqual([looked, waits()], [1, []]);
+});
+
+test("a due review waits for a running one of its pull request, others start", async () => {
+  const db = store();
+  const add = db.sqlite.prepare("INSERT INTO waiting (repo, pr, due, latest) "
+    + "VALUES ('xbmc/xbmc', ?, ?, '2026-12-24T14:00:00Z')");
+  add.run(8, "2026-12-24T10:00:00Z");
+  add.run(9, "2026-12-24T10:01:00Z");
+  const running = new Set(["xbmc/xbmc#8"]);
+  const sent = [];
+  const resume = () => resumeWaiting(db, async ({ pr }) => ({ ok: sent.push(pr) > 0 }),
+    Date.parse("2026-12-24T10:05:00Z"), async () => running);
+  await resume();
+  await resume();
+  assert.deepEqual(sent, ["9"]);
+  running.clear();
+  await resume();
+  assert.deepEqual(sent, ["9", "8"]);
+});
+
 test("a review ends the wait of the commit it read, not a newer push's", async (t) => {
   const { db, push, waits } = settling(t, "08:00");
   const posted = (sha, text = "### Ready to merge\nFine.") => track("issue_comment",
@@ -1511,15 +1560,26 @@ test("the minute cron starts a review whose wait is over, and the other cron doe
     db.sqlite.exec("INSERT INTO waiting (repo, pr, due) "
       + "VALUES ('xbmc/xbmc', 8, '2026-12-01T18:41:00Z')");
     const dispatched = [];
+    let runs = { in_progress: ["xbmc/xbmc#8 answer", "xbmc/xbmc#80 review"],
+      queued: ["xbmc/xbmc#8 review"] };
     t.mock.method(globalThis, "fetch", async (url) => {
+      const status = new URL(url).searchParams.get("status");
+      if (status) {
+        return runs ? Response.json({ workflow_runs: runs[status].map((title) => (
+          { display_title: title })) }) : new Response("no", { status: 500 });
+      }
       dispatched.push(String(url));
       return new Response(null, { status: 204 });
     });
     t.mock.method(console, "log", () => {});
+    const started = () => dispatched.filter((url) => url.includes("review.yml")).length;
     await worker.scheduled({ cron: "*/10 * * * *" }, { ...ENV, DB: db });
-    assert.equal(dispatched.filter((url) => url.includes("review.yml")).length, 0);
+    assert.equal(started(), 0);
     await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
-    assert.equal(dispatched.filter((url) => url.includes("review.yml")).length, 1);
+    assert.equal(started(), 0, "one runs on the pull request, between two of its jobs");
+    runs = null;
+    await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
+    assert.equal(started(), 1, "GitHub gives no list");
   });
 
 test("a 👎 on the bot's still-stands reply is feedback on its finding, sent once", async (t) => {

@@ -49,6 +49,7 @@ const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
 const LIMIT_NOTE = /^<!-- kodi-review refused (limit|queued) until=(\S+) -->/;
 const LIMIT_BOX = /<!-- kodi-review limit until=(\S+) -->/;
+const REVIEW_RUN = /^(\S+#\d+) (?:review|addon)$/;
 const WAITING_STARTS = 3;
 // time for a review in parts to finish
 const REPORT_TIME = 90 * 60000;
@@ -394,6 +395,17 @@ function checkRuns(payload, checked) {
   return ready ? ["format"] : [];
 }
 
+/** Return an event's runs; hold its review, storing the wait, while the PR has one running. */
+async function oneReview(runs, payload, db, underWay) {
+  const { action, pull_request: pr, repository: { full_name: repo } } = payload;
+  const start = runs.find(({ mode, wait }) => !wait && (mode === "review" || mode === "addon"));
+  // the running review's summary ends any wait for its commit, which a retarget keeps
+  if (!start || action === "opened" || edited(payload, "base") || noAutoReview(pr)
+      || !(await underWay()).has(`${repo}#${pr.number}`)) return runs;
+  const wait = await holdPush(db, repo, pr, 0);
+  return runs.map((run) => (run === start ? { ...run, wait } : run));
+}
+
 /** Return modes a push starts by latest checks; hold a re-review on a draft or with a store. */
 async function pushRuns(repo, pr, autoRepo, get, db = null) {
   const { summary, skin, recent } = await latestChecks(repo, pr.number, get);
@@ -470,14 +482,15 @@ async function verdictRuns(payload, skinRepo, db) {
 
 /** Return runs a PR event, verdict or finding reply starts, or null; store a held review's wait. */
 export async function followUp(event, payload, allowed, get, skinRepos = [], addonRepos = [],
-  autoRepos = [], db = null) {
+  autoRepos = [], db = null, underWay = async () => new Set()) {
   const repo = payload.repository?.full_name;
   const pr = payload.pull_request;
   if (!allowed.includes(repo) || !pr || pr.state !== "open") return null;
   if (event === "pull_request") {
     const autoRepo = autoRepos.includes(repo);
-    return addonRepos.includes(repo) ? addonRuns(payload, get, autoRepo, db)
-      : prRuns(payload, get, skinRepos.includes(repo), autoRepo, db);
+    const runs = await (addonRepos.includes(repo) ? addonRuns(payload, get, autoRepo, db)
+      : prRuns(payload, get, skinRepos.includes(repo), autoRepo, db));
+    return runs && autoRepo && db ? oneReview(runs, payload, db, underWay) : runs;
   }
   if (event === "pull_request_review") return verdictRuns(payload, skinRepos.includes(repo), db);
   return replyRuns(event, payload, get);
@@ -732,18 +745,20 @@ export async function closedFeedback(event, payload, allowed, db) {
   return down ? { repo, pr: String(number), kind: "closed" } : null;
 }
 
-/** Resume open PRs' longest due wait; end a push's, move a note's; drop due ones at 3 starts. */
-export async function resumeWaiting(db, send, now = Date.now()) {
+/** Resume longest due wait of a PR open, not in review; end a push's, move a note's, drop spent. */
+export async function resumeWaiting(db, send, now = Date.now(), underWay = async () => new Set()) {
   const { results: spent } = await db.prepare(
     `DELETE FROM waiting WHERE starts >= ? AND due <= ? AND ${OPEN_WAIT} RETURNING repo, pr`)
     .bind(WAITING_STARTS, noteTime(now)).all();
   for (const row of spent) {
     console.log(`${row.repo}#${row.pr}: waiting review dropped, ${WAITING_STARTS} starts`);
   }
-  const { results: [row] } = await db.prepare(
-    `SELECT repo, pr, due, latest FROM waiting WHERE due <= ? AND ${OPEN_WAIT} `
-    + "ORDER BY due LIMIT 1")
+  const { results: due } = await db.prepare(
+    `SELECT repo, pr, due, latest FROM waiting WHERE due <= ? AND ${OPEN_WAIT} ORDER BY due`)
     .bind(noteTime(now)).all();
+  if (!due.length) return;
+  const running = await underWay();
+  const row = due.find(({ repo, pr }) => !running.has(`${repo}#${pr}`));
   if (!row) return;
   const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "", mode: "review",
     source: "push" });
@@ -1009,6 +1024,16 @@ async function readGitHub(path, token) {
   return reply.ok ? reply.json() : null;
 }
 
+/** Return the pull requests with a review or an add-on check running, each as repo#number. */
+async function reviewsRunning(env) {
+  const path = `/repos/${env.BOT_REPO}/actions/workflows/review.yml/runs`;
+  // GitHub calls a run queued again between two of its jobs
+  const lists = await Promise.all(["in_progress", "queued"].map((status) => readGitHub(
+    `${path}?status=${status}&per_page=100&exclude_pull_requests=true`, env.DISPATCH_TOKEN)));
+  return new Set(lists.flatMap((list) => list?.workflow_runs ?? [])
+    .map((run) => REVIEW_RUN.exec(run.display_title)?.[1]).filter(Boolean));
+}
+
 /** Return the workflow and inputs a run dispatches; a feedback command goes to the feedback job. */
 export function routed(run, payload) {
   if (run.mode !== "feedback") return ["review.yml", run];
@@ -1047,7 +1072,7 @@ export default {
     if (controller.cron === POLL_CRON) {
       if (env.DB) {
         const run = (inputs) => dispatch(env, "review.yml", inputs);
-        await resumeWaiting(env.DB, run);
+        await resumeWaiting(env.DB, run, Date.now(), () => reviewsRunning(env));
         await finishedBuilds(env.DB,
           (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN), run);
         await changedMasters(env.DB, run);
@@ -1094,7 +1119,8 @@ export default {
     if (env.DB) await trackDelivery(event, payload, allowed, env, label);
     const asked = trigger(event, payload, allowed, skinRepos, addonRepos);
     const runs = asked ? [asked] : await followUp(event, payload, allowed,
-      (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos, autoRepos, env.DB);
+      (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos, autoRepos, env.DB,
+      () => reviewsRunning(env));
     if (!runs) {
       console.log(`${label}: ignored`);
       return new Response("Ignored", { status: 202 });
