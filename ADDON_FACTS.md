@@ -65,7 +65,6 @@ Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts and 
 
 ## Secrets and privacy
 
-- unverified: users post debug logs publicly; tokens (including `#access_token=` in URLs), credentials and search queries must not reach the log at any level.
 - verified: the text of an exception from a `requests` or `urllib.request` call can hold the request's URL with its query: from `requests` for a failed connection, a connect timeout, retries that ran out, `raise_for_status()` and a malformed URL, from `urllib.request` for a malformed URL. Three hold no URL: a `requests` read timeout in a session that mounts no `HTTPAdapter` with `max_retries` above 0, `urllib.error.HTTPError` and `urllib.error.URLError`. | check: a log call that writes the exception (`{e}`, `str(e)`, `traceback.format_exc()`) of a request with a key or token in its URL can write that key or token to the log when its `except` can catch one of the errors above that hold the URL, as `Exception` and `requests.exceptions.RequestException` do; a key or token sent in a header or a POST body is not in the text | at: requests/models.py:raise_for_status@2.32.5, urllib3/exceptions.py:MaxRetryError@2.6.3, http/client.py:_validate_path@3.14
 - verified: Kodi logs an exception that ends the add-on's script at LOGERROR, with its text and traceback. One that ends a Python thread reaches the log through stderr. | check: a request with a key or token in its URL and no `except` around it can write that key or token to the log without any log call | at: xbmc/interfaces/python/PythonInvoker.cpp:365@21.3-Omega, :387@Piers
 - verified: from Nexus on, Kodi logs every argument it starts a Python script with at LOGDEBUG: those of `RunScript` and `RunAddon`, and a plugin's query string. | check: a user's key, token or password passed to a script this way, such as `RunAddon(script.x,api=%s)`, reaches the log although no add-on logs it | at: xbmc/interfaces/python/PythonInvoker.cpp:269-275@20.5-Nexus, :265-271@21.3-Omega, :278-284@Piers
@@ -78,8 +77,7 @@ Facts about Kodi's Python API and add-on runtime for reviewing repo-scripts and 
 
 - fragile scraping of a site that works today
 - a broad `except` or an MD5 cache key that never reaches the user
-- asking for a None check the code already has; edge cases the author showed unreachable
-- behavior the add-on's own README, settings help or news describes as intended, presented as a bug, unless it crashes, loses data, opens a security hole, hangs at shutdown or breaks an Add-on rule
+- asking for a None check the code already has
 - in a new-style settings `dependency`, `operator="!is"` with an empty value means "is not empty"
 - a fresh `xbmc.Player()` per use; `xbmcvfs.File` without try/finally on a read that cannot raise midway
 - orphaned values in the user's settings file from settings an older version had
