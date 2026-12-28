@@ -257,16 +257,19 @@ LEFT_OUT_NOTE = re.compile(r" The first (?:commit holds|\d+ commits hold) earlie
                            r"[^\n]*?, and (?:is|are)n't reviewed here\.")
 LAYOUT = 3  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
 LAYOUT_MARK = re.compile(r"\n\n<!-- kodi-review layout=\d+ -->")
-SUMMARY_FOOTER = re.compile(r"\n<sub>Reviewed up to .*?</sub>", re.S)
-FOOTER_COMMIT = re.compile(r"(?<=\n<sub>Reviewed up to )([0-9a-f]{12})"
-                           r"(?:, same code in [0-9a-f]{12})?")
+REPLY_LINE = "Disagree or have a question? Reply under the finding."
+REPLY_HEADING = f"\n##### {REPLY_LINE}\n"
+FOOTER_LINES = r"\n(?:> )?<sub>(?:[^\n]*<br>)?Reviewed up to "
+FOOTER_START = rf"{re.escape(REPLY_HEADING)}|{FOOTER_LINES}"
+SUMMARY_FOOTER = re.compile(rf"{FOOTER_LINES}.*?</sub>", re.S)
+FOOTER_COMMIT = re.compile(r"(?<=>Reviewed up to )([0-9a-f]{12})(?:, same code in [0-9a-f]{12})?")
 ORIGINAL_STATE = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .* Original (?:\[PR \d+\]\([^)\s]*\)"
                             r"|PR \d+)) (?:merged|closed unmerged|not merged yet)(?=, )", re.M)
 NO_ORIGINAL = " Original master PR not found."
 FILES_IN_LINE = 3
-STATUS_END = re.compile(r"(?<=\n)(?=\n<sub>Reviewed up to )")
+STATUS_END = re.compile(rf"(?<=\n)(?={FOOTER_START})")
 STANDING_HEAD = "\n---\n\n**Where it stands**\n"
-EMPTY_STANDING = re.compile(re.escape(STANDING_HEAD) + r"(?=\n<sub>Reviewed up to )")
+EMPTY_STANDING = re.compile(rf"{re.escape(STANDING_HEAD)}(?={FOOTER_START})")
 CONFLICTS_TEXT = "**Conflicts:** yes, needs a rebase onto {}"
 MERGEABLE_TRIES = 5
 MERGEABLE_WAIT = 3
@@ -571,22 +574,19 @@ OLD_OUTSIDE_FIX = re.compile(r"\bOpen (?=\[PR \d+\]\([^)\s]*\) looks like it fix
 KODI22_FACTS = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .*?) "
                           r"(?:Backport: |Original (?:\[?PR |master PR )).*$", re.M)
 OPEN_PRS_LIST = "open-prs.txt"
-REPLY_LINE = "Disagree or have a question? Reply under the finding."
-NO_THREAD = " For a finding without a thread, comment here and I'll read it at the next review."
-FEEDBACK_LINE = ("<br>To help improve the bot, comment `@kodi-review feedback` and your reason, or "
+NO_THREAD = "For a finding without a thread, comment here and I'll read it at the next review."
+FEEDBACK_LINE = ("To help improve the bot, comment `@kodi-review feedback` and your reason, or "
                  "👎 a finding.")
 # deprecated
 OLD_LINES = {"**Outside this pull request:** not caused by this change, and no reason to hold it "
              "up.": OUTSIDE_LEAD,
              "Think a finding is wrong, or have a question about it? Reply in that finding's "
              "thread.": REPLY_LINE,
-             "<br>Only want to leave feedback for future reviews? Start a comment with "
+             "Only want to leave feedback for future reviews? Start a comment with "
              "`@kodi-review feedback` and your reason, or react to a finding with 👎.":
              FEEDBACK_LINE,
              "Disagree with a finding? Give it a 👎, or reply with `@kodi-review feedback` and "
-             "why.": REPLY_LINE + FEEDBACK_LINE}
-REPLY_FOOTER = REPLY_LINE + FEEDBACK_LINE
-LOOSE_FOOTER = REPLY_LINE + NO_THREAD + FEEDBACK_LINE
+             "why.": f"{REPLY_LINE}<br>{FEEDBACK_LINE}"}
 CHECK_FEEDBACK_FOOTER = ("Think one of these is wrong? Start a comment with "
                          "`@kodi-review feedback`, then say which one and why.")
 FEEDBACK_QUOTE_LIMIT = 60_000
@@ -643,7 +643,7 @@ PUSH_LEAD = "**New code since the last review.** "
 WAITING_BOX = re.compile(re.escape(WAITING_LEAD) + r"(\*\*(?:New code since (?:this|the last) "
                          r"review|Daily limit reached)\.\*\* (.+))\n(?=\n)")
 LAST_REVIEW = "Last review"
-REVIEW_END = re.compile(rf"(?={re.escape(STANDING_HEAD)}|\n<sub>Reviewed up to )")
+REVIEW_END = re.compile(rf"(?={re.escape(STANDING_HEAD)}|{FOOTER_START})")
 PENDING_LAYOUT = re.compile(
     rf"^### {UNREAD_VERDICT}( · [^\n]+)?{re.escape(WAITING_LEAD)}([^\n]+)\n\n"
     rf"<details><summary>{LAST_REVIEW}(?:: ([^\n]+))?</summary>\n\n(.*?)\n\n</details>\n"
@@ -3549,6 +3549,15 @@ def addon_aside_fold(aside):
                         ADDON_ASIDE_NOTE + "\n\n" + "\n".join(items))]
 
 
+def footer_parts(reviewed, findings, loose):
+    """Format the footer: where to reply while a finding is open, then the small lines quoted."""
+    small = [NO_THREAD] if loose else []
+    small += [FEEDBACK_LINE, reviewed] if findings else [reviewed]
+    # GitHub grays only quoted text
+    quote = f"> <sub>{'<br>'.join(small)}</sub>"
+    return [REPLY_HEADING.strip(), quote] if findings else [quote]
+
+
 def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), withdrawn=0):
     """Format the summary comment: verdict heading, Next, folds, Where it stands."""
     counted = dict(result, findings=result["findings"] + list(still_open))
@@ -3567,10 +3576,7 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     if lines := earlier + status_lines(status, result):
         parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
     model = "" if scope == MESSAGES_SCOPE else reviewer_model()
-    footer = [f"Reviewed up to {head[:12]}{scope}{model}"]
-    if counted["findings"]:
-        footer.append(LOOSE_FOOTER if loose else REPLY_FOOTER)
-    parts.append(f"<sub>{'<br>'.join(footer)}</sub>")
+    parts += footer_parts(f"Reviewed up to {head[:12]}{scope}{model}", counted["findings"], loose)
     parts += filter(None, (status.get("own"), masters_mark(status.get("backport"))))
     return with_closed("\n\n".join(parts), status.get("meanwhile"), CLOSED_MEANWHILE)
 
@@ -6428,6 +6434,7 @@ def refreshed_settled(body, since):
                 .elements())
     body = with_fewer_open(CLOSED_FOLD.sub("", body), sum(f["older"] for f in new))
     body = with_standing(body, settled=new)
+    body = body if left else body.replace(REPLY_HEADING, "")
     verdict, ahead = settled_heading(heading[1], left, reviewed_sha([{"body": body}]))
     body = VERDICT_HEADING.sub(lambda _: f"### {verdict}{problem_count(left)}", body, count=1)
     if verdict in ("Ready to merge", ADDON_SETTLED, UNREAD_VERDICT):

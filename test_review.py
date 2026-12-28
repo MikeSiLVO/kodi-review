@@ -29,6 +29,10 @@ RESULT = {"summary": "Fixes the crash.", "verdict": "Ready to merge", "kodi22": 
           "findings": []}
 OPENED = {"opened": "2026-01-05T12:00:00Z", "label": None, "proposed": None, "owner": False}
 LONGER = "later 2026-12-26T08:13:00Z"
+# older summaries, then without and with a finding
+FOOTERS = ("\n<sub>Reviewed up to aaaaaaaaaaaa</sub>", "\n> <sub>Reviewed up to aaaaaaaaaaaa</sub>",
+           f"{review.REPLY_HEADING}\n> <sub>{review.FEEDBACK_LINE}<br>"
+           "Reviewed up to aaaaaaaaaaaa</sub>")
 PATCH = ("diff --git a/a.cpp b/a.cpp\nindex 1..2 100644\n--- a/a.cpp\n+++ b/a.cpp\n"
          "@@ -1 +1,4 @@\n-int   g( int x ){return x;}\n+int g(int x)\n+{\n+  return x;\n+}\n")
 
@@ -573,7 +577,7 @@ class RenderTests(unittest.TestCase):
                                         "Fixes the crash.\n\n**Next:** A team member merges it."
                                         "\n\n---\n\n"))
         self.assertIn("**Where it stands**\n- **Reviews:**", text)
-        self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff</sub>"))
+        self.assertTrue(text.endswith("\n\n> <sub>Reviewed up to ffffffffffff</sub>"))
 
     def test_verdict_line_counts(self):
         """The verdict line counts problems by severity, naming a lone one's severity alone."""
@@ -1134,7 +1138,7 @@ class FormatTests(unittest.TestCase):
                       "  ```diff\n  diff --git", text)
         self.assertIn("  </details>\n\n  <details><summary>Apply it</summary>", text)
         self.assertIn("  ```\n\n  </details>\n- **Kodi 22 (Piers):**", text)
-        self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff</sub>"))
+        self.assertTrue(text.endswith("\n\n> <sub>Reviewed up to ffffffffffff</sub>"))
 
     def test_next_asks(self):
         """Next opens with each error's ask, found in both wordings; warnings alone close it."""
@@ -1297,7 +1301,7 @@ class FormatTests(unittest.TestCase):
                       review.summary_text(RESULT, posted, "f" * 40, [], ""))
         last = review.with_status_line(clean, review.CONFLICTS_LINE, re.compile("(?!)"),
                                        "**Conflicts:** yes")
-        self.assertIn("Piers has the same bug.\n- **Conflicts:** yes\n\n<sub>", last)
+        self.assertIn("Piers has the same bug.\n- **Conflicts:** yes\n\n> <sub>", last)
 
     def test_push_check_skips_a_checked_head(self):
         """A push's commits check skips a closed or draft PR, or a checked pull unless forced."""
@@ -1747,20 +1751,23 @@ class KnowledgeTests(unittest.TestCase):
                 os.chdir(cwd)
 
     def test_footer(self):
-        """The summary's footer leaves out the knowledge the review loaded."""
+        """With no finding the footer has no reply line; the knowledge loaded is never named."""
         text = review.summary_text(RESULT, {"knowledge": ["video/library", "threads"]}, "f" * 40,
                                    [], "")
-        self.assertTrue(text.endswith("\n\n<sub>Reviewed up to ffffffffffff</sub>"))
+        self.assertTrue(text.endswith("\n\n> <sub>Reviewed up to ffffffffffff</sub>"))
+        self.assertNotIn(review.REPLY_LINE, text)
 
     def test_footer_says_where_to_reply(self):
         """Every repo gets the same footer; one more sentence covers a finding with no thread."""
         result = dict(RESULT, findings=[{"severity": "Minor"}])
-        for repo, loose, footer in (("xbmc/xbmc", [], review.REPLY_FOOTER),
-                                    ("xbmc/xbmc", ["`a.cpp:3`\nText."], review.LOOSE_FOOTER),
-                                    ("xbmc/repo-plugins", [], review.REPLY_FOOTER)):
+        for repo, loose in (("xbmc/xbmc", []), ("xbmc/xbmc", ["`a.cpp:3`\nText."]),
+                            ("xbmc/repo-plugins", [])):
             with mock.patch.object(review, "REPO", repo):
                 text = review.summary_text(result, {}, "f" * 40, loose, "")
-            self.assertTrue(text.endswith(f"<br>{footer}</sub>"), (repo, loose))
+            extra = f"{review.NO_THREAD}<br>" if loose else ""
+            self.assertTrue(text.endswith(
+                f"\n\n##### {review.REPLY_LINE}\n\n> <sub>{extra}{review.FEEDBACK_LINE}<br>"
+                "Reviewed up to ffffffffffff</sub>"), (repo, loose))
 
     def test_earlier_findings_line(self):
         """Earlier findings open Where it stands, stay out of the footer and survive a refresh."""
@@ -1768,11 +1775,12 @@ class KnowledgeTests(unittest.TestCase):
         text = review.summary_text(result, {}, "f" * 40, [], "", fixed=2, withdrawn=1,
                                    still_open=[{"severity": "Minor"}])
         line = "- **Earlier findings:** 2 fixed, 1 withdrawn, 1 still open\n"
-        self.assertIn(f"\n\n---\n\n**Where it stands**\n{line}\n<sub>Reviewed up to "
-                      f"ffffffffffff<br>{review.REPLY_FOOTER}</sub>", text)
+        self.assertIn(f"\n\n---\n\n**Where it stands**\n{line}{review.REPLY_HEADING}\n> <sub>",
+                      text)
         approved = review.refreshed_reviews(text, [{"login": "a", "state": "APPROVED",
                                                     "team": True}])
-        self.assertIn(f"**Where it stands**\n{line}- **Reviews:** approved by a\n\n<sub>", approved)
+        self.assertIn(f"**Where it stands**\n{line}- **Reviews:** approved by a\n"
+                      f"{review.REPLY_HEADING}\n> <sub>", approved)
         self.assertEqual(review.refreshed_reviews(approved, []), text)
         self.assertNotIn("Earlier findings", review.summary_text(result, {}, "f" * 40, [], ""))
 
@@ -1870,18 +1878,17 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(review.with_layout(old), review.with_layout(review.unlinked(text)))
 
     def test_nothing_standing(self):
-        """No Where it stands line drops its divider and heading; the feedback ask gets a line."""
+        """No Where it stands line drops its divider and heading; a line added later brings both."""
         result = {k: v for k, v in RESULT.items() if not k.startswith("kodi22")}
         result["findings"] = [{"severity": "Moderate"}]
         text = review.summary_text(result, {}, "f" * 40, [], "")
         self.assertNotIn("Where it stands", text)
         self.assertNotIn("---", text)
-        self.assertTrue(text.endswith("**Next:** A team member merges it.\n\n<sub>Reviewed up to "
-                                      f"ffffffffffff<br>{review.REPLY_FOOTER}</sub>"))
+        self.assertIn(f"**Next:** A team member merges it.\n{review.REPLY_HEADING}\n> <sub>", text)
         approved = review.refreshed_reviews(text, [{"login": "a", "state": "APPROVED",
                                                     "team": True}])
-        self.assertIn("merges it.\n\n---\n\n**Where it stands**\n- **Reviews:** approved by a\n\n"
-                      "<sub>Reviewed up to ", approved)
+        self.assertIn("merges it.\n\n---\n\n**Where it stands**\n- **Reviews:** approved by a\n"
+                      f"{review.REPLY_HEADING}\n> <sub>", approved)
         self.assertEqual(review.refreshed_reviews(approved, []), text)
 
     def test_tests_listing(self):
@@ -5763,12 +5770,12 @@ class FollowUpTests(unittest.TestCase):
         builds = ("- **Test builds:** failing\n  - [Linux](u1): a.cpp: no member\n"
                   "  - [Android](u2)\n")
         stands = "- **Reviews:** approved by dev\n{}- **Labels:** missing tier\n"
-        footer = "\n<sub>Reviewed up to aaaaaaaaaaaa</sub>\n\n<!-- kodi-review layout=1 -->"
-        for verdict, count, line, status in (
+        for footer, (verdict, count, line, status) in itertools.product(FOOTERS, (
                 ("Ready to merge once the builds pass", "", builds, stands),
                 ("Needs more work", " · 2 problems (1 Serious, 1 Minor)", builds, "{}"),
                 ("Merge after small fixes", " · 1 problem (Minor)", "", stands),
-                (review.UNREAD_VERDICT, "", "", "{}")):
+                (review.UNREAD_VERDICT, "", "", "{}"))):
+            footer += "\n\n<!-- kodi-review layout=1 -->"
             text = f"It leaks.\n\n**Next:** The author frees it.\n\n{fold}"
             head = review.STANDING_HEAD if line or status != "{}" else ""
             plain = f"{old}### {verdict}{count}\n{text}\n{head}{status.format(line)}{footer}"
@@ -6723,15 +6730,16 @@ class RefreshTests(unittest.TestCase):
 
     def test_the_footer_names_the_commit_a_summary_moved_to(self):
         """A moved summary names both commits, only the newest move, and one once it's back."""
-        text = ("<!-- kodi-review sha={} -->\n### Ready\n\n<sub>Reviewed up to aaaaaaaaaaaa{}, "
-                "changes since the last review only</sub>")
-        body = plain = text.format("a" * 40, "")
-        for sha, footer in (("b", ", same code in bbbbbbbbbbbb"),
-                            ("c", ", same code in cccccccccccc"), ("a", "")):
-            body = review.moved_summary(body, sha * 40)
-            self.assertEqual(body, text.format(sha * 40, footer))
-            self.assertEqual(review.with_footer_commit(body), body)
-        self.assertEqual(body, plain)
+        for shown in FOOTERS:
+            text = ("<!-- kodi-review sha={} -->\n### Ready\n"
+                    + shown.replace("a" * 12, "a" * 12 + "{}, changes since the last review only"))
+            body = plain = text.format("a" * 40, "")
+            for sha, footer in (("b", ", same code in bbbbbbbbbbbb"),
+                                ("c", ", same code in cccccccccccc"), ("a", "")):
+                body = review.moved_summary(body, sha * 40)
+                self.assertEqual(body, text.format(sha * 40, footer))
+                self.assertEqual(review.with_footer_commit(body), body)
+            self.assertEqual(body, plain)
 
     def test_template_line_follows_the_description(self):
         """An edit adds, rewrites or cuts the Template line where the summary has no Tier line."""
@@ -6788,7 +6796,7 @@ class RefreshTests(unittest.TestCase):
     def test_older_fixed_lines_take_the_current_wording(self):
         """The mark's step also rewords the outside line and the footer."""
         new = self.summary("### Ready to merge", f"{review.OUTSIDE_LEAD}\n").replace(
-            "</sub>", review.REPLY_FOOTER + "</sub>")
+            "</sub>", f"<br>{review.REPLY_LINE}<br>{review.FEEDBACK_LINE}</sub>")
         for before, after in review.OLD_LINES.items():
             self.assertIn(after, new)
             old = new.replace(after, before)
@@ -6797,11 +6805,12 @@ class RefreshTests(unittest.TestCase):
     def test_the_layout_mark_follows_the_footer_once(self):
         """The mark replaces an older one, ahead of the other marks; a note gets none."""
         marks = "\n\n<!-- kodi-review carried=3 own=2 -->\n\n<!-- kodi-review masters=7 -->"
-        old = self.summary("### Ready to merge", "")
         mark = f"\n\n<!-- kodi-review layout={review.LAYOUT} -->"
-        self.assertEqual(review.with_layout(old + marks), old + mark + marks)
-        self.assertEqual(review.with_layout(f"{old}\n\n<!-- kodi-review layout=0 -->{marks}"),
-                         old + mark + marks)
+        for footer in FOOTERS:
+            old = f"### Ready to merge\nNo problems found.\n{footer}"
+            self.assertEqual(review.with_layout(old + marks), old + mark + marks)
+            self.assertEqual(review.with_layout(f"{old}\n\n<!-- kodi-review layout=0 -->{marks}"),
+                             old + mark + marks)
         self.assertEqual(review.with_layout(review.WITHHELD), review.WITHHELD)
 
     def test_met_rules_drop_the_line_wait_and_applied_suggestions(self):
@@ -7003,7 +7012,7 @@ class RefreshTests(unittest.TestCase):
         return (f"<!-- kodi-review sha={'a' * 40} -->\n{heading}\nIt leaks.\n\n"
                 "**Next:** The author frees it.\n\n<details><summary>Also seen</summary>\n\n"
                 "- **Old.** It was there.\n\n</details>\n\n---\n\n**Where it stands**\n"
-                f"{earlier}- **Test builds:** failing (Jenkins)\n\n<sub>Reviewed up to abc.</sub>")
+                f"{earlier}- **Test builds:** failing (Jenkins)\n{FOOTERS[-1]}")
 
     def settled(self, number, severity, older=True, status="withdrawn"):
         """Return a finding an answer settled after the summary was posted."""
@@ -7032,6 +7041,9 @@ class RefreshTests(unittest.TestCase):
         self.assertIn(f"\n- [Minor: F2]({link}2), accepted\n\n</details>\n\n**Next:**", twice)
         self.assertIn("**Where it stands**\n- **Earlier findings:** 1 fixed\n", twice)
         self.assertEqual(twice.count(review.CLOSED_SINCE), 1)
+        self.assertTrue(twice.endswith(f"- **Test builds:** failing (Jenkins)\n{FOOTERS[-1]}"))
+        self.assertTrue(ready.endswith("- **Test builds:** failing (Jenkins)\n"
+                                       + FOOTERS[-1].removeprefix(review.REPLY_HEADING)), ready)
         self.assertTrue(ready.split("\n", 1)[1].startswith(
             f"### Ready to merge once the builds pass{review.WAITING_LEAD}{review.PUSH_LEAD}"),
             ready)
@@ -7040,6 +7052,16 @@ class RefreshTests(unittest.TestCase):
         self.assertIn(f", withdrawn\n\n</details>\n\n<details><summary>{review.SETTLED_FOLD}"
                       "</summary>\n\nIt leaks.\n\nNext: The author frees it.\n\n</details>\n\n"
                       f"**Next:** {review.SETTLED_NEXT}\n\n<details>", ready)
+
+    def test_the_reply_line_goes_with_the_last_finding(self):
+        """A verdict no finding decides stays; the footer says where to reply while one is open."""
+        body = self.reviewed("### Needs a team decision · 2 problems (2 Minor)")
+        with mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+            for count in (1, 2):
+                done = review.refreshed_settled(
+                    body, [self.settled(n, "Minor") for n in range(count)])
+                self.assertIn("### Needs a team decision", done)
+                self.assertIs(review.REPLY_HEADING in done, count == 1)
 
     def test_the_last_finding_settled_waits_for_code_no_review_read(self):
         """With nothing open a summary turns ready only if no newer code waits, however settled."""
