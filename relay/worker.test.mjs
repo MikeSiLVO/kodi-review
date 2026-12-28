@@ -4,13 +4,12 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import worker, { actionsClaims, changedMasters, closedFeedback, closedFindings, finishedBuilds, followUp,
-  newReactions, resumeWaiting, routed, sweepDue, tierDay, track, trigger,
+  newReactions, pollSince, resumeWaiting, routed, sweepDue, tierDay, track, trigger,
   verify } from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
 const ENV = { WEBHOOK_SECRET: "s3cret", DISPATCH_TOKEN: "t", BOT_REPO: "MikeSiLVO/kodi-review",
   ALLOWED_REPOS: REPOS.join(" ") };
-// polls reactions on comment 11
 const FIRST_MINUTE = { cron: "* * * * *", scheduledTime: 60000 };
 
 /** Return an issue_comment payload for a comment on pull request 7. */
@@ -304,7 +303,7 @@ test("an auto review repo reviews a retargeted pull request it has not reviewed 
   const none = lookup({});
   assert.deepEqual(await followUp("pull_request", retarget, REPOS, none, [], [], auto, db),
     [pushRun("format"), pushRun("review")]);
-  db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/xbmc', 8)");
+  storePull(db, 8);
   assert.deepEqual(await followUp("pull_request", retarget, REPOS, none, [], [], auto, db),
     [pushRun("format")]);
   assert.deepEqual(await followUp("pull_request", retarget, REPOS, none, [], [], [], store()),
@@ -576,26 +575,29 @@ function store() {
     first: async () => sqlite.prepare(sql).get(...values) ?? null,
   });
   return { prepare: (sql) => statement(sql),
-    batch: async (list) => Promise.all(list.map((s) => s.run())), sqlite };
+    batch: async (list) => Promise.all(list.map((s) => s.all())), sqlite };
+}
+
+/** Store a pull request with the given columns over any it has; without any, as reviewed. */
+function storePull(db, pr, columns = { layout: 0 }, repo = "xbmc/xbmc") {
+  const names = Object.keys(columns);
+  db.sqlite.prepare(`INSERT INTO threads (repo, pr, ${names}) VALUES (?, ?, `
+    + `${names.map(() => "?")}) ON CONFLICT DO UPDATE SET `
+    + `${names.map((name) => `${name} = excluded.${name}`)}`)
+    .run(repo, pr, ...Object.values(columns));
 }
 
 /** Return the bot's finding comment event for pull request 8. */
 function postedFinding(id, body = "**Moderate: Leak**\n\nDetail.") {
   return { action: "created", repository: { full_name: "xbmc/xbmc" },
     pull_request: { number: 8, state: "open" },
-    comment: { id, node_id: `N${id}`, body, user: { login: "kodi-review[bot]", type: "Bot" } } };
+    comment: { id, node_id: `N${id}`, body, created_at: "2026-12-01T08:00:00Z",
+      user: { login: "kodi-review[bot]", type: "Bot" } } };
 }
 
 /** Return a reactions query that answers each node id from the table, null for others. */
 function reactionsOf(table) {
   return async (_query, { ids }) => ({ nodes: ids.map((id) => table[id] ?? null) });
-}
-
-/** Return the new reactions of all five turns of the poll. */
-async function allReactions(db, query) {
-  const fresh = [];
-  for (let turn = 0; turn < 5; turn += 1) fresh.push(...await newReactions(db, query, turn));
-  return fresh;
 }
 
 /** Return reaction nodes by the given users, a null user for each empty name. */
@@ -614,42 +616,50 @@ test("the bot's posted findings are stored and kept with their reactions past a 
     { ...postedFinding(15), comment: { ...postedFinding(15).comment, user: { login: "x" } } }]) {
     assert.equal(await track("pull_request_review_comment", ignored, REPOS, db), false);
   }
-  assert.deepEqual(db.sqlite.prepare("SELECT node, comment, repo, pr, closed FROM findings").all()
-    .map((r) => ({ ...r })), [{ node: "N11", comment: 11, repo: "xbmc/xbmc", pr: 8, closed: 0 }]);
+  assert.deepEqual(db.sqlite.prepare("SELECT * FROM comments").all().map((r) => ({ ...r })),
+    [{ id: 11, node: "N11", repo: "xbmc/xbmc", pr: 8, posted: "2026-12-01T08:00:00Z",
+      finding: null }]);
   db.sqlite.exec("INSERT INTO seen VALUES (11, 'down', 'someone')");
   const pr = (action) => ({ action, repository: { full_name: "xbmc/xbmc" },
     pull_request: { number: 8, state: action === "closed" ? "closed" : "open" } });
   const query = reactionsOf({ N11: { down: by("someone", "later"), up: by() } });
   assert.equal(await track("pull_request", pr("closed"), REPOS, db), true);
-  assert.deepEqual(await allReactions(db, query), []);
-  assert.equal(db.sqlite.prepare("SELECT closed FROM findings").get().closed, 1);
+  assert.deepEqual(await newReactions(db, query, ""), []);
+  const late = { ...postedFinding(16), pull_request: { number: 8, state: "closed" } };
+  assert.equal(await track("pull_request_review_comment", late, REPOS, db), true);
+  assert.equal(db.sqlite.prepare("SELECT closed FROM threads").get().closed, 1);
   assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM seen").get().n, 1);
   assert.equal(await track("pull_request", pr("reopened"), REPOS, db), true);
-  assert.deepEqual((await allReactions(db, query)).map((r) => r.login), ["later"]);
+  assert.deepEqual((await newReactions(db, query, "")).map((r) => r.login), ["later"]);
 });
 
-test("the reaction poll never reads closed pull requests' findings", async () => {
+test("the minute cron's queries go through an index on every table that grows", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: null }));
   const db = store();
-  const plans = [];
-  const spy = { prepare: (sql) => {
-    plans.push(...db.sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((r) => r.detail));
+  const scans = [];
+  const spy = { ...db, prepare: (sql) => {
+    const plan = db.sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((row) => row.detail);
+    scans.push(...plan.filter((step) => /^SCAN (?:comments|threads|backports)$/.test(step)));
     return db.prepare(sql);
   } };
-  await newReactions(spy, reactionsOf({}), 0);
-  const reads = plans.filter((plan) => plan.includes("findings"));
-  assert.equal(reads.length, 1);
-  assert.match(reads[0], /USING INDEX findings_turn/);
+  await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: spy });
+  assert.deepEqual(scans, []);
 });
 
-test("each of five turns polls its own share of the comments", async () => {
+test("a poll reads new comments each minute, two days' each tenth, and all each hour", async () => {
   const db = store();
-  const asked = [];
-  const query = async (_query, { ids }) => { asked.push(ids); return { nodes: [] }; };
-  for (const id of [11, 12, 16, 20]) {
-    await track("pull_request_review_comment", postedFinding(id), REPOS, db);
+  const at = (time) => Date.parse(`2026-12-01T${time}:00Z`);
+  await track("pull_request_review_comment", postedFinding(11), REPOS, db);
+  const asked = async (now) => {
+    let ids = [];
+    await newReactions(db, async (_query, variables) => { ids = variables.ids; }, pollSince(now));
+    return ids.length;
+  };
+  const days = (n) => n * 86400000;
+  for (const [now, polled] of [[at("10:59"), 1], [at("11:01"), 0], [at("11:10"), 1],
+    [at("07:50") + days(2), 1], [at("08:10") + days(2), 0], [at("09:00") + days(30), 1]]) {
+    assert.equal(await asked(now), polled, new Date(now).toISOString());
   }
-  await allReactions(db, query);
-  assert.deepEqual(asked, [["N20"], ["N11", "N16"], ["N12"]]);
 });
 
 test("a label, milestone or title change on a reviewed pull request refreshes its summary",
@@ -660,7 +670,7 @@ test("a label, milestone or title change on a reviewed pull request refreshes it
     assert.equal(await track("issue_comment", botNote(review), REPOS, db), true);
     assert.equal(await track("issue_comment", botNote("<!-- kodi-review sha= -->\nReviewing."),
       REPOS, db), false);
-    db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/repo-scripts', 8)");
+    storePull(db, 8, { layout: 0 }, "xbmc/repo-scripts");
     const event = (action, changes = {}, number = 8, repo = "xbmc/xbmc") => ({ action, changes,
       repository: { full_name: repo }, pull_request: { number, state: "open" } });
     const refresh = [{ pr: "8", repo: "xbmc/xbmc", comment: "", mode: "refresh", source: "push" }];
@@ -685,7 +695,7 @@ test("a label, milestone or title change on a reviewed pull request refreshes it
 test("a description edit refreshes a reviewed summary when a tier, template part or break changes",
   async () => {
     const db = store();
-    db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/xbmc', 8)");
+    storePull(db, 8);
     const edit = (from, body, type = "User") => followUp("pull_request", { action: "edited",
       sender: { type }, changes: { body: { from } }, repository: { full_name: "xbmc/xbmc" },
       pull_request: { number: 8, state: "open", body } }, REPOS, lookup({}), [], [], [], db);
@@ -714,7 +724,7 @@ test("an approval, change request or dismissal on a reviewed pull request refres
   async () => {
     const db = store();
     const none = lookup({});
-    db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/xbmc', 8), ('xbmc/repo-skins', 8)");
+    for (const repo of ["xbmc/xbmc", "xbmc/repo-skins"]) storePull(db, 8, { layout: 0 }, repo);
     const event = (action, state, number = 8, repo = "xbmc/xbmc") => ({ action, review: { state },
       repository: { full_name: repo }, pull_request: { number, state: "open" } });
     const refresh = [{ pr: "8", repo: "xbmc/xbmc", comment: "", mode: "refresh", source: "push" }];
@@ -736,7 +746,8 @@ test("an approval, change request or dismissal on a reviewed pull request refres
 /** Return the bot's issue comment event on pull request 8 with the given body. */
 function botNote(body, issue = { number: 8, pull_request: {} }) {
   return { action: "created", repository: { full_name: "xbmc/xbmc" }, issue,
-    comment: { id: 21, node_id: "IC_21", body, user: { login: "kodi-review[bot]", type: "Bot" } } };
+    comment: { id: 21, node_id: "IC_21", body, created_at: "2026-12-01T08:00:00Z",
+      user: { login: "kodi-review[bot]", type: "Bot" } } };
 }
 
 test("a summary's pending builds refresh it once they finish, until a push or newer summary",
@@ -746,8 +757,8 @@ test("a summary's pending builds refresh it once they finish, until a push or ne
     const sha = "a".repeat(40);
     const pending = `<!-- kodi-review sha=${sha} -->\n### Ready to merge once the test builds `
       + "pass\nFine.\n\n**Where it stands**\n- **Test builds:** pending (Jenkins)\n";
-    const rows = () => db.sqlite.prepare("SELECT repo, pr, sha FROM builds").all()
-      .map((r) => `${r.repo}#${r.pr} ${r.sha}`);
+    const rows = () => db.sqlite.prepare("SELECT * FROM threads WHERE builds_sha IS NOT NULL")
+      .all().map((r) => `${r.repo}#${r.pr} ${r.builds_sha}`);
     await track("issue_comment", botNote(pending), REPOS, db);
     assert.deepEqual(rows(), [`xbmc/xbmc#8 ${sha}`]);
     let checks = null;
@@ -794,7 +805,9 @@ test("a summary that shows a failed or cancelled build waits for a rerun of the 
     const link = (build) => `https://jenkins.kodi.tv/job/PR-8/${build}/`;
     const summary = (builds) => `<!-- kodi-review sha=${sha} -->\n### Ready to merge\n\n`
       + `**Where it stands**\n- **Test builds:** ${builds}\n  - [TVOS](https://x/1/): broke\n`;
-    const rows = () => db.sqlite.prepare("SELECT url FROM builds").all().map((r) => r.url);
+    const rows = () => db.sqlite.prepare("SELECT builds_url FROM threads "
+      + "WHERE builds_sha IS NOT NULL").all().map((r) => r.builds_url);
+    storePull(db, 8);
     const sent = [];
     const finish = (state, build) => finishedBuilds(db, async () => ({ b0: { object: {
       statusCheckRollup: { contexts: { nodes: [{ name: "rules", status: "COMPLETED" },
@@ -822,9 +835,10 @@ test("a summary's edit changes the builds it waits on only when the head or the 
       + `**Where it stands**\n- **Test builds:** ${builds}\n`;
     const edit = (from, body) => ({ ...botNote(body), action: "edited",
       changes: { body: { from } } });
-    const rows = () => db.sqlite.prepare("SELECT sha FROM builds").all().map((r) => r.sha);
+    const rows = () => db.sqlite.prepare("SELECT builds_sha FROM threads "
+      + "WHERE builds_sha IS NOT NULL").all().map((r) => r.builds_sha);
     await track("issue_comment", botNote(summary(old, "pending (Jenkins)")), REPOS, db);
-    db.sqlite.prepare("UPDATE builds SET sha = 'kept'").run();
+    storePull(db, 8, { builds_sha: "kept" });
     await track("issue_comment", edit(summary(old, "pending (Jenkins)"),
       `${summary(old, "pending (Jenkins)")}- **Size:** large\n`), REPOS, db);
     assert.deepEqual(rows(), ["kept"]);
@@ -909,7 +923,7 @@ test("a queued note stores its time, and an edit of it moves the time on", async
 
 test("a deleted check or summary is no longer read for reactions, and sets no wait", async () => {
   const db = store();
-  const nodes = () => db.sqlite.prepare("SELECT node FROM findings").all().map((r) => r.node);
+  const nodes = () => db.sqlite.prepare("SELECT node FROM comments").all().map((r) => r.node);
   const box = "> [!NOTE]\n> Later. <!-- kodi-review limit until=2026-12-05T00:00:00Z -->";
   for (const body of ["<!-- kodi-review addon sha=a@omega -->\nChecked.",
     `<!-- kodi-review sha=${"a".repeat(40)} -->\n### Review pending\n\n${box}`]) {
@@ -1075,7 +1089,7 @@ test("an add-on check gets the wait of the review it starts, always the two-hour
     assert.deepEqual(await event("synchronize", "a", { created_at: "2026-12-24T07:30:00Z" }),
       check("2026-12-24T14:00:00Z"), "the first review may be running");
     db.sqlite.exec("DELETE FROM waiting");
-    db.sqlite.exec(`INSERT INTO reviewed VALUES ('${repo}', 8)`);
+    storePull(db, 8, { layout: 0 }, repo);
     for (const pr of [{ draft: true }, { user: { type: "Bot" } }, { user: { login: "weblate" } }]) {
       assert.deepEqual(await event("synchronize", "a", pr), check(), JSON.stringify(pr));
     }
@@ -1307,9 +1321,9 @@ test("the bot's commits checks are stored, and their reactions name the check", 
   await track("pull_request_review_comment", postedFinding(11), REPOS, db);
   const query = reactionsOf({ IC_31: { down: by("dev"), up: by() },
     N11: { down: by("dev"), up: by() } });
-  assert.deepEqual(await allReactions(db, query), [
-    { repo: "xbmc/xbmc", pr: "8", comment: "31", login: "dev", reaction: "down", kind: "check" },
-    { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev", reaction: "down" }]);
+  assert.deepEqual(await newReactions(db, query, ""), [
+    { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev", reaction: "down" },
+    { repo: "xbmc/xbmc", pr: "8", comment: "31", login: "dev", reaction: "down", kind: "check" }]);
 });
 
 test("add-on and skin checks are stored, a skin check on an issue too, until it closes",
@@ -1323,8 +1337,8 @@ test("add-on and skin checks are stored, a skin check on an issue too, until it 
     assert.equal(await track("issue_comment", onIssue, REPOS, db), true);
     assert.equal(await track("issue_comment", botNote("<!-- kodi-review skin x -->", {
       number: 9 }), [], db), false);
-    const open = () => db.sqlite.prepare("SELECT pr FROM findings WHERE closed = 0 ORDER BY pr")
-      .all().map((r) => r.pr);
+    const open = () => db.sqlite.prepare("SELECT pr FROM comments JOIN threads USING (repo, pr) "
+      + "WHERE closed = 0 ORDER BY pr").all().map((r) => r.pr);
     assert.deepEqual(open(), [8, 497]);
     const closing = (action) => ({ action, repository: { full_name: "xbmc/xbmc" },
       issue: { number: 497 } });
@@ -1418,9 +1432,9 @@ test("a finished summary is stored once, and its reactions go to the comment pat
     REPOS, db), false);
   assert.equal(await track("issue_comment", botNote(finished), REPOS, db), true);
   assert.equal(await track("issue_comment", moved, REPOS, db), true);
-  assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM findings").get().n, 1);
+  assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM comments").get().n, 1);
   const query = reactionsOf({ IC_21: { down: by("dev"), up: by("fan") } });
-  assert.deepEqual(await allReactions(db, query), [
+  assert.deepEqual(await newReactions(db, query, ""), [
     { repo: "xbmc/xbmc", pr: "8", comment: "21", login: "dev", reaction: "down", kind: "check" },
     { repo: "xbmc/xbmc", pr: "8", comment: "21", login: "fan", reaction: "up", kind: "check" }]);
 });
@@ -1432,7 +1446,7 @@ test("only people's reactions not yet seen are new", async () => {
   db.sqlite.exec("INSERT INTO seen VALUES (11, 'down', 'old')");
   const query = reactionsOf({ N11: { down: by("old", "new", "new", null),
     up: by("kodi-review[bot]") }, N12: { down: by(), up: by("fan") } });
-  assert.deepEqual(await allReactions(db, query), [
+  assert.deepEqual(await newReactions(db, query, ""), [
     { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "new", reaction: "down" },
     { repo: "xbmc/xbmc", pr: "8", comment: "12", login: "fan", reaction: "up" }]);
 });
@@ -1621,8 +1635,9 @@ test("a commits check the review workflow reports is stored; an unproven report 
         rules: 1 }, { repo: "xbmc/xbmc", pr: 9, head }, null]) {
       assert.equal((await report(body)).status, 400, JSON.stringify(body));
     }
-    assert.deepEqual(db.sqlite.prepare("SELECT * FROM checked").all().map((r) => ({ ...r })),
-      [{ repo: "xbmc/xbmc", pr: 8, kind: "commits", head, rules: 2 }]);
+    assert.deepEqual(db.sqlite.prepare("SELECT repo, pr, commits_sha, commits_rules FROM threads")
+      .all().map((r) => ({ ...r })),
+    [{ repo: "xbmc/xbmc", pr: 8, commits_sha: head, commits_rules: 2 }]);
   });
 
 test("a usage reading the review workflow reports is stored; an unproven or bad one is refused",
@@ -1657,10 +1672,9 @@ function searched(numbers, next = null) {
 test("the sweep wants each window pull request not checked at its head under the newest rules",
   async () => {
     const db = store();
-    const row = (pr, digit, rules) =>
-      `('xbmc/xbmc', ${pr}, 'commits', '${digit.repeat(40)}', ${rules})`;
-    db.sqlite.exec(`INSERT INTO checked VALUES ${row(1, "1", 2)}, ${row(2, "0", 2)}, `
-      + `${row(3, "3", 1)}, ${row(5, "5", 2)}`);
+    for (const [pr, digit, rules] of [[1, "1", 2], [2, "0", 2], [3, "3", 1], [5, "5", 2]]) {
+      storePull(db, pr, { commits_sha: digit.repeat(40), commits_rules: rules });
+    }
     const asked = [];
     const query = async (_text, variables) => {
       asked.push(variables);
@@ -1686,10 +1700,11 @@ test("the sweep wants each reviewed summary below the newest layout, commits che
       { number, pull_request: {} }), ...changes }, REPOS, db);
     const query = async () => searched([5, 4, 3, 2, 1]);
     const due = async () => (await sweepDue(db, query, "xbmc/xbmc")).summaries;
+    const check = (number) => storePull(db, number,
+      { commits_sha: String(number).repeat(40), commits_rules: 1 });
     for (const number of [1, 2, 3, 4]) {
       await note(number, "");
-      if (number < 4) db.sqlite.exec(`INSERT INTO checked VALUES ('xbmc/xbmc', ${number}, `
-        + `'commits', '${String(number).repeat(40)}', 1)`);
+      if (number < 4) check(number);
     }
     assert.deepEqual(await due(), []);
     const from = `<!-- kodi-review sha=${"1".repeat(40)} -->\n### Ready to merge\nFine.`;
@@ -1697,8 +1712,7 @@ test("the sweep wants each reviewed summary below the newest layout, commits che
     assert.deepEqual(await due(), [3, 2]);
     await track("pull_request", { action: "closed", repository: { full_name: "xbmc/xbmc" },
       pull_request: { number: 1, state: "closed" } }, REPOS, db);
-    db.sqlite.exec("INSERT INTO checked VALUES ('xbmc/xbmc', 1, 'commits', "
-      + `'${"1".repeat(40)}', 1)`);
+    check(1);
     assert.deepEqual(await due(), [3, 2]);
     await note(2, 2);
     assert.deepEqual(await due(), [3, 1]);
@@ -1732,8 +1746,7 @@ test("the sweep refreshes a summary the day after the day its tier names", async
   const edit = (from, body) => track("issue_comment", { ...botNote(body), action: "edited",
     changes: { body: { from } } }, REPOS, db);
   const number = botNote("").issue.number;
-  db.sqlite.exec(`INSERT INTO checked VALUES ('xbmc/xbmc', ${number}, 'commits', `
-    + `'${String(number % 10).repeat(40)}', 1)`);
+  storePull(db, number, { commits_sha: String(number % 10).repeat(40), commits_rules: 1 });
   const due = async (days) => (await sweepDue(db, async () => searched([number]), "xbmc/xbmc",
     now + days * 86400000)).summaries;
   await track("issue_comment", botNote(summary(named(2))), REPOS, db);
@@ -1750,10 +1763,10 @@ test("the sweep refreshes a summary the day after the day its tier names", async
 
 test("the daily cron refreshes old summaries once no commits check is due", async (t) => {
   const db = store();
-  const head = (number) => String(number).repeat(40);
-  db.sqlite.exec("INSERT INTO reviewed VALUES ('xbmc/xbmc', 1), ('xbmc/xbmc', 2)");
-  db.sqlite.exec(`INSERT INTO checked VALUES ('xbmc/xbmc', 1, 'commits', '${head(1)}', 1), `
-    + `('xbmc/xbmc', 2, 'commits', '${head(2)}', 1), ('xbmc/xbmc', 2, 'summary', '${head(2)}', 1)`);
+  for (const [number, layout] of [[1, 0], [2, 1]]) {
+    storePull(db, number,
+      { layout, commits_sha: String(number).repeat(40), commits_rules: 1 });
+  }
   const sent = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     if (String(url).endsWith("/graphql")) return Response.json({ data: searched([1, 2]) });
@@ -1787,10 +1800,10 @@ test("the daily cron forces the due commits checks, up to its cap", async (t) =>
 
 test("a closed or reopened pull request drops its recorded check", async () => {
   const db = store();
-  db.sqlite.exec(`INSERT INTO checked VALUES ('xbmc/xbmc', 8, 'commits', '${"c".repeat(40)}', 1)`);
+  storePull(db, 8, { commits_sha: "c".repeat(40), commits_rules: 1 });
   await track("pull_request", { action: "closed", repository: { full_name: "xbmc/xbmc" },
     pull_request: { number: 8, state: "closed" } }, REPOS, db);
-  assert.deepEqual(db.sqlite.prepare("SELECT * FROM checked").all(), []);
+  assert.equal(db.sqlite.prepare("SELECT commits_sha FROM threads").get().commits_sha, null);
 });
 
 /** Return a review thread event on pull request 8, opened by the comment, with later replies. */

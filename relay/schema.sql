@@ -1,24 +1,33 @@
-CREATE TABLE IF NOT EXISTS findings (
-  node TEXT PRIMARY KEY,
-  comment INTEGER NOT NULL,
+-- a pull request or issue; layout is null until a summary of it is finished
+CREATE TABLE IF NOT EXISTS threads (
   repo TEXT NOT NULL,
   pr INTEGER NOT NULL,
   closed INTEGER NOT NULL DEFAULT 0,
+  layout INTEGER,
+  tier_day TEXT,
+  builds_sha TEXT,
+  builds_url TEXT,
+  commits_sha TEXT,
+  commits_rules INTEGER,
+  PRIMARY KEY (repo, pr)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS threads_builds ON threads (builds_sha) WHERE builds_sha IS NOT NULL;
+-- the bot's comments people can react to; finding is the comment a stands reply is about
+CREATE TABLE IF NOT EXISTS comments (
+  id INTEGER PRIMARY KEY,
+  node TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  pr INTEGER NOT NULL,
+  posted TEXT NOT NULL,
   finding INTEGER
 );
-CREATE INDEX IF NOT EXISTS findings_turn ON findings (comment % 5) WHERE closed = 0;
-CREATE INDEX IF NOT EXISTS findings_pr ON findings (repo, pr);
-CREATE TABLE IF NOT EXISTS reviewed (
-  repo TEXT NOT NULL,
-  pr INTEGER NOT NULL,
-  PRIMARY KEY (repo, pr)
-);
-CREATE TABLE IF NOT EXISTS builds (
-  repo TEXT NOT NULL,
-  pr INTEGER NOT NULL,
-  sha TEXT NOT NULL,
-  url TEXT,
-  PRIMARY KEY (repo, pr)
+CREATE INDEX IF NOT EXISTS comments_posted ON comments (posted);
+CREATE INDEX IF NOT EXISTS comments_thread ON comments (repo, pr);
+CREATE TABLE IF NOT EXISTS seen (
+  comment INTEGER NOT NULL,
+  reaction TEXT NOT NULL,
+  login TEXT NOT NULL,
+  PRIMARY KEY (comment, reaction, login)
 );
 CREATE TABLE IF NOT EXISTS waiting (
   repo TEXT NOT NULL,
@@ -27,7 +36,6 @@ CREATE TABLE IF NOT EXISTS waiting (
   starts INTEGER NOT NULL DEFAULT 0,
   latest TEXT,
   head TEXT,
-  closed INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (repo, pr)
 );
 CREATE TABLE IF NOT EXISTS closes (
@@ -36,16 +44,6 @@ CREATE TABLE IF NOT EXISTS closes (
   pr INTEGER NOT NULL,
   due TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS seen (
-  comment INTEGER NOT NULL,
-  reaction TEXT NOT NULL,
-  login TEXT NOT NULL,
-  PRIMARY KEY (comment, reaction, login)
-);
-CREATE TABLE IF NOT EXISTS ignored (
-  login TEXT PRIMARY KEY,
-  told INTEGER NOT NULL DEFAULT 0
-);
 CREATE TABLE IF NOT EXISTS backports (
   repo TEXT NOT NULL,
   pr INTEGER NOT NULL,
@@ -53,19 +51,10 @@ CREATE TABLE IF NOT EXISTS backports (
   due INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (repo, pr, master)
 );
-CREATE TABLE IF NOT EXISTS tiers (
-  repo TEXT NOT NULL,
-  pr INTEGER NOT NULL,
-  day TEXT NOT NULL,
-  PRIMARY KEY (repo, pr)
-);
-CREATE TABLE IF NOT EXISTS checked (
-  repo TEXT NOT NULL,
-  pr INTEGER NOT NULL,
-  kind TEXT NOT NULL,
-  head TEXT NOT NULL,
-  rules INTEGER NOT NULL,
-  PRIMARY KEY (repo, pr, kind)
+CREATE INDEX IF NOT EXISTS backports_due ON backports (repo, pr) WHERE due = 1;
+CREATE TABLE IF NOT EXISTS ignored (
+  login TEXT PRIMARY KEY,
+  told INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS plan (
   key TEXT PRIMARY KEY,

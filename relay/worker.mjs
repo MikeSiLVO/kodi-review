@@ -62,8 +62,8 @@ const SETTLE = [{ wait: 2, most: 6 }, { wait: 2, most: 6 }, { wait: 4, most: 12 
 const WEEK = 7 * DAY;
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
-// the findings_turn index in schema.sql divides by it too
-const POLL_TURNS = 5;
+const OPEN_WAIT = "NOT EXISTS (SELECT 1 FROM threads WHERE threads.repo = waiting.repo "
+  + "AND threads.pr = waiting.pr AND closed = 1)";
 const SWEEP_CRON = "17 4 * * *";
 const SWEEP_DAYS = 30;
 // with its search pages, a run stays under the Workers free plan's 50 subrequests
@@ -152,8 +152,9 @@ async function recordChecked(report, env) {
       || !SHA.test(report.head ?? "") || !Number.isInteger(report.rules)) {
     return new Response("Bad report", { status: 400 });
   }
-  await env.DB.prepare("INSERT OR REPLACE INTO checked (repo, pr, kind, head, rules) "
-    + "VALUES (?, ?, 'commits', ?, ?)")
+  await env.DB.prepare("INSERT INTO threads (repo, pr, commits_sha, commits_rules) "
+    + "VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET commits_sha = excluded.commits_sha, "
+    + "commits_rules = excluded.commits_rules")
     .bind(report.repo, report.pr, report.head, report.rules).run();
   console.log(`${report.repo}#${report.pr}: commits of ${report.head.slice(0, 12)} recorded`);
   return new Response("Recorded", { status: 201 });
@@ -260,8 +261,8 @@ async function latestChecks(repo, number, get) {
 
 /** Whether the bot has posted a finished review on the pull request. */
 async function reviewed(db, repo, number) {
-  const { results } = await db.prepare("SELECT 1 FROM reviewed WHERE repo = ? AND pr = ?")
-    .bind(repo, number).all();
+  const { results } = await db.prepare("SELECT 1 FROM threads WHERE repo = ? AND pr = ? "
+    + "AND layout IS NOT NULL").bind(repo, number).all();
   return results.length > 0;
 }
 
@@ -413,13 +414,14 @@ async function pushRuns(repo, pr, autoRepo, get, db = null) {
 async function holdPush(db, repo, pr, recent, now = Date.now()) {
   const step = SETTLE[Math.min(recent, SETTLE.length - 1)];
   const times = await settleTimes(db, step, now);
-  const { latest } = await db.prepare("INSERT INTO waiting (repo, pr, due, latest, head) "
+  const hold = db.prepare("INSERT INTO waiting (repo, pr, due, latest, head) "
     + "VALUES (?, ?, ?, ?, ?) ON CONFLICT (repo, pr) DO UPDATE SET head = excluded.head, starts = 0, "
     + "due = CASE WHEN starts > 0 THEN excluded.due WHEN latest IS NULL THEN due "
     + "ELSE min(excluded.due, latest) END, "
     + "latest = CASE WHEN starts > 0 THEN excluded.latest ELSE latest END RETURNING latest")
     .bind(repo, pr.number, noteTime(now + times.wait * HOUR), noteTime(now + times.most * HOUR),
-      pr.head.sha).first();
+      pr.head.sha);
+  const [, { results: [{ latest }] }] = await db.batch([threadRow(db, repo, pr), hold]);
   // a note already names this wait's time
   if (!latest) return "true";
   if (times !== step) return `later ${latest}`;
@@ -481,32 +483,50 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
   return replyRuns(event, payload, get);
 }
 
-/** Store the bot's findings and stands replies; any reply of its marks the PR's backports due. */
+/** Return the statement that stores a pull request or issue as open or closed. */
+function threadRow(db, repo, { number, state }) {
+  return db.prepare("INSERT INTO threads (repo, pr, closed) VALUES (?, ?, ?) "
+    + "ON CONFLICT DO UPDATE SET closed = excluded.closed")
+    .bind(repo, number, state === "closed" ? 1 : 0);
+}
+
+/** Return the statement that sets columns of a stored pull request or issue. */
+function setThread(db, repo, pr, values) {
+  const columns = Object.keys(values).map((name) => `${name} = ?`).join(", ");
+  return db.prepare(`UPDATE threads SET ${columns} WHERE repo = ? AND pr = ?`)
+    .bind(...Object.values(values), repo, pr);
+}
+
+/** Return the statements that store a comment of the bot's and the thread it is on. */
+function commentRows(db, repo, thread, comment, finding = null) {
+  return [threadRow(db, repo, thread),
+    db.prepare("INSERT OR IGNORE INTO comments (id, node, repo, pr, posted, finding) "
+      + "VALUES (?, ?, ?, ?, ?, ?)").bind(comment.id, comment.node_id, repo, thread.number,
+      comment.created_at, finding)];
+}
+
+/** Track the bot's findings and stands replies; any reply of its marks the PR's backports due. */
 async function trackReviewComment(payload, repo, db) {
   const comment = payload.comment;
   if (payload.action !== "created" || comment?.user?.login !== BOT) return false;
-  const number = payload.pull_request.number;
+  const pr = payload.pull_request;
   if (FINDING.test(comment.body || "")) {
-    await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
-      .bind(comment.node_id, comment.id, repo, number).run();
+    await db.batch(commentRows(db, repo, pr, comment));
     return true;
   }
   if (!comment.in_reply_to_id) return false;
   await db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?")
-    .bind(repo, number).run();
+    .bind(repo, pr.number).run();
   if (!STANDS.test(comment.body || "")) return false;
-  await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr, finding) "
-    + "VALUES (?, ?, ?, ?, ?)")
-    .bind(comment.node_id, comment.id, repo, number, comment.in_reply_to_id).run();
+  await db.batch(commentRows(db, repo, pr, comment, comment.in_reply_to_id));
   return true;
 }
 
 /** Return the statements that store a summary's layout when it is new or changed. */
-function layoutRows(payload, repo, db, sha) {
+function layoutRows(payload, repo, db) {
   const layout = LAYOUT.exec(payload.comment.body)?.[1];
   if (!layout || layout === LAYOUT.exec(payload.changes?.body?.from || "")?.[1]) return [];
-  return [db.prepare("INSERT OR REPLACE INTO checked (repo, pr, kind, head, rules) "
-    + "VALUES (?, ?, 'summary', ?, ?)").bind(repo, payload.issue.number, sha, Number(layout))];
+  return [setThread(db, repo, payload.issue.number, { layout: Number(layout) })];
 }
 
 /** Return the earliest day a summary's tier needs name, in the nearest year, or null. */
@@ -523,11 +543,12 @@ export function tierDay(body, now = Date.now()) {
 function tierRows(payload, repo, db) {
   const day = tierDay(payload.comment.body);
   if (payload.action !== "created" && day === tierDay(payload.changes?.body?.from)) return [];
-  const { number } = payload.issue;
-  return [day
-    ? db.prepare("INSERT OR REPLACE INTO tiers (repo, pr, day) VALUES (?, ?, ?)")
-      .bind(repo, number, day)
-    : db.prepare("DELETE FROM tiers WHERE repo = ? AND pr = ?").bind(repo, number)];
+  return [setThread(db, repo, payload.issue.number, { tier_day: day })];
+}
+
+/** Return the statement that drops a pull request's watched builds. */
+function dropBuilds(db, repo, pr) {
+  return setThread(db, repo, pr, { builds_sha: null, builds_url: null });
 }
 
 /** Return the statement that watches or drops a summary's builds when they are new or changed. */
@@ -537,10 +558,8 @@ function buildsRows(payload, repo, db, sha, fresh) {
   if (!fresh && shown?.[0] === before?.[0]) return [];
   const { number } = payload.issue;
   const ended = shown?.[1] === "pending" ? null : shown?.[2] ?? null;
-  return [shown
-    ? db.prepare("INSERT OR REPLACE INTO builds (repo, pr, sha, url) VALUES (?, ?, ?, ?)")
-      .bind(repo, number, sha, ended)
-    : db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number)];
+  return [shown ? setThread(db, repo, number, { builds_sha: sha, builds_url: ended })
+    : dropBuilds(db, repo, number)];
 }
 
 /** Track summary, masters, layout, tier day, limit, builds; end wait, closes; set backports due. */
@@ -557,8 +576,8 @@ async function trackSummary(payload, repo, db, sha) {
       "INSERT OR IGNORE INTO backports (repo, pr, master) VALUES (?, ?, ?)")
       .bind(repo, number, Number(master)))] : [];
   const due = LIMIT_BOX.exec(comment.body)?.[1];
-  const held = due && due !== LIMIT_BOX.exec(from)?.[1] ? [holdUntil(db, repo, issue, due)] : [];
-  const facts = [...masters, ...layoutRows(payload, repo, db, sha),
+  const held = due && due !== LIMIT_BOX.exec(from)?.[1] ? holdUntil(db, repo, issue, due) : [];
+  const facts = [...masters, ...layoutRows(payload, repo, db),
     ...tierRows(payload, repo, db), ...buildsRows(payload, repo, db, sha, created || moved),
     ...held];
   if (!created && !moved) {
@@ -566,9 +585,9 @@ async function trackSummary(payload, repo, db, sha) {
     return facts.length > 0;
   }
   await db.batch([
-    db.prepare("INSERT OR IGNORE INTO reviewed (repo, pr) VALUES (?, ?)").bind(repo, number),
-    db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
-      .bind(comment.node_id, comment.id, repo, number),
+    ...commentRows(db, repo, issue, comment),
+    db.prepare("UPDATE threads SET layout = coalesce(layout, 0) WHERE repo = ? AND pr = ?")
+      .bind(repo, number),
     endWait(db, repo, number, sha),
     // a new review checks closed findings itself
     ...created ? [db.prepare("DELETE FROM closes WHERE repo = ? AND pr = ?").bind(repo, number)]
@@ -584,10 +603,11 @@ function endWait(db, repo, number, sha) {
     + "AND (head IS NULL OR head = ?)").bind(repo, number, sha);
 }
 
-/** Return the statement holding a review to a time and an open PR, replacing its wait. */
+/** Return the statements holding a review to a time, replacing its wait. */
 function holdUntil(db, repo, issue, due) {
-  return db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due, closed) VALUES (?, ?, ?, ?)")
-    .bind(repo, issue.number, due, issue.state === "closed" ? 1 : 0);
+  return [threadRow(db, repo, issue),
+    db.prepare("INSERT OR REPLACE INTO waiting (repo, pr, due) VALUES (?, ?, ?)")
+      .bind(repo, issue.number, due)];
 }
 
 /** Return a time in the form the bot's limit and queued notes carry, which sorts as text. */
@@ -600,15 +620,14 @@ async function trackIssueComment(payload, repo, db) {
   const comment = payload.comment;
   if (comment?.user?.login !== BOT) return false;
   if (payload.action === "deleted") {
-    const { meta } = await db.prepare("DELETE FROM findings WHERE node = ?")
-      .bind(comment.node_id).run();
+    const { meta } = await db.prepare("DELETE FROM comments WHERE id = ?")
+      .bind(comment.id).run();
     return meta.changes > 0;
   }
   const number = payload.issue.number;
   const created = payload.action === "created";
   if (created && CHECK_COMMENT.test(comment.body || "")) {
-    await db.prepare("INSERT OR IGNORE INTO findings (node, comment, repo, pr) VALUES (?, ?, ?, ?)")
-      .bind(comment.node_id, comment.id, repo, number).run();
+    await db.batch(commentRows(db, repo, payload.issue, comment));
     return true;
   }
   if (!payload.issue.pull_request) return false;
@@ -623,7 +642,7 @@ async function trackIssueComment(payload, repo, db) {
   // a queued review that fails again moves its note's time on instead of posting a new note
   if (!due || !(created || (kind === "queued" && payload.action === "edited"))) return false;
   await db.batch([
-    holdUntil(db, repo, payload.issue, due),
+    ...holdUntil(db, repo, payload.issue, due),
     // out of usage for one review is out for all
     ...kind === "queued"
       ? [db.prepare("UPDATE waiting SET due = ? WHERE due < ?").bind(due, due)] : []]);
@@ -640,7 +659,7 @@ async function trackVerdict(payload, repo, db) {
   return meta.changes > 0;
 }
 
-/** Drop builds on push, its wait on draft; close, reopen: mark or drop the PR's rows. */
+/** Track push, draft, close, reopen: drop outdated data, store the state, set backports due. */
 async function trackThread(event, payload, repo, db) {
   if (event === "pull_request" && payload.action === "converted_to_draft") {
     const { meta } = await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? "
@@ -648,24 +667,18 @@ async function trackThread(event, payload, repo, db) {
     return meta.changes > 0;
   }
   if (event === "pull_request" && payload.action === "synchronize") {
-    await db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?")
-      .bind(repo, payload.pull_request.number).run();
+    await dropBuilds(db, repo, payload.pull_request.number).run();
     return true;
   }
   if (!["closed", "reopened"].includes(payload.action)) return false;
   const number = (event === "issues" ? payload.issue : payload.pull_request).number;
   const closed = payload.action === "closed" ? 1 : 0;
   await db.batch([
-    db.prepare("UPDATE findings SET closed = ? WHERE repo = ? AND pr = ?")
-      .bind(closed, repo, number),
-    db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?").bind(repo, number),
-    payload.pull_request?.merged
-      ? db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)
-      : db.prepare("UPDATE waiting SET closed = ? WHERE repo = ? AND pr = ?")
-        .bind(closed, repo, number),
+    setThread(db, repo, number,
+      { closed, builds_sha: null, builds_url: null, commits_sha: null }),
+    ...payload.pull_request?.merged
+      ? [db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)] : [],
     db.prepare("DELETE FROM closes WHERE repo = ? AND pr = ?").bind(repo, number),
-    db.prepare("DELETE FROM checked WHERE repo = ? AND pr = ? AND kind = 'commits'")
-      .bind(repo, number),
     db.prepare("DELETE FROM backports WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number)]);
   return true;
@@ -714,7 +727,7 @@ export async function closedFeedback(event, payload, allowed, db) {
   if (!["pull_request", "issues"].includes(event) || payload.action !== "closed"
       || !allowed.includes(repo)) return null;
   const { number } = payload.pull_request ?? payload.issue;
-  const down = await db.prepare("SELECT 1 FROM findings JOIN seen USING (comment) "
+  const down = await db.prepare("SELECT 1 FROM comments JOIN seen ON seen.comment = comments.id "
     + "WHERE repo = ? AND pr = ? AND reaction = 'down' LIMIT 1").bind(repo, number).first();
   return down ? { repo, pr: String(number), kind: "closed" } : null;
 }
@@ -722,13 +735,13 @@ export async function closedFeedback(event, payload, allowed, db) {
 /** Resume open PRs' longest due wait; end a push's, move a note's; drop due ones at 3 starts. */
 export async function resumeWaiting(db, send, now = Date.now()) {
   const { results: spent } = await db.prepare(
-    "DELETE FROM waiting WHERE starts >= ? AND due <= ? AND closed = 0 RETURNING repo, pr")
+    `DELETE FROM waiting WHERE starts >= ? AND due <= ? AND ${OPEN_WAIT} RETURNING repo, pr`)
     .bind(WAITING_STARTS, noteTime(now)).all();
   for (const row of spent) {
     console.log(`${row.repo}#${row.pr}: waiting review dropped, ${WAITING_STARTS} starts`);
   }
   const { results: [row] } = await db.prepare(
-    "SELECT repo, pr, due, latest FROM waiting WHERE due <= ? AND closed = 0 "
+    `SELECT repo, pr, due, latest FROM waiting WHERE due <= ? AND ${OPEN_WAIT} `
     + "ORDER BY due LIMIT 1")
     .bind(noteTime(now)).all();
   if (!row) return;
@@ -811,7 +824,8 @@ function sameBuild(row, rollup) {
 
 /** Refresh summaries whose test builds finished, reruns included; drop each once its run starts. */
 export async function finishedBuilds(db, query, send) {
-  const { results } = await db.prepare("SELECT repo, pr, sha, url FROM builds").all();
+  const { results } = await db.prepare("SELECT repo, pr, builds_sha AS sha, builds_url AS url "
+    + "FROM threads WHERE builds_sha IS NOT NULL").all();
   for (let start = 0; start < results.length; start += 50) {
     const batch = results.slice(start, start + 50);
     const variables = Object.fromEntries(batch.flatMap((row, i) => {
@@ -825,8 +839,7 @@ export async function finishedBuilds(db, query, send) {
       const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "",
         mode: "refresh", source: "push" });
       if (reply.ok) {
-        await db.prepare("DELETE FROM builds WHERE repo = ? AND pr = ?")
-          .bind(row.repo, row.pr).run();
+        await dropBuilds(db, row.repo, row.pr).run();
       } else {
         console.log(`${row.repo}#${row.pr}: builds refresh not started, ${reply.status}`);
       }
@@ -847,39 +860,28 @@ export async function sweepDue(db, query, repo, now = Date.now()) {
     if (!found.pageInfo.hasNextPage) break;
     after = found.pageInfo.endCursor;
   }
-  const { results } = await db.prepare(
-    "SELECT pr, head, rules FROM checked WHERE repo = ? AND kind = 'commits'").bind(repo).all();
-  const rules = Math.max(0, ...results.map((row) => row.rules));
+  const { results } = await db.prepare("SELECT pr, layout, tier_day, commits_sha, commits_rules "
+    + "FROM threads WHERE repo = ?").bind(repo).all();
   const rows = new Map(results.map((row) => [row.pr, row]));
+  const rules = Math.max(...results.map((row) => row.commits_rules));
   const commits = open.filter(({ number, headRefOid }) => {
     const row = rows.get(number);
-    return !row || row.head !== headRefOid || row.rules < rules;
+    return row?.commits_sha !== headRefOid || row.commits_rules < rules;
   }).map(({ number }) => number);
   // a commits check edits the summary too, two runs at once would undo each other's edit
-  const rest = open.map(({ number }) => number).filter((number) => !commits.includes(number));
-  const passed = await passedTiers(db, repo, now);
-  const old = await oldLayouts(db, repo);
-  const summaries = [...rest.filter((number) => passed.has(number)),
-    ...rest.filter((number) => old.has(number) && !passed.has(number))];
-  return { commits, summaries };
+  const rest = open.filter(({ number }) => !commits.includes(number))
+    .map(({ number }) => rows.get(number));
+  return { commits, summaries: dueSummaries(rest, results, now) };
 }
 
-/** Return the PRs whose summary names a tier day that is over. */
-async function passedTiers(db, repo, now) {
+/** Return the PRs whose summary names a passed tier day, then those with an older layout. */
+function dueSummaries(rows, stored, now) {
   const today = new Date(now).toISOString().slice(0, 10);
-  const { results } = await db.prepare("SELECT pr FROM tiers WHERE repo = ? AND day < ?")
-    .bind(repo, today).all();
-  return new Set(results.map((row) => row.pr));
-}
-
-/** Return the reviewed PRs whose summary has an older layout than the newest one stored. */
-async function oldLayouts(db, repo) {
-  const { results } = await db.prepare("SELECT reviewed.pr, COALESCE(checked.rules, 0) AS layout "
-    + "FROM reviewed LEFT JOIN checked ON checked.repo = reviewed.repo "
-    + "AND checked.pr = reviewed.pr AND checked.kind = 'summary' WHERE reviewed.repo = ?")
-    .bind(repo).all();
-  const newest = Math.max(0, ...results.map((row) => row.layout));
-  return new Set(results.filter((row) => row.layout < newest).map((row) => row.pr));
+  const newest = Math.max(...stored.map((row) => row.layout));
+  const passed = rows.filter((row) => row.tier_day && row.tier_day < today);
+  const old = rows.filter((row) => row.layout !== null && row.layout < newest
+    && !passed.includes(row));
+  return [...passed, ...old].map((row) => row.pr);
 }
 
 /** Dispatch due commits checks, forced past a checked head, then refreshes, up to the cap a run. */
@@ -902,15 +904,16 @@ async function sweep(env) {
   }
 }
 
-/** Return people's unseen reactions on the given fifth of the comments tracked on open PRs. */
-export async function newReactions(db, query, turn) {
-  const { results: findings } = await db.prepare("SELECT node, comment, repo, pr, finding "
-    + `FROM findings WHERE closed = 0 AND comment % ${POLL_TURNS} = ?`).bind(turn).all();
+/** Return people's unseen reactions on open PRs' and issues' stored comments posted since then. */
+export async function newReactions(db, query, since) {
+  const { results: comments } = await db.prepare("SELECT id, node, repo, pr, finding "
+    + "FROM comments JOIN threads USING (repo, pr) WHERE posted > ? AND closed = 0")
+    .bind(since).all();
   const { results: seenRows } = await db.prepare("SELECT comment, reaction, login FROM seen").all();
   const seen = new Set(seenRows.map((r) => `${r.comment} ${r.reaction} ${r.login}`));
   const fresh = [];
-  for (let start = 0; start < findings.length; start += 100) {
-    const batch = findings.slice(start, start + 100);
+  for (let start = 0; start < comments.length; start += 100) {
+    const batch = comments.slice(start, start + 100);
     const data = await query(REACTIONS_QUERY, { ids: batch.map((f) => f.node) });
     for (const [index, node] of (data?.nodes || []).entries()) {
       fresh.push(...unseenReactions(batch[index], node, seen));
@@ -920,14 +923,13 @@ export async function newReactions(db, query, turn) {
 }
 
 /** Return the 👎 and 👍 people left on one tracked comment that the store has not seen. */
-function unseenReactions(finding, node, seen) {
+function unseenReactions({ id, repo, pr, finding, node: name }, node, seen) {
   return ["down", "up"].flatMap((reaction) => [...reactors(node, reaction)]
-    .filter((login) => !seen.has(`${finding.comment} ${reaction} ${login}`))
+    .filter((login) => !seen.has(`${id} ${reaction} ${login}`))
     // a reply's reaction is the finding's feedback, kept seen under the reply
-    .map((login) => ({ repo: finding.repo, pr: String(finding.pr),
-      comment: String(finding.finding ?? finding.comment), login, reaction,
-      ...(finding.node.startsWith("IC_") ? { kind: "check" } : {}),
-      ...(finding.finding ? { seen: String(finding.comment) } : {}) })));
+    .map((login) => ({ repo, pr: String(pr), comment: String(finding ?? id), login, reaction,
+      ...(name.startsWith("IC_") ? { kind: "check" } : {}),
+      ...(finding ? { seen: String(id) } : {}) })));
 }
 
 /** Return the people, bots left out, who reacted to the node that way, each once. */
@@ -976,11 +978,17 @@ async function sendDown(env, down) {
   return true;
 }
 
-/** Poll the minute's share of the bot's comments; record each 👍, and each 👎 once it's handled. */
+/** Return how far back a poll goes: hours each minute, days each tenth, everything each hour. */
+export function pollSince(now) {
+  const minute = Math.floor(now / MINUTE);
+  if (minute % 60 === 0) return "";
+  return noteTime(now - (minute % 10 === 0 ? 2 * DAY : 3 * HOUR));
+}
+
+/** Poll the bot's comments, new ones most often; record each 👍, and each 👎 once it's handled. */
 async function pollReactions(env, now) {
   const fresh = await newReactions(env.DB,
-    (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN),
-    Math.floor(now / MINUTE) % POLL_TURNS);
+    (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN), pollSince(now));
   const seen = fresh.filter((r) => r.reaction === "up");
   for (const down of fresh.filter((r) => r.reaction === "down").slice(0, POLL_DISPATCHES)) {
     if (await sendDown(env, down)) seen.push(down);
