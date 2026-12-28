@@ -5765,14 +5765,8 @@ def last_result(messages):
     return found[-1] if found else None
 
 
-def drop_scores(result):
-    """Drop the score of each finding's fix, which only the encrypted thinking keeps."""
-    for finding in result.get("findings") or []:
-        finding.pop("confidence", None)
-
-
 def cmd_keep():
-    """Keep result less fix scores, or withheld or queued marker; seal ledger and usage apart."""
+    """Keep the result, or a withheld or queued marker; seal the ledger and usage apart."""
     try:
         messages = json.loads(Path(sys.argv[2]).read_text())
     except (OSError, IndexError, json.JSONDecodeError):
@@ -5783,7 +5777,6 @@ def cmd_keep():
         result = {"queued": True}
     kept = None
     if isinstance(result, dict):
-        drop_scores(result)
         kept = ledger_entries(result)
         drop_unlisted_fixes(result.get("set_aside") or [])
     text = json.dumps(result, ensure_ascii=False) if result is not None else ""

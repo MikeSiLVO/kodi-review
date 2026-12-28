@@ -135,10 +135,10 @@ input through the code at head again before you answer.
   `reply`, with all there is to say about it: where it goes, its cost, its limits, how to test it.
   `fix` follows the rules that the review instructions give for the `fix` of a finding, except that
   on your last answer to the author it never asks for a reply, also when it starts with "Optional.".
-  It is posted under `reply` after the word "Fix:", so start it with a sentence, not with code.
-  - Another check may replace `fix` before it is posted, so `reply` has to stay true whatever `fix`
-    ends up saying: say there what goes wrong, never what the change is or that one follows. When
-    the comment only asks how to fix something, `reply` says in one sentence what goes wrong now.
+  It is posted under `reply` after the word "Fix:". Only when the comment asks for the code itself
+  may `fix` give it, after a sentence that says what it does.
+  - `reply` says what goes wrong, never what the change is or that one follows. When the comment
+    only asks how to fix something, `reply` says in one sentence what goes wrong now.
   - Two ways to close a finding that both change code stand in `fix`, the one that adds least
     first. Wording for the description, a commit message or a code comment goes in `reply`, unless
     it is right only together with the change in `fix` or is the author's other way in a `fix` that

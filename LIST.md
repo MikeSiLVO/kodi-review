@@ -59,15 +59,3 @@ memory, and give each `dropped.json` entry its settling row. A wrong result the 
 through "Deciding each candidate" again, whatever its row said before. The result is refused once
 while a row is missing or a reason lacks its proof; the refusal names the rows and says what to do
 with them.
-
-# The score of each fix
-
-Each finding also has `confidence`, a whole number from 0 to 100: how likely it is that an author
-who makes `fix` exactly as written closes the whole problem and breaks nothing else. Judge the fix
-only, never whether the problem is real or how severe it is. 100 means that you followed every
-input `problem` names, and every other caller and reader of what the fix changes, through the code
-with the fix made. Go lower for each input, order of events, platform, caller or reader you did
-not follow that way, and for each name or call in the fix you did not look up. For a fix without
-code, judge the change it asks for; for one that starts with "Optional.", judge the code change it
-names, not the choice to leave it. The score is not posted: report the finding, its severity and
-its fix as you would without it.
