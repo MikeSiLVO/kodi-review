@@ -52,6 +52,7 @@ const LIMIT_BOX = /<!-- kodi-review limit until=(\S+) -->/;
 const WAITING_STARTS = 3;
 // time for a review in parts to finish
 const REPORT_TIME = 90 * 60000;
+const MINUTE = 60000;
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
 const CLOSES_WAIT = 2 * HOUR;
@@ -61,6 +62,8 @@ const SETTLE = [{ wait: 2, most: 6 }, { wait: 2, most: 6 }, { wait: 4, most: 12 
 const WEEK = 7 * DAY;
 const POLL_CRON = "* * * * *";
 const POLL_DISPATCHES = 20;
+// the findings_turn index in schema.sql divides by it too
+const POLL_TURNS = 5;
 const SWEEP_CRON = "17 4 * * *";
 const SWEEP_DAYS = 30;
 // with its search pages, a run stays under the Workers free plan's 50 subrequests
@@ -899,10 +902,10 @@ async function sweep(env) {
   }
 }
 
-/** Return people's unseen reactions on open PRs' findings, stands replies, checks and summaries. */
-export async function newReactions(db, query) {
-  const { results: findings } = await db.prepare(
-    "SELECT node, comment, repo, pr, finding FROM findings WHERE closed = 0").all();
+/** Return people's unseen reactions on the given fifth of the comments tracked on open PRs. */
+export async function newReactions(db, query, turn) {
+  const { results: findings } = await db.prepare("SELECT node, comment, repo, pr, finding "
+    + `FROM findings WHERE closed = 0 AND comment % ${POLL_TURNS} = ?`).bind(turn).all();
   const { results: seenRows } = await db.prepare("SELECT comment, reaction, login FROM seen").all();
   const seen = new Set(seenRows.map((r) => `${r.comment} ${r.reaction} ${r.login}`));
   const fresh = [];
@@ -973,10 +976,11 @@ async function sendDown(env, down) {
   return true;
 }
 
-/** Poll the bot's comments for new reactions; record each 👍, and each 👎 once it's handled. */
-async function pollReactions(env) {
+/** Poll the minute's share of the bot's comments; record each 👍, and each 👎 once it's handled. */
+async function pollReactions(env, now) {
   const fresh = await newReactions(env.DB,
-    (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN));
+    (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN),
+    Math.floor(now / MINUTE) % POLL_TURNS);
   const seen = fresh.filter((r) => r.reaction === "up");
   for (const down of fresh.filter((r) => r.reaction === "down").slice(0, POLL_DISPATCHES)) {
     if (await sendDown(env, down)) seen.push(down);
@@ -1030,7 +1034,7 @@ async function trackDelivery(event, payload, allowed, env, label) {
 }
 
 export default {
-  /** Each minute start waits and refreshes, poll reactions; daily sweep; else redeliver. */
+  /** Each minute start due runs, poll reactions; daily sweep; else redeliver. */
   async scheduled(controller, env) {
     if (controller.cron === POLL_CRON) {
       if (env.DB) {
@@ -1040,7 +1044,7 @@ export default {
           (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN), run);
         await changedMasters(env.DB, run);
         await closedFindings(env.DB, run);
-        await pollReactions(env);
+        await pollReactions(env, controller.scheduledTime);
       }
       return;
     }

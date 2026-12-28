@@ -10,6 +10,8 @@ import worker, { actionsClaims, changedMasters, closedFeedback, closedFindings, 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
 const ENV = { WEBHOOK_SECRET: "s3cret", DISPATCH_TOKEN: "t", BOT_REPO: "MikeSiLVO/kodi-review",
   ALLOWED_REPOS: REPOS.join(" ") };
+// polls reactions on comment 11
+const FIRST_MINUTE = { cron: "* * * * *", scheduledTime: 60000 };
 
 /** Return an issue_comment payload for a comment on pull request 7. */
 function issueComment(changes = {}) {
@@ -589,6 +591,13 @@ function reactionsOf(table) {
   return async (_query, { ids }) => ({ nodes: ids.map((id) => table[id] ?? null) });
 }
 
+/** Return the new reactions of all five turns of the poll. */
+async function allReactions(db, query) {
+  const fresh = [];
+  for (let turn = 0; turn < 5; turn += 1) fresh.push(...await newReactions(db, query, turn));
+  return fresh;
+}
+
 /** Return reaction nodes by the given users, a null user for each empty name. */
 function by(...logins) {
   return { nodes: logins.map((login) => ({ user: login ? { login } : null })) };
@@ -612,11 +621,11 @@ test("the bot's posted findings are stored and kept with their reactions past a 
     pull_request: { number: 8, state: action === "closed" ? "closed" : "open" } });
   const query = reactionsOf({ N11: { down: by("someone", "later"), up: by() } });
   assert.equal(await track("pull_request", pr("closed"), REPOS, db), true);
-  assert.deepEqual(await newReactions(db, query), []);
+  assert.deepEqual(await allReactions(db, query), []);
   assert.equal(db.sqlite.prepare("SELECT closed FROM findings").get().closed, 1);
   assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM seen").get().n, 1);
   assert.equal(await track("pull_request", pr("reopened"), REPOS, db), true);
-  assert.deepEqual((await newReactions(db, query)).map((r) => r.login), ["later"]);
+  assert.deepEqual((await allReactions(db, query)).map((r) => r.login), ["later"]);
 });
 
 test("the reaction poll never reads closed pull requests' findings", async () => {
@@ -626,10 +635,21 @@ test("the reaction poll never reads closed pull requests' findings", async () =>
     plans.push(...db.sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((r) => r.detail));
     return db.prepare(sql);
   } };
-  await newReactions(spy, reactionsOf({}));
+  await newReactions(spy, reactionsOf({}), 0);
   const reads = plans.filter((plan) => plan.includes("findings"));
   assert.equal(reads.length, 1);
-  assert.match(reads[0], /USING INDEX findings_open/);
+  assert.match(reads[0], /USING INDEX findings_turn/);
+});
+
+test("each of five turns polls its own share of the comments", async () => {
+  const db = store();
+  const asked = [];
+  const query = async (_query, { ids }) => { asked.push(ids); return { nodes: [] }; };
+  for (const id of [11, 12, 16, 20]) {
+    await track("pull_request_review_comment", postedFinding(id), REPOS, db);
+  }
+  await allReactions(db, query);
+  assert.deepEqual(asked, [["N20"], ["N11", "N16"], ["N12"]]);
 });
 
 test("a label, milestone or title change on a reviewed pull request refreshes its summary",
@@ -1287,7 +1307,7 @@ test("the bot's commits checks are stored, and their reactions name the check", 
   await track("pull_request_review_comment", postedFinding(11), REPOS, db);
   const query = reactionsOf({ IC_31: { down: by("dev"), up: by() },
     N11: { down: by("dev"), up: by() } });
-  assert.deepEqual(await newReactions(db, query), [
+  assert.deepEqual(await allReactions(db, query), [
     { repo: "xbmc/xbmc", pr: "8", comment: "31", login: "dev", reaction: "down", kind: "check" },
     { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev", reaction: "down" }]);
 });
@@ -1400,7 +1420,7 @@ test("a finished summary is stored once, and its reactions go to the comment pat
   assert.equal(await track("issue_comment", moved, REPOS, db), true);
   assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM findings").get().n, 1);
   const query = reactionsOf({ IC_21: { down: by("dev"), up: by("fan") } });
-  assert.deepEqual(await newReactions(db, query), [
+  assert.deepEqual(await allReactions(db, query), [
     { repo: "xbmc/xbmc", pr: "8", comment: "21", login: "dev", reaction: "down", kind: "check" },
     { repo: "xbmc/xbmc", pr: "8", comment: "21", login: "fan", reaction: "up", kind: "check" }]);
 });
@@ -1412,7 +1432,7 @@ test("only people's reactions not yet seen are new", async () => {
   db.sqlite.exec("INSERT INTO seen VALUES (11, 'down', 'old')");
   const query = reactionsOf({ N11: { down: by("old", "new", "new", null),
     up: by("kodi-review[bot]") }, N12: { down: by(), up: by("fan") } });
-  assert.deepEqual(await newReactions(db, query), [
+  assert.deepEqual(await allReactions(db, query), [
     { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "new", reaction: "down" },
     { repo: "xbmc/xbmc", pr: "8", comment: "12", login: "fan", reaction: "up" }]);
 });
@@ -1429,8 +1449,8 @@ test("the minute cron dispatches the feedback job once per new 👎 and only rec
         : new Response(null, { status: 204 });
     });
     t.mock.method(console, "log", () => {});
-    await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
-    await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+    await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
+    await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
     const dispatched = calls.filter((c) => /feedback\.yml\/dispatches/.test(c.url));
     assert.equal(dispatched.length, 1);
     assert.deepEqual(JSON.parse(dispatched[0].init.body), { ref: "main",
@@ -1446,7 +1466,7 @@ test("a person on the ignore list is told at their first 👎, later ones are on
     const db = store();
     db.sqlite.exec("INSERT INTO ignored (login) VALUES ('dev')");
     await track("pull_request_review_comment", postedFinding(11), REPOS, db);
-    await track("pull_request_review_comment", postedFinding(12), REPOS, db);
+    await track("pull_request_review_comment", postedFinding(16), REPOS, db);
     const sent = [];
     let status = 422;
     t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -1458,7 +1478,7 @@ test("a person on the ignore list is told at their first 👎, later ones are on
       return new Response(status === 204 ? null : "no", { status });
     });
     t.mock.method(console, "log", () => {});
-    const poll = () => worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+    const poll = () => worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
     await poll();
     assert.equal(db.sqlite.prepare("SELECT told FROM ignored").get().told, 0);
     sent.length = 0;
@@ -1467,7 +1487,7 @@ test("a person on the ignore list is told at their first 👎, later ones are on
     await poll();
     assert.deepEqual(sent, [
       { repo: "xbmc/xbmc", pr: "8", comment: "11", login: "dev", ignored: "true" },
-      { repo: "xbmc/xbmc", pr: "8", comment: "12", login: "other" }]);
+      { repo: "xbmc/xbmc", pr: "8", comment: "16", login: "other" }]);
     assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM seen").get().n, 3);
   });
 
@@ -1484,7 +1504,7 @@ test("the minute cron starts a review whose wait is over, and the other cron doe
     t.mock.method(console, "log", () => {});
     await worker.scheduled({ cron: "*/10 * * * *" }, { ...ENV, DB: db });
     assert.equal(dispatched.filter((url) => url.includes("review.yml")).length, 0);
-    await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+    await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
     assert.equal(dispatched.filter((url) => url.includes("review.yml")).length, 1);
   });
 
@@ -1506,8 +1526,8 @@ test("a 👎 on the bot's still-stands reply is feedback on its finding, sent on
       : new Response(null, { status: 204 });
   });
   t.mock.method(console, "log", () => {});
-  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
-  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+  await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
+  await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
   const dispatched = calls.filter((c) => /feedback\.yml\/dispatches/.test(c.url));
   assert.equal(dispatched.length, 1);
   assert.deepEqual(JSON.parse(dispatched[0].init.body), { ref: "main",
@@ -1529,10 +1549,10 @@ test("a failed feedback dispatch is retried on the next minute", async (t) => {
     return refuse ? new Response("no", { status: 422 }) : new Response(null, { status: 204 });
   });
   t.mock.method(console, "log", () => {});
-  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+  await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
   refuse = false;
-  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
-  await worker.scheduled({ cron: "* * * * *" }, { ...ENV, DB: db });
+  await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
+  await worker.scheduled(FIRST_MINUTE, { ...ENV, DB: db });
   assert.equal(dispatched.length, 2);
 });
 
