@@ -22,8 +22,8 @@ from pathlib import Path
 from typing import Any
 
 from review import (AGAIN, CHECK_FEEDBACK_FOOTER, CREDENTIAL, PLACES_CUT, REPO, RUN_DIR, SKIN_ASK,
-                    WITHHELD, asks_again, hide_summaries, joined, paged, plural, pull_mark,
-                    request, skin_build, skin_comments, tell, unlinked)
+                    WITHHELD, asks_again, found_counts, hide_summaries, joined, paged, plural,
+                    pull_mark, request, skin_build, skin_comments, tell, unlinked)
 
 KODI_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
 GUI_RELEASES = {"5.17": "omega", "5.18": "piers", "5.19": "q"}
@@ -43,6 +43,7 @@ ROWS_SHOWN = 25
 UNFOLDED_UP_TO = 3
 SECTION_ICONS = {"error": "🔴", "warning": "🟡", "hint": "⚪", "fixed": "✅"}
 SEVERITY_WORDS = {"error": "Error", "warning": "Warning", "hint": "Hint"}
+FOLD_NOTES = {"warning": "worth a look", "hint": "optional"}
 SECTION_LINE = re.compile(r"<summary>(?:(\S+) )?<b>\d+ [^<]*</b></summary>$")
 KIND_LINE = re.compile(r"^(?:<details><summary>)?<b>(.+?</b> · .+) <code>(\d+)</code>")
 REPORT_LIMIT = 900_000
@@ -57,6 +58,7 @@ GITHUB_PAGE = re.compile(r"https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?"
 LANGUAGE_CODE = re.compile(r"language/resource\.language\.([^/]+)/strings\.po")
 NAME = re.compile(r"'([^'\n]{1,120})'|(</?[A-Za-z][^<>\n]{0,80}>)|(?<=: )([^\s'`<>]+)$")
 MARKUP = re.compile(r"([\\`*_\[\]#|~!])")
+ESCAPED = re.compile(r"\\(.)")
 ISSUE_REF = re.compile(r"#(?=\d)")
 USER_AGENT = "kodi-review"
 DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -594,10 +596,18 @@ def raise_failing(skin, rules):
     skin["existing"] = [[c, r, "error" if r in rules else s, n] for c, r, s, n in skin["existing"]]
 
 
+def rule_facts(rule):
+    """Return what the comment needs of a kdk rule: its texts, and if it blocks a submission."""
+    facts = {key: rule[key] for key in ("description", "fix", "why") if rule.get(key)}
+    if rule.get("blocking_warning") or rule.get("addon_checker") == "problem":
+        facts["blocks"] = True
+    return facts
+
+
 def add_rules(facts, scratch):
-    """Add kdk's rule descriptions and raise the blocking warnings to errors."""
+    """Add what the comment needs of kdk's rules and raise the blocking warnings to errors."""
     rules = kdk_rules(scratch)
-    facts["rules"] = {r["id"]: r.get("description", "") for r in rules}
+    facts["rules"] = {r["id"]: rule_facts(r) for r in rules}
     failing = {r["id"] for r in rules if r.get("blocking_warning")}
     for skin in facts.get("skins", []):
         raise_failing(skin, failing)
@@ -682,17 +692,28 @@ def tidy(check, message):
     return message
 
 
-def problems(rows):
-    """Split rows into kinds of problem by check, rule and severity; errors first, then most."""
+def problems(rows, rules):
+    """Split rows into kinds by check, rule and severity: errors, blocking ones, then most first."""
     kinds = defaultdict(list)
     for row in rows:
         kinds[(row["check"], row["rule"], row["severity"])].append(row)
-    return sorted(kinds.items(), key=lambda k: (k[0][2] != "error", -count(k[1]), k[0]))
+    return sorted(kinds.items(), key=lambda k: (
+        k[0][2] != "error", "blocks" not in rules.get(k[0][1], {}), -count(k[1]), k[0]))
 
 
-def problem_name(kind, rows, rules):
-    """Name a kind of problem by kdk's description of its rule, or by its first message."""
-    return rules.get(kind[1]) or tidy(kind[0], rows[0]["message"])
+def title_text(text):
+    """Format text for a fold's title, where markdown shows as typed: names as code, all escaped."""
+    parts = [ESCAPED.sub(lambda m: f"&#{ord(m[1])};", plain(part)) for part in text.split("`")]
+    return "".join(f"<code>{p}</code>" if i % 2 else p for i, p in enumerate(parts))
+
+
+def kind_title(kind, rows, rules, muted=False):
+    """Title a kind with kdk's fix and why; a muted one or one with no fix, with what is wrong."""
+    texts = rules.get(kind[1], {})
+    if "fix" in texts and not muted:
+        return f"<b>{title_text(texts['fix'])}.</b> {title_text(texts.get('why', ''))}".rstrip()
+    wrong = texts.get("description") or tidy(kind[0], rows[0]["message"])
+    return f"<b>{title_text(kind[0])}</b> · {title_text(wrong)}"
 
 
 def places(rows):
@@ -766,11 +787,11 @@ def fold(summary, body, opened=False, indent=False):
 
 
 def kind_summary(kind, rows, rules, muted=False):
-    """Name a kind by its check and description with its count and files; muted, with severity."""
+    """Format a kind's title with its count and files; muted, with severity."""
     placed = [r for r in rows if r["file"] or r.get("files")]
     severity = f"{SEVERITY_WORDS.get(kind[2], kind[2])} · " if muted else ""
     spots = f" in {plural(spread(placed), 'file')}" if placed else ""
-    return (f"{severity}<b>{plain(kind[0])}</b> · {plain(problem_name(kind, rows, rules))} "
+    return (f"{severity}{kind_title(kind, rows, rules, muted)} "
             f"<code>{count(rows)}</code>{spots}")
 
 
@@ -827,8 +848,9 @@ def severity_section(kinds, severity, rules, rows_shown, bare, prefix=""):
     if not members:
         return ""
     total = sum(count(r) for _, r in members)
+    note = f" · {FOLD_NOTES[severity]}" if severity in FOLD_NOTES else ""
     title = (f"{SECTION_ICONS[severity]} <b>{plural(total, prefix + severity)}, "
-             f"{plural(len(members), 'kind')}</b>")
+             f"{plural(len(members), 'kind')}</b>{note}")
     inner = section_kinds(members, rules, rows_shown, bare)
     opened = severity == "error" or severity == "warning" and few(members)
     return fold(title, inner, opened=opened, indent=True)
@@ -846,39 +868,22 @@ def digest(kinds, rules):
     lines = []
     for kind, n, reasons in kinds:
         reason = f", muted as {', '.join(code(r) for r in reasons)}" if reasons else ""
+        wrong = rules.get(kind[1], {}).get("description") or kind[1]
         lines.append(f"- {SEVERITY_WORDS.get(kind[2], kind[2])} · {plain(kind[0])} · "
-                     f"{plain(rules.get(kind[1]) or kind[1])} <code>{n}</code>{reason}")
+                     f"{plain(wrong)} <code>{n}</code>{reason}")
     return "\n".join(lines)
 
 
-def digest_of(rows):
+def digest_of(rows, rules):
     """Turn rows into digest entries: kind, count and the mute reasons given."""
     return [(kind, count(items), sorted({r["reason"] for r in items if r["reason"]}))
-            for kind, items in problems(rows)]
+            for kind, items in problems(rows, rules)]
 
 
-def by_severity(rows, prefix=""):
-    """Count rows per severity as phrases, errors first."""
-    return [plural(n, prefix + severity) for severity in SEVERITY_WORDS
-            if (n := count([r for r in rows if r["severity"] == severity]))]
-
-
-def verdict(result, new, muted, fixed, there):
-    """Say what is new, then what was fixed, muted and already there."""
-    found = joined(by_severity(new, "" if result["new"] else "new "))
-    if not found:
-        found = "no problems" if result["new"] else "no new problems"
-    extras = [f"{count(fixed)} fixed" if fixed else "",
-              f"{count(muted)} muted by the skin" if muted else "",
-              f"{there} already there before {result['version'] or 'this version'}"
-              if there else ""]
-    extras = [e for e in extras if e]
-    return found[0].upper() + found[1:] + "." + (f" {', '.join(extras).capitalize()}."
-                                                 if extras else "")
-
-
-def headline(result):
-    """Open a part with the check, the version and the release it was checked for."""
+def headline(result, errors):
+    """Format the title with what the check comes to, then the version and release checked."""
+    left = plural(errors, "error" if result["new"] else "new error")
+    title = f": {left} to fix" if errors else " passed"
     release = RELEASE_NAMES.get(result["release"], result["release"])
     branch = result.get("branch")
     place = RELEASE_NAMES.get(branch, plain(branch or "the base"))
@@ -888,7 +893,8 @@ def headline(result):
         compared = f" against the version on {place}"
     else:
         compared = f" against the version on {place} · {release}"
-    return f"**Skin check** · {code(result['id'])} {plain(result['version'])}{compared}"
+    return (f"### Skin check{title}\n\n"
+            f"{code(result['id'])} {plain(result['version'])}{compared}")
 
 
 def skin_body(result, rules, rows_shown, bare):
@@ -898,18 +904,17 @@ def skin_body(result, rules, rows_shown, bare):
     fixed = [r for r in result["rows"] if r["status"] == "fixed" and not r["muted"]]
     there = [((c, r, s), n, []) for c, r, s, n in result.get("existing", [])]
     there.sort(key=lambda k: (k[0][2] != "error", -k[1]))
-    kinds, muted_kinds = problems(new), problems(muted)
-    parts = [headline(result),
-             verdict(result, new, muted, fixed, sum(n for _, n, _ in there))]
+    kinds, muted_kinds = problems(new, rules), problems(muted, rules)
+    parts = [headline(result, count([r for r in new if r["severity"] == "error"]))]
     if result.get("raised"):
-        parts.append("Kodi repo findings that block a submission count as errors.")
+        parts.append("Kodi repo findings that block a submission count as errors and come first.")
     parts += [f"> {nice(notice)}" for notice in result["notices"]]
     parts += [part for severity in SEVERITY_WORDS
               if (part := severity_section(kinds, severity, rules, rows_shown, bare,
                                            "" if result["new"] else "new "))]
     if fixed:
         parts.append(fold(f"{SECTION_ICONS['fixed']} <b>{count(fixed)} fixed</b>",
-                          digest(digest_of(fixed), rules)))
+                          digest(digest_of(fixed, rules), rules)))
     if muted:
         parts.append(muted_section(muted_kinds, rules, rows_shown, bare))
     if there:
@@ -920,13 +925,13 @@ def skin_body(result, rules, rows_shown, bare):
 
 
 def skin_part(result, rules, room, run):
-    """Format a skin's part to fit, cutting rows, then tables: muted, new, errors last."""
+    """Format a skin's part to fit, cutting rows, then tables: muted, new, blocking errors last."""
     text, kinds, muted = skin_body(result, rules, None, set())
     if len(text) <= room:
         return text
     text = skin_body(result, rules, ROWS_SHOWN, set())[0]
     order = [("muted", *k) for k, _ in sorted(muted, key=lambda k: count(k[1]))]
-    order += [k for k, _ in sorted(kinds, key=lambda k: (k[0][2] == "error", count(k[1])))]
+    order += [k for k, _ in reversed(kinds)]
     bare = set()
     for kind in order:
         if len(text) <= room - 200:
@@ -934,8 +939,8 @@ def skin_part(result, rules, room, run):
         bare.add(kind)
         text = skin_body(result, rules, ROWS_SHOWN, bare)[0]
     note = f"{PLACES_CUT}; the [run's summary]({run}) lists every finding."
-    head, _, rest = text.partition("\n\n")
-    return f"{head}\n\n{note}\n\n{rest}"[:room]
+    title, checked, rest = text.split("\n\n", 2)
+    return f"{title}\n\n{checked}\n\n{note}\n\n{rest}"[:room]
 
 
 def kdk_link(version):
@@ -950,9 +955,9 @@ def kdk_link(version):
 def skin_text(facts):
     """Format the skin check comment from skin.json."""
     if "error" in facts:
-        return f"**Skin check** · not checked: {facts['error']}."
+        return f"### Skin check: not checked\n\n{facts['error'][:1].upper()}{facts['error'][1:]}."
     if not facts.get("skins"):
-        return "**Skin check** · not checked: no skin was found to check."
+        return "### Skin check: not checked\n\nNo skin was found to check."
     room = COMMENT_LIMIT // len(facts["skins"])
     rules = facts.get("rules") or {}
     parts = [skin_part(skin, rules, room, facts.get("run", "")) for skin in facts["skins"]]
@@ -961,6 +966,16 @@ def skin_text(facts):
     parts.append(f"<sub>{built} · checked {facts['checked']}."
                  f"{feedback_line([r for s in facts['skins'] for r in s['rows']])}</sub>")
     return "\n\n".join(parts)
+
+
+def found_mark(facts):
+    """Return a hidden line counting the new findings per rule, empty when nothing was checked."""
+    if not facts.get("skins"):
+        return ""
+    counts = Counter()
+    for row in (r for skin in facts["skins"] for r in skin["rows"] if r["status"] == "new"):
+        counts[f"{row['severity']}/{row['rule'] or 'other'}"] += row["count"]
+    return f"<!-- kodi-review found{''.join(f' {k}={n}' for k, n in sorted(counts.items()))} -->\n"
 
 
 def feedback_line(rows):
@@ -1024,7 +1039,7 @@ def cmd_render():
 
 
 def problem_counts(text):
-    """Count a posted check's errors and warnings by kind or box line, muted and fixed left out."""
+    """Count an older layout's errors and warnings by kind or box line, muted and fixed left out."""
     counts, icon = Counter(), None
     for line in text.splitlines():
         if line.startswith("> - "):
@@ -1043,14 +1058,26 @@ def quiet_rerun(facts, last):
         f" {facts['key']} " in last.partition("\n")[0])
 
 
+def pressing_counts(body):
+    """Count a posted check's new errors and warnings per rule; None in the older layout."""
+    if (found := found_counts(body)) is None:
+        return None
+    return Counter({kind: n for kind, n in found[1].items() if kind[0] != "hint"})
+
+
 def rerun_edits(facts, text, last):
     """Whether an unasked rerun on the last check's commit edits it: no new error or warning."""
+    if not quiet_rerun(facts, last):
+        return False
+    now, before = pressing_counts(text) or Counter(), pressing_counts(last)
+    if before is None:
+        return now.total() <= problem_counts(last).total()
     # an edit notifies nobody
-    return quiet_rerun(facts, last) and problem_counts(text) <= problem_counts(last)
+    return now <= before
 
 
 def cmd_post():
-    """Post the check, hide older ones, or edit on a rerun, or say why not; 1 on a credential."""
+    """Post check and hide older ones, edit on a rerun, or say why not; exit 1 on credential."""
     facts = load_facts()
     if facts.get("quiet"):
         print(f"Not posting: {facts['error']}")
@@ -1062,7 +1089,7 @@ def cmd_post():
              "since.")
         return
     earlier = skin_comments()
-    text = unlinked(skin_text(facts))
+    text = f"{found_mark(facts)}{unlinked(skin_text(facts))}"
     withheld = bool(CREDENTIAL.search(text))
     body = (f"<!-- kodi-review skin {facts['key']} {skin_build()} -->\n"
             f"{WITHHELD if withheld else text}")

@@ -180,16 +180,18 @@ def summary(facts):
         return {"error": facts["error"]}
     skins = {}
     for result in facts["skins"]:
-        counts = Counter()
+        counts, totals = Counter(), Counter()
         for row in result["rows"]:
             counts[f"{row['status']} {row['rule']} {row['severity']}"] += row["count"]
+            totals[row["status"], row["severity"]] += row["count"]
         for _check, rule, severity, n in result.get("existing", []):
             counts[f"there {rule} {severity}"] += n
         rows = sorted({json.dumps([r["status"], r["rule"], r["severity"], r["file"], r["line"],
                                    r["subject"], r["message"], r.get("files", [])])
                        for r in result["rows"]})
-        text = skin.skin_text({**facts, "skins": [result]})
-        skins[result["id"]] = {"verdict": text.split("\n\n")[1], "notices": result["notices"],
+        verdict = ", ".join(skin.plural(totals["new", severity], f"new {severity}")
+                            for severity in skin.SEVERITY_WORDS)
+        skins[result["id"]] = {"verdict": verdict, "notices": result["notices"],
                                "counts": dict(counts), "rows": rows}
     return {"format": 2, "skins": skins, "info_source": facts["info_source"]}
 

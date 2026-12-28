@@ -8,8 +8,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from review import RELEASES, REPO, plural
-from skin import (COMMENT_LIMIT, NAME, SEVERITY_WORDS, code, feedback_line, fold, kdk_link, nice,
-                  plain)
+from skin import (COMMENT_LIMIT, FOLD_NOTES, NAME, SEVERITY_WORDS, code, feedback_line, fold,
+                  kdk_link, nice, plain)
 
 BOT_RULES = {
     "pr.one-addon": {"description": "One add-on folder per pull request",
@@ -55,7 +55,6 @@ SQUASH = "pr.single-commit"
 SQUASHED = (SQUASH, "pr.merge-commit")
 MANIFEST_RULES = ("addon", "deps", "license")
 AREAS = (("pr",), MANIFEST_RULES, ("files", "art"), ("lang", "strings"), ("py", "api", "plugin"))
-FOLD_NOTES = {"warning": "worth a look", "hint": "optional"}
 # long lists go from the last of these first when the comment is too long
 SECTIONS = ("error", "warning", "hint", "there")
 BULLETS_UP_TO = 6

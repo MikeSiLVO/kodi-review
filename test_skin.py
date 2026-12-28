@@ -392,8 +392,11 @@ class IndexTests(unittest.TestCase):
 class RenderTests(unittest.TestCase):
     """The skin check comment and the run summary report."""
 
-    RULES = {"vars.duplicate": "A variable defined twice.", "fonts.unused": "A font nothing uses.",
-             "ids.use-name": "A window referred to by number where its name works."}
+    RULES = {"vars.duplicate": {"description": "A variable defined twice."},
+             "fonts.unused": {"description": "A font nothing uses."},
+             "images.not-empty": {"description": "'none' as an image; $INFO[] is fine.",
+                                  "fix": "Leave the image empty",
+                                  "why": "Kodi has no texture named `none`, see $INFO[]."}}
 
     def facts(self, base, head, report=None):
         """Return skin.json facts for one skin, compared from the two reports unless given."""
@@ -421,14 +424,15 @@ class RenderTests(unittest.TestCase):
                      for n, name in ((4, "e"), (9, "b"), (10, "d"))])
         return skin.skin_text(self.facts(base, head))
 
-    def test_update_opens_with_title_verdict_and_open_errors(self):
-        """An update opens with title and verdict, errors and a short warnings section expanded."""
+    def test_update_opens_with_the_result_and_open_errors(self):
+        """An update opens with the errors to fix, errors and a short warnings section expanded."""
         text = self.update()
         self.assertTrue(text.startswith(
-            "**Skin check** · `skin.test` 1.2.0 against the version on Kodi 22 (Piers)"
-            "\n\n1 new error and 2 new warnings. 1 fixed, 1 already there before 1.2.0.\n\n"
+            "### Skin check: 1 new error to fix\n\n"
+            "`skin.test` 1.2.0 against the version on Kodi 22 (Piers)\n\n"
             "<details open><summary>🔴 <b>1 new error, 1 kind</b></summary>\n\n<dl><dd>"))
-        self.assertIn("<details open><summary>🟡 <b>2 new warnings, 1 kind</b></summary>", text)
+        self.assertIn("<details open><summary>🟡 <b>2 new warnings, 1 kind</b> · worth a look"
+                      "</summary>", text)
         self.assertTrue(text.endswith("<sub>[kdk 3.0.1](https://github.com/MikeSiLVO/kdk/"
                                       "releases/tag/v3.0.1) · checked aaaa against bbbb.<br>"
                                       f"{review.CHECK_FEEDBACK_FOOTER}</sub>"))
@@ -460,7 +464,20 @@ class RenderTests(unittest.TestCase):
         self.assertIn("<details><summary>🟡 <b>4 warnings",
                       skin.skin_text(self.facts(None, run(*rows))))
         hint = run(("Fonts", "hint", "xml/Font.xml", 1, "Unused font: a"))
-        self.assertIn("<details><summary>⚪ <b>1 hint", skin.skin_text(self.facts(None, hint)))
+        self.assertIn("<details><summary>⚪ <b>1 hint, 1 kind</b> · optional</summary>",
+                      skin.skin_text(self.facts(None, hint)))
+
+    def test_a_kind_is_titled_with_its_fix(self):
+        """A kind's title is kdk's fix and why with no backslashes; muted, it says what is wrong."""
+        muted = {"muted": {"line": 2, "reason": "kept"}}
+        rows = [("Images", "error", "xml/a.xml", n, "'none' is not empty",
+                 {"rule": "images.not-empty", **(muted if n > 4 else {})}) for n in range(1, 9)]
+        text = skin.skin_text(self.facts(None, run(*rows)))
+        self.assertIn("<summary><b>Leave the image empty.</b> Kodi has no texture named "
+                      "<code>none</code>, see $INFO&#91;&#93;. <code>4</code> in 1 file</summary>"
+                      "\n\n`images.not-empty` · for example", text)
+        self.assertIn("<summary>Error · <b>Images</b> · 'none' as an image; $INFO&#91;&#93; is "
+                      "fine. <code>4</code> in 1 file</summary>", text)
 
     @mock.patch.object(skin, "UNFOLDED_UP_TO", 0)
     def test_kind_fold_holds_an_example_and_its_findings(self):
@@ -483,20 +500,23 @@ class RenderTests(unittest.TestCase):
                       text)
         self.assertIn("<details><summary><b>1 already there before 1.2.0</b></summary>", text)
 
-    def test_submission_blockers_count_as_errors(self):
-        """A warning that blocks a submission becomes an error, with a note."""
-        head = run(("Kodi Repo", "warning", "addon.xml", 33, "Kodi repo: <news> is 8902 characters",
+    def test_submission_blockers_count_as_errors_and_come_first(self):
+        """A warning that blocks a submission becomes an error above larger kinds, with a note."""
+        head = run(*[("IDs", "error", "xml/a.xml", n, f"Window id: {n}") for n in range(1, 4)],
+                   ("Kodi Repo", "warning", "addon.xml", 33, "Kodi repo: <news> is 8902 characters",
                     {"rule": "repo.schema"}),
                    ("Kodi Repo", "warning", "a.pdf", 0, "Kodi repo: a.pdf has a file ending",
-                    {"rule": "repo.file-type"}), warnings=2)
+                    {"rule": "repo.file-type"}), errors=3, warnings=2)
         facts = self.facts(None, head)
+        facts["rules"] = {"repo.schema": {"blocks": True}}
         skin.raise_failing(facts["skins"][0], {"repo.schema"})
         text = skin.skin_text(facts)
-        self.assertIn("1 error and 1 warning.\n\nKodi repo findings that block a submission "
-                      "count as errors.", text)
-        self.assertIn("🔴 <b>1 error, 1 kind</b>", text)
+        self.assertTrue(text.startswith("### Skin check: 4 errors to fix\n\n`skin.test`"))
+        self.assertIn("\n\nKodi repo findings that block a submission count as errors and come "
+                      "first.\n\n<details open><summary>🔴 <b>4 errors, 2 kinds</b>", text)
+        self.assertLess(text.index("`repo.schema`"), text.index("`ids.test`"))
         self.assertEqual(facts["skins"][0]["head"],
-                         {"errors": 1, "warnings": 1, "hints": 0, "muted": 0})
+                         {"errors": 4, "warnings": 1, "hints": 0, "muted": 0})
 
     def test_kdk_marks_the_submission_blockers(self):
         """Only the rules kdk says block a submission are raised, add-on checker ones or not."""
@@ -506,37 +526,46 @@ class RenderTests(unittest.TestCase):
                     {"rule": "repo.file-type"}), warnings=2)
         facts = self.facts(None, head)
         rules = [{"id": "repo.no-screenshot", "addon_checker": None, "blocking_warning": True},
-                 {"id": "repo.file-type", "addon_checker": "warning", "blocking_warning": False}]
+                 {"id": "repo.file-type", "addon_checker": "warning", "blocking_warning": False,
+                  "description": "A file type.", "fix": "Remove the file", "why": ""},
+                 {"id": "xml.parse-error", "addon_checker": "problem", "blocking_warning": False}]
         with mock.patch.object(skin, "kdk_rules", return_value=rules):
             skin.add_rules(facts, Path("unused"))
+        self.assertEqual(facts["rules"], {
+            "repo.no-screenshot": {"blocks": True}, "xml.parse-error": {"blocks": True},
+            "repo.file-type": {"description": "A file type.", "fix": "Remove the file"}})
         self.assertEqual(facts["skins"][0]["head"],
                          {"errors": 1, "warnings": 1, "hints": 0, "muted": 0})
         self.assertEqual([r["severity"] for r in facts["skins"][0]["all"]], ["error", "warning"])
 
     def test_clean_update(self):
-        """An update adding nothing says so and folds only what was already there."""
+        """An update adding nothing passes and folds only what was already there."""
         same = run(("Fonts", "warning", "xml/Font.xml", 3, "Unused font: a"))
         text = skin.skin_text(self.facts(same, same))
-        self.assertIn("No new problems. 1 already there before 1.2.0.", text)
+        self.assertTrue(text.startswith(
+            "### Skin check passed\n\n`skin.test` 1.2.0 against the version on Kodi 22 (Piers)"
+            "\n\n<details><summary><b>1 already there before 1.2.0</b></summary>"))
         self.assertNotIn("🔴", text)
         self.assertNotIn("🟡", text)
 
     def test_headline_names_the_release_once(self):
         """A release branch goes by its full name; a Kodi pull request adds its release after."""
         result = {"id": "skin.test", "version": "1.2.0", "new": False}
-        self.assertEqual(skin.headline({**result, "release": "q", "branch": "q"}),
-                         "**Skin check** · `skin.test` 1.2.0 against the version on Kodi 23 (Q)")
+        self.assertEqual(skin.headline({**result, "release": "q", "branch": "q"}, 2),
+                         "### Skin check: 2 new errors to fix\n\n"
+                         "`skin.test` 1.2.0 against the version on Kodi 23 (Q)")
         self.assertEqual(
-            skin.headline({**result, "release": "piers", "branch": "master"}),
-            "**Skin check** · `skin.test` 1.2.0 against the version on master · Kodi 22 (Piers)")
+            skin.headline({**result, "release": "piers", "branch": "master"}, 0),
+            "### Skin check passed\n\n"
+            "`skin.test` 1.2.0 against the version on master · Kodi 22 (Piers)")
 
     def test_new_skin_counts_everything(self):
         """A new skin is named so and its sections count every finding."""
         head = run(("IDs", "error", "xml/a.xml", 1, "Window id: 0"),
                    ("Fonts", "warning", "xml/Font.xml", 2, "Unused font: a"), errors=1, warnings=1)
         text = skin.skin_text(self.facts(None, head))
-        self.assertIn("`skin.test` 1.2.0, a new skin · Kodi 22 (Piers)\n\n"
-                      "1 error and 1 warning.", text)
+        self.assertIn("### Skin check: 1 error to fix\n\n"
+                      "`skin.test` 1.2.0, a new skin · Kodi 22 (Piers)\n\n", text)
         self.assertIn("🔴 <b>1 error, 1 kind</b>", text)
         self.assertNotIn("already there", text)
 
@@ -598,7 +627,7 @@ class RenderTests(unittest.TestCase):
         head = run(("Labels", "warning", "xml/a.xml", 3, "Not translated",
                     {"muted": {"line": 2, "reason": "theme name"}}))
         text = skin.skin_text(self.facts(run(), head))
-        self.assertIn("No new problems. 1 muted by the skin.", text)
+        self.assertIn("### Skin check passed\n", text)
         self.assertIn("<details><summary><b>1 muted by the skin</b></summary>\n\n<dl><dd>", text)
         self.assertIn("<dl><dd>\n\nWarning · <b>Labels</b> · ", text)
         self.assertIn("Muted as `theme name`.\n- `labels.test` · `xml/a.xml` line 3: "
@@ -630,14 +659,15 @@ class RenderTests(unittest.TestCase):
                       {"rule": f"ids.r{n % 6}"}) for n in range(1, 200)])
         with mock.patch.object(skin, "COMMENT_LIMIT", 4000):
             text = skin.skin_text(self.facts(None, head))
-        self.assertIn("Some places are left out to fit a comment; the [run's summary]"
+        self.assertIn(", a new skin · Kodi 22 (Piers)\n\nSome places are left out to fit a "
+                      "comment; the [run's summary]"
                       "(https://github.com/MikeSiLVO/kodi-review/actions/runs/1)", text)
         self.assertLess(len(text), 4200)
 
     def test_not_checked(self):
         """A failed check states its reason."""
         self.assertEqual(skin.skin_text({"error": "the pull request targets nexus"}),
-                         "**Skin check** · not checked: the pull request targets nexus.")
+                         "### Skin check: not checked\n\nThe pull request targets nexus.")
 
     def test_report_marks_new_rows(self):
         """The report lists every head finding by check, with new and muted ones marked."""
@@ -701,32 +731,39 @@ class PostTests(unittest.TestCase):
 
     def test_an_unasked_rerun_with_nothing_new_edits_the_last(self):
         """Edit only when the commit's rerun has no new error or warning and nobody asked."""
-        def body(*kinds, key="sha=abc@piers"):
-            sections = [skin.severity_section([((check, rule, severity), [
-                {"check": check, "rule": rule, "severity": severity, "file": "xml/a.xml",
-                 "line": n, "message": f"Bad {n}", "count": 1} for n in range(size)])],
-                severity, {}, None, set()) for check, rule, severity, size in kinds]
-            muted = "<details><summary><b>9 muted by the skin</b></summary>\n\nError · <b>A</b>"
-            return "\n\n".join([f"<!-- kodi-review skin {key} kdk=1 style=a -->", *sections, muted])
-        two, many = ("Images", "images.missing", "error", 2), ("IDs", "ids.x", "warning", 9)
-        last = body(two, many)
-        self.assertEqual(sorted(skin.problem_counts(last).values()), [2, 9])
-        fewer, raised = ("IDs", "ids.x", "warning", 5), ("IDs", "ids.x", "error", 9)
-        hint = ("Fonts", "fonts.x", "hint", 3)
+        def body(*kinds):
+            rows = [{"rule": rule, "severity": severity, "count": n, "status": "new"}
+                    for rule, severity, n in kinds]
+            rows.append({"rule": "a.b", "severity": "error", "count": 9, "status": "muted"})
+            return ("<!-- kodi-review skin sha=abc@piers kdk=1 style=a -->\n"
+                    + skin.found_mark({"skins": [{"rows": rows}]}))
+        two, many = ("images.missing", "error", 2), ("ids.x", "warning", 9)
+        last, fewer = body(two, many), ("ids.x", "warning", 5)
+        self.assertIn("\n<!-- kodi-review found error/images.missing=2 warning/ids.x=9 -->\n", last)
         for kinds, env, facts, edits in (
                 ((two, many), "", {}, True), ((two, fewer), "", {}, True), ((), "", {}, True),
-                ((two, many, hint), "", {}, True), ((two, raised), "", {}, False),
-                ((("Images", "images.missing", "error", 3), fewer), "", {}, False),
+                ((two, many, ("fonts.x", "hint", 3)), "", {}, True),
+                ((two, ("ids.x", "error", 9)), "", {}, False),
+                ((("images.missing", "error", 3), fewer), "", {}, False),
                 ((two,), "issue/5", {}, False), ((two,), "", {"error": "x"}, False),
                 ((two,), "", {"key": "sha=abd@piers"}, False)):
             with mock.patch.dict(os.environ, {"COMMENT": env}):
                 done = skin.rerun_edits({"key": "sha=abc@piers", **facts}, body(*kinds), last)
             self.assertEqual(done, edits, (kinds, env, facts))
-        boxed = f"{last}\n\n> [!CAUTION]\n> **Fix this first.**\n>\n> - `a` is missing."
-        with mock.patch.dict(os.environ, {"COMMENT": ""}):
-            for text, before, edits in ((boxed, last, False), (boxed, boxed, True),
-                                        (last, boxed, True)):
-                self.assertEqual(skin.rerun_edits({"key": "sha=abc@piers"}, text, before), edits)
+
+    def test_a_rerun_over_the_older_layout_compares_totals(self):
+        """A check with no counts per rule is read by its kind and box lines, muted left out."""
+        older = ("<!-- kodi-review skin sha=abc@piers kdk=1 style=a -->\n**Skin check** · x\n\n"
+                 "<details open><summary>🔴 <b>2 errors, 1 kind</b></summary>\n\n<dl><dd>\n\n"
+                 "<b>Images</b> · Missing. <code>2</code> in 1 file\n- `images.missing`\n\n"
+                 "<details><summary>🟡 <b>9 warnings, 1 kind</b></summary>\n\n"
+                 "<details><summary><b>IDs</b> · Bad. <code>9</code> in 1 file</summary>\n\n"
+                 "<details><summary><b>9 muted by the skin</b></summary>\n\nError · <b>A</b> · B")
+        boxed = f"{older}\n\n> [!CAUTION]\n> **Fix this first.**\n>\n> - `a` is missing."
+        for last, total, edits in ((older, 11, True), (older, 12, False), (boxed, 12, True)):
+            text = f"\n<!-- kodi-review found error/images.missing={total} -->\n"
+            with mock.patch.dict(os.environ, {"COMMENT": ""}):
+                self.assertEqual(skin.rerun_edits({"key": "sha=abc@piers"}, text, last), edits)
 
     def test_out_of_scope_posts_only_when_asked(self):
         """A pull request the check doesn't cover gets a reason when asked, nothing on a push."""
@@ -746,7 +783,7 @@ class PostTests(unittest.TestCase):
                 skin.cmd_post()
             self.assertEqual(req.called, posts, source)
             if posts:
-                self.assertIn("not checked: the pull request targets nexus.",
+                self.assertIn("not checked\n\nThe pull request targets nexus.",
                               req.call_args.args[2]["body"])
 
 

@@ -20,12 +20,12 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from review import (CREDENTIAL, RELEASES, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments,
-                    bot_row, clear_checks, diff_sections, found_counts, joined, paged, plural,
-                    pull_comments, pull_mark, request, show_check, unlinked)
+                    bot_row, clear_checks, diff_sections, joined, paged, plural, pull_comments,
+                    pull_mark, request, show_check, unlinked)
 from skin import (ADDON_XML_LIMIT, INDEX_RETRY_PAUSES, REPORT_LIMIT, SEVERITY_WORDS, USER_AGENT,
                   OutOfScope, SkinError, check_public, check_sandbox, commits_checked, compared,
-                  fetch_index, findings, git_tree, problem_counts, quiet_rerun, report_rows,
-                  run_kdk, run_link, sandbox_command)
+                  fetch_index, findings, git_tree, report_rows, rerun_edits, run_kdk, run_link,
+                  sandbox_command)
 from steps import BOT_RULES, addon_text, found_mark
 
 # what a pull request to a branch of no release is checked for
@@ -787,23 +787,6 @@ def cmd_render():
 def shown_result(text):
     """Return a check's text without the footer, run ids and linked commits, which runs change."""
     return PER_RUN.sub("", FOOTER.sub("", text))
-
-
-def pressing_counts(body):
-    """Count a posted check's new errors and warnings per rule; None in the older layout."""
-    if (found := found_counts(body)) is None:
-        return None
-    return Counter({kind: n for kind, n in found[1].items() if kind[0] != "hint"})
-
-
-def rerun_edits(facts, text, last):
-    """Whether an unasked rerun on the last check's commit edits it: no new error or warning."""
-    if not quiet_rerun(facts, last):
-        return False
-    now, before = pressing_counts(text) or Counter(), pressing_counts(last)
-    if before is None:
-        return now.total() <= problem_counts(last).total()
-    return now <= before
 
 
 def cmd_post():
