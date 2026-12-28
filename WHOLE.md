@@ -7,10 +7,18 @@ part and leaving to you a problem that needs another part's changes. `parts.json
 part's `files` with the `findings`, `set_aside` and `open_questions` its run returned, and in
 `missing` the parts whose run failed or gave no result, each with `diff`, the file holding
 exactly that part. The part runs' findings are posted with yours as they stand: never repeat one
-in `findings`, count each in `verdict`, `summary` and the `covered` reason of `dropped` as if it
-were yours. Choose `set_aside` and `open_questions` from theirs and yours under the same limits,
-applied once to the whole change. The doubt behind a part's question is in that part's `dropped`
-already, so it needs no entry in yours.
+in `findings` except to replace it as the next paragraph says, and count each in `verdict`,
+`summary` and the `covered` reason of `dropped` as if it were yours. Choose `set_aside` and
+`open_questions` from theirs and yours under the same limits, applied once to the whole change. The
+doubt behind a part's question is in that part's `dropped` already, so it needs no entry in yours.
+
+"One finding per root cause" holds across the parts too, and only you can see it. When findings of
+the parts have the same root cause, so that one change closes them all, or a part's finding leaves
+out a place or input with its root cause that you traced, report the fault once in `findings`: at
+the line that causes it, with every place and input, at the severity of the gravest. In that
+finding, `replaces` lists each part finding it stands for by `path` and `line`. Those are not
+posted, and only yours counts. Two faults of the same kind that each need their own change stay as
+they are.
 
 Your review covers what no part sees alone: how changes in different parts work together, the
 description's promises against the whole change, commit messages and the title, and the rest of

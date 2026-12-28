@@ -121,7 +121,10 @@ jobs:
           fi
           if [ "$PART" = whole ]; then
             cat "${rules[@]}" "$BOT/${prefix}WHOLE.md" > "$RUNNER_TEMP/instructions.md"
-            echo "schema=$(jq -c . "$RUNNER_TEMP/schema.json")" >> "$GITHUB_OUTPUT"
+            schema=$(jq -c '.properties.findings.items.properties |= (.replaces = {type: "array",
+              items: {type: "object", additionalProperties: false, required: ["path", "line"],
+              properties: {path, line}}})' "$RUNNER_TEMP/schema.json")
+            echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
           else
             cat "${rules[@]}" "$BOT/${prefix}PART.md" > "$RUNNER_TEMP/instructions.md"

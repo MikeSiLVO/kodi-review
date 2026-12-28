@@ -4934,22 +4934,58 @@ class PartTests(unittest.TestCase):
             {"part": 2, "files": ["f2.cpp"], "diff": "missing/2.diff"},
             {"part": 10, "files": ["f10.cpp"], "diff": "missing/10.diff"}])
 
+    @staticmethod
+    def finding(line, severity, title, *replaces):
+        """Build a finding in a.cpp that replaces the ones at the given lines of that file."""
+        places = [{"path": "a.cpp", "line": number} for number in replaces]
+        return {"path": "a.cpp", "line": line, "severity": severity, "title": title,
+                **({"replaces": places} if places else {})}
+
+    @staticmethod
+    def merged(parts, own):
+        """Merge each part's findings with the whole run's and return the result."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(review, "RUN_DIR", Path(tmp)):
+            (Path(tmp) / "parts.json").write_text(json.dumps(
+                {"parts": [{"part": n, "findings": part} for n, part in enumerate(parts, 1)]}))
+            (Path(tmp) / "result.json").write_text(
+                json.dumps({"verdict": "Needs more work", "findings": own}))
+            review.cmd_merge()
+            return json.loads((Path(tmp) / "result.json").read_text())
+
     def test_merge_keeps_the_gravest_at_a_line(self):
         """Parts' findings join the whole run's; at a shared line the gravest one is kept."""
-        def finding(line, severity, title):
-            return {"path": "a.cpp", "line": line, "severity": severity, "title": title}
-        parts = {"parts": [{"part": 1, "findings": [finding(3, "Minor", "part minor"),
-                                                    finding(9, "Moderate", "part only")]}]}
-        whole = {"verdict": "Needs more work",
-                 "findings": [finding(3, "Serious", "whole serious"), finding(5, "Minor", "own")]}
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(review, "RUN_DIR", Path(tmp)):
-            (Path(tmp) / "parts.json").write_text(json.dumps(parts))
-            (Path(tmp) / "result.json").write_text(json.dumps(whole))
-            review.cmd_merge()
-            result = json.loads((Path(tmp) / "result.json").read_text())
+        result = self.merged(
+            [[self.finding(3, "Minor", "part minor"), self.finding(9, "Moderate", "part only")]],
+            [self.finding(3, "Serious", "whole serious"), self.finding(5, "Minor", "own")])
         self.assertEqual([f["title"] for f in result["findings"]],
                          ["whole serious", "part only", "own"])
         self.assertEqual(result["verdict"], "Needs more work")
+
+    def test_merge_posts_one_fault_of_several_parts_once(self):
+        """A whole-run finding takes the place of the part findings it names, its own line too."""
+        result = self.merged(
+            [[self.finding(116, "Serious", "part one"), self.finding(7, "Minor", "other")],
+             [self.finding(131, "Serious", "part two")]],
+            [self.finding(131, "Serious", "both", 116, 131, 999)])
+        self.assertEqual([f["title"] for f in result["findings"]], ["other", "both"])
+        self.assertNotIn("replaces", result["findings"][1])
+
+    def test_merge_keeps_a_graver_part_finding(self):
+        """A finding replaces no graver one; of two that name a place the graver one counts."""
+        parts = [[self.finding(3, "Serious", "crash"), self.finding(8, "Moderate", "stall")]]
+        own = [self.finding(20, "Minor", "small", 3, 8), self.finding(30, "Moderate", "mid", 3, 8)]
+        self.assertEqual([f["title"] for f in self.merged(parts, own)["findings"]],
+                         ["crash", "small", "mid"])
+
+    def test_only_the_whole_run_may_replace(self):
+        """Only the whole run's schema and instructions have the field that replaces findings."""
+        bot = Path(review.__file__).parent
+        text = (bot / ".github" / "workflows" / "review-part.yml").read_text()
+        self.assertIn("(.replaces = {", text.split("else\n")[0].rsplit('= whole ]', 1)[1])
+        for name in ("WHOLE.md", "ADDON_WHOLE.md"):
+            self.assertIn("`replaces`", (bot / name).read_text())
+        for name in ("PART.md", "ADDON_PART.md", "schema.json"):
+            self.assertNotIn("replaces`", (bot / name).read_text())
 
     def test_merge_leaves_an_unusable_result(self):
         """A withheld or empty whole result stays as it is."""

@@ -5795,8 +5795,30 @@ def cmd_part():
     shutil.rmtree(RUN_DIR / "results", ignore_errors=True)
 
 
+def severity_rank(finding):
+    """Rank a finding by severity from 0 for the gravest; an unknown severity comes last."""
+    severity = finding.get("severity")
+    return SEVERITIES.index(severity) if severity in SEVERITIES else len(SEVERITIES)
+
+
+def line_of(place):
+    """Key a finding, or a place one names, by its file and line."""
+    return place.get("path"), place.get("line")
+
+
+def unreplaced(findings, own):
+    """List the part findings no whole-run finding of the same or a graver severity replaces."""
+    replaced = {}
+    for finding in own:
+        for place in finding.get("replaces") or []:
+            key, rank = line_of(place), severity_rank(finding)
+            replaced[key] = min(rank, replaced.get(key, rank))
+    return [f for f in findings
+            if line_of(f) not in replaced or severity_rank(f) < replaced[line_of(f)]]
+
+
 def cmd_merge():
-    """Merge part findings and ledgers into the whole run's, keeping the gravest at a line."""
+    """Merge ledgers and unreplaced part findings into the whole run's, the gravest at a line."""
     if len(sys.argv) > 2:
         merge_ledgers(Path(sys.argv[2]))
     path = RUN_DIR / "result.json"
@@ -5807,14 +5829,13 @@ def cmd_merge():
         return
     if not isinstance(result, dict) or not isinstance(result.get("findings"), list):
         return
-    kept = {}
-    for finding in [*(f for part in parts for f in part["findings"]), *result["findings"]]:
-        key = (finding.get("path"), finding.get("line"))
-        rank = SEVERITIES.index(finding.get("severity")) \
-            if finding.get("severity") in SEVERITIES else len(SEVERITIES)
-        if key not in kept or rank < kept[key][0]:
-            kept[key] = (rank, finding)
-    result["findings"] = [finding for _, finding in kept.values()]
+    own, kept = result["findings"], {}
+    for finding in [*unreplaced([f for part in parts for f in part["findings"]], own), *own]:
+        key = line_of(finding)
+        if key not in kept or severity_rank(finding) < severity_rank(kept[key]):
+            kept[key] = finding
+    result["findings"] = [{name: value for name, value in finding.items() if name != "replaces"}
+                          for finding in kept.values()]
     path.write_text(json.dumps(result, ensure_ascii=False))
 
 
