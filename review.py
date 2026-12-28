@@ -542,6 +542,7 @@ COMMAND_ASK_LINKED = ("@{}, what doesn't look right in [this {}]({})? Start a co
                       "the issue.")
 FEEDBACK_ASKED = "<!-- kodi-review feedback {} -->"
 LOGGED_MARK = "<!-- kodi-review logged "
+NOT_ANSWERS = (LOGGED_MARK, NO_CHECK, NO_ANSWER)
 LOGGED_FINDING = ("Thanks, logged in [issue {}]({}) to improve my reviews. To ask about this "
                   "finding or dispute it, just reply here, no command needed.")
 LOGGED_SETTLED = ("Thanks, logged in [issue {}]({}) to improve my reviews. This finding is already "
@@ -2381,13 +2382,13 @@ def pr_people(number):
 
 
 def handled_times(comments):
-    """Map each of the bot's threads to when it last answered, bar feedback logs, or settled it."""
+    """Map each of the bot's threads to when it last answered, bar logs and failures, or settled."""
     own = [c for c in comments if (c.get("user") or {}).get("login") == BOT_LOGIN]
     times = {c["id"]: c["updated_at"] if SETTLED.match(c["body"] or "") else "" for c in own
              if not c.get("in_reply_to_id")}
     for c in own:
         top = c.get("in_reply_to_id")
-        if top in times and not (c["body"] or "").startswith(LOGGED_MARK):
+        if top in times and not (c["body"] or "").startswith(NOT_ANSWERS):
             times[top] = max(times[top], c["created_at"])
     return times
 
@@ -2586,11 +2587,11 @@ def settled_facts(first, status, reviewed):
 
 
 def new_replies(thread, author):
-    """Return the author's replies newer than the bot's last one, bar logs, in a thread."""
+    """Return the author's replies since the bot's last answer, logs and failures aside."""
     replies = []
     for comment in thread["comments"]["nodes"][1:]:
         login = (comment["author"] or {}).get("login")
-        if login == BOT_ACTOR and not comment["body"].startswith(LOGGED_MARK):
+        if login == BOT_ACTOR and not comment["body"].startswith(NOT_ANSWERS):
             replies = []
         elif author and login == author:
             replies.append(comment)
@@ -2598,8 +2599,8 @@ def new_replies(thread, author):
 
 
 def answered_replies(comments, settled):
-    """Return a finding's newest replies the bot answered or settled it on, bar logs, capped."""
-    talk = [c for c in comments[1:] if not c["body"].startswith(LOGGED_MARK)]
+    """Return newest replies up to the bot's last answer or the settling, bar logs and failures."""
+    talk = [c for c in comments[1:] if not c["body"].startswith(NOT_ANSWERS)]
     times = [c.get("createdAt") or "" for c in talk
              if written_by(c, "Bot") and c["author"]["login"] == BOT_ACTOR]
     last = max([*times, comments[0].get("lastEditedAt") or "" if settled else ""])
@@ -4709,7 +4710,7 @@ def answers_left(thread):
     """How many answers an author without write access has left in a finding's thread."""
     said = [c for c in thread if c.get("in_reply_to_id")
             and (c.get("user") or {}).get("login") == BOT_LOGIN
-            and not (c.get("body") or "").startswith(LOGGED_MARK)]
+            and not (c.get("body") or "").startswith(NOT_ANSWERS)]
     return max(0, AUTHOR_ANSWERS - len(said))
 
 

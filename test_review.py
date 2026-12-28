@@ -2433,6 +2433,7 @@ class DiscussionTests(unittest.TestCase):
                 ([(2, "dev", 3, "Not so."), (2, bot, 4, "It stands."), (2, "dev", 5, "No.")],
                  [12, 2]),
                 ([(2, "dev", 3, "@kodi-review feedback No."), (2, bot, 4, logged)], [10, 2]),
+                ([(2, "dev", 3, "Fixed in abc."), (2, bot, 4, review.NO_CHECK)], [10, 2]),
                 ([(3, "dev", 3, "@kodi-review is it?"), (3, bot, 4, "Yes.")], [10])):
             comments = [settled, opened, person] + [
                 self.comment(10 + i, user, "Bot" if user == bot else "User", day(when), body,
@@ -3752,9 +3753,11 @@ class TriggerTests(unittest.TestCase):
         said = [{"id": n, "in_reply_to_id": 4, "user": bot, "body": "It stands."}
                 for n in range(10, 10 + review.AUTHOR_ANSWERS)]
         logged = dict(said[0], id=20, body=f"{review.LOGGED_MARK}12 -->\nThanks.")
+        failed = dict(said[0], id=21, body=review.NO_CHECK)
         head, older = ([(sha * 40, "2026-12-17T14:55:00Z")] for sha in "ab")
         for login, summaries, inline, runs in (("me", head, [finding], True),
                                                ("me", head, [finding, *said[1:], logged], True),
+                                               ("me", head, [finding, *said[1:], failed], True),
                                                ("me", head, [finding, *said], False),
                                                ("me", older, [finding], True),
                                                ("me", older, [finding, *said], False),
@@ -6205,11 +6208,16 @@ class FollowUpTests(unittest.TestCase):
             self.assertFalse(review.says_fixed(body), body)
 
     def test_the_authors_replies_since_the_bots_last_word_await_an_answer(self):
-        """An open finding lists the author's newer replies, not others' or answered ones."""
+        """An open finding lists the author's unanswered replies; a failed check answers none."""
         for logins, waits in ((["me"], [11]), (["me", "me"], [11, 11]), (["me", "kodi-review"], []),
                               (["me", "kodi-review", "me"], [11]), (["dev"], []), ([], [])):
             found = review.earlier_findings([self.thread("kodi-review", *logins)], "me")
             self.assertEqual(found[0].get("unanswered", []), waits, logins)
+        for body in (review.NO_CHECK, review.NO_ANSWER):
+            failed = self.thread("kodi-review", "me", "kodi-review")
+            failed["comments"]["nodes"][2]["body"] = body
+            found = review.earlier_findings([failed], "me")
+            self.assertEqual((found[0]["unanswered"], found[0].get("answers")), ([11], None), body)
 
     def test_a_finding_still_open_answers_its_author_and_loses_the_seen_note(self):
         """Each open finding awaiting an answer gets one, with the review's reason if it has one."""
