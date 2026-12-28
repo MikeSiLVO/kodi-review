@@ -274,13 +274,35 @@ class ReferenceTests(unittest.TestCase):
             review.cmd_related()
             listed = (Path(tmp) / "related.md").read_text().splitlines()[2:]
             diffs = {p.name: p.read_text() for p in (Path(tmp) / "related").iterdir()}
-        self.assertEqual(listed, ["- #11 T11, by me, same author; same files: b.h",
-                                  "- #9 T9, by other (team); same files: a.cpp, b.h",
+        self.assertEqual(listed, ["- #9 T9, by other (team); same files: a.cpp, b.h; "
+                                  "1 other file in related/9-rest.diff",
+                                  "- #11 T11, by me, same author; same files: b.h",
                                   "- #12 T12, by merger (team); same files: a.cpp",
                                   "- #10 T10, by me, same author, draft"])
         self.assertEqual(diffs, {
-            "9.diff": "diff --git a/a.cpp b/a.cpp\n--- a/a.cpp\n+++ b/a.cpp\n@@ -1 +1 @@\n-x\n+y",
-            "10.diff": "diff --git a/z.cpp b/z.cpp\n--- a/z.cpp\n+++ b/z.cpp\n@@ -1 +1 @@\n-m\n+n"})
+            "9.diff": review.file_diff("a.cpp", "@@ -1 +1 @@\n-x\n+y"),
+            "9-rest.diff": review.file_diff("c.cpp", "@@ -1 +1 @@\n-p\n+q"),
+            "10.diff": review.file_diff("z.cpp", "@@ -1 +1 @@\n-m\n+n")})
+
+    def test_prs_the_last_review_named_are_listed_first_and_past_the_limit(self):
+        """A PR the last review named is listed whatever it changes, and pushes no other out."""
+        prs = [{"number": number, "title": "T", "isDraft": False, "author": {"login": author},
+                "files": {"nodes": [{"path": path}]}}
+               for number, author, path in ((108, "other", "z.cpp"), (109, "me", "a.cpp"),
+                                            (110, "other", "a.cpp"), (111, "other", "z.cpp"))]
+        said = ("Breaks with [PR 108](https://redirect.github.com/xbmc/xbmc/pull/108) and "
+                "PR 110, not with 1110 or issue 111.")
+        for text, limit, listed in ((said, 1, [110, 108, 109]), ("Fine.", 5, [109, 110]),
+                                    (None, 1, [109])):
+            with self.subTest(text), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                    mock.patch.object(review, "RELATED_LIMIT", limit), \
+                    mock.patch.object(review, "team_people", return_value=set()), \
+                    mock.patch.object(review, "recent_open_prs", return_value=prs):
+                if text:
+                    (Path(tmp) / "last-review.md").write_text(text)
+                rows = review.related_prs(7, "me", {"a.cpp"}, review.prs_named_before())
+                self.assertEqual([row["number"] for row in rows], listed)
 
     def test_the_open_pr_list_holds_the_other_prs_for_the_branch_or_master(self):
         """Each file of the other open PRs for the branch or master gets a line with its PR."""
@@ -300,7 +322,7 @@ class ReferenceTests(unittest.TestCase):
                  {"filename": "own.cpp", "patch": "o"}, {"filename": "small.cpp", "patch": "s" * 5}]
         with mock.patch.object(review, "request", return_value=files), \
                 mock.patch.object(review, "RELATED_DIFF_LIMIT", 20):
-            text, rest, partial = review.related_diff(row)
+            text, rest, partial, _ = review.related_diff(row)
         sections, others = ({path: found[start:end].splitlines()[3:]
                              for start, end, path in review.diff_sections(found)}
                             for found in (text, rest))
@@ -323,20 +345,22 @@ class ReferenceTests(unittest.TestCase):
                        f"+++ b/{name}\n@@ -1 +1 @@\n-x\n+y\n" for name in ("big.cpp", "other.cpp"))
         patch = "@@ -1 +1 @@\n-x\n+y"
         whole = "[not shown: the whole change is in related/9-rest.diff]"
+        other = review.file_diff("other.cpp", patch)
         error = urllib.error.HTTPError("u", 406, "Not Acceptable", Message(), None)
         for reply, limit, big, rest, partial in (
-                (diff.encode(), 99, patch, "", ["logo.png"]),
-                (diff.encode(), 0, whole, review.file_diff("big.cpp", patch),
+                (diff.encode(), 99, patch, other, ["logo.png"]),
+                (diff.encode(), 0, whole, review.file_diff("big.cpp", patch) + f"\n{other}",
                  ["logo.png", "big.cpp"]),
-                (error, 99, "[not shown]", "", ["big.cpp", "logo.png"])):
+                (error, 99, "[not shown]", review.file_diff("other.cpp", "[not shown]"),
+                 ["big.cpp", "logo.png"])):
             with self.subTest(limit=limit, partial=partial), \
                     mock.patch.object(review, "request", side_effect=[files, reply]), \
                     mock.patch.object(review, "RELATED_DIFF_LIMIT", limit), \
                     mock.patch("builtins.print"):
-                text, others, cut = review.related_diff(row)
+                text, *found = review.related_diff(row)
                 self.assertIn(review.file_diff("big.cpp", big), text)
                 self.assertNotIn("other.cpp", text)
-                self.assertEqual((others, cut), (rest, partial))
+                self.assertEqual(found, [rest, partial, 1])
         error.close()
 
     def test_a_related_diff_of_a_full_page_says_files_may_be_missing(self):

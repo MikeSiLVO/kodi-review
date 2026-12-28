@@ -120,6 +120,7 @@ RELATED_PAGES = 5
 RELATED_LIMIT = 10
 RELATED_NAMES = 5
 RELATED_DIFF_LIMIT = 20_000
+PR_NAMED = re.compile(r"(?:\bPR |/pull/)(\d{3,6})\b")
 CARRIED_COMMITS = 50
 TARGET_COMMITS = 50
 TARGET_DIFF_LIMIT = 40_000
@@ -931,20 +932,21 @@ def cmd_related():
     ours = {path for _, _, path in diff_sections(diff)}
     (RUN_DIR / OPEN_PRS_LIST).write_text(
         open_pr_lines(recent_open_prs(), facts["number"], facts["target"]))
-    rows = related_prs(facts["number"], facts["author"], ours)
+    rows = related_prs(facts["number"], facts["author"], ours, prs_named_before())
     if not rows:
         return
-    lines = ["Open pull requests that change files this one changes, or by the same author. "
-             "`related/<number>.diff` holds their changes to those files, or all of them for the "
-             "author's own. Each file in it opens with a `diff --git` line. `not shown in full` "
-             "names the first few files it cuts or leaves out; `related/<number>-rest.diff` has "
-             "their whole changes.\n"]
+    lines = ["Open pull requests that change files this one changes, by the same author, or named "
+             "by your last review. `related/<number>.diff` holds their changes to those files, or "
+             "all of them for the author's own. Each file in it opens with a `diff --git` line. "
+             "`not shown in full` names the first few files it cuts or leaves out; "
+             "`related/<number>-rest.diff` has their whole changes, and those to the pull "
+             "request's other files.\n"]
     for row in rows:
         try:
-            text, rest, partial = related_diff(row)
+            text, rest, partial, others = related_diff(row)
         except OSError:
-            text, rest, partial = "", "", ["every file"]
-        lines.append(related_line(row, partial))
+            text, rest, partial, others = "", "", ["every file"], 0
+        lines.append(related_line(row, partial, others))
         for name, part in ((f"{row['number']}.diff", text), (rest_name(row), rest)):
             if part:
                 dest = RUN_DIR / "related" / name
@@ -1075,14 +1077,15 @@ def patch_id(diff):
     return out[0] if out else ""
 
 
-def related_line(row, partial):
+def related_line(row, partial, others=0):
     """Return a related PR's related.md line, naming a few shared files and a few not in full."""
     login = row["author"] + (TEAM_LABEL if row["team"] else "")
     kind = ", same author" if row["same"] else ""
     draft = ", draft" if row["draft"] else ""
     shared = f"; same files: {first_names(row['shared'])}" if row["shared"] else ""
     cut = f"; not shown in full: {first_names(partial)}" if partial else ""
-    return f"- #{row['number']} {row['title']}, by {login}{kind}{draft}{shared}{cut}"
+    more = f"; {plural(others, 'other file')} in related/{rest_name(row)}" if others else ""
+    return f"- #{row['number']} {row['title']}, by {login}{kind}{draft}{shared}{cut}{more}"
 
 
 def first_names(names):
@@ -1091,8 +1094,17 @@ def first_names(names):
     return ", ".join(names[:RELATED_NAMES]) + (f" and {more} more" if more > 0 else "")
 
 
-def related_prs(number, author, ours):
-    """Return recently updated open PRs sharing files or the author with this one, closest first."""
+def prs_named_before():
+    """Return the numbers of the PRs the bot's last review names."""
+    try:
+        said = (RUN_DIR / "last-review.md").read_text()
+    except FileNotFoundError:
+        return set()
+    return {int(number) for number in PR_NAMED.findall(said)}
+
+
+def related_prs(number, author, ours, named):
+    """Return recently updated open PRs named before, sharing files or the author, in that order."""
     writers = team_people()
     found = []
     for pr in recent_open_prs():
@@ -1100,14 +1112,15 @@ def related_prs(number, author, ours):
             continue
         shared = sorted(ours & {f["path"] for f in pr["files"]["nodes"]})
         login = (pr["author"] or {}).get("login", "ghost")
-        if not shared and login != author:
+        if not shared and login != author and pr["number"] not in named:
             continue
         team = pr.get("authorAssociation") in ("MEMBER", "OWNER") or login in writers
         found.append({"number": pr["number"], "title": pr["title"], "author": login,
                       "team": team, "same": login == author, "draft": pr["isDraft"],
                       "shared": shared})
-    found.sort(key=lambda r: (not (r["shared"] and r["same"]), -len(r["shared"]), -r["number"]))
-    return found[:RELATED_LIMIT]
+    found.sort(key=lambda r: (r["number"] not in named, -len(r["shared"]), not r["same"],
+                              -r["number"]))
+    return found[:RELATED_LIMIT + sum(r["number"] in named for r in found)]
 
 
 def open_pr_lines(prs, number, target):
@@ -1173,16 +1186,18 @@ def whole_patches(repo, number, names):
 
 
 def related_diff(row):
-    """Return a related PR's diff, whole changes it cuts, and names of files not shown in full."""
+    """Return a related PR's diff, the rest of its changes, files not in full and others' count."""
     files = request("GET", f"/repos/{UPSTREAM}/pulls/{row['number']}/files?per_page=100")
-    wanted = [f for f in files if row["same"] or f["filename"] in row["shared"]]
-    patches = {f["filename"]: f.get("patch") or "" for f in wanted}
-    large = {f["filename"] for f in wanted if f.get("changes") and not f.get("patch")}
+    patches = {f["filename"]: f.get("patch") or "" for f in files}
+    large = {f["filename"] for f in files if f.get("changes") and not f.get("patch")}
     patches |= whole_patches(UPSTREAM, row["number"], large)
+    wanted = {name for name in patches if row["same"] or name in row["shared"]}
+    others = [file_diff(name, patch or "[not shown]")
+              for name, patch in patches.items() if name not in wanted]
     partial = ["any file past its first 100"] if len(files) == 100 else []
     parts, rest, room = [], [], RELATED_DIFF_LIMIT
     whole = f": the whole change is in related/{rest_name(row)}"
-    for name in sorted(patches, key=lambda n: (n not in row["shared"], len(patches[n]))):
+    for name in sorted(wanted, key=lambda n: (n not in row["shared"], len(patches[n]), n)):
         patch = patches[name]
         shown = fitting(patch, room, whole)
         room -= len(patch)
@@ -1190,7 +1205,7 @@ def related_diff(row):
             partial.append(name)
             rest += [file_diff(name, patch)] if patch else []
         parts.append(file_diff(name, shown))
-    return "\n".join(parts), "\n".join(rest), partial
+    return "\n".join(parts), "\n".join(rest + others), partial, len(others)
 
 
 def cmd_target():
@@ -2330,7 +2345,7 @@ def cmd_team():
     number = int(os.environ["UPSTREAM_PR"])
     author, people, paths = pr_people(number)
     if REPO not in ADDON_REPOS:
-        people |= {row["author"] for row in related_prs(number, author, paths)}
+        people |= {row["author"] for row in related_prs(number, author, paths, set())}
     # asked one by one, the collaborator list hides private org members from the App
     found = [p for p in sorted(people - BUILD_LOGINS) if repo_access(p) in CAN_ASK]
     Path(os.environ["TEAM_FILE"]).write_text(json.dumps(found) + "\n")

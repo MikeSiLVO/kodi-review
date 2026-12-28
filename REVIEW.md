@@ -49,9 +49,10 @@ These files in `.kodi-review-run/` were prepared for you:
   you write, that Kodi 22 can take the change as it is: make it only with the `Merges` line,
   and when you write about taking the change without that line, name the files that conflict or
   were not checked. None of these lines says how one commit picked alone merges.
-- `related.md`: other open pull requests that change the same files, or by the same author, each
-  with its author's login, marked `(team)` for a team member, and with their changes in
-  `related/<number>.diff`. "Other open pull requests" under "Where to look" says when to open one.
+- `related.md`: other open pull requests that change the same files, are by the same author, or
+  were named by your last review, each with its author's login, marked `(team)` for a team member,
+  and with their changes in `related/<number>.diff`. "Other open pull requests" under "Where to
+  look" says when to open one.
 - `target.diff`: only when the target branch changed files of this change after this branch left it.
   First the commits there that did, newest first, each with its hash, date, subject and those files,
   then all they changed in those files, as one diff. Neither the checkout nor `full.diff` has these
@@ -312,8 +313,11 @@ diff marks each with `[cut here` or `[not shown`. When the mark names `related/<
 that file holds the marked file's whole change: search it for the names that decide whether the two
 meet, before you clear the break or leave it open. Without that name in the mark the part not shown
 is not available: never conclude that the two do not meet in such a file, and a break that depends
-on the part not shown leaves at the `unproven` exit. Where merging both as they stand
-would break the build or behavior, that is a finding at the line in this change where the two
+on the part not shown leaves at the `unproven` exit. When a line of `related.md` counts `other
+files` in a `-rest.diff`, that file also holds the other pull request's changes to files this
+change does not touch. When the break depends on a function, class or constant that its diff uses
+and neither that diff nor the tree defines, search that file for it. Where merging both as they
+stand would break the build or behavior, that is a finding at the line in this change where the two
 meet, naming the other pull request, at the severity it would have with both merged. This is an
 exception to judging against the merge base, and the other pull request's code counts as a real
 caller. A merge conflict alone is not a finding. Ids are the one exception to both pull requests
