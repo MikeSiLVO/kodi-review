@@ -663,8 +663,15 @@ REVIEW_END = re.compile(rf"(?={re.escape(STANDING_HEAD)}|{FOOTER_START})")
 PENDING_LAYOUT = re.compile(
     rf"^### {UNREAD_VERDICT}( · [^\n]+)?{re.escape(WAITING_LEAD)}([^\n]+)\n\n"
     rf"<details><summary>{LAST_REVIEW}(?:: ([^\n]+))?</summary>\n\n(.*?)\n\n</details>\n"
-    + REVIEW_END.pattern, re.M | re.S)
+    r"(\n\*\*Outside this pull request:\*\* .*?\n)?" + REVIEW_END.pattern, re.M | re.S)
+QUESTIONS_START = f"\n\n<details><summary>{QUESTIONS_TITLE}"
+OUTSIDE_PART = re.compile(r"\n(\n\*\*Outside this pull request:\*\* .*?)"
+                          rf"(?={re.escape(QUESTIONS_START)}|\Z)", re.S)
 FOLDED_BUILDS = re.compile(r"\n\n(\*\*Test builds:\*\* .*(?:\n  - .*)*)\Z")
+BUILDS_LEAD = "\n\n> [!WARNING]\n> **Test builds failing**"
+# the commit and the job links, which nest one level of parentheses
+BUILDS_BOX = re.compile(re.escape(BUILDS_LEAD) + r"((?: at \[[^\]\n]+\]\([^)\s]+\))?"
+                        r"(?: \((?:[^()\n]|\([^()\n]*\))*\))?)(?:\. (.+))?\n((?:> - .*\n)*)")
 OWN_ASK = ("I've already reviewed this pull request, so its author can't ask for another review. "
            "New code gets one on its own, and a reviewer with write access can start it sooner.")
 WAITING_NOTE = re.compile(r"<!-- kodi-review refused (limit|queued) until=(\S+) -->")
@@ -2090,7 +2097,8 @@ def build_status(pr):
         states[status["context"]] = (status["state"], status.get("target_url"))
     builds = {BUILD_NAMES.get(name) or name: value for name, value in states.items()
               if not NOT_BUILDS.fullmatch(name)}
-    status = {"count": len(builds),
+    status = {"head": head,
+              "count": len(builds),
               "failing": sorted(n for n, (s, _) in builds.items() if s in FAILED),
               "pending": sorted(n for n, (s, _) in builds.items() if s == "pending"),
               "unstarted": [] if JENKINS in builds or jenkins_skips() else [JENKINS],
@@ -2950,17 +2958,18 @@ def tier_line(result, status):
 
 
 def builds_line(builds):
-    """Format the Test builds line, failing ones with causes, pending ones linked; empty if none."""
-    links = builds.get("links") or {}
+    """Format the Test builds line: state, commit, unfinished or failing jobs, causes; or empty."""
+    links, head = builds.get("links") or {}, builds.get("head") or ""
+    at = f" at [`{head[:7]}`](https://github.com/{UPSTREAM}/commit/{head})" if head else ""
     if builds.get("failing"):
         causes = "".join(f"\n  - {cause_text(cause)}" for cause in builds.get("causes") or [])
-        return f"**Test builds:** failing ({linked_builds(builds['failing'], links)}){causes}"
+        return f"**Test builds:** failing{at} ({linked_builds(builds['failing'], links)}){causes}"
     if builds.get("pending"):
-        return f"**Test builds:** pending ({linked_builds(builds['pending'], links)})"
+        return f"**Test builds:** pending{at} ({linked_builds(builds['pending'], links)})"
     if names := builds.get("unstarted"):
         cancelled = CANCELLED if any(name in links for name in names) else ""
-        return f"**Test builds:** {NOT_STARTED}{cancelled} ({linked_builds(names, links)})"
-    return "**Test builds:** passing" if builds.get("count") else ""
+        return f"**Test builds:** {NOT_STARTED}{at}{cancelled} ({linked_builds(names, links)})"
+    return f"**Test builds:** passing{at}" if builds.get("count") else ""
 
 
 def builds_blocking(builds):
@@ -4365,14 +4374,16 @@ def unchanged_own_mark(reviewed, left):
 
 
 def skip_held(summaries, wait):
-    """Skip held push's review, show its start unless noted, ask relay to hurry if fixes claimed."""
-    text = (finished_summary(summaries) or {"body": ""})["body"]
+    """Skip held push's review, show its start and builds, ask relay to hurry if fixes claimed."""
+    body = (finished_summary(summaries) or {"body": ""})["body"]
+    box = WAITING_BOX.search(body)
     # the summary's own box may be what names a time set before the push
+    text = box[1] if box else ""
     if wait != "true":
-        heading = VERDICT_HEADING.search(text)
+        heading = VERDICT_HEADING.search(body)
         text = wait_text(wait, asks=not room_at(limited_reviews(summaries)),
                          claims=REPO not in ADDON_REPOS and bool(heading and heading[2]))
-        show_wait(summaries, text)
+    show_wait(summaries, text)
     if CLAIMED_START in text:
         cmd_start_claimed()
     skip_run(DRAFT_STATE if wait == "draft" else "The review starts once the pushes settle.")
@@ -4389,12 +4400,25 @@ def skip_limited(summaries, hold, checks=()):
 
 
 def show_wait(summaries, text, checks=()):
-    """Show in the newest finished summary when a held review starts, or cut it, and last check."""
+    """Show held review's start, or cut it, new builds and last check in newest finished summary."""
     summary = finished_summary(summaries)
     if not summary:
         return
-    body = with_waiting(summary["body"], text)
+    body = with_new_builds(with_waiting(summary["body"], text))
     edit_summary(summary, refreshed_addon(body, check_facts(checks[-1])) if checks else body)
+
+
+def with_new_builds(body):
+    """Return a waiting summary whose Test builds line starts over for the newest commit."""
+    line, marker = BUILDS_LINE.search(body), MARKER.match(body)
+    if not line or not marker or not WAITING_BOX.search(body):
+        return body
+    head = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["head"]["sha"]
+    if head in line[0] or head == marker[1]:
+        return body
+    state = "unstarted" if NOT_STARTED in line[0] else "pending"
+    return with_status_line(body, BUILDS_LINE, AFTER_BUILDS,
+                            builds_line({"head": head, state: [JENKINS]}))
 
 
 def wait_text(wait, asks=True, claims=False):
@@ -6544,8 +6568,10 @@ def refreshed_tier(body, pr, reviews, by_team=False):
 
 
 def refreshed_builds(body, builds):
-    """Return the summary with its Test builds line and builds wait refreshed."""
+    """Return the summary with its Test builds line refreshed, its builds wait too if current."""
     body = with_status_line(body, BUILDS_LINE, AFTER_BUILDS, builds_line(builds))
+    if WAITING_BOX.search(body):
+        return body
     return with_waits(body, {BUILDS_WAIT: builds_blocking(builds)})
 
 
@@ -6630,12 +6656,14 @@ def edit_summary(summary, body):
 
 
 def posted_layout(body):
-    """Return a summary as posted: links full, pending review folded, breaks and asks boxed."""
+    """Return a summary as posted: links full, waiting review folded, breaks, builds, asks boxed."""
     # a short link leads nowhere in GitHub's notification mails
     body = SHORT_LINK.sub(lambda _: f"https://github.com/{REPO}/pull/{os.environ['FORK_PR']}", body)
     if not VERDICT_HEADING.search(body):
         return body
     body, boxes = cut_breaks(body)
+    body, builds = cut_builds(body)
+    boxes += builds
     asks = [f"**{title}.** {line[1]}\n" for pattern, _, _, title in ASKS
             if (line := pattern.search(body))]
     for pattern, after, *_ in ASKS:
@@ -6675,34 +6703,66 @@ def with_breaks(body):
                             ask and f"**Breaking change:** {ask}")
 
 
+def cut_builds(body):
+    """Cut a failing Test builds line from a summary; return the summary and the yellow box."""
+    if not FAILING_BUILDS.search(body) or not (found := BUILDS_LINE.search(body)):
+        return body, ""
+    line, *causes = found[0].replace("\n  - ", "\n- ").splitlines()
+    where = line.removeprefix("- **Test builds:** failing")
+    one = f". {causes.pop()[2:]}" if len(causes) == 1 else ""
+    return (with_status_line(body, BUILDS_LINE, AFTER_BUILDS, ""),
+            f"{BUILDS_LEAD}{where}{one}\n" + "".join(f"> {cause}\n" for cause in causes))
+
+
+def with_builds(body):
+    """Return a posted summary with its yellow box put back as the Test builds line."""
+    if not (box := BUILDS_BOX.search(body)):
+        return body
+    where, one, many = box.groups()
+    causes = [one] if one else [cause.removeprefix("> - ") for cause in many.splitlines()]
+    body = f"{body[:box.start()]}{body[box.end():]}"
+    return with_status_line(body, BUILDS_LINE, AFTER_BUILDS,
+                            "\n  - ".join([f"**Test builds:** failing{where}", *causes]))
+
+
 def pending_layout(body):
-    """Return a summary with a waiting box headed as pending, its review and builds in a fold."""
+    """Return a waiting summary headed as pending, its review folded but for outside problems."""
     box, title = WAITING_BOX.search(body), VERDICT_HEADING.search(body)
-    builds = BUILDS_LINE.search(body)
-    rest = with_status_line(with_waiting(body, ""), BUILDS_LINE, AFTER_BUILDS, "")
+    rest = with_waiting(body, "")
     if not box or not title or not (end := REVIEW_END.search(rest, title.end())):
         return body
     review = rest[title.end():end.start()].strip("\n")
-    if builds:
-        review += "\n\n" + builds[0].strip().removeprefix("- ")
+    outside = ""
+    if found := OUTSIDE_PART.search(review):
+        outside = f"{found[1]}\n"
+        review = f"{review[:found.start()]}{review[found.end():]}"
     verdict = "" if title[1] == UNREAD_VERDICT else f": {title[1]}"
     count = title[0].removeprefix(f"### {title[1]}")
     return (f"{rest[:title.start()]}### {UNREAD_VERDICT}{count}{WAITING_LEAD}{box[1]}\n\n"
-            f"{closed_fold(LAST_REVIEW + verdict, review)}\n{rest[end.start():]}")
+            f"{closed_fold(LAST_REVIEW + verdict, review)}\n{outside}{rest[end.start():]}")
+
+
+def with_outside(review, outside):
+    """Return an unfolded review with its outside problems put back ahead of its questions."""
+    if not outside:
+        return review
+    spot = review.rfind(QUESTIONS_START)
+    spot = len(review) if spot < 0 else spot
+    return f"{review[:spot]}\n{outside[:-1]}{review[spot:]}"
 
 
 def plain_layout(body):
     """Return a posted summary unfolded: wait under its verdict, boxes as lines, links short."""
-    body = with_breaks(FULL_LINK.sub("", body))
+    body = with_builds(with_breaks(FULL_LINK.sub("", body)))
     if box := ASKS_BOX.search(body):
         body = ASKS_BOX.sub("", body)
         for text, (pattern, after, name, _) in zip(box.groups(), ASKS, strict=True):
             body = with_status_line(body, pattern, after, f"**{name}:** {text}" if text else "")
     if not (found := PENDING_LAYOUT.search(body)):
         return body
-    count, box, verdict, review = found.groups()
+    count, box, verdict, review, outside = found.groups()
     builds = FOLDED_BUILDS.search(review)
-    review = review[:builds.start()] if builds else review
+    review = with_outside(review[:builds.start()] if builds else review, outside)
     body = (f"{body[:found.start()]}### {verdict or UNREAD_VERDICT}{count or ''}\n{review}\n"
             f"{body[found.end():]}")
     if builds:
@@ -6890,13 +6950,7 @@ def cmd_refresh():
     body = refreshed_next(refreshed_carried(body), approval_count(reviews))
     if description_edited(pr):
         body = with_status_line(body, DESCRIPTION_LINE, AFTER_DESCRIPTION, DESCRIPTION_TEXT)
-    if (marker := MARKER.match(old)) and marker[1] == pr["head"]["sha"]:
-        builds = build_status(pr)
-        builds["causes"] = with_names(builds.get("causes") or [], names_given(old))
-        body = refreshed_builds(body, builds)
-        if not FAILING_BUILDS.search(old):
-            write_explain_inputs(pr["head"]["sha"], builds)
-            write_unnamed(pr["head"]["sha"], builds)
+    body = with_head_builds(body, old, pr)
     if pr.get("draft") and WAITING_BOX.search(body):
         body = with_waiting(body, wait_text("draft"))
     body = with_layout(body)
@@ -6904,6 +6958,20 @@ def cmd_refresh():
         print("The summary already fits the pull request.")
         return
     edit_summary(summary, body)
+
+
+def with_head_builds(body, old, pr):
+    """Return summary with the head's builds; write model files on a reviewed head's new failure."""
+    head = pr["head"]["sha"]
+    reviewed = (marker := MARKER.match(old)) and marker[1] == head
+    if not reviewed and not (BUILDS_LINE.search(old) and WAITING_BOX.search(old)):
+        return body
+    builds = build_status(pr)
+    builds["causes"] = with_names(builds.get("causes") or [], names_given(old))
+    if reviewed and not FAILING_BUILDS.search(old):
+        write_explain_inputs(head, builds)
+        write_unnamed(head, builds)
+    return refreshed_builds(body, builds)
 
 
 def description_edited(pr):

@@ -856,6 +856,31 @@ test("a summary's edit changes the builds it waits on only when the head or the 
     assert.deepEqual(rows(), [old]);
   });
 
+test("a waiting summary's builds are watched for the commit its line or yellow box names",
+  async () => {
+    const db = store();
+    const [old, head] = ["a".repeat(40), "b".repeat(40)];
+    const at = `at [\`${head.slice(0, 7)}\`](https://github.com/xbmc/xbmc/commit/${head})`;
+    const job = "([Jenkins](https://jenkins.kodi.tv/job/PR-8/2/))";
+    const summary = (builds) => `<!-- kodi-review sha=${old} -->\n### Review pending\n\n${builds}\n`;
+    const rows = () => db.sqlite.prepare("SELECT builds_sha AS sha, builds_url AS url "
+      + "FROM threads WHERE builds_sha IS NOT NULL").all().map((r) => [r.sha, r.url]);
+    let from = summary("");
+    storePull(db, 8);
+    for (const [builds, expected] of [
+      [`- **Test builds:** pending ${at} (Jenkins)`, [[head, null]]],
+      [`> [!WARNING]\n> **Test builds failing** ${at} ${job}. [TVOS](https://x/1/): broke`,
+        [[head, "https://jenkins.kodi.tv/job/PR-8/2/"]]],
+      [`> [!WARNING]\n> **Test builds failing** ${job}\n> - [TVOS](https://x/1/)`,
+        [[old, "https://jenkins.kodi.tv/job/PR-8/2/"]]],
+      [`- **Test builds:** passing ${at}`, []]]) {
+      await track("issue_comment", { ...botNote(summary(builds)), action: "edited",
+        changes: { body: { from } } }, REPOS, db);
+      from = summary(builds);
+      assert.deepEqual(rows(), expected, builds);
+    }
+  });
+
 test("a backport keeps its summary's master PRs; their reviews, replies or close refresh it",
   async (t) => {
     t.mock.method(console, "log", () => {});

@@ -36,8 +36,9 @@ const LAYOUT = /<!-- kodi-review layout=(\d+) -->/;
 const TIER_NEEDS = /^- \*\*Tier:\*\* .*\n((?: {2}- .*\n)*)/m;
 const NAMED_DAY = new RegExp("\\b(?:January|February|March|April|May|June|July|August|September"
   + "|October|November|December) \\d{1,2}\\b", "g");
-const SHOWN_BUILDS =
-  /^- \*\*Test builds:\*\* (pending|not started|failing)[^\n]*?(?:\[Jenkins\]\((\S+?)\)[^\n]*)?$/m;
+const SHOWN_BUILDS = new RegExp("^(?:- \\*\\*Test builds:\\*\\*|> \\*\\*Test builds) "
+  + "(?<state>pending|not started|failing)(?:\\*\\*)?(?: at \\[[^\\]\\n]*\\]\\(\\S*?/commit/"
+  + "(?<commit>[0-9a-f]{40})\\))?[^\\n]*?(?:\\[Jenkins\\]\\((?<url>\\S+?)\\)[^\\n]*)?$", "m");
 const BUILDS_UNFINISHED = new Set(["PENDING", "EXPECTED"]);
 const NOT_BUILDS = /^(?:CodeRabbit|Mergeable|rules|CodeQL|prune|Analyze \(.+\))$/;
 const RULE_ACTIONS = new Set(["labeled", "unlabeled", "milestoned", "demilestoned"]);
@@ -632,9 +633,11 @@ function buildsRows(payload, repo, db, sha, fresh) {
   const before = SHOWN_BUILDS.exec(payload.changes?.body?.from || "");
   if (!fresh && shown?.[0] === before?.[0]) return [];
   const { number } = payload.issue;
-  const ended = shown?.[1] === "pending" ? null : shown?.[2] ?? null;
-  return [shown ? setThread(db, repo, number, { builds_sha: sha, builds_url: ended })
-    : dropBuilds(db, repo, number)];
+  if (!shown) return [dropBuilds(db, repo, number)];
+  const { state, commit, url } = shown.groups;
+  // a waiting summary shows the builds of a commit no review has read yet
+  return [setThread(db, repo, number, { builds_sha: commit ?? sha,
+    builds_url: state === "pending" ? null : url ?? null })];
 }
 
 /** Track summary, masters, layout, tier day, limit, builds; end wait, closes; set backports due. */

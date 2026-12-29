@@ -511,8 +511,8 @@ class LabelTests(unittest.TestCase):
         statuses = {"statuses": [{"context": "default", "state": "pending", "target_url": "u"}]}
         with mock.patch.object(review, "request", side_effect=[runs, statuses]):
             self.assertEqual(review.build_status({"head": {"sha": "a"}}), {
-                "count": 2, "failing": ["WIN-64"], "pending": ["Jenkins"], "unstarted": [],
-                "links": {"Jenkins": "u"}})
+                "head": "a", "count": 2, "failing": ["WIN-64"], "pending": ["Jenkins"],
+                "unstarted": [], "links": {"Jenkins": "u"}})
 
     def test_jenkins_not_reported_is_unstarted(self):
         """Jenkins missing from the statuses is not started, with or without other checks."""
@@ -554,10 +554,11 @@ class LabelTests(unittest.TestCase):
                 mock.patch.object(review, "changed_files", return_value=[]), \
                 mock.patch.object(review, "failure_causes", return_value=None):
             status = review.build_status({"head": {"sha": "a"}})
-        self.assertEqual(status, {"count": 1, "failing": [], "pending": [],
+        self.assertEqual(status, {"head": "a", "count": 1, "failing": [], "pending": [],
                                   "unstarted": ["Jenkins"], "links": {"Jenkins": "u"}})
         self.assertEqual(review.builds_line(status),
-                         "**Test builds:** not started, cancelled in the queue ([Jenkins](u))")
+                         "**Test builds:** not started at [`a`](https://github.com/xbmc/xbmc/"
+                         "commit/a), cancelled in the queue ([Jenkins](u))")
         self.assertTrue(review.builds_blocking(status))
 
     def test_review_builds_drop_excerpts(self):
@@ -5926,32 +5927,33 @@ class FollowUpTests(unittest.TestCase):
             said.assert_not_called()
 
     def test_a_waiting_summary_folds_its_review_and_unfolds_unchanged(self):
-        """Pending keeps the problem count and status lines; review and builds return as posted."""
+        """Pending keeps count, status lines and outside problems; the review returns as posted."""
         old = f"<!-- kodi-review sha={'a' * 40} -->\n"
         # reads like a status line
         fold = review.closed_fold("Couldn't confirm (1)", "- **Next, then stop:** is it kept?")
-        builds = ("- **Test builds:** failing\n  - [Linux](u1): a.cpp: no member\n"
-                  "  - [Android](u2)\n")
+        outside = f"\n\n{review.OUTSIDE_LEAD}\n\n{review.closed_fold('1 moderate', '- **Old.**')}"
+        builds = "- **Test builds:** pending (Jenkins)\n"
         stands = "- **Reviews:** approved by dev\n{}- **Labels:** missing tier\n"
-        for footer, (verdict, count, line, status) in itertools.product(FOOTERS, (
+        for footer, (verdict, count, line, status), aside in itertools.product(FOOTERS, (
                 ("Ready to merge once the builds pass", "", builds, stands),
                 ("Needs more work", " · 2 problems (1 Serious, 1 Minor)", builds, "{}"),
                 ("Merge after small fixes", " · 1 problem (Minor)", "", stands),
-                (review.UNREAD_VERDICT, "", "", "{}"))):
+                (review.UNREAD_VERDICT, "", "", "{}")), ("", outside)):
             footer += "\n\n<!-- kodi-review layout=1 -->"
-            text = f"It leaks.\n\n**Next:** The author frees it.\n\n{fold}"
+            text = f"It leaks.\n\n**Next:** The author frees it.{aside}\n\n{fold}"
             head = review.STANDING_HEAD if line or status != "{}" else ""
             plain = f"{old}### {verdict}{count}\n{text}\n{head}{status.format(line)}{footer}"
             boxed = review.with_waiting(plain, review.wait_text("draft"))
             shown = review.pending_layout(boxed)
-            top, _, below = shown.partition("</details>\n\n</details>" if not line
-                                            else "[Android](u2)\n\n</details>")
+            top, _, below = shown.partition("</details>\n\n</details>")
             self.assertTrue(top.startswith(f"{old}### Review pending{count}\n\n> [!NOTE]\n> "
                                            f"{review.wait_text('draft')}\n\n<details><summary>"
                                            "Last review"), top)
             self.assertEqual(f"Last review: {verdict}</summary>\n\nIt leaks." in top,
                              verdict != review.UNREAD_VERDICT)
-            self.assertNotIn("Test builds", below)
+            self.assertIn(line, below)
+            self.assertNotIn(review.OUTSIDE_LEAD, top)
+            self.assertTrue(below.startswith(f"\n{aside[1:]}"), below)
             self.assertEqual("**Labels:**" in below, status != "{}")
             self.assertTrue(below.endswith(footer), below)
             self.assertEqual(review.plain_layout(shown), boxed)
@@ -5959,6 +5961,43 @@ class FollowUpTests(unittest.TestCase):
             self.assertEqual(review.plain_layout(plain), plain)
             said = [{"user": {"type": "Bot"}, "body": shown, "id": 1}]
             self.assertEqual(review.summary_comments(said=said)[0]["body"], boxed)
+
+    def test_failing_builds_sit_in_a_yellow_box_that_turns_back_into_their_line(self):
+        """One cause joins the box's sentence, more go in a list; a wait or not, it reads back."""
+        commit = f" at [`{'b' * 7}`](https://github.com/xbmc/xbmc/commit/{'b' * 40})"
+        cause = "[Linux](https://j/2), [Mac](https://j/3): `a.cpp`: no member. Rerun it"
+        for where, causes, box in (
+                (f"{commit} ([Jenkins](https://j/1), Build)", [cause], f". {cause}\n"),
+                (" ([Jenkins](https://j/1))", [cause, "[TVOS](https://j/4)"],
+                 f"\n> - {cause}\n> - [TVOS](https://j/4)\n"),
+                (commit, [], "\n")):
+            line = "".join([f"- **Test builds:** failing{where}\n",
+                            *(f"  - {text}\n" for text in causes)])
+            plain = (f"<!-- kodi-review sha={'a' * 40} -->\n### Needs more work\nIt leaks.\n"
+                     f"{review.STANDING_HEAD}- **Reviews:** approved by dev\n{line}"
+                     f"- **Labels:** missing tier\n{FOOTERS[0]}")
+            for body in (plain, review.with_waiting(plain, review.wait_text("draft"))):
+                shown = review.posted_layout(body)
+                self.assertIn(f"\n\n> [!WARNING]\n> **Test builds failing**{where}{box}\n", shown)
+                self.assertNotIn("**Test builds:**", shown)
+                self.assertEqual(review.plain_layout(shown), body)
+
+    def test_a_held_push_starts_its_builds_line_over(self):
+        """A new commit's builds are pending or not started; a reviewed one keeps its line."""
+        old, new = "a" * 40, "b" * 40
+        plain = (f"<!-- kodi-review sha={old} -->\n### Needs more work\nIt leaks.\n"
+                 f"{review.STANDING_HEAD}- **Test builds:** {{}}\n{FOOTERS[0]}")
+        said = f" at [`{new[:7]}`](https://github.com/xbmc/xbmc/commit/{new}) (Jenkins)"
+        for state, head, expected in (("passing", new, f"pending{said}"),
+                                      ("not started (Jenkins)", new, f"not started{said}"),
+                                      ("passing", old, "passing")):
+            with mock.patch.object(review, "request", return_value={"head": {"sha": head}}), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
+                waiting = review.with_waiting(plain.format(state), review.wait_text("draft"))
+                self.assertIn(f"- **Test builds:** {expected}\n", review.with_new_builds(waiting))
+        with mock.patch.object(review, "request") as request:
+            review.with_new_builds(plain.format("passing"))
+            request.assert_not_called()
 
     def test_a_held_push_shows_its_wait_under_the_verdict_once(self):
         """The wait sits in a box between verdict and text; the same wait again edits nothing."""
@@ -6423,9 +6462,10 @@ class FollowUpTests(unittest.TestCase):
                 self.assertEqual(started.call_count, says, (wait, repo))
                 text = shown.call_args.args[1]
                 self.assertEqual(review.CLAIMED_START in text, says, (wait, repo))
-                done["body"] += f"\n\n> [!NOTE]\n> {text}"
+                done["body"] = review.with_waiting(done["body"], text)
                 self.assertRaises(SystemExit, review.skip_held, [done], "true")
-            self.assertEqual((shown.call_count, started.call_count), (1, 2 * says), (wait, repo))
+                self.assertEqual(shown.call_args.args[1], text)
+            self.assertEqual(started.call_count, 2 * says, (wait, repo))
 
     def test_only_a_bare_fix_claim_counts_as_one(self):
         """A fix claim counts, unless it asks, declines, explains, keeps a part or points away."""
@@ -7711,6 +7751,8 @@ class RefreshTests(unittest.TestCase):
             comments = [{"id": 1, "body": boxed, "user": {"type": "Bot"}}]
             with mock.patch.object(review, "request", return_value=pr) as request, \
                     mock.patch.object(review, "paged", side_effect=[comments, []]), \
+                    mock.patch.object(review, "build_status", return_value={
+                        "count": 1, "pending": ["Jenkins"]}), \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 review.cmd_refresh()
             self.assertEqual([c.args[2]["body"] for c in request.call_args_list
@@ -7801,8 +7843,8 @@ class RefreshTests(unittest.TestCase):
                             {"name": "OSX-64", "link": "https://j/2", "log": "signing failed"}]})
             edited = next(c.args[2]["body"] for c in request.call_args_list
                           if c.args[0] == "PATCH")
-        self.assertIn("  - [OSX-64](https://j/2): not signed: `signing failed`\n"
-                      "  - [TVOS](https://j/3)\n", edited)
+        self.assertIn("> - [OSX-64](https://j/2): not signed: `signing failed`\n"
+                      "> - [TVOS](https://j/3)\n", edited)
 
     def named(self, *answers):
         """Run the check of a model's causes; return the names and the explain inputs' causes."""
@@ -7880,10 +7922,10 @@ class RefreshTests(unittest.TestCase):
                 (Path(tmp) / "named.json").write_text(json.dumps({"head": sha, "names": names}))
                 review.cmd_name_causes()
             self.assertEqual([c.args for c in request.call_args_list], [(
-                "PATCH", f"/repos/{review.REPO}/issues/comments/5", {"body": body.replace(
-                    "  - [OSX-64](https://j/2), [TVOS](https://j/3)\n",
-                    "  - [OSX-64](https://j/2): ask @\u200bme: `x`\n"
-                    "  - [TVOS](https://j/3)\n")})] if patched else [])
+                "PATCH", f"/repos/{review.REPO}/issues/comments/5", {"body": review.posted_layout(
+                    body.replace("  - [OSX-64](https://j/2), [TVOS](https://j/3)\n",
+                                 "  - [OSX-64](https://j/2): ask @\u200bme: `x`\n"
+                                 "  - [TVOS](https://j/3)\n"))})] if patched else [])
 
     def explain(self, result, head="a" * 40):
         """Run the explain post on a model result; return the POST calls."""
