@@ -29,7 +29,7 @@ on:
         type: boolean
         default: false
       comment:
-        description: "Comment that asked for the review, as issue/ID or review/ID; the findings to check, each as review/ID, in closed mode"
+        description: "Comment that asked for the review, as issue/ID or review/ID; the replies to answer or, in closed mode, the findings to check, each as review/ID"
         required: false
         type: string
       force:
@@ -101,6 +101,7 @@ jobs:
     outputs:
       reaction: ${{ steps.mark.outputs.path }}
       eyes: ${{ steps.asked.outputs.eyes }}
+      comment: ${{ steps.asked.outputs.comment }}
       explain: ${{ steps.refresh.outputs.explain }}
       unnamed: ${{ steps.refresh.outputs.unnamed }}
     steps:
@@ -642,11 +643,12 @@ jobs:
             open-prs.json
 
   review:
-    needs: team
+    needs: [trigger, team]
     if: >-
       ${{ !cancelled() && github.repository_owner == 'MikeSiLVO' && inputs.mode != 'help'
       && inputs.mode != 'status' && inputs.mode != 'skin' && inputs.mode != 'addon'
-      && inputs.mode != 'refuse' && inputs.mode != 'refresh' }}
+      && inputs.mode != 'refuse' && inputs.mode != 'refresh'
+      && (inputs.comment == '' && inputs.source != 'push' || needs.trigger.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -666,6 +668,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BOT: .kodi-review-bot
+      # of several replies, the ones the trigger job left for an answer
+      COMMENT: ${{ needs.trigger.outputs.comment || inputs.comment }}
     steps:
       - name: Find the commits to review
         id: refs
@@ -955,8 +959,7 @@ jobs:
             rules=REVIEW.md
             if [ -n "$ADDON_FOLDER" ]; then rules=ADDON.md; fi
             cat "$BOT/ANSWER.md" "$BOT/$rules" > "$RUNNER_TEMP/instructions.md"
-            echo "schema=$(jq -c . "$BOT/answer.json")" >> "$GITHUB_OUTPUT"
-            echo "task=Answer the question in question.md about" >> "$GITHUB_OUTPUT"
+            python3 "$BOT/review.py" answer-task >> "$GITHUB_OUTPUT"
           elif [ -z "$ADDON_FOLDER" ]; then
             python3 "$BOT/review.py" touches || echo "Touches unavailable"
             if [ -z "$REPLAY_SHA" ]; then
@@ -1015,24 +1018,6 @@ jobs:
             sudo timeout 300 apt-get install -y --no-install-recommends bubblewrap socat
           }
 
-      - name: Wait for the trigger check
-        if: inputs.comment != '' || inputs.source == 'push'
-        run: |
-          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs"
-          for _ in $(seq 120); do
-            # status can stick at in_progress after the job ends; conclusion is null until it ends
-            state=$(gh api "$jobs" --jq '.jobs[] | select(.name == "trigger") | .conclusion') \
-              || state=""
-            case "$state" in
-              success) exit 0 ;;
-              ""|null) ;;
-              *) echo "The trigger check did not pass: $state"; exit 1 ;;
-            esac
-            sleep 2
-          done
-          echo "The check did not finish in time"
-          exit 1
-
       - name: Review
         id: claude
         if: >-
@@ -1068,7 +1053,7 @@ jobs:
             --model ${{ env.MODEL }}
             --effort ${{ steps.prep.outputs.effort || env.EFFORT }}
             --thinking-display summarized
-            ${{ env.MODE == 'answer' && '--max-turns 200' || '' }}
+            ${{ steps.prep.outputs.turns && format('--max-turns {0}', steps.prep.outputs.turns) || '' }}
             --append-system-prompt-file ${{ runner.temp }}/instructions.md
             --permission-mode dontAsk
             --exclude-dynamic-system-prompt-sections

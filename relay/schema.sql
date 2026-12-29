@@ -44,6 +44,14 @@ CREATE TABLE IF NOT EXISTS closes (
   pr INTEGER NOT NULL,
   due TEXT NOT NULL
 );
+-- replies to findings that wait for the same person's others, to be answered in one run
+CREATE TABLE IF NOT EXISTS replies (
+  comment INTEGER PRIMARY KEY,
+  repo TEXT NOT NULL,
+  pr INTEGER NOT NULL,
+  login TEXT NOT NULL,
+  at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS backports (
   repo TEXT NOT NULL,
   pr INTEGER NOT NULL,

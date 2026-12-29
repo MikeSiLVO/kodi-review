@@ -527,6 +527,8 @@ SETTLED_REPLIES = {"accept": ACCEPTED_REPLY, "withdraw": WITHDRAWN_REPLY,
 REVIEW_DUE = "Code pushed since your last review is waiting for a review of its own."
 FINDING_ASK = "@{} if you can share what doesn't look right here, reply and I'll check it again."
 AUTHOR_ANSWERS = 5
+ANSWER_TURNS = 200
+NUMBERED_REPLY = re.compile(r"^(?=[ \t]*#+[ \t]*Reply\b)", re.M | re.I)
 ANSWERS_LEFT = {2: "<sub>I can answer 2 more replies here.</sub>",
                 1: "<sub>I can answer 1 more reply here.</sub>",
                 0: "> [!NOTE]\n> **That was my last answer in this thread.** My next review of new "
@@ -4107,6 +4109,14 @@ def asking_comment():
     return asker.groups()
 
 
+def asking_replies():
+    """Return the ids of the thread comments that started this run; exit 1 on a malformed one."""
+    asked = [ASKER.fullmatch(name) for name in os.environ.get("COMMENT", "").split()]
+    if not asked or not all(one and one[1] == "review" for one in asked):
+        sys.exit(f"Not thread comments: {os.environ.get('COMMENT')}")
+    return [int(one[2]) for one in asked if one]
+
+
 def fetch_comment(path):
     """Fetch the asking comment; skip the run when it has been deleted."""
     try:
@@ -4685,13 +4695,17 @@ def answered_finding(comment):
     if not parent:
         return None
     first = fetch_comment(f"/repos/{REPO}/pulls/comments/{parent}")
-    body = first.get("body") or ""
-    if (first.get("user") or {}).get("login") != BOT_LOGIN:
-        return None
-    return first if PRIOR_SEVERITY.match(body) or SETTLED.match(body) else None
+    return first if is_finding(first) else None
 
 
-def author_may_reply(comment):
+def is_finding(comment):
+    """Whether a review comment is a finding of the bot's, open or settled."""
+    body = comment.get("body") or ""
+    return ((comment.get("user") or {}).get("login") == BOT_LOGIN
+            and bool(PRIOR_SEVERITY.match(body) or SETTLED.match(body)))
+
+
+def author_may_reply(comment, said=()):
     """Whether the PR author replies to an open finding that has answers left."""
     parent = comment.get("in_reply_to_id")
     if not parent:
@@ -4700,9 +4714,10 @@ def author_may_reply(comment):
     pr = request("GET", path)
     if comment["user"]["login"] != pr["user"]["login"]:
         return False
-    thread = [c for c in paged(f"{path}/comments") if parent in (c["id"], c.get("in_reply_to_id"))]
-    said = {c["id"]: c for c in thread if (c.get("user") or {}).get("login") == BOT_LOGIN}
-    is_open = parent in said and PRIOR_SEVERITY.match(said[parent]["body"])
+    thread = [c for c in said or paged(f"{path}/comments")
+              if parent in (c["id"], c.get("in_reply_to_id"))]
+    own = {c["id"]: c for c in thread if (c.get("user") or {}).get("login") == BOT_LOGIN}
+    is_open = parent in own and PRIOR_SEVERITY.match(own[parent]["body"])
     return bool(is_open) and answers_left(thread) > 0
 
 
@@ -4813,33 +4828,67 @@ def check_format_recheck():
         skip_run(f"The commits of {head[:12]} are already checked against {target}.")
 
 
-def check_asks_here(comment, kind, mention, reply):
-    """Check the comment asks the bot on this PR, else skip; mark and skip a claim due a review."""
+def check_asks_here(comment, asks):
+    """Check the comment asks the bot something on this pull request, else skip the run."""
     pr_url = comment.get("issue_url") or comment.get("pull_request_url") or ""
-    if not (mention or reply) or not pr_url.endswith(f"/{os.environ['FORK_PR']}"):
+    if not asks or not pr_url.endswith(f"/{os.environ['FORK_PR']}"):
         skip_run("The comment does not ask the bot anything on this pull request.")
-    if not reply:
-        return
-    finding = answered_finding(comment) if kind == "review" else None
-    if not finding:
-        skip_run("The comment does not reply to a finding of the bot.")
-    if not PRIOR_SEVERITY.match(finding["body"]):
-        return
-    if says_fixed(comment.get("body") or "") and review_comes_soon(comment):
+
+
+def check_replies():
+    """Check which replies this run answers, mark them with eyes, hand ids on; skip run if none."""
+    said = {c["id"]: c for c in paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments")}
+    looks = [functools.cache(look) for look in (review_comes_soon, review_due, repo_access)]
+    wanted = []
+    for number in asking_replies():
+        if why := left_alone(said.get(number), said, *looks):
+            print(f"Reply {number} gets no answer from this run: {why}")
+        else:
+            wanted.append(number)
+    if not wanted:
+        skip_run("No reply is left to answer.")
+    mark_read(*({"kind": "review", "comment": number} for number in wanted))
+    write_output("comment", " ".join(f"review/{number}" for number in wanted))
+
+
+def left_alone(comment, said, soon, due, access):
+    """Why a run doesn't answer a reply, empty when it does; marks a claim a due review checks."""
+    if not comment:
+        return "it has been deleted."
+    # an edit that adds a mention gets a run of its own
+    if BOT_MENTION.search(spoken(comment["body"])):
+        return "it mentions the bot."
+    finding = said.get(comment.get("in_reply_to_id"))
+    if not finding or not is_finding(finding):
+        return "it is not under a finding of the bot."
+    login = (comment.get("user") or {}).get("login", "")
+    if PRIOR_SEVERITY.match(finding["body"]) and (
+            why := left_to_review(comment, login, finding, soon, due)):
+        return why
+    if always_runs(comment) or access(login) in CAN_ASK or author_may_reply(comment, said.values()):
+        return ""
+    return (f"{login} has {access(login)} access; that needs write access, or an open finding with "
+            "answers left on their own pull request.")
+
+
+def left_to_review(comment, login, finding, soon, due):
+    """Why a due review checks a claimed fix instead, marking the reply; empty when none does."""
+    if says_fixed(comment["body"]) and soon(login):
         mark_seen(comment, finding)
-        skip_run("The reply says an open finding is fixed; the review about to start checks it.")
-    if only_claims_fix(comment.get("body") or "") and review_due():
-        try_react({"kind": kind, "comment": comment["id"]})
-        skip_run("The reply says how an open finding was fixed; the review of the push checks it.")
+        return "it says the finding is fixed; the review about to start checks it."
+    if only_claims_fix(comment["body"]) and due():
+        try_react({"kind": "review", "comment": comment["id"]})
+        return "it says how the finding was fixed; the review of the push checks it."
+    return ""
 
 
-def review_comes_soon(comment):
+def review_comes_soon(login):
     """Whether a waiting review reads the author's reply soon; the last fix claimed starts it."""
     if REPO not in AUTO_REVIEW_REPOS or REPO in ADDON_REPOS:
         return False
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     author = pr["user"]["login"]
-    if comment["user"]["login"] != author:
+    if login != author:
         return False
     return tell_relay("replied", {"repo": REPO, "pr": pr["number"],
                                   "claimed": all_claimed(review_threads(), author)}) == "Soon"
@@ -5000,15 +5049,12 @@ def refuse_needless(comment, pr, summaries):
                f"No new code since my review of `{sha[:12]}`: {last['html_url']}")
 
 
-def refuse_access(comment, asked, again, reply):
-    """Refuse an ask without write access, name a waiting review; skip a reply, bar an author's."""
+def refuse_access(comment, asked, again):
+    """Refuse an ask without write access and name a waiting review, bar an author's question."""
     login = (comment.get("user") or {}).get("login", "")
     access = repo_access(login)
     if access in CAN_ASK or asked == "answer" and author_may_reply(comment):
         return
-    if reply:
-        skip_run(f"{login} has {access} access; a reply needs write access to be answered, or an "
-                 "open finding with answers left on their own pull request.")
     print(f"{login} has {access} access.")
     needs = (f"`{asked} again` needs" if again
              else "Reviews need" if asked in ("review", "full") else "Questions need")
@@ -5018,7 +5064,7 @@ def refuse_access(comment, asked, again, reply):
            + (f"\n\n{waiting[1]}" if waiting else ""))
 
 
-def refuse_unneeded(comment, asked, reply):
+def refuse_unneeded(comment, asked):
     """Refuse a check the head already has, or an ask that needs write access the asker lacks."""
     again = asked in ("skin", "addon") and asks_again(comment.get("body") or "")
     if asked in ("skin", "addon") and not again:
@@ -5027,7 +5073,7 @@ def refuse_unneeded(comment, asked, reply):
     elif asked == "format":
         refuse_formatted()
     elif asked not in ("help", "status", "feedback") and not always_runs(comment):
-        refuse_access(comment, asked, again, reply)
+        refuse_access(comment, asked, again)
 
 
 def cmd_trigger():
@@ -5038,13 +5084,15 @@ def cmd_trigger():
     if os.environ.get("SOURCE") == "push":
         check_push()
         return
+    if os.environ.get("SOURCE") == "reply":
+        check_replies()
+        return
     kind, number = asking_comment()
     path = f"/repos/{REPO}/{'issues' if kind == 'issue' else 'pulls'}/comments/{number}"
     comment = fetch_comment(path)
     body = spoken(comment.get("body") or "")
     mention = BOT_MENTION.search(body)
-    reply = os.environ.get("SOURCE") == "reply"
-    check_asks_here(comment, kind, mention, reply)
+    check_asks_here(comment, mention)
     asked = asked_command(body, mention)
     mode = os.environ.get("MODE", "review")
     # the relay starts a full ask as a review run with the full input set
@@ -5054,7 +5102,7 @@ def cmd_trigger():
     if mode == "refuse":
         refuse_thread()
     refuse_repo(asked)
-    refuse_unneeded(comment, asked, reply)
+    refuse_unneeded(comment, asked)
     if mode == "refuse":
         sys.exit("Refused by the relay, but this run finds nothing to refuse.")
     if asked in ("review", "full") and os.environ.get("FORCE") != "1":
@@ -5079,18 +5127,46 @@ def review_due():
 
 
 def cmd_question():
-    """Write question and thread to question.md; ids, asker, answers left to question.json."""
-    kind, number = asking_comment()
-    if kind == "issue":
-        asked, thread = fetch_comment(f"/repos/{REPO}/issues/comments/{number}"), []
-        where, finding = "Asked in the main conversation, so leave withdraw and accept empty.", None
+    """Write each question with its thread to question.md; what posting needs to question.json."""
+    if os.environ.get("COMMENT", "").startswith("issue/"):
+        asked = fetch_comment(f"/repos/{REPO}/issues/comments/{asking_comment()[1]}")
+        where = "Asked in the main conversation, so leave withdraw and accept empty."
+        asks = [question_part("issue", [asked], [], where, None)]
     else:
-        asked = fetch_comment(f"/repos/{REPO}/pulls/comments/{number}")
-        thread = question_thread(asked)
-        where, finding = thread_question(asked, thread)
-    login = (asked.get("user") or {}).get("login", "ghost")
-    question = (asked.get("body") or "").strip()[:QUOTE_LIMIT]
+        asks = thread_asks()
+    texts = [text for text, _ in asks]
+    if len(texts) > 1:
+        # a comment in one thread could pass for the reply in another
+        texts = [f"# Reply {n}\n\n{NUMBERED_REPLY.sub('> ', text)}"
+                 for n, text in enumerate(texts, 1)]
     RUN_DIR.mkdir(exist_ok=True)
+    (RUN_DIR / "question.md").write_text("\n".join(texts))
+    (RUN_DIR / "question.json").write_text(json.dumps([row for _, row in asks]) + "\n")
+
+
+def thread_asks():
+    """Return text and data of each thread's questions as one; skip the run if all are deleted."""
+    numbers = asking_replies()
+    said = list(paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments"))
+    threads = {}
+    for asked in sorted((c for c in said if c["id"] in numbers), key=lambda c: c["id"]):
+        threads.setdefault(asked.get("in_reply_to_id") or asked["id"], []).append(asked)
+    if not threads:
+        skip_run("The comments that asked for this run have been deleted.")
+    due, asks = functools.cache(review_due), []
+    for top, asked in threads.items():
+        thread = sorted((c for c in said if top in (c["id"], c.get("in_reply_to_id"))),
+                        key=lambda c: c["created_at"])
+        asks.append(question_part("review", asked, thread,
+                                  *thread_question(asked[-1], thread, due)))
+    return asks
+
+
+def question_part(kind, comments, thread, where, finding):
+    """Return the text of a question asked in one or more comments, and the data to post by."""
+    asked = comments[-1]
+    login = (asked.get("user") or {}).get("login", "ghost")
+    question = "\n\n".join((c.get("body") or "").strip()[:QUOTE_LIMIT] for c in comments)
     outsider = login == load_facts().get("author") and login not in team_people()
     left = answers_left(thread) - 1 if outsider and finding and not always_runs(asked) else None
     if left == 0:
@@ -5098,20 +5174,12 @@ def cmd_question():
     who = f"{login}, the pull request's author without write access" if outsider else login
     heading = (f"Reply from {who}, not mentioning you" if os.environ.get("SOURCE") == "reply"
                else f"Comment from {who}, mentioning you")
-    (RUN_DIR / "question.md").write_text(f"{heading}:\n\n{question}\n\n{where}\n")
-    (RUN_DIR / "question.json").write_text(json.dumps(
-        {"kind": kind, "comment": int(number), "finding": finding, "asker": login,
-         "team": not outsider, "quote": first_words(question), "left": left}) + "\n")
+    return (f"{heading}:\n\n{question}\n\n{where}\n",
+            {"kind": kind, "comment": asked["id"], "finding": finding, "asker": login,
+             "team": not outsider, "quote": first_words(question), "left": left})
 
 
-def question_thread(asked):
-    """The thread a review comment was asked in, oldest first."""
-    top = asked.get("in_reply_to_id") or asked["id"]
-    return sorted((c for c in paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments")
-                   if top in (c["id"], c.get("in_reply_to_id"))), key=lambda c: c["created_at"])
-
-
-def thread_question(asked, thread):
+def thread_question(asked, thread, due):
     """Describe where a thread question was asked, with the thread; return its open finding."""
     finding = opening_finding(thread, asked)
     line = asked.get("line") or asked.get("original_line")
@@ -5119,9 +5187,26 @@ def thread_question(asked, thread):
              + ("Its first comment is your finding; withdraw or accept only that one."
                 if finding else settled_opening(thread[0] if thread else {}))
              + (f" Head is commit `{head_name()}`." if finding else "")
-             + (f" {REVIEW_DUE}" if finding and review_due() else "")
+             + (f" {REVIEW_DUE}" if finding and due() else "")
              + f"\n\nThe thread, oldest first:\n\n{thread_text(thread)}")
     return where, finding
+
+
+def cmd_answer_task():
+    """Print an answer run's schema, task and turn limit as job outputs, by its question count."""
+    count = len(json.loads((RUN_DIR / "question.json").read_text()))
+    schema = json.loads((Path(__file__).resolve().parent / "answer.json").read_text())
+    task = "Answer the question in question.md about"
+    if count > 1:
+        number = {"type": "integer", "minimum": 1, "maximum": count}
+        one = schema | {"required": ["question", *schema["required"]],
+                        "properties": {"question": number, **schema["properties"]}}
+        schema = {"type": "object", "additionalProperties": False, "required": ["answers"],
+                  "properties": {"answers": {"type": "array", "items": one,
+                                             "minItems": count, "maxItems": count}}}
+        task = f"Answer each of the {count} replies in question.md about"
+    text = json.dumps(schema, separators=(",", ":"), ensure_ascii=False)
+    print(f"schema={text}\ntask={task}\nturns={ANSWER_TURNS * count}")
 
 
 def settled_opening(first):
@@ -5237,12 +5322,17 @@ def try_react(asked, content="+1"):
         return None
 
 
-def mark_read(asked):
-    """Mark the asking comment with eyes, writing their path to the job's output for removal."""
-    eyes = try_react(asked, "eyes")
-    if eyes and (output := os.environ.get("GITHUB_OUTPUT")):
+def mark_read(*asked):
+    """Mark the asking comments with eyes, writing their paths to the job's output for removal."""
+    if eyes := " ".join(filter(None, (try_react(one, "eyes") for one in asked))):
+        write_output("eyes", eyes)
+
+
+def write_output(name, value):
+    """Write one line to the job's outputs, outside a job nowhere."""
+    if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a") as file:
-            file.write(f"eyes={eyes}\n")
+            file.write(f"{name}={value}\n")
 
 
 def acknowledge(asked, praise):
@@ -5275,17 +5365,43 @@ def post_settle(asked, pr, text):
         post_reply(asked, pr, text)
 
 
-def cmd_reply():
-    """Reply, react or stay quiet; preset text on settle; settle finding; exit 1 on a leak."""
-    asked = json.loads((RUN_DIR / "question.json").read_text())
+def given_answers(count):
+    """Return the run's answers in the order of its questions, {} for one it left out."""
     result = reply_result()
+    if count == 1 or result.get("withheld") is True:
+        return [result] * count
+    listed = result.get("answers")
+    given = {one.get("question"): one for one in listed if isinstance(one, dict)
+             } if isinstance(listed, list) else {}
+    return [given.get(n, {}) for n in range(1, count + 1)]
+
+
+def cmd_reply():
+    """Post the run's answers, each on its own; exit 1 on a leak or when none could be posted."""
+    asks = json.loads((RUN_DIR / "question.json").read_text())
+    leaked, failed = False, 0
+    for asked, result in zip(asks, given_answers(len(asks)), strict=True):
+        try:
+            leaked = post_answer(asked, result) or leaked
+        except urllib.error.URLError as err:
+            failed += 1
+            # the rerun of a failed run repeats the answers already posted
+            if failed == len(asks):
+                raise
+            print(f"::warning::Could not finish the answer to comment {asked['comment']}: {err}")
+    if leaked:
+        sys.exit(1)
+
+
+def post_answer(asked, result):
+    """Post answer as reply, reaction, preset text or nothing; settle finding; return if leaked."""
     if not asked.get("team", True):
         result.pop("accept", None)
     pr = os.environ["FORK_PR"]
     empty = not answer_text(result)
     settles = settling(asked, result)
     if empty and not settles and stays_quiet(asked, result):
-        return
+        return False
     reply, withdraw, accept, leaked = reply_texts(result, asked)
     if leaked or not (settles == "accept" or settles and empty):
         post_reply(asked, pr, reply)
@@ -5293,8 +5409,7 @@ def cmd_reply():
         post_settle(asked, pr, SETTLED_REPLIES[settles].format(withdraw or head_name()))
     if settles and not leaked:
         settle_finding(asked, settles, accept or withdraw)
-    if leaked:
-        sys.exit(1)
+    return leaked
 
 
 def cmd_help():
@@ -7493,7 +7608,8 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "piers": cmd_piers, "related": cmd_related, "carried": cmd_carried, "team": cmd_team,
             "touches": cmd_touches, "target": cmd_target, "status": cmd_status,
             "discussion": cmd_discussion, "post": cmd_post, "render": cmd_render,
-            "trigger": cmd_trigger, "question": cmd_question, "reply": cmd_reply,
+            "trigger": cmd_trigger, "question": cmd_question,
+            "answer-task": cmd_answer_task, "reply": cmd_reply,
             "preload": cmd_preload, "keep": cmd_keep, "list-check": cmd_list_check,
             "usage": cmd_usage, "thinking": cmd_thinking, "format": cmd_format,
             "knowledge": cmd_knowledge, "tests": cmd_tests,

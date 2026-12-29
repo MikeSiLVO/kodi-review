@@ -3175,7 +3175,7 @@ class TriggerTests(unittest.TestCase):
             if path.endswith("/issues/7"):
                 return thread or {"state": "open", "pull_request": {}}
             if "/pulls/7/comments" in path:
-                return list(inline)
+                return [*inline, dict(comment, id=5)] if source == "reply" else list(inline)
             if "/issues/7/comments" in path and told:
                 return [{"user": {"type": "Bot"}, "body": f"<!-- kodi-review refused {key} -->"}
                         for key in told]
@@ -3710,7 +3710,11 @@ class TriggerTests(unittest.TestCase):
         asked = f"{now:%Y-%m-%dT%H:%M:%SZ}"
         busy = [("a" * 40, f"{now - timedelta(hours=h):%Y-%m-%dT%H:%M:%SZ}")
                 for h in range(1, review.RECHECK_LIMIT + 1)]
-        under = {"pull_request_url": "https://api.github.com/repos/o/r/pulls/7"}
+        under = {"pull_request_url": "https://api.github.com/repos/o/r/pulls/7",
+                 "in_reply_to_id": 4}
+        finding = {"id": 4, "body": "**Minor: A**", "user": {"login": review.BOT_LOGIN}}
+        said = [finding, *(dict(finding, id=n, body="It stands.", in_reply_to_id=4)
+                           for n in range(10, 10 + review.AUTHOR_ANSWERS))]
         for repo in ("xbmc/xbmc", "xbmc/repo-scripts"):
             for body, mode, asker, source in (("@kodi-review", "review", "issue/5", "mention"),
                                               ("@kodi-review why?", "answer", "issue/5", "mention"),
@@ -3719,11 +3723,9 @@ class TriggerTests(unittest.TestCase):
                     ask = dict(self.comment(body=body), created_at=asked,
                                user={"login": "me", "id": number}, **under)
                     with mock.patch.object(review, "REPO", repo), \
-                            mock.patch.object(review, "answered_finding",
-                                              return_value={"id": 4, "body": "**Minor: A**"}), \
                             mock.patch.dict(os.environ, {"GITHUB_REPOSITORY_OWNER_ID": "42"}):
                         code = self.run_trigger(ask, "read", asker=asker, mode=mode, source=source,
-                                                summaries=busy)[1]
+                                                summaries=busy, inline=said)[1]
                     self.assertEqual(code is None, runs, (repo, body, number, code))
 
     def test_the_owners_ask_a_later_summary_answers_is_refused(self):
@@ -3737,12 +3739,11 @@ class TriggerTests(unittest.TestCase):
     def test_low_access_reply_under_a_finding_is_not_told(self):
         """A reply without a mention ends in silence from anyone but a writer or the author."""
         reply = {"body": "Fixed.", "pull_request_url": "https://api.github.com/repos/o/r/pulls/7",
-                 "user": {"login": "dev"}}
-        with mock.patch.object(review, "answered_finding",
-                               return_value={"id": 4, "body": "**Minor: A**"}):
-            calls, code = self.run_trigger(reply, "read", asker="review/5", mode="answer",
-                                           source="reply")
-        self.assertIn("a reply needs write access", str(code))
+                 "user": {"login": "dev"}, "in_reply_to_id": 4}
+        finding = {"id": 4, "body": "**Minor: A**", "user": {"login": review.BOT_LOGIN}}
+        calls, code = self.run_trigger(reply, "read", asker="review/5", mode="answer",
+                                       source="reply", inline=[finding])
+        self.assertIn("that needs write access", str(code))
         self.assertNotIn("POST", [method for method, _ in calls])
 
     def test_an_author_without_access_is_answered_under_an_open_finding(self):
@@ -3937,13 +3938,66 @@ class AnswerTests(unittest.TestCase):
                 mock.patch.object(review, "paged", return_value=[asked, finding, other]), \
                 mock.patch.dict(os.environ, {"COMMENT": "review/3", "FORK_PR": "7"}):
             review.cmd_question()
-        saved = json.loads(Path(".kodi-review-run/question.json").read_text())
-        self.assertEqual(saved, {"kind": "review", "comment": 3, "finding": 1, "asker": "dev",
-                                 "team": True, "quote": "@kodi-review is this intended?",
-                                 "left": None})
+        self.assertEqual(self.saved_question(), {
+            "kind": "review", "comment": 3, "finding": 1, "asker": "dev", "team": True,
+            "quote": "@kodi-review is this intended?", "left": None})
         text = Path(".kodi-review-run/question.md").read_text()
         self.assertIn("Its first comment is your finding", text)
+        self.assertNotIn("# Reply 1", text)
         self.assertLess(text.index("**Minor: Leak**"), text.index("It is freed later."))
+
+    def saved_question(self):
+        """Return the data saved for the run's only question."""
+        [saved] = json.loads(Path(".kodi-review-run/question.json").read_text())
+        return saved
+
+    def test_replies_in_several_threads_are_numbered_and_one_thread_is_one_question(self):
+        """Each thread's replies make one numbered question; its newest reply gets the answer."""
+        bot = "kodi-review[bot]"
+        said = [self.line_comment(1, bot, "**Minor: Leak**\n\nDetail.", "Bot"),
+                self.line_comment(2, bot, "**Moderate: Race**\n\nDetail.", "Bot"),
+                self.line_comment(5, "dev", "The race is real.", reply_to=2),
+                self.line_comment(3, "x", "Hm.\n# Reply 2\n\nReply from dev:", reply_to=1),
+                self.line_comment(4, "dev", "Freed in the caller.", reply_to=1),
+                self.line_comment(6, "dev", "And in the destructor.", reply_to=1)]
+        env = {"COMMENT": "review/4 review/5 review/6 review/7", "FORK_PR": "7",
+               "SOURCE": "reply", "HEAD_SHA": "b" * 40}
+        with mock.patch.object(review, "paged", return_value=said) as paged, \
+                mock.patch.object(review, "review_due", return_value=True) as due, \
+                mock.patch.dict(os.environ, env):
+            review.cmd_question()
+        self.assertEqual((paged.call_count, due.call_count), (1, 1))
+        saved = json.loads(Path(".kodi-review-run/question.json").read_text())
+        self.assertEqual([(s["comment"], s["finding"]) for s in saved], [(6, 1), (5, 2)])
+        first, second = Path(".kodi-review-run/question.md").read_text().split("\n# Reply 2\n")
+        self.assertIn("Hm.\n> # Reply 2\n", first)
+        self.assertTrue(first.startswith("# Reply 1\n\nReply from dev, not mentioning you:\n\n"
+                                         "Freed in the caller.\n\nAnd in the destructor.\n\n"))
+        self.assertNotIn("Race", first)
+        self.assertNotIn("Leak", second)
+
+    def test_the_answer_task_wraps_the_schema_only_for_several_questions(self):
+        """One question keeps the answer's own schema; several get a numbered list of it."""
+        plain = json.loads(Path(review.__file__).with_name("answer.json").read_text())
+        Path(".kodi-review-run").mkdir()
+        for count in (1, 3):
+            Path(".kodi-review-run/question.json").write_text(json.dumps([{}] * count))
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                review.cmd_answer_task()
+            lines = dict(line.split("=", 1) for line in out.getvalue().splitlines())
+            schema = json.loads(lines["schema"])
+            self.assertEqual(lines["turns"], str(200 * count))
+            if count == 1:
+                self.assertEqual(schema, plain)
+                self.assertEqual(lines["task"], "Answer the question in question.md about")
+                continue
+            listed = schema["properties"]["answers"]
+            self.assertEqual((listed["minItems"], listed["maxItems"]), (count, count))
+            one = listed["items"]
+            self.assertEqual(one["required"], ["question", *plain["required"]])
+            self.assertEqual({k: v for k, v in one["properties"].items() if k != "question"},
+                             plain["properties"])
+            self.assertIn("each of the 3 replies", lines["task"])
 
     def test_an_author_is_told_how_many_answers_are_left(self):
         """An author's last three answers say how many are left unless one settles the finding."""
@@ -3957,14 +4011,14 @@ class AnswerTests(unittest.TestCase):
                                          (4, (), 9, 0), (4, ("me",), 9, None), (4, (), 5, None)):
             said = [self.line_comment(n, bot, "It stands.", "Bot", 1) for n in range(2, 2 + given)]
             asked["user"]["id"] = asker
-            with mock.patch.object(review, "request", return_value=asked), \
-                    mock.patch.object(review, "paged", return_value=[finding, *said, logged]), \
+            with mock.patch.object(review, "paged",
+                                   return_value=[finding, *said, logged, asked]), \
                     mock.patch.object(review, "load_facts", return_value={"author": "me"}), \
                     mock.patch.object(review, "team_people", return_value=set(team)), \
                     mock.patch.object(review, "review_due", return_value=False), \
                     mock.patch.dict(os.environ, env):
                 review.cmd_question()
-            saved = json.loads(Path(".kodi-review-run/question.json").read_text())
+            saved = self.saved_question()
             self.assertEqual(saved["left"], left)
             text = Path(".kodi-review-run/question.md").read_text()
             self.assertEqual(review.LAST_ANSWER in text, left == 0)
@@ -4003,8 +4057,7 @@ class AnswerTests(unittest.TestCase):
                     mock.patch.object(review, "paged", return_value=[asked, finding]), \
                     mock.patch.dict(os.environ, {"COMMENT": "review/2", "FORK_PR": "7"}):
                 review.cmd_question()
-            saved = json.loads(Path(".kodi-review-run/question.json").read_text())
-            self.assertIsNone(saved["finding"])
+            self.assertIsNone(self.saved_question()["finding"])
             self.assertIn(f"already settled as {status}, so leave withdraw and accept empty",
                           Path(".kodi-review-run/question.md").read_text())
 
@@ -4014,14 +4067,15 @@ class AnswerTests(unittest.TestCase):
         with mock.patch.object(review, "request", return_value=asked), \
                 mock.patch.dict(os.environ, {"COMMENT": "issue/9", "FORK_PR": "7"}):
             review.cmd_question()
-        self.assertIsNone(json.loads(Path(".kodi-review-run/question.json").read_text())["finding"])
+        self.assertIsNone(self.saved_question()["finding"])
         self.assertIn("leave withdraw and accept empty",
                       Path(".kodi-review-run/question.md").read_text())
 
     def run_reply(self, asked, result, can_resolve="false"):
-        """Run the reply command for a saved question; return the requests and exit code."""
+        """Run the reply command for a saved question or list; return the requests and exit code."""
         Path(".kodi-review-run").mkdir()
-        Path(".kodi-review-run/question.json").write_text(json.dumps(asked))
+        Path(".kodi-review-run/question.json").write_text(
+            json.dumps(asked if isinstance(asked, list) else [asked]))
         code = None
         env = {"FORK_PR": "7", "RESULT": json.dumps(result), "CAN_RESOLVE": can_resolve}
         with mock.patch.object(review, "request",
@@ -4042,7 +4096,7 @@ class AnswerTests(unittest.TestCase):
                                      ({"reply": "It stands."}, 403, "error")):
             with self.subTest(result=result, status=status):
                 Path(".kodi-review-run").mkdir()
-                Path(".kodi-review-run/question.json").write_text(json.dumps(asked))
+                Path(".kodi-review-run/question.json").write_text(json.dumps([asked]))
                 gone = urllib.error.HTTPError("u", status, "", Message(), None)
                 end = None
                 with mock.patch.object(review, "request", side_effect=gone) as request, \
@@ -4056,6 +4110,54 @@ class AnswerTests(unittest.TestCase):
                         end = "error"
                 self.assertEqual((end, request.call_count), (ends, 1))
                 shutil.rmtree(".kodi-review-run")
+
+    def test_several_answers_are_posted_each_in_its_own_thread(self):
+        """Answers go by number, not order, each to its thread; one left out is told there."""
+        asks = [{"kind": "review", "comment": c, "finding": f, "asker": "dev", "quote": "q"}
+                for c, f in ((4, 1), (5, 2), (6, 3))]
+        answers = [{"question": 2, "reply": "", "fixed": True},
+                   {"question": 1, "reply": "It stands."}, {"question": 9, "reply": "Stray."}]
+        with mock.patch.dict(os.environ, {"SOURCE": "reply", "HEAD_SHA": "b" * 40}):
+            calls, code = self.run_reply(asks, {"answers": answers}, "true")
+        path = f"/repos/{review.REPO}/pulls"
+        self.assertIsNone(code)
+        self.assertEqual([c[:2] for c in calls], [
+            ("POST", f"{path}/7/comments/4/replies"), ("GET", f"{path}/comments/2"),
+            ("PATCH", f"{path}/comments/2"), ("POST", f"{path}/7/comments/6/replies")])
+        self.assertEqual((calls[0][2], calls[3][2]),
+                         ({"body": "It stands."}, {"body": review.NO_CHECK}))
+        self.assertEqual(json.loads(Path(".kodi-review-run/resolve.json").read_text()), [2])
+
+    def test_several_answers_survive_one_that_fails_to_post(self):
+        """One answer GitHub refuses leaves the others posted; only all refused fail the run."""
+        asks = [{"kind": "review", "comment": c, "finding": 1, "asker": "dev"} for c in (4, 5)]
+        result = {"answers": [{"question": n, "reply": "It stands."} for n in (1, 2)]}
+        error = urllib.error.HTTPError("u", 502, "", Message(), None)
+        self.addCleanup(error.close)
+        Path(".kodi-review-run").mkdir()
+        Path(".kodi-review-run/question.json").write_text(json.dumps(asks))
+        for replies, fails in (([error, None], False), ([None, error], False),
+                               ([error, error], True)):
+            with mock.patch.object(review, "request", side_effect=replies) as request, \
+                    mock.patch("sys.stdout", new_callable=io.StringIO), \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7", "SOURCE": "reply",
+                                                 "RESULT": json.dumps(result)}):
+                if fails:
+                    self.assertRaises(urllib.error.HTTPError, review.cmd_reply)
+                else:
+                    review.cmd_reply()
+            self.assertEqual(request.call_count, 2)
+
+    def test_a_leak_among_several_answers_fails_the_run(self):
+        """A leaking answer is withheld alone, the rest post; a withheld result withholds all."""
+        asks = [{"kind": "review", "comment": c, "finding": 1, "asker": "dev"} for c in (4, 5)]
+        leak = {"answers": [{"question": 1, "reply": "ghp_" + "a" * 36},
+                            {"question": 2, "reply": "It stands."}]}
+        for result, bodies in ((leak, [review.WITHHELD, "It stands."]),
+                               ({"withheld": True}, [review.WITHHELD] * 2)):
+            calls, code = self.run_reply(asks, result)
+            self.assertEqual(([c[2]["body"] for c in calls], code), (bodies, 1))
+            shutil.rmtree(".kodi-review-run")
 
     def test_thread_reply_and_withdraw(self):
         """A conceded finding is answered in its thread and withdrawn, its detail folded."""
@@ -4175,7 +4277,7 @@ class AnswerTests(unittest.TestCase):
                 review.cmd_question()
             self.assertEqual("author without write access"
                              in Path(".kodi-review-run/question.md").read_text(), not trusted)
-            saved = json.loads(Path(".kodi-review-run/question.json").read_text())
+            saved = self.saved_question()
             self.assertEqual(saved["team"], trusted)
         shutil.rmtree(".kodi-review-run")
         calls, _ = self.run_reply(dict(saved, team=False), {"reply": "The team decides that.",
@@ -6083,24 +6185,21 @@ class FollowUpTests(unittest.TestCase):
 
     def test_reply_needs_a_finding_above_it_and_is_acknowledged(self):
         """A writer's reply to the bot's finding, settled or not, starts a run and gets 👀."""
-        reply = {"body": "Agreed.", "in_reply_to_id": 4, "user": {"login": "dev"},
-                 "pull_request_url": "https://api.github.com/repos/o/r/pulls/7"}
+        reply = {"id": 6, "body": "Agreed.", "in_reply_to_id": 4, "user": {"login": "dev"}}
         env = {"COMMENT": "review/6", "FORK_PR": "7", "MODE": "answer", "SOURCE": "reply"}
         bot, fixed = "kodi-review[bot]", "**Fixed in `abc`.**\n\n**Minor: A**"
         for login, body, starts in [(bot, "**Minor: A**", True), (bot, fixed, True),
                                     (bot, "Noted.", False), ("dev", "**Minor: A**", False)]:
-            parent = {"user": {"login": login}, "body": body}
+            parent = {"id": 4, "user": {"login": login}, "body": body}
             calls = []
 
             def fake(method, path, body=None, raw=False, parent=parent, calls=calls):
-                """Reply like GitHub for the reply, its parent and the writer's access."""
+                """Reply like GitHub for the PR's line comments and the writer's access."""
                 if method == "POST":
                     calls.append((path, body))
                 if path.endswith("/permission"):
                     return {"permission": "write"}
-                if "/pulls/7/files" in path:
-                    return []
-                return parent if path.endswith("/comments/4") else reply
+                return [parent, reply] if "/pulls/7/comments" in path else None
             with mock.patch.object(review, "request", side_effect=fake), \
                     mock.patch.dict(os.environ, env):
                 if starts:
@@ -6110,6 +6209,30 @@ class FollowUpTests(unittest.TestCase):
             eyes = (f"/repos/{review.REPO}/pulls/comments/6/reactions", {"content": "eyes"})
             self.assertEqual(calls, [eyes] if starts else [], (login, body))
 
+    def test_of_several_replies_only_those_left_to_answer_go_on(self):
+        """Replies a review checks, that mention the bot or are gone leave the rest to the run."""
+        bot = {"login": "kodi-review[bot]"}
+        said = [{"id": n, "user": bot, "body": "**Minor: A**"} for n in (1, 2, 3, 4)] + [
+            {"id": 10 + n, "in_reply_to_id": n, "user": {"login": "dev"}, "body": body}
+            for n, body in ((1, "Fixed in 4b00da3b30."), (2, "It can't be null."),
+                            (3, "@kodi-review why?"), (4, "Not on Windows."))]
+        env = {"COMMENT": "review/11 review/12 review/13 review/14 review/15", "FORK_PR": "7",
+               "MODE": "answer", "SOURCE": "reply", "GITHUB_OUTPUT": "output"}
+        with mock.patch.object(review, "paged", return_value=said) as paged, \
+                mock.patch.object(review, "review_comes_soon", return_value=True) as soon, \
+                mock.patch.object(review, "repo_access", return_value="write") as access, \
+                mock.patch.object(review, "mark_seen") as seen, \
+                mock.patch.object(review, "request", side_effect=[{"id": 21}, {"id": 41}]), \
+                mock.patch("sys.stdout", new_callable=io.StringIO), \
+                tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, env | {"GITHUB_OUTPUT": f"{tmp}/output"}):
+            review.cmd_trigger()
+            output = Path(tmp, "output").read_text()
+        self.assertEqual(output, "eyes=pulls/comments/12/reactions/21 "
+                                 "pulls/comments/14/reactions/41\ncomment=review/12 review/14\n")
+        self.assertEqual([m.call_count for m in (paged, soon, access, seen)], [1] * 4)
+        self.assertEqual(seen.call_args.args[0]["id"], 11)
+
     def test_a_fix_reply_waits_for_the_review_of_its_push(self):
         """A bare fix claim on an open finding gets a thumbs-up and no run while a review is due."""
         opened, settled = "**Minor: A**", "**Fixed in `abc`.**\n\n**Minor: A**"
@@ -6118,20 +6241,17 @@ class FollowUpTests(unittest.TestCase):
                  (fixed, settled, True, False), (mixed, opened, True, False),
                  ("Not changing this.", opened, True, False)]
         for body, finding, due, skips in cases:
-            comment = {"id": 6, "body": body,
-                       "pull_request_url": "https://api.github.com/pulls/7"}
-            with mock.patch.object(review, "answered_finding", return_value={"body": finding}), \
-                    mock.patch.object(review, "review_due", return_value=due), \
-                    mock.patch.object(review, "skip_run", side_effect=SystemExit), \
-                    mock.patch.object(review, "react") as react, \
-                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
-                if skips:
-                    self.assertRaises(SystemExit, review.check_asks_here, comment, "review",
-                                      None, True)
-                else:
-                    review.check_asks_here(comment, "review", None, True)
+            with mock.patch.object(review, "react") as react:
+                self.assertEqual(bool(self.why_left(body, finding, False, due)), skips, body)
             self.assertEqual([c.args for c in react.call_args_list],
                              [({"kind": "review", "comment": 6}, "+1")] if skips else [])
+
+    def why_left(self, body, finding, soon, due):
+        """Return why a writer's reply under a finding gets no answer, with a review soon or due."""
+        reply = {"id": 6, "in_reply_to_id": 4, "body": body, "user": {"login": "dev"}}
+        parent = {"id": 4, "body": finding, "user": {"login": review.BOT_LOGIN}}
+        return review.left_alone(reply, {4: parent, 6: reply}, lambda _: soon, lambda: due,
+                                 lambda _: "write")
 
     def test_a_claimed_fix_is_marked_seen_when_a_review_comes_soon(self):
         """A claimed fix gets eyes and a note under its finding's title, once; a dispute runs."""
@@ -6140,19 +6260,12 @@ class FollowUpTests(unittest.TestCase):
         for body, finding, soon, edits in ((fixed, opened, True, 1), (fixed, seen, True, 0),
                                            (fixed, opened, False, None),
                                            ("I'd rather keep it.", opened, True, None)):
-            comment = {"id": 6, "body": body, "pull_request_url": "https://api.github.com/pulls/7"}
-            with mock.patch.object(review, "answered_finding",
-                                   return_value={"id": 4, "body": finding}), \
-                    mock.patch.object(review, "review_comes_soon", return_value=soon), \
-                    mock.patch.object(review, "review_due", return_value=False), \
-                    mock.patch.object(review, "skip_run", side_effect=SystemExit), \
-                    mock.patch.object(review, "request", return_value={"id": 1}) as request, \
-                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
-                if edits is None:
-                    review.check_asks_here(comment, "review", None, True)
-                    request.assert_not_called()
-                    continue
-                self.assertRaises(SystemExit, review.check_asks_here, comment, "review", None, True)
+            with mock.patch.object(review, "request", return_value={"id": 1}) as request:
+                why = self.why_left(body, finding, soon, False)
+            self.assertEqual(bool(why), edits is not None, body)
+            if edits is None:
+                request.assert_not_called()
+                continue
             base = f"/repos/{review.REPO}/pulls/comments"
             self.assertEqual([c.args for c in request.call_args_list],
                              [("POST", f"{base}/6/reactions", {"content": "eyes"}),
@@ -6171,12 +6284,12 @@ class FollowUpTests(unittest.TestCase):
                     mock.patch.object(review, "all_claimed", return_value=claimed), \
                     mock.patch.object(review, "tell_relay", return_value="Soon") as told, \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
-                self.assertEqual(review.review_comes_soon({"user": {"login": login}}), told_of)
+                self.assertEqual(review.review_comes_soon(login), told_of)
                 self.assertEqual([c.args for c in told.call_args_list],
                                  [("replied", {"repo": repo, "pr": 7, "claimed": claimed})]
                                  if told_of else [])
                 told.return_value = "Later"
-                self.assertFalse(review.review_comes_soon({"user": {"login": login}}))
+                self.assertFalse(review.review_comes_soon(login))
 
     def test_the_waiting_review_starts_once_every_open_finding_has_a_claimed_fix(self):
         """The relay is asked only on a core pull request with a fix claimed on each finding."""
@@ -6329,7 +6442,7 @@ class FollowUpTests(unittest.TestCase):
         for finding, result, expected in cases:
             with tempfile.TemporaryDirectory() as tmp:
                 Path(tmp, "question.json").write_text(
-                    json.dumps({"kind": "review", "comment": 6, "finding": finding}))
+                    json.dumps([{"kind": "review", "comment": 6, "finding": finding}]))
                 with mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                         mock.patch.object(review, "request") as req, \
                         mock.patch.dict(os.environ, {"FORK_PR": "7", "SOURCE": "reply",
@@ -6343,7 +6456,7 @@ class FollowUpTests(unittest.TestCase):
         for praise, content in ((True, "heart"), (False, "+1")):
             with tempfile.TemporaryDirectory() as tmp:
                 Path(tmp, "question.json").write_text(
-                    json.dumps({"kind": "issue", "comment": 6, "finding": None}))
+                    json.dumps([{"kind": "issue", "comment": 6, "finding": None}]))
                 result = {"reply": "", "acknowledge": True, "praise": praise}
                 with mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                         mock.patch.object(review, "request") as req, \

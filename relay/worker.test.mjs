@@ -3,8 +3,8 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import worker, { actionsClaims, changedMasters, closedFeedback, closedFindings, finishedBuilds, followUp,
-  newReactions, pollSince, resumeWaiting, routed, sweepDue, tierDay, track, trigger,
+import worker, { actionsClaims, changedMasters, closedFeedback, closedFindings, finishedBuilds,
+  followUp, heldReplies, newReactions, pollSince, resumeWaiting, routed, sweepDue, tierDay, track, trigger,
   verify } from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
@@ -1920,6 +1920,69 @@ function threadEvent(id, { action = "resolved", by: user = "User", replies = [],
       bot === false ? { ...first, user: { login: "dev", type: "User" } } : first,
       ...replies.map((type) => ({ body: "Hm.", user: { login: "x", type } }))] } };
 }
+
+/** Send a reply by someone under a finding of the bot's to the relay, with a store. */
+async function sendReply(db, id, login, pr = 8) {
+  const get = lookup({ "/repos/xbmc/xbmc/pulls/comments/4": {
+    user: { login: "kodi-review[bot]" }, body: "**Minor: Typo**" } });
+  const payload = threadReply({ pull_request: { number: pr, state: "open" },
+    comment: { ...threadReply().comment, id, user: { type: "User", login } } });
+  return followUp("pull_request_review_comment", payload, REPOS, get, [], [], [], db);
+}
+
+test("one person's replies on a pull request go to one run once no more seem to come",
+  async (t) => {
+    const at = (time) => Date.parse(`2026-12-29T10:${time}Z`);
+    t.mock.timers.enable({ apis: ["Date"], now: at("00:00") });
+    const db = store();
+    const sent = [];
+    const send = async ({ pr, comment }) => { sent.push([pr, comment]); return { ok: true }; };
+    for (const [time, ...reply] of [["00:00", 12, "dev"], ["00:20", 9, "dev"],
+      ["00:20", 13, "other"], ["00:20", 14, "dev", 9]]) {
+      t.mock.timers.setTime(at(time));
+      assert.deepEqual(await sendReply(db, ...reply), []);
+    }
+    await sendReply(db, 12, "dev");
+    await heldReplies(db, send, at("00:49"));
+    assert.deepEqual(sent, []);
+    await heldReplies(db, send, at("00:50"));
+    assert.deepEqual(sent.sort(), [["8", "review/13"], ["8", "review/9 review/12"],
+      ["9", "review/14"]]);
+    await heldReplies(db, send, at("05:00"));
+    assert.equal(sent.length, 3);
+  });
+
+test("steady replies wait three minutes at most and go ten to a run", async (t) => {
+  const at = (seconds) => Date.parse("2026-12-29T10:00:00Z") + seconds * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now: at(0) });
+  const db = store();
+  const sent = [];
+  const send = async ({ comment }) => { sent.push(comment.split(" ").length); return { ok: true }; };
+  for (let id = 0; id < 12; id++) {
+    t.mock.timers.setTime(at(id * 16));
+    await sendReply(db, 100 + id, "dev");
+  }
+  await heldReplies(db, send, at(179));
+  assert.deepEqual(sent, []);
+  await heldReplies(db, send, at(180));
+  assert.deepEqual(sent, [10]);
+  await heldReplies(db, send, at(206));
+  assert.deepEqual(sent, [10, 2]);
+});
+
+test("replies whose run was not started stay for the next minute", async (t) => {
+  t.mock.method(console, "log", () => {});
+  const db = store();
+  const sent = [];
+  await sendReply(db, 12, "dev");
+  const later = Date.now() + 60000;
+  for (const ok of [false, true, true]) {
+    await heldReplies(db, async (inputs) => { sent.push(inputs); return { ok, status: 500 }; },
+      later);
+  }
+  const run = { pr: "8", repo: "xbmc/xbmc", comment: "review/12", mode: "answer", source: "reply" };
+  assert.deepEqual(sent, [run, run]);
+});
 
 test("only a bot finding a person closes without a person's reply is stored, until reopened",
   async () => {

@@ -58,6 +58,10 @@ const HOUR = 3600000;
 const DAY = 24 * HOUR;
 const CLOSES_WAIT = 2 * HOUR;
 const CLAIMED_WAIT = 10 * MINUTE;
+// for more replies by the same person: since the last one, and at most since the first
+const REPLY_WAIT = MINUTE / 2;
+const REPLY_MOST = 3 * MINUTE;
+const RUN_REPLIES = 10;
 // by re-reviews in the last day: hours without a push before the next, most after the first push
 const SETTLE = [{ wait: 2, most: 6 }, { wait: 2, most: 6 }, { wait: 4, most: 12 },
   { wait: 8, most: 12 }, { wait: 12, most: 12 }];
@@ -500,6 +504,33 @@ async function replyRuns(event, payload, get) {
       mode: "answer", source: "reply" }] : null;
 }
 
+/** Hold a reply's answer run for the minute cron, which joins it with the person's other replies. */
+async function holdReply([run], comment, db, now = Date.now()) {
+  await db.prepare("INSERT OR IGNORE INTO replies (comment, repo, pr, login, at) "
+    + "VALUES (?, ?, ?, ?, ?)")
+    .bind(comment.id, run.repo, Number(run.pr), comment.user.login, noteTime(now)).run();
+  return [];
+}
+
+/** Start one answer run for each person's held replies on a PR, once they stop or wait too long. */
+export async function heldReplies(db, send, now = Date.now()) {
+  const { results } = await db.prepare("SELECT repo, pr, login, group_concat(comment) AS comments "
+    + "FROM replies GROUP BY repo, pr, login HAVING max(at) <= ? OR min(at) <= ?")
+    .bind(noteTime(now - REPLY_WAIT), noteTime(now - REPLY_MOST)).all();
+  for (const row of results) {
+    const ids = row.comments.split(",").map(Number).sort((a, b) => a - b).slice(0, RUN_REPLIES);
+    const reply = await send({ pr: String(row.pr), repo: row.repo,
+      comment: ids.map((id) => `review/${id}`).join(" "), mode: "answer", source: "reply" });
+    if (reply.ok) {
+      await db.prepare(`DELETE FROM replies WHERE comment IN (${ids.map(() => "?")})`)
+        .bind(...ids).run();
+    } else {
+      console.log(`${row.repo}#${row.pr}: answer to ${ids.length} replies not started, `
+        + `${reply.status}`);
+    }
+  }
+}
+
 /** Return the refresh an approval, change request or dismissal on a reviewed PR starts, or null. */
 async function verdictRuns(payload, skinRepo, db) {
   const repo = payload.repository.full_name;
@@ -510,7 +541,7 @@ async function verdictRuns(payload, skinRepo, db) {
   return [{ pr: String(number), repo, comment: "", mode: "refresh", source: "push" }];
 }
 
-/** Return runs a PR event, verdict or finding reply starts, or null; store a held review's wait. */
+/** Return runs a PR event, verdict or finding reply starts, or null; store what a run waits for. */
 export async function followUp(event, payload, allowed, get, skinRepos = [], addonRepos = [],
   autoRepos = [], db = null, underWay = async () => new Set()) {
   const repo = payload.repository?.full_name;
@@ -523,7 +554,8 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
     return runs && autoRepo && db ? oneReview(runs, payload, db, underWay) : runs;
   }
   if (event === "pull_request_review") return verdictRuns(payload, skinRepos.includes(repo), db);
-  return replyRuns(event, payload, get);
+  const answer = await replyRuns(event, payload, get);
+  return answer && db ? holdReply(answer, payload.comment, db) : answer;
 }
 
 /** Return the statement that stores a pull request or issue as open or closed. */
@@ -1107,6 +1139,7 @@ export default {
           (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN), run);
         await changedMasters(env.DB, run);
         await closedFindings(env.DB, run);
+        await heldReplies(env.DB, run);
         await pollReactions(env, controller.scheduledTime);
       }
       return;
@@ -1155,6 +1188,10 @@ export default {
     if (!runs) {
       console.log(`${label}: ignored`);
       return new Response("Ignored", { status: 202 });
+    }
+    if (!runs.length) {
+      console.log(`${label}: held`);
+      return new Response("Held", { status: 202 });
     }
     const replies = await Promise.all(runs.map((run) => dispatch(env, ...routed(run, payload))));
     const failed = replies.find((reply) => !reply.ok);
