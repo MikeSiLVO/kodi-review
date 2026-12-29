@@ -56,10 +56,11 @@ class PastTests(unittest.TestCase):
 class AskTests(unittest.TestCase):
     """What is settled without a model, and what the model is asked."""
 
-    def ask(self, have=(), summary="", agreed=(), files=None):
+    def ask(self, have=(), summary="", agreed=(), files=None, original=None, base="master"):
         """Return labels.json, the schema and labels.md that a pull request leads to."""
         pr = {"number": 7, "title": "Fix it", "body": "Before.<!-- hidden -->",
-              "base": {"ref": "master"}, "labels": [{"name": name} for name in have]}
+              "base": {"ref": base}, "labels": [{"name": name} for name in have]}
+        master = original and {"labels": [{"name": name} for name in original]}
         files = files or [changed("a.cpp", 1)]
         past = (Counter({name: 5 for name in agreed} or {VIDEO: 1, LINUX: 2, "x": 2}), 5)
         with tempfile.TemporaryDirectory() as folder:
@@ -69,6 +70,7 @@ class AskTests(unittest.TestCase):
                     mock.patch.multiple(
                         labels, RUN_DIR=run, request=lambda *_: pr, paged=lambda _: LISTED,
                         changed_files=lambda: files, past_areas=lambda *_: past,
+                        find_original=lambda _: master,
                         finished_summary=lambda: summary and {"body": summary}), \
                     mock.patch("builtins.print"):
                 labels.cmd_ask()
@@ -100,6 +102,19 @@ class AskTests(unittest.TestCase):
         self.assertEqual((picks, asked), ({"type": [FIX], "areas": [VIDEO]}, {}))
         picks, asked, _ = self.ask(summary=line.format("Type: Breaking change"))
         self.assertEqual((picks["type"], list(asked)), ([], ["type"]))
+
+    def test_a_backport_takes_what_its_original_has(self):
+        """The original's labels go ahead of the last summary's; what it lacks is still asked."""
+        had = [FIX, VIDEO, LINUX, "Backport: Needed", "Type: Breaking change", "v23 Q*", "Tier: B"]
+        line = "- **Labels:** suggest `Type: Improvement`, `Component: Music`; missing version\n"
+        for summary in ("", line):
+            self.assertEqual(self.ask(summary=summary, original=had, base="Piers")[:2],
+                             ({"type": [FIX], "areas": [VIDEO, LINUX]}, {}))
+        self.assertEqual(self.ask([FIX], original=had, base="Piers")[0], {"areas": [VIDEO, LINUX]})
+        for original in ([POLISH, VIDEO], [VIDEO]):
+            picks, asked, _ = self.ask(original=original, base="Piers")
+            self.assertEqual((picks, list(asked)), ({"type": [], "areas": [VIDEO]}, ["type"]))
+        self.assertEqual(list(self.ask(original=had)[1]), ["type", "areas"])
 
     def test_only_types_a_model_can_tell_are_offered(self):
         """Only plain types are offered; backport and breaking change don't count as a type."""

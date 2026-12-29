@@ -8,7 +8,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from review import (AREA_LABEL, HTML_COMMENT, REPO, RUN_DIR, TYPE_LABEL, UPSTREAM, changed_files,
-                    finished_summary, graphql, load_picks, paged, plural, request,
+                    find_original, finished_summary, graphql, load_picks, paged, plural, request,
                     suggested_labels)
 
 NONE = "none"
@@ -72,6 +72,14 @@ def earlier_picks(lacks):
     return {kind: list(filter(KINDS[kind].match, names)) for kind in lacks}
 
 
+def original_labels(pr, lacks):
+    """Return labels of the kinds a Piers backport lacks that its original has, bar team types."""
+    original = find_original(pr) if pr["base"]["ref"] == "Piers" else None
+    names = [label["name"] for label in (original or {"labels": []})["labels"]
+             if not TEAM_TYPE.match(label["name"])]
+    return {kind: found for kind in lacks if (found := list(filter(KINDS[kind].match, names)))}
+
+
 def options_text(heading, options):
     """List labels to pick from under a heading, each with its description."""
     rows = [f"- `{label['name']}`" + (f": {label['description']}" if label["description"] else "")
@@ -109,8 +117,11 @@ def cmd_ask():
     if not lacks:
         print("The pull request has its type and component labels.")
         return
+    picks, past = earlier_picks(lacks) | original_labels(pr, lacks), (Counter(), 0)
+    if all(picks.values()):
+        write_picks(picks)
+        return
     files, listed = list(changed_files()), list(paged(f"/repos/{UPSTREAM}/labels"))
-    picks, past = earlier_picks(lacks), (Counter(), 0)
     if picks.get("areas") == []:
         past = past_areas(pr, files)
         picks["areas"] = agreed_areas(*past)
