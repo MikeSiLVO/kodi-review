@@ -1612,6 +1612,28 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(review.commits_line({"rows": found}), "**Commits check:** 4 errors")
         self.assertEqual([review.unlinked(r["message"]) for r in found],
                          [r["message"] for r in found])
+        self.assertEqual(review.commits_findings(found), (
+            "**4 commits are still to be squashed into the 2 they fix**, for example with "
+            "`git rebase -i --autosquash`:\n\n"
+            f"- `[win10] Run`: [aaaaaaa]({url}{'a' * 40}), [ccccccc]({url}{'c' * 40}), "
+            f"[eeeeeee]({url}{'e' * 40})\n- `[win10] Stop`: [ddddddd]({url}{'d' * 40})"))
+
+    def test_fixups_are_listed_by_the_commit_they_fix(self):
+        """Squashes and fixups join the commit they fix; a lone other commit links its subject."""
+        def listed(*subjects):
+            commits = [{"sha": f"{n:x}" * 40, "parents": [{}], "commit": {"message": subject},
+                        "author": {"login": "dev"}} for n, subject in enumerate(subjects, 1)]
+            with mock.patch.dict(os.environ, {"UPSTREAM_PR": "7"}):
+                rows = review.commit_rows(commits, [], [], "", "23.1.3", lambda: False)
+            return re.sub(r"\]\(\S+?/(\w)\w+\)", r"](\1)", review.commits_findings(rows))
+        self.assertEqual(listed("fixup! [A] X", "squash! [A] X", "fixup! fixup! [A] X"), (
+            "**3 commits are still to be squashed into the one they fix**, for example with "
+            "`git rebase -i --autosquash`:\n\n- `[A] X`: [1111111](1), [2222222](2), [3333333](3)"))
+        self.assertEqual(listed("Fix it", "Tidy", "Fix it"), (
+            "**3 commits have no component prefix**, such as `[Component]` or `Component:`:\n\n"
+            "- `Fix it`: [1111111](1), [3333333](3)\n- [`Tidy`](2)"))
+        many = listed(*[f"fixup! [A] {n // 2}" for n in range(12)])
+        self.assertIn("- <details><summary>3 more, with 6 commits</summary>\n\n  - `[A] 3`: ", many)
 
     def test_base_configs(self):
         """The base branch's clang-format files replace the pull request's, and added ones go."""

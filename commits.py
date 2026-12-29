@@ -5,11 +5,12 @@ import sys
 
 from review import (AFTER_COMMITS, CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_LINE,
                     COMMITS_RULES, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, FORMATTING_CHECK,
-                    MARKER, REPO, WAITING_BOX, WITHHELD, capped, code_unchanged, comment_anchor,
+                    MARKER, REPO, WAITING_BOX, WITHHELD, code_unchanged, comment_anchor,
                     commits_errors, commits_findings, commits_line, edit_summary, findings_mark,
                     finished_summary, format_comments, format_folds, format_marker, hide_summaries,
-                    left_unread, load_format, messages_due, moved_summary, plural, push_format_due,
-                    refreshed_commits, request, tell_relay, unlinked, with_status_line)
+                    led, left_unread, load_format, messages_due, moved_summary, plural,
+                    push_format_due, refreshed_commits, request, rule_blocks, tell_relay, unlinked,
+                    with_status_line)
 
 
 def commits_text(facts, head):
@@ -27,11 +28,11 @@ def commits_text(facts, head):
 
 
 def formatting_text(rows, facts):
-    """Format the formatting findings as the format check shows them, any patch folded below."""
+    """Format the formatting findings under their own lead, any patch folded below."""
     if not rows:
         return ""
     line = ("**Formatting:** " + rows[0]["message"] if len(rows) == 1
-            else "**Formatting:**\n" + "\n".join(capped(rows)))
+            else led("**Formatting:**", rule_blocks(rows)))
     return "\n\n".join(part for part in (line, format_folds(facts)) if part)
 
 

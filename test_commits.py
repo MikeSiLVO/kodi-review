@@ -20,9 +20,10 @@ HEAD = "a" * 40
 def facts(*rules, patch=""):
     """Return format.json facts with one row per rule, and a patch when the head needs one."""
     severities = {"format.head": "error", "pr.merge-commit": "error"}
-    rows = [review.bot_row(review.FORMATTING_CHECK if rule.startswith("format.") else "Commits",
-                           rule, severities.get(rule, "warning"), f"{rule} found",
-                           subject=f"`commit {n}`")
+    rows = [dict(review.bot_row(review.FORMATTING_CHECK if rule.startswith("format.") else
+                                "Commits", rule, severities.get(rule, "warning"), f"{rule} found",
+                                subject=f"`commit {n}`"),
+                 name=f"`commit {n}`", links=[], rebase="git pull")
             for n, rule in enumerate(rules, 1)]
     patched = [{"sha": "1" * 40, "subject": "Commit 1", "patch": patch}] if patch else []
     return {"version": "23.1.3", "checked": 2, "base": "b" * 40, "commits": patched,
@@ -58,23 +59,29 @@ class TextTests(unittest.TestCase):
         mixed = commits.commits_text(facts("pr.commit-subject", "pr.merge-commit"), HEAD)
         self.assertIn("\n\n- pr.merge-commit found\n\nAlso worth fixing:\n"
                       "- pr.commit-subject found\n\n<sub>", mixed)
+        several = ("**2 commits are not clang-formatted on their own**; later commits fix them, "
+                   "so fold each fix into its commit:\n\n- `commit {}`\n- `commit {}`\n\n")
         folded = commits.commits_text(facts("format.commit", "format.commit"), HEAD)
-        self.assertIn("\n\n**Formatting:**\n- format.commit found\n- format.commit found\n\n",
+        self.assertIn("\n\n**Formatting:** " + several.format(1, 2), folded)
+        folded = commits.commits_text(facts("format.head", *["format.commit"] * 2), HEAD)
+        self.assertIn("\n\n**Formatting:**\n- format.head found\n\n" + several.format(2, 3),
                       folded)
 
     def test_many_commits(self):
-        """Past four, a kind lists three and folds the rest under a count, naming up to twenty."""
+        """A kind says once what is wrong; past four, three show, the rest fold, up to twenty."""
         many = facts(*["pr.commit-subject"] * 26, *["format.commit"] * 5, *["pr.merge-commit"] * 4)
         text = commits.commits_text(many, HEAD)
-        self.assertEqual(text.count("- pr.merge-commit found"), 4)
-        self.assertIn("\n\nAlso worth fixing:\n" + "- pr.commit-subject found\n" * 3
-                      + "- <details><summary>23 more with no component prefix</summary>\n\n"
-                        "  - `commit 4`\n", text)
+        self.assertIn("\n\n**4 commits are merge commits**; drop them with `git pull` and a force "
+                      "push:\n\n" + "".join(f"- `commit {n}`\n" for n in range(32, 36))
+                      + "\nAlso worth fixing: **26 commits have no component prefix**, such as "
+                        "`[Component]` or `Component:`:\n\n- `commit 1`\n- `commit 2`\n"
+                        "- `commit 3`\n- <details><summary>23 more</summary>\n\n  - `commit 4`\n",
+                      text)
         self.assertIn("  - `commit 23`\n  - and 3 more\n\n  </details>\n\n---", text)
         self.assertNotIn("`commit 24`", text)
-        self.assertIn("- format.commit found\n- <details><summary>2 more not clang-formatted on "
-                      "their own</summary>\n\n  - `commit 30`\n  - `commit 31`\n\n  </details>",
-                      text)
+        self.assertIn("- `commit 29`\n- <details><summary>2 more</summary>\n\n"
+                      "  - `commit 30`\n  - `commit 31`\n\n  </details>", text)
+        self.assertNotIn(" found", text)
         self.assertEqual(review.findings_mark(many),
                          review.findings_mark(dict(many, rows=many["rows"][::-1])))
 

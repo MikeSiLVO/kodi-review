@@ -55,11 +55,15 @@ BACKPORT_OPEN = "Backport already open"
 SUBJECT_SHOWN = 100
 LISTED_PER_RULE = 3
 FOLDED_PER_RULE = 20
-MORE = {
-    "pr.merge-commit": "{} more merge commits",
-    "pr.fixup-commit": "{} more still to be squashed",
-    "pr.commit-subject": "{} more with no component prefix",
-    "format.commit": "{} more not clang-formatted on their own",
+LIST_LEADS = {
+    "pr.merge-commit": "**{count} commits are merge commits**; drop them with `{rebase}` and a "
+                       "force push:",
+    "pr.fixup-commit": "**{count} commits are still to be squashed into the {fixed} they fix**, "
+                       "for example with `git rebase -i --autosquash`:",
+    "pr.commit-subject": "**{count} commits have no component prefix**, such as `[Component]` or "
+                         "`Component:`:",
+    "format.commit": "**{count} commits are not clang-formatted on their own**; later commits fix "
+                     "them, so fold each fix into its commit:",
 }
 WARNING_PHRASES = {
     "pr.commit-subject": ("a subject with no component prefix",
@@ -87,7 +91,7 @@ COMMIT_FINDINGS = {
 FOLD_IN = ("Fold each change into the commit it belongs to, for example with `git commit --fixup` "
            "and `git rebase -i --autosquash`.")
 REVERT = re.compile(r'(?:Revert|Reapply) "')
-FIXUP = re.compile(r"(?:fixup|squash|amend)! ")
+FIXUP = re.compile(r"(?:(?:fixup|squash|amend)! )+")
 SUBJECT_PREFIX = re.compile(r'(?:(?:Revert|Reapply) ")*'
                             r'(?:\[[^\]\n]+\]|[\w.+#:-]+(?: [\w.+#:-]+){0,3}'
                             r'(?:/[\w.+#:-]+(?: [\w.+#:-]+){0,3})*:\s)')
@@ -1834,9 +1838,10 @@ def commit_rows(commits, shown, later, apply, version, copied):
     if later and not copied():
         for p in later:
             link = commit_link(p["sha"], p["subject"])
-            rows.append(bot_row(FORMATTING_CHECK, "format.commit", "warning",
-                                f"{link} is not clang-formatted on its own; a later commit "
-                                f"fixes it, so fold that fix into this commit", subject=link))
+            rows.append(dict(bot_row(FORMATTING_CHECK, "format.commit", "warning",
+                                     f"{link} is not clang-formatted on its own; a later commit "
+                                     f"fixes it, so fold that fix into this commit", subject=link),
+                             **listed_as("format.commit", [(p["sha"], p["subject"])])))
     shared = {}
     for commit in commits:
         subject = commit["commit"]["message"].partition("\n")[0]
@@ -1849,8 +1854,18 @@ def commit_rows(commits, shown, later, apply, version, copied):
         rebase = rebase_command(os.environ.get("BASE_REF", ""))
         message = (many if len(found) > 1 else one).format(link, rebase=rebase)
         rows.append(dict(bot_row(COMMITS_CHECK, rule, severity, message, subject=link),
-                         count=len(found)))
+                         count=len(found), rebase=rebase, **listed_as(rule, found)))
     return rows
+
+
+def listed_as(rule, found):
+    """Return the name a row is listed under, a fixup's being its target, and any commit links."""
+    if rule != "pr.fixup-commit" and len(found) == 1:
+        return {"name": commit_link(*found[0]), "links": []}
+    subject = found[0][1]
+    prefix = FIXUP.match(subject)
+    return {"name": f"`{shown_subject(subject[prefix.end():] if prefix else subject)}`",
+            "links": [f"[{sha[:7]}]({commit_url(sha)})" for sha, _ in found]}
 
 
 def commit_rule(commit, subject):
@@ -3164,29 +3179,53 @@ def commits_folds(facts):
 
 
 def commits_findings(rows):
-    """List findings as capped bullets, errors first, warnings under a lead line when both show."""
-    errors = capped([r for r in rows if r["severity"] == "error"])
-    warnings = capped([r for r in rows if r["severity"] != "error"])
-    return "\n".join(errors + ["", "Also worth fixing:"] * bool(errors and warnings) + warnings)
+    """Group findings by rule, errors first, warnings under a lead when both show."""
+    errors = rule_blocks([r for r in rows if r["severity"] == "error"])
+    warnings = rule_blocks([r for r in rows if r["severity"] != "error"])
+    if errors and warnings:
+        warnings = led("Also worth fixing:", warnings)
+    return "\n\n".join(part for part in (errors, warnings) if part)
 
 
-def capped(rows):
-    """Bullet each finding; past a few per rule, the rest fold under one count line."""
-    lines = []
+def led(lead, blocks):
+    """Put a lead before findings, on its own line when a bullet comes first."""
+    return f"{lead}\n{blocks}" if blocks.startswith("- ") else f"{lead} {blocks}"
+
+
+def rule_blocks(rows):
+    """Bullet each rule's lone finding, then list the rules with several, each under one line."""
+    lone, lists = [], []
     for rule in dict.fromkeys(r["rule"] for r in rows):
         found = [r for r in rows if r["rule"] == rule]
-        if len(found) <= LISTED_PER_RULE + 1:
-            lines += [f"- {r['message']}" for r in found]
-            continue
-        lines += [f"- {r['message']}" for r in found[:LISTED_PER_RULE]]
-        rest = found[LISTED_PER_RULE:]
-        links = [f"  - {r['subject']}" for r in rest[:FOLDED_PER_RULE]]
+        if len(found) == 1:
+            lone.append(f"- {found[0]['message']}")
+        else:
+            lists.append(rule_list(rule, found))
+    return "\n\n".join(["\n".join(lone)] * bool(lone) + lists)
+
+
+def rule_list(rule, found):
+    """List the commits that break one rule under one line; past a few subjects, the rest fold."""
+    named = {}
+    for row in found:
+        named.setdefault(row["name"], []).extend(row["links"])
+    # a name with no links is one commit's own link
+    items = [(f"- {name}" + (f": {', '.join(links)}" if links else ""), len(links) or 1)
+             for name, links in named.items()]
+    shown = len(items) if len(items) <= LISTED_PER_RULE + 1 else LISTED_PER_RULE
+    lines = [text for text, _ in items[:shown]]
+    if rest := items[shown:]:
+        count = sum(commits for _, commits in rest)
+        label = f"{len(rest)} more" + (f", with {count} commits" if count > len(rest) else "")
+        folded = [f"  {text}" for text, _ in rest[:FOLDED_PER_RULE]]
         if len(rest) > FOLDED_PER_RULE:
-            links.append(f"  - and {len(rest) - FOLDED_PER_RULE} more")
-        lines.append(f"- <details><summary>{MORE[rule].format(sum(r['count'] for r in rest))}"
-                     "</summary>\n\n"
-                     + "\n".join(links) + "\n\n  </details>")
-    return lines
+            folded.append(f"  - and {len(rest) - FOLDED_PER_RULE} more")
+        lines.append(f"- <details><summary>{label}</summary>\n\n" + "\n".join(folded)
+                     + "\n\n  </details>")
+    lead = LIST_LEADS[rule].format(count=sum(commits for _, commits in items),
+                                   fixed="one" if len(items) == 1 else len(items),
+                                   rebase=found[0].get("rebase"))
+    return f"{lead}\n\n" + "\n".join(lines)
 
 
 def commits_next(facts):
