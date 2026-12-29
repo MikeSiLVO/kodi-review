@@ -213,12 +213,12 @@ AFTER_LABELS = re.compile(r"^- \*\*(?:Tier missing|Breaking change|Template|Size
 ASKS_LEAD = "\n\n> [!IMPORTANT]\n> "
 # each ask of the author: its line, the lines after it, its name there and its title in the box
 ASKS = ((tiers.MISSING, AFTER_MISSING, "Tier missing", "Tier missing"),
-        (template.BREAK_LINE, AFTER_BREAK, "Breaking change", "Breaking change not called out"),
         (template.LINE, AFTER_TEMPLATE, "Template", "Description incomplete"))
 ASKS_BOX = re.compile(re.escape(ASKS_LEAD) + r"(?:>\n> )?".join(
     rf"(?:\*\*{title}\.\*\* (.+)\n)?" for *_, title in ASKS) + r"(?=\n)")
 COMPAT_LINE = re.compile(r"^- \*\*Compatibility:\*\*(?: .*\n|\n(?:  - .*\n)+)", re.M)
 COMPAT_ITEM = re.compile(r"^(?:- \*\*Compatibility:\*\*|  -) (.+)$", re.M)
+AFTER_COMPAT = re.compile(r"^- \*\*", re.M)
 SIZE_LINE = re.compile(r"^- \*\*Size:\*\* .*\n", re.M)
 AFTER_TIER = re.compile(r"^- \*\*(?:Labels|Tier missing|Breaking change|Template|Kodi 22|Next|"
                         r"Unavailable)\b", re.M)
@@ -304,18 +304,18 @@ JSONRPC_VERSION = re.compile(r"JSONRPC_VERSION (?P<value>[\d.]+)")
 BREAKS_NOTHING = "existing skins still load"
 COMPAT_MARKS = {
     "addons/xbmc.gui/addon.xml": (
-        (ABI, 3, "Skins: xbmc.gui compatibility version {old} to {new}, skins that import a "
-                 "version below {new} stop loading"),
-        (ADDON_VERSION, 3, "Skins: xbmc.gui version {old} to {new}, " + BREAKS_NOTHING +
-                           " and a skin that imports {new} needs this build or later")),
+        (ABI, 3, "Skins: Skins that import `xbmc.gui` below {new} stop loading (the limit was "
+                 "{old})"),
+        (ADDON_VERSION, 3, "`xbmc.gui` goes from {old} to {new}, " + BREAKS_NOTHING)),
     "addons/xbmc.python/addon.xml": (
-        (ABI, 3, "Python add-ons: xbmc.python compatibility version {old} to {new}, add-ons "
-                 "that import a version below {new} stop loading"),),
+        (ABI, 3, "Python add-ons: Add-ons that import `xbmc.python` below {new} stop loading "
+                 "(the limit was {old})"),),
     "xbmc/addons/kodi-dev-kit/include/kodi/versions.h": (
-        (BINARY_MIN, 3, "Binary add-ons: {key} minimum {old} to {new}, each add-on of that type "
-                        "needs a rebuild"),),
+        (BINARY_MIN, 3, "Binary add-ons: Every `{key}` add-on needs a rebuild, the minimum goes "
+                        "from {old} to {new}"),),
     "xbmc/interfaces/json-rpc/schema/version.txt": (
-        (JSONRPC_VERSION, 1, "JSON-RPC clients: version {old} to {new}, a new major version"),),
+        (JSONRPC_VERSION, 1, "JSON-RPC clients: The major version goes from {was} to {now} "
+                             "({old} to {new})"),),
 }
 BREAKING_LABEL = "Type: Breaking change"
 BREAKING_REASON = "It is a breaking change"
@@ -3000,7 +3000,7 @@ def load_picks():
 def status_lines(status, result):
     """Format the Where it stands lines, skipping any with nothing to say."""
     compat = list(dict.fromkeys((status.get("compat") or []) + (result.get("breaks") or [])))
-    lines = [listed("**Compatibility:** {}", "**Compatibility:**", compat),
+    lines = [compat_line(compat),
              listed(STANDING_ONE, STANDING_MANY, status.get("standing") or [])]
     lines.append(reviews_line(status.get("reviews")))
     lines.append(builds_line(status.get("builds") or {}))
@@ -3037,6 +3037,11 @@ def addon_lines(facts):
     notes = ", ".join(facts["notes"])
     return [f"**Add-on check:** [{counts}]({posted})",
             *([f"**Before merging:** [{notes}]({posted})"] if notes else [])]
+
+
+def compat_line(items):
+    """Format the Compatibility line; empty with nothing to list."""
+    return listed("**Compatibility:** {}", "**Compatibility:**", items)
 
 
 def listed(one, many, items):
@@ -4563,12 +4568,11 @@ def template_status(pr):
 
 
 def break_contacts(pr):
-    """Return who to tell of a break, by area; None if already described, off master or unboxed."""
+    """Return who to contact on a break, and if the description tells it; None where not asked."""
     if pr["base"]["ref"] != "master" or not gets_box(pr):
         return None
-    if template.tells_break(RABBIT_NOTES.sub("", pr.get("body") or "")):
-        return None
-    return tiers.area_owners(policy_files(pr["created_at"])[0], pr["user"]["login"])
+    return {"owners": tiers.area_owners(policy_files(pr["created_at"])[0], pr["user"]["login"]),
+            "told": template.tells_break(RABBIT_NOTES.sub("", pr.get("body") or ""))}
 
 
 def only_breaks(compat):
@@ -4597,7 +4601,7 @@ def compat_status(pr):
     for file in changed_files():
         for pattern, depth, text in COMPAT_MARKS.get(file["filename"], ()):
             found = [text.format(key="kodi.binary." + key.replace("_VERSION_", ".").lower(),
-                                 old=old, new=new)
+                                 old=old, new=new, was=old.split(".")[0], now=new.split(".")[0])
                      for key, old, new in raised_values(file.get("patch"), pattern, depth)]
             marks += found
             if found and pattern is ABI:
@@ -6626,18 +6630,49 @@ def edit_summary(summary, body):
 
 
 def posted_layout(body):
-    """Return a summary as posted: links full, pending review folded, what the PR lacks boxed."""
+    """Return a summary as posted: links full, pending review folded, breaks and asks boxed."""
     # a short link leads nowhere in GitHub's notification mails
     body = SHORT_LINK.sub(lambda _: f"https://github.com/{REPO}/pull/{os.environ['FORK_PR']}", body)
+    if not VERDICT_HEADING.search(body):
+        return body
+    body, boxes = cut_breaks(body)
     asks = [f"**{title}.** {line[1]}\n" for pattern, _, _, title in ASKS
             if (line := pattern.search(body))]
     for pattern, after, *_ in ASKS:
         body = with_status_line(body, pattern, after, "")
+    if asks:
+        boxes += f"{ASKS_LEAD}{'>\n> '.join(asks)}"
     body = pending_layout(body)
-    if not asks or not (title := VERDICT_HEADING.search(body)):
+    if not boxes or not (title := VERDICT_HEADING.search(body)):
         return body
     end = (WAITING_BOX.match(body, title.end()) or title).end()
-    return f"{body[:end]}{ASKS_LEAD}{'>\n> '.join(asks)}{body[end:]}"
+    return f"{body[:end]}{boxes}{body[end:]}"
+
+
+def cut_breaks(body):
+    """Cut the breaks and their ask from a summary's lines; return the summary and the red box."""
+    found = COMPAT_LINE.search(body)
+    items = COMPAT_ITEM.findall(found[0]) if found else []
+    if not (breaks := only_breaks(items)):
+        return body, ""
+    ask = template.BREAK_LINE.search(body)
+    body = with_status_line(body, template.BREAK_LINE, AFTER_BREAK, "")
+    safe = compat_line([item for item in items if item not in breaks])
+    return (with_status_line(body, COMPAT_LINE, AFTER_COMPAT, safe),
+            template.break_box(breaks, ask[1] if ask else ""))
+
+
+def with_breaks(body):
+    """Return a posted summary with its red box put back as lines."""
+    if not (box := template.BREAK_BOX.search(body)):
+        return body
+    body = f"{body[:box.start()]}{body[box.end():]}"
+    breaks, ask = template.boxed_breaks(box[1])
+    found = COMPAT_LINE.search(body)
+    line = compat_line(breaks + (COMPAT_ITEM.findall(found[0]) if found else []))
+    body = with_status_line(body, COMPAT_LINE, AFTER_COMPAT, line)
+    return with_status_line(body, template.BREAK_LINE, AFTER_BREAK,
+                            ask and f"**Breaking change:** {ask}")
 
 
 def pending_layout(body):
@@ -6657,8 +6692,8 @@ def pending_layout(body):
 
 
 def plain_layout(body):
-    """Return a posted summary unfolded: wait under its verdict, box as lines, links short."""
-    body = FULL_LINK.sub("", body)
+    """Return a posted summary unfolded: wait under its verdict, boxes as lines, links short."""
+    body = with_breaks(FULL_LINK.sub("", body))
     if box := ASKS_BOX.search(body):
         body = ASKS_BOX.sub("", body)
         for text, (pattern, after, name, _) in zip(box.groups(), ASKS, strict=True):

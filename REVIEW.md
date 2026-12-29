@@ -1074,10 +1074,13 @@ second way.
   one. `Type: Breaking change` when `breaks` is not empty, or `compat` lists a raised
   compatibility version, binary add-on minimum or JSON-RPC major version.
 - `breaks`: one line for each way the change stops existing skins, add-ons, JSON-RPC clients or
-  user settings working, naming who breaks and the exact item, such as `Skins:
-  ListItem.AudioCodec returns dts where it returned dca` or `PVR add-ons: PVR_CHANNEL gains a
-  member but the PVR minimum in versions.h is not raised`. `compat` names raised versions, never
-  items, so it never stands in for one. These count: an info label, bool, window, dialog or
+  user settings working. Open each with who breaks and a colon, such as `Skins:`, `Python
+  add-ons:`, `PVR add-ons:` (another binary add-on type is named the same way), `JSON-RPC
+  clients:`, `Users:` or, for several at once, `Skins and add-ons:`. Then name the exact item,
+  with names from the code in backticks, such as ``Skins: `ListItem.AudioCodec` returns `dts`
+  where it returned `dca` `` or ``PVR add-ons: `PVR_CHANNEL` gains a member but the PVR minimum in
+  `versions.h` is not raised``. `compat` names raised versions, never items, so it never stands
+  in for one. These count: an info label, bool, window, dialog or
   builtin removed or renamed, or an existing one now returning a different name or format for
   the same thing, even as a fix (a correct value replacing a wrong one does not count); in a header
   under `xbmc/addons/kodi-dev-kit/include/kodi/c-api`, a struct member added or moved, an enum

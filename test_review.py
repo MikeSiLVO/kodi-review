@@ -653,21 +653,20 @@ class RenderTests(unittest.TestCase):
                   "patch": "-JSONRPC_VERSION 14.2.0\n+JSONRPC_VERSION 14.3.0\n"}]
         with mock.patch.object(review, "changed_files", return_value=files):
             self.assertEqual(review.compat_status({}), [
-                "Skins: xbmc.gui compatibility version 5.17.0 to 5.20.0, skins that import a "
-                "version below 5.20.0 stop loading",
-                "Binary add-ons: kodi.binary.instance.pvr minimum 9.2.0 to 9.3.0, each add-on of "
-                "that type needs a rebuild",
-                "Python add-ons: xbmc.python compatibility version 3.0.0 to 3.1.0, add-ons that "
-                "import a version below 3.1.0 stop loading"])
+                "Skins: Skins that import `xbmc.gui` below 5.20.0 stop loading (the limit was "
+                "5.17.0)",
+                "Binary add-ons: Every `kodi.binary.instance.pvr` add-on needs a rebuild, the "
+                "minimum goes from 9.2.0 to 9.3.0",
+                "Python add-ons: Add-ons that import `xbmc.python` below 3.1.0 stop loading (the "
+                "limit was 3.0.0)"])
         same_abi = gui.replace('abi="5.20.0"', 'abi="5.17.0"')
         bumps = [{"filename": "addons/xbmc.gui/addon.xml", "patch": same_abi},
                  {"filename": "xbmc/interfaces/json-rpc/schema/version.txt",
                   "patch": "-JSONRPC_VERSION 14.2.0\n+JSONRPC_VERSION 15.0.0\n"}]
         with mock.patch.object(review, "changed_files", return_value=bumps):
             self.assertEqual(review.compat_status({}), [
-                "Skins: xbmc.gui version 5.19.0 to 5.20.0, existing skins still load and a skin "
-                "that imports 5.20.0 needs this build or later",
-                "JSON-RPC clients: version 14.2.0 to 15.0.0, a new major version"])
+                "`xbmc.gui` goes from 5.19.0 to 5.20.0, existing skins still load",
+                "JSON-RPC clients: The major version goes from 14 to 15 (14.2.0 to 15.0.0)"])
 
     def test_label_suggestions(self):
         """Picked labels, then the review's within the choices once each, then what is missing."""
@@ -848,33 +847,47 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(review.posted_layout(filled), filled)
 
     def test_break_box(self):
-        """A break the description leaves out is boxed between the tier and the template."""
+        """A break is boxed in red under the verdict, over the asks; a safe version bump is not."""
         result = dict(RESULT, breaks=["Skins: ListItem.Foo removed"])
         text = "Missing from Kodi's template: 1 checklist line."
-        status = {"break_contacts": {"skin": ["jjd-uk"]}, "template": text, "boxed": True,
-                  "label_problems": [review.NO_TIER_LABEL]}
-        plain = f"<!-- kodi-review sha={'f' * 40} -->\n" + review.with_layout(
-            review.summary_text(result, status, "f" * 40, [], ""))
-        shown = review.posted_layout(plain)
-        titles = ("**Tier missing.**", "**Breaking change not called out.** This pull request has "
-                  "breaking changes for skins,", f"**Description incomplete.** {text}")
-        self.assertEqual(sorted(titles, key=shown.index), list(titles))
-        self.assertEqual((shown.count("[!IMPORTANT]"), shown.count(">\n> **")), (1, 2))
-        self.assertEqual(review.plain_layout(shown), plain)
-        for lines in (review.status_lines(dict(status, break_contacts=None), result),
-                      review.status_lines(status, RESULT)):
-            self.assertNotIn("Breaking change", "".join(lines))
+        safe = f"`xbmc.gui` goes from 5.19.0 to 5.20.0, {review.BREAKS_NOTHING}"
+        for compat, owners, told, tier in (
+                ([], {"skin": ["jjd-uk"]}, False, True), ([safe], {}, False, True),
+                (["JSON-RPC clients: x", safe], {"skin": ["jjd-uk"]}, True, True),
+                ([], {}, True, False), ([safe], None, None, False)):
+            contacts = None if owners is None else {"owners": owners, "told": told}
+            status = {"compat": compat, "break_contacts": contacts,
+                      "template": text if tier else "", "boxed": True,
+                      "label_problems": [review.NO_TIER_LABEL] if tier else []}
+            plain = f"<!-- kodi-review sha={'f' * 40} -->\n" + review.with_layout(
+                review.summary_text(result, status, "f" * 40, [], ""))
+            for body in (plain, review.with_waiting(plain, review.wait_text("draft"))):
+                shown = review.posted_layout(body)
+                order = ["[!CAUTION]\n> **Breaking change", "ListItem.Foo removed\n",
+                         *(["**Tier missing.**", "**Description incomplete.**"] if tier else []),
+                         "**Where it stands**", *([f"- **Compatibility:** {safe}\n"]
+                                                  if safe in compat else [])]
+                self.assertEqual(sorted(order, key=shown.index), order)
+                self.assertEqual(shown.count("Compatibility"), int(safe in compat))
+                self.assertIs("The description doesn't call" in shown, told is False)
+                self.assertIs(">\n> **Please contact:** jjd-uk (skins)\n" in shown, bool(owners))
+                self.assertNotIn("- **Breaking change:**", shown)
+                again = review.plain_layout(shown)
+                self.assertEqual(review.posted_layout(again), shown)
+                self.assertEqual(sorted(again.splitlines()), sorted(body.splitlines()))
+        self.assertNotIn("Breaking change", "".join(review.status_lines(status, RESULT)))
 
     def test_who_hears_of_a_break(self):
-        """The areas' owners, unless the description names it or the pull request gets no box."""
-        for change, asked in (({}, True), ({"body": "A breaking change for skins."}, False),
-                              ({"base": {"ref": "Piers"}}, False), ({"draft": True}, False)):
+        """The areas' owners, whether or not the description names it; none on backport or draft."""
+        for change, told in (({}, False), ({"body": "A breaking change for skins."}, True),
+                             ({"base": {"ref": "Piers"}}, None), ({"draft": True}, None)):
             pr = {"base": {"ref": "master"}, "user": {"login": "dev"}, "body": "Text",
                   "created_at": OPENED["opened"], "draft": False} | change
             with mock.patch.object(review, "policy_files",
                                    return_value=("/addons/skin.estuary/ @jjd-uk", "")):
                 found = review.break_contacts(pr)
-            self.assertEqual(found and found["skin"], ["jjd-uk"] if asked else None)
+            owners = dict.fromkeys(review.tiers.AREA_FILES, []) | {"skin": ["jjd-uk"]}
+            self.assertEqual(found, None if told is None else {"owners": owners, "told": told})
 
     def test_links_to_checks_are_posted_in_full(self):
         """A check's link has the pull request's address once posted, and is short for edits."""
@@ -7087,9 +7100,12 @@ class RefreshTests(unittest.TestCase):
                               (f"**\n  - {safe}\n  - Skins: ListItem.Foo removed\n", True)):
             body = self.current("### Ready to merge", "").replace(
                 "- **Test builds:**", f"- **Compatibility:{compat}- **Test builds:**")
-            with mock.patch.object(review, "break_contacts", return_value={}):
+            contacts = {"owners": {}, "told": False}
+            with mock.patch.object(review, "break_contacts", return_value=contacts):
                 shown = review.refreshed_break(body, {})
-            self.assertIs("- **Breaking change:** " in shown, asked, compat)
+                self.assertIs("- **Breaking change:** " in shown, asked, compat)
+                contacts["told"] = True
+                self.assertEqual(review.refreshed_break(shown, {}), body)
             with mock.patch.object(review, "break_contacts", return_value=None):
                 self.assertEqual(review.refreshed_break(shown, {}), body)
 

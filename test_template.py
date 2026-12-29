@@ -3,6 +3,7 @@
 import unittest
 
 import template
+import tiers
 
 MISSING = "Missing from Kodi's template: "
 GUIDELINES = "My code follows the **[Code Guidelines](https://x.org/CODE_GUIDELINES.md)**"
@@ -152,25 +153,53 @@ class BreakTests(unittest.TestCase):
             self.assertIs(template.tells_break(body), told, body)
 
     def test_who_is_named(self):
-        """Each area is named once with its owners; one without owners asks for the text only."""
-        contacts = {"skin": ["Hitcher", "jjd-uk"], "pvr": ["ksooo"], "binary": ["garbear"],
-                    "json-rpc": []}
-        listed = ("listed under Compatibility below. Please put them at the top of the description "
-                  'under a "Breaking changes" heading')
-        for breaks, whom, tell in (
-                (["Skins: x", "Skins: y"], " for skins", ", and let Hitcher and jjd-uk know"),
-                (["JSON-RPC clients: x"], " for JSON-RPC clients", ""),
-                (["Users: a", "PVR add-ons: b"], " for users and PVR add-ons",
-                 ", and let ksooo know"),
-                (["Binary add-ons: kodi.binary.instance.pvr minimum 9.2 to 9.3"],
-                 " for binary add-ons", ", and let ksooo and garbear know"),
-                (["ListItem.Foo is gone"], "", "")):
-            line = template.break_line(breaks, contacts)
-            self.assertEqual(line, "**Breaking change:** This pull request has breaking changes"
-                                   f"{whom}, {listed}{tell}.")
-            self.assertTrue(template.BREAK_LINE.fullmatch(f"- {line}\n"))
-        self.assertEqual(template.break_line([], contacts), "")
+        """Owners are named with the areas they have, described or not; no owners, no contact."""
+        owners = {"skin": ["Hitcher", "jjd-uk"], "pvr": ["ksooo"], "binary": ["garbear"],
+                  "inputstream": ["garbear"], "json-rpc": []}
+        one = "this out as a breaking change. Please add it"
+        more = "these out as breaking changes. Please list them"
+        for breaks, ask, people in (
+                (["Skins: x", "Skins: y"], more, "Hitcher and jjd-uk (skins)"),
+                (["JSON-RPC clients: x"], one, ""),
+                (["Users: a", "PVR add-ons: b", "Skins: c"], more,
+                 "Hitcher and jjd-uk (skins), ksooo (PVR add-ons)"),
+                (["Binary add-ons: Every `kodi.binary.instance.pvr` add-on needs a rebuild"],
+                 one, "ksooo (PVR add-ons), garbear (binary add-ons)"),
+                (["Binary add-ons: a", "Inputstream add-ons: b"], more,
+                 "garbear (binary add-ons and inputstream add-ons)"),
+                (["ListItem.Foo is gone"], one, "")):
+            contact = people and f"**Please contact:** {people}"
+            asked = (f"The description doesn't call {ask} at the top under a "
+                     '"Breaking changes" heading.')
+            for told, parts in ((False, [asked, contact]), (True, [contact])):
+                line = template.break_line(breaks, {"owners": owners, "told": told})
+                text = " ".join(filter(None, parts))
+                self.assertEqual(line, text and f"**Breaking change:** {text}")
+                self.assertTrue(not line or template.BREAK_LINE.fullmatch(f"- {line}\n"))
+        self.assertEqual(template.break_line([], {"owners": owners, "told": False}), "")
         self.assertEqual(template.break_line(["Skins: x"], None), "")
+        self.assertEqual(template.AREA_NAMES.keys(), tiers.AREA_FILES.keys())
+
+    def test_the_red_box(self):
+        """One break is named in the title, more are grouped by who they hit; all read back."""
+        for breaks, lines in (
+                (["Skins: a `B:c` is gone"], ["**Breaking change for skins:** a `B:c` is gone"]),
+                (["JSON-RPC clients: x"], ["**Breaking change for JSON-RPC clients:** x"]),
+                (["x is gone"], ["**Breaking change:** x is gone"]),
+                (["Skins: a", "Skins: b", "User settings: c", "d"],
+                 ["**Breaking changes**", "- **Skins:**", "  - a", "  - b",
+                  "- **User settings:** c", "- d"])):
+            contact = "**Please contact:** ksooo (PVR add-ons)"
+            for asks in ([], ["Please list them."], [contact], ["Please list them.", contact]):
+                ask = " ".join(asks)
+                box = template.break_box(breaks, ask)
+                text = "\n\n".join(["\n".join(lines), *asks])
+                self.assertEqual(box, "\n\n> [!CAUTION]\n" + "".join(
+                    f"> {line}".rstrip() + "\n" for line in text.split("\n")))
+                self.assertEqual([template.boxed_breaks(found) for found in
+                                  template.BREAK_BOX.findall(box)], [(breaks, ask)])
+        mixed = template.break_box(["Skins: a", "Users: b", "Skins: c"], "")
+        self.assertLess(mixed.index("- c"), mixed.index("**Users:** b"))
 
 
 if __name__ == "__main__":

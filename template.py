@@ -22,8 +22,15 @@ BREAKING = re.compile(r"(?<!\bno )(?<!\bnot a )(?<!without )(?<!non-)"
 TICK_TEXT = "will cause existing functionality to change"
 NOTHING = re.compile(r"\W*(?:no|none|nothing|n/?a)?\W*", re.I)
 # who a break hits, in the words the Compatibility line opens an item with
-AREA = re.compile(r"([A-Z][^:]{2,40}): ")
+AREA = re.compile(r"([A-Z][^:*]{2,40}): ")
 PLAIN_WORD = re.compile(r"(?:Skins|Users?|Add-ons|Binary|Scripts|Clients)\b")
+BREAK_BOX = re.compile(r"\n\n> \[!CAUTION\]\n((?:>.*\n)+)")
+ONE_BREAK = re.compile(r"\*\*Breaking change(?: for ([^*]+))?:\*\* (.+)")
+GROUPED_BREAK = re.compile(r"^(?:  - (.+)|- (?:\*\*([^*]+):\*\* ?)?(.*))$", re.M)
+CONTACT = "**Please contact:**"
+AREA_NAMES = {"skin": "skins", "python": "Python add-ons", "json-rpc": "JSON-RPC",
+              "pvr": "PVR add-ons", "binary": "binary add-ons",
+              "inputstream": "inputstream add-ons"}
 
 
 def key_words(text):
@@ -125,16 +132,76 @@ def tells_break(body):
 
 
 def break_line(breaks, contacts):
-    """Format the Breaking change line, with who to tell; empty where nothing is asked."""
+    """Format the Breaking change line: the ask to describe it, unless done, and who to contact."""
     if not breaks or contacts is None:
         return ""
-    areas = [area[1] for item in breaks if (area := AREA.match(item))]
-    names = [name for item in breaks for word, owners in contacts.items()
-             if word in item.partition(":")[0].lower() or f"instance.{word}" in item
-             for name in owners]
-    hit = [area[0].lower() + area[1:] if PLAIN_WORD.match(area) else area for area in areas]
-    whom = f" for {joined(dict.fromkeys(hit))}" if hit else ""
-    tell = f", and let {joined(dict.fromkeys(names))} know" if names else ""
-    return (f"**Breaking change:** This pull request has breaking changes{whom}, listed under "
-            "Compatibility below. Please put them at the top of the description under a "
-            f'"Breaking changes" heading{tell}.')
+    lacks, add = (("this out as a breaking change", "add it") if len(breaks) == 1
+                  else ("these out as breaking changes", "list them"))
+    asks = [contact_ask(breaks, contacts["owners"])]
+    if not contacts["told"]:
+        asks.insert(0, f"The description doesn't call {lacks}. Please {add} at the top under a "
+                       '"Breaking changes" heading.')
+    ask = " ".join(filter(None, asks))
+    return ask and f"**Breaking change:** {ask}"
+
+
+def contact_ask(breaks, owners):
+    """Ask to contact the code owners of what breaks, by area; empty when it has none."""
+    areas, people = {}, {}
+    for word, names in owners.items():
+        if any(word in item.partition(":")[0].lower() or f"instance.{word}" in item
+               for item in breaks):
+            for name in names:
+                areas.setdefault(name, []).append(AREA_NAMES[word])
+    for name, hit in areas.items():
+        people.setdefault(joined(hit), []).append(name)
+    listed = ", ".join(f"{joined(names)} ({hit})" for hit, names in people.items())
+    return listed and f"{CONTACT} {listed}"
+
+
+def split_break(item):
+    """Split a break into who it hits, empty when it names nobody, and what breaks."""
+    area = AREA.match(item)
+    return (area[1], item[area.end():]) if area else ("", item)
+
+
+def grouped_breaks(breaks):
+    """List breaks by who they hit, several for one group nested under its name."""
+    groups = {}
+    for who, text in map(split_break, breaks):
+        groups.setdefault(who, []).append(text)
+    lines = []
+    for who, texts in groups.items():
+        if who and len(texts) > 1:
+            lines += [f"- **{who}:**", *(f"  - {text}" for text in texts)]
+        else:
+            lines += [f"- **{who}:** {text}" if who else f"- {text}" for text in texts]
+    return lines
+
+
+def break_box(breaks, ask):
+    """Format the red box of breaks, with what is asked of the author under them."""
+    if len(breaks) == 1:
+        who, text = split_break(breaks[0])
+        hit = who[0].lower() + who[1:] if PLAIN_WORD.match(who) else who
+        lines = [f"**Breaking change{hit and f' for {hit}'}:** {text}"]
+    else:
+        lines = ["**Breaking changes**", *grouped_breaks(breaks)]
+    if ask:
+        lines += ["", *ask.replace(f" {CONTACT}", f"\n\n{CONTACT}").split("\n")]
+    return "\n\n> [!CAUTION]\n" + "".join(f"> {line}\n" if line else ">\n" for line in lines)
+
+
+def boxed_breaks(box):
+    """Return the breaks a red box lists, opening with who they hit if named, and what it asks."""
+    listed, _, ask = "\n".join(line[2:] for line in box.splitlines()).partition("\n\n")
+    ask = ask.replace("\n\n", " ")
+    if one := ONE_BREAK.fullmatch(listed):
+        who = one[1] and f"{one[1][0].upper()}{one[1][1:]}: "
+        return [f"{who or ''}{one[2]}"], ask
+    breaks, group = [], ""
+    for nested, who, text in GROUPED_BREAK.findall(listed):
+        group = group if nested else who
+        if said := nested or text:
+            breaks.append(f"{group}: {said}" if group else said)
+    return breaks, ask
