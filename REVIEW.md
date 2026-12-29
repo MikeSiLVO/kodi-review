@@ -531,6 +531,7 @@ Exits:
   - style other than the comment check under Kodi checks, formatting, line length, a missing
     component prefix on a commit subject, the branch containing merge or fixup commits,
     refactors, shared helpers for near-duplicates, "consider" ideas, extra tests, follow-up work
+  - any fault in a comment in a unit test, a wrong statement included
   - null, range, try/catch or retry guards for values the code already guarantees
   - performance, unless it is on a per-frame, per-item or per-query path and you can say roughly
     what it costs
@@ -549,7 +550,7 @@ change, also when the base had the same fault, with two exceptions that are unto
 - for one input, a changed line of code that does with that input exactly what the base's line it
   replaces did, such as a call that passes the same value under another name. The proof traces the
   input through both lines. A comment or a text for users on a changed line never falls under this:
-  a wrong statement there is a finding.
+  a wrong statement there is a finding, except in a comment in a unit test.
 
 Untouched code never counts as predating the change when the change breaks it, makes it newly
 reachable, or relies on it so that something the change adds or alters now gives a wrong result
@@ -706,6 +707,11 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   without braces above it. That flag and the line that sets it off are the exact error the bullet
   above asks for. The wasm build leaves out the unit tests and the code only other platforms
   compile.
+- On master, Jenkins fails each of the two x86-64 Linux jobs, GCC builds that include the unit
+  tests, at five warnings in all, and master itself gives two (December 2026). So three or
+  more new GCC warnings in a pull request to master are a build break. One or two don't fail these
+  jobs, but the wasm bullet above still applies to the warning. An `EXPECT_` or `ASSERT_` macro
+  that is the body of an `if` without braces gives one GCC warning each time, `-Wdangling-else`.
 - A change to `version.txt` or `xbmc/interfaces/json-rpc/schema/version.txt` in `full.diff` is
   the pull request's own, since the diff is against the merge base. A lower version than the base
   is a bug. Only a difference the diff does not show comes from a stacked or rebased branch; do
@@ -719,7 +725,7 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   to the old code: Minor. Word the finding by its effect on a reader of the new code (it repeats
   the code, or describes code that is gone), with the comment deleted, or cut to its contract or
   reason, as the fix. Never suggest the author used an agent.
-  Comments that state a contract or a reason are fine. Not in tests.
+  Comments that state a contract or a reason are fine.
 - A doc comment, Doxygen block, help string or strings.po source reference that now contradicts
   the code: Minor, unless the uncalled-interface exception under Prove each one covers it.
 - A type, function or object the file uses without including its header, reaching it through
