@@ -415,6 +415,9 @@ LINUX_TAG = "v6.18"
 LINUX_FILES = ("drivers/gpu/drm/drm_atomic.c", "drivers/gpu/drm/drm_atomic_helper.c",
                "drivers/gpu/drm/drm_atomic_uapi.c", "drivers/gpu/drm/drm_crtc.c",
                "drivers/gpu/drm/drm_plane.c", "drivers/gpu/drm/drm_connector.c",
+               "drivers/gpu/drm/drm_rect.c",
+               "drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_plane.c",
+               "drivers/gpu/drm/vc4/vc4_plane.c", "drivers/gpu/drm/rockchip/rockchip_drm_vop2.c",
                "include/drm/drm_atomic.h", "include/drm/drm_atomic_helper.h",
                "include/drm/drm_crtc.h", "include/drm/drm_connector.h", "include/drm/drm_plane.h",
                "include/drm/drm_modeset_helper_vtables.h", "include/uapi/drm/drm_mode.h")
@@ -6572,7 +6575,7 @@ def fetch_pinned(version_file, folders):
 
 
 def fetch_linux():
-    """Fetch the kernel's DRM core and headers at a fixed tag into lib/."""
+    """Fetch the DRM core, headers and three drivers' plane code of a fixed kernel tag into lib/."""
     root = LIB_DIR / f"linux-{LINUX_TAG}"
     fetched = 0
     for path in LINUX_FILES:

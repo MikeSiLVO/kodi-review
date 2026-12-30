@@ -86,7 +86,12 @@ These files in `.kodi-review-run/` were prepared for you:
   The source is without the patches that folder holds, and when the diff changes the pinned
   version, it is the old version and proves nothing about the new one.
   The Linux kernel's DRM core and headers are in `lib/linux-<tag>/`, only when the diff touches
-  DRM code. Search a folder by giving it as the path. Read the source, or an `external` fact in
+  DRM code, with the plane code of three drivers: amdgpu, vc4 (Raspberry Pi) and Rockchip VOP2.
+  The DRM core's own checks run with every driver, a check in `drm_atomic_helper.c` or `drm_rect.c`
+  only with a driver that calls it, directly or through another helper. The driver files show checks
+  that these three make on a plane: each can make more in files that are not there, so a driver's
+  file proves what it refuses, never what it takes, and nothing about another driver.
+  Search a folder by giving it as the path. Read the source, or an `external` fact in
   `knowledge.md`, before you rely on how the library or the kernel behaves, such as which thread
   runs a callback, when the library sends an event, or what a call returns or refuses, and name in
   the finding the version, or for the kernel the tag, taken from the folder name: distributions
