@@ -2120,6 +2120,18 @@ test("replies whose run was not started stay for the next minute", async (t) => 
   assert.deepEqual(sent, [run, run]);
 });
 
+test("closing a pull request drops the replies held for it", async () => {
+  const db = store();
+  const sent = [];
+  await sendReply(db, 12, "dev");
+  await sendReply(db, 13, "dev", 9);
+  await track("pull_request", { action: "closed", repository: { full_name: "xbmc/xbmc" },
+    pull_request: { number: 8, state: "closed", merged: true } }, REPOS, db);
+  await heldReplies(db, async ({ pr }) => { sent.push(pr); return { ok: true }; },
+    Date.now() + 60000);
+  assert.deepEqual(sent, ["9"]);
+});
+
 test("only a bot finding a person closes without a person's reply is stored, until reopened",
   async () => {
     const db = store();

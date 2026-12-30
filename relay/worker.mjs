@@ -810,6 +810,7 @@ async function trackThread(event, payload, repo, db) {
     ...payload.pull_request?.merged
       ? [db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)] : [],
     db.prepare("DELETE FROM closes WHERE repo = ? AND pr = ?").bind(repo, number),
+    db.prepare("DELETE FROM replies WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("DELETE FROM backports WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("UPDATE backports SET due = 1 WHERE repo = ? AND master = ?").bind(repo, number)]);
   return true;
