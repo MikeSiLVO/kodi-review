@@ -5706,8 +5706,12 @@ class TouchesTests(unittest.TestCase):
 class TargetTests(unittest.TestCase):
     """What the target branch changed in a pull request's files after the branch left it."""
 
-    def target(self, renamed="", behind=None):
+    def target(self, renamed="", behind=None, mode="review"):
         """Run the command against a sample upstream repo and return target.diff, "" without one."""
+        return self.written(renamed, behind, mode).get("target.diff", "")
+
+    def written(self, renamed="", behind=None, mode="review"):
+        """Run the command against a sample upstream repo and return each file it writes."""
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp, "upstream")
 
@@ -5718,7 +5722,7 @@ class TargetTests(unittest.TestCase):
                                       text=True).stdout.strip()
 
             def commit(subject, **files):
-                """Commit the named C++ files under a subject."""
+                """Commit the whole tree after writing the named C++ files."""
                 for name, text in files.items():
                     (repo / f"{name}.cpp").write_text(text)
                 git("add", ".")
@@ -5733,6 +5737,8 @@ class TargetTests(unittest.TestCase):
             commit("on the side", b="2\n")
             git("checkout", "-q", "master")
             git("merge", "-q", "--no-ff", "-m", "Merge pull request #6", "side")
+            for name in ("strings.po", "README.md"):
+                (repo / name).write_text("text\n")
             commit("Change old", old="2\n")
             count = git("rev-list", "--count", f"{base}..master")
             run_dir = Path(tmp, "run")
@@ -5740,14 +5746,15 @@ class TargetTests(unittest.TestCase):
             (run_dir / "full.diff").write_text(
                 f"diff --git a/a.cpp b/a.cpp\n{renamed}@@ -1 +1 @@\n-1\n+3\n"
                 "diff --git a/b.cpp b/b.cpp\n@@ -1 +1 @@\n-1\n+3\n")
-            env = {"BASE_SHA": base, "BASE_REF": "master", "GIT_CONFIG_COUNT": "1",
+            given = {path.name for path in run_dir.iterdir()}
+            env = {"BASE_SHA": base, "BASE_REF": "master", "GIT_CONFIG_COUNT": "1", "MODE": mode,
                    "BEHIND": count if behind is None else behind,
                    "GIT_CONFIG_KEY_0": f"url.file://{repo}.insteadOf",
                    "GIT_CONFIG_VALUE_0": f"https://github.com/{review.UPSTREAM}.git"}
             with mock.patch.dict(os.environ, env), mock.patch.object(review, "RUN_DIR", run_dir):
                 review.cmd_target()
-            written = run_dir / "target.diff"
-            return written.read_text() if written.exists() else ""
+            return {str(path.relative_to(run_dir)): path.read_text() for path in run_dir.rglob("*")
+                    if path.is_file() and path.name not in given}
 
     def test_commits_and_changes_to_the_pull_requests_files(self):
         """Only the target branch's commits and changes to the pull request's files are listed."""
@@ -5765,9 +5772,31 @@ class TargetTests(unittest.TestCase):
 
     def test_nothing_for_a_branch_that_is_not_behind(self):
         """A branch with every commit of the target branch fetches and writes nothing."""
-        with mock.patch.object(review, "target_changes") as fetched:
-            self.assertEqual(self.target(behind="0"), "")
+        with mock.patch.object(review, "fetch_target") as fetched:
+            self.assertEqual(self.written(behind="0"), {})
         fetched.assert_not_called()
+
+    def test_changes_to_other_files_get_a_diff_each(self):
+        """Every commit is listed, and each changed file but translations and docs has a diff."""
+        files = self.written()
+        self.assertEqual([re.sub(r"^[0-9a-f]+ \S+ ", "", line)
+                          for line in files["landed.txt"].splitlines()],
+                         ["Change old", "old.cpp", "Merge pull request #6", "b.cpp",
+                          "Change a (#5)", "a.cpp"])
+        self.assertEqual({name for name in files if name.startswith("landed/")},
+                         {f"landed/{name}.cpp.diff" for name in ("a", "b", "old")})
+        self.assertTrue(files["landed/old.cpp.diff"].startswith("diff --git a/old.cpp b/old.cpp"))
+        self.assertIn("\n-1\n+2\n", files["landed/old.cpp.diff"])
+
+    def test_a_search_of_the_tree_skips_the_landed_diffs(self):
+        """The folder of diffs is ignored unless a search names it."""
+        self.assertEqual(self.written()[".ignore"], "landed/\n")
+
+    def test_an_answer_gets_the_landed_diffs_alone(self):
+        """An answer run writes the landed diffs and no target.diff."""
+        files = self.written(mode="answer")
+        self.assertNotIn("target.diff", files)
+        self.assertIn("landed/a.cpp.diff", files)
 
     def test_a_long_diff_is_cut_with_small_files_first(self):
         """The files over the limit are cut or left out, and each says so."""

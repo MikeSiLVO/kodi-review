@@ -29,9 +29,9 @@ These files in `.kodi-review-run/` were prepared for you:
   with an `id`, `place`, `problem`, `reason` and `proof`.
 - `prior.json`: your earlier findings on this pull request, each with an `id`, its `finding`
   text opening with its severity, the `fix` you suggested in it, and a `status`:
-  `open`, or settled as `fixed`, `withdrawn` (shown wrong, its case stated as wanted or, for
-  an optional fix, as staying as it is, or in older code that this pull request no longer promises
-  to fix),
+  `open`, or settled as `fixed`, `withdrawn` (shown wrong; its case stated as wanted or, for an
+  optional fix, as staying as it is; in older code that this pull request no longer promises to
+  fix; or gone once merged because of a change the target branch already has),
   `accepted` (the team chose to merge with it) or `resolved` (a person closed the thread). A
   `resolved` finding with `recheck` true is not settled: check it for `fixed`, `withdrawn` or
   `stands`. `optional` true marks a finding whose fix you posted as "Optional.". `settled` is the
@@ -59,6 +59,13 @@ These files in `.kodi-review-run/` were prepared for you:
   then all they changed in those files, as one diff. Neither the checkout nor `full.diff` has these
   changes. Of a file marked `[cut here]` or `[not shown]` you see only a part or nothing. "The
   target branch" under "Where to look" says what to do with it.
+- `landed.txt` and `landed/`: only when the target branch got commits after this branch left it.
+  `landed.txt` lists them, newest first, each with its hash, date, subject and files.
+  `landed/<path>.diff` holds everything they changed in one file as one diff, uncut, also for a file
+  that this change leaves alone; it does not say which commit made which part. Translations,
+  Markdown files and `docs/` are left out of both, with any commit that changed nothing else. Search
+  `landed.txt` for a file's path or a pull request's number, never read it whole. A search of the
+  whole tree skips `landed/`: name that folder to search it.
 - `open-prs.txt`: the files that the other open pull requests for this branch or master change,
   one line per file: `#<number> <path> | <title>`. It covers pull requests updated in the last 30
   days and the first 100 files of each. It is long: search it, never read it whole. It serves only
@@ -345,10 +352,13 @@ and go to `dropped` as `preference`: how far this branch is behind, that it need
 what goes wrong only inside lines that both sides change, which git makes the author settle by
 hand. `summary` and `next_step` leave them out too. When the break depends on code of the target
 branch that `target.diff` does not show, in a file this change leaves alone or one marked as cut,
-the candidate leaves at the `unproven` exit. When a commit there removes a problem of this change,
-so that the merged tree does not have it, the candidate goes to `dropped` as `disproved`, with
-`proof` naming the file and that commit; a `prior.json` finding goes by the `fixed`, `withdrawn`
-and `stands` rules instead.
+read what changed there in `landed/`. Before you report any finding whose proof rests on a file
+that this change leaves alone, search `landed.txt` for that file's path: when it is listed, read
+its `landed/<path>.diff` and prove the finding against the file as it is once merged. When a commit
+there removes a problem of this change, so that the merged tree does not have it, the candidate
+goes to `dropped` as `disproved`, with `proof` naming the file and that commit when it is clear
+which one it was; a `prior.json`
+finding goes by the `fixed`, `withdrawn` and `stands` rules instead.
 
 ## Deciding each candidate
 
@@ -367,10 +377,10 @@ The same problem, whatever line it now sits on, is already one of these; it goes
 `covered`, with `proof` naming which. A different problem at the same spot is new.
 - a `prior.json` finding whose text names this candidate's input and wrong result in this same
   code, whatever its `status`, except a `fixed` one whose problem `new.diff` brings back or the
-  code at head still has, and one withdrawn on the "No longer promised" ground under `withdrawn`
-  that does not meet that ground at head any more, such as when a text promises the fix again:
-  that candidate is new. `proof` gives the finding's `id` and quotes its
-  words for the input;
+  code at head still has, and one withdrawn on the "No longer promised" or "On the target branch
+  already" ground under `withdrawn` that does not meet that ground at head any more, such as when a
+  text promises the fix again or the target branch took its change back: that candidate is new.
+  `proof` gives the finding's `id` and quotes its words for the input;
 - one of your findings; another place or input with the same root cause, or another fault in the
   same text, goes in that finding's `problem` instead, under "Each finding";
 - a finding `backport.masters` lists as open in the backport's files;
@@ -647,25 +657,25 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
 
 - With `new.diff`, review just these changes and use `full.diff` for context. The verdict in
   `last-review.md` covered the code `new.diff` starts from only: keep it while the changes, the
-  description, the discussion, `related.md`, `target.diff`, `prior.json`, `status.json` and the
-  carried code leave its reasons standing.
+  description, the discussion, `related.md`, `target.diff`, `landed/`, `prior.json`, `status.json`
+  and the carried code leave its reasons standing.
 - These candidates also count even outside `new.diff`, each taken through "Deciding each
   candidate" again: a problem someone raises in `discussion.md`; a break where this change meets
-  a pull request in `related.md`; a break where it meets a commit in `target.diff`, which can be
-  newer than your last review; each `dropped.json` entry; each `prior.json` finding withdrawn
-  on the "No longer promised" ground under `withdrawn` that does not meet that ground at head any
-  more; the problems `last-review.md`
-  carries, which appear nowhere else: its findings under "Not on a changed line", the problems it
-  set aside, and any problem its summary calls real without a finding, other than a break
-  "Summary only" sent there; and a problem in what `full.diff` changes that you come across during
+  a pull request in `related.md`; a break where it meets a commit in `target.diff` or `landed.txt`,
+  which can be newer than your last review; each `dropped.json` entry; each `prior.json` finding withdrawn
+  on the "No longer promised" or "On the target branch already" ground under `withdrawn` that does
+  not meet that ground at head any more; the problems `last-review.md` carries, which appear nowhere
+  else: its findings under "Not on a changed line", the problems it set aside, and any problem its
+  summary calls real without a finding, other than a break "Summary only" sent there; and a problem
+  in what `full.diff` changes that you come across during
   this re-review, also when `new.diff` is empty. Do not go looking for that last kind, but never
   leave one out because its lines are older than `new.diff` or because your last review did not
   raise it. That your last review kept a problem out of its findings, set it aside or dropped it
   proves nothing: prove each step again at head.
 - When `new.diff` is empty, the code you review has not changed since your last review: return no
   new findings except for the candidates the item above lists, and keep the verdict unless the
-  description, the discussion, `related.md`, `target.diff`, `prior.json`, `status.json` or the
-  carried code changed what the verdict rests on.
+  description, the discussion, `related.md`, `target.diff`, `landed/`, `prior.json`, `status.json`
+  or the carried code changed what the verdict rests on.
 - With `carried`, the carried commits may have changed without showing in `new.diff`, empty or not:
   where a `prior.json` finding or a verdict reason rests on carried code, read that code at head
   and judge that finding or reason afresh.
@@ -1062,7 +1072,7 @@ second way.
   that input arrives (holding a button now works only on a device that resends its report), the
   finding is not fixed: leave its `id` out. While that finding is open or in `stands`, count it in
   `verdict` and name in `summary` the input that still fails.
-- `withdrawn`: each `prior.json` finding, open or with `recheck` true, that one of the two grounds
+- `withdrawn`: each `prior.json` finding, open or with `recheck` true, that one of the three grounds
   below settles: its `id`, and `reason`, one sentence that says what the ground asks for. Leave the
   finding out when unsure. A withdrawn finding is settled: never also list it in `fixed` or
   `stands`, and do not count it as open in `verdict` or `summary`.
@@ -1082,6 +1092,14 @@ second way.
     none of those texts, read as they are now, makes that promise. It is never so for a problem that this change causes, makes worse or makes newly
     reachable, whatever the texts say. `reason` says that the problem was there before this change
     and that the pull request no longer says it fixes it.
+  - On the target branch already: head still has the problem, and `landed/` shows a change there that
+    removes it once both are in one tree. Trace every input and place the finding's text names
+    through the code as it is once merged; when one still goes wrong, or both sides changed the
+    lines that decide it, this ground does not settle the finding. `reason` says what that change
+    does, and names the pull request or commit in `landed.txt` that made it. When several commits
+    there changed the same file and no comment or subject tells which one it was, `reason` names the
+    target branch alone. A review never withdraws a `Serious` finding on this ground; one that an
+    answer of yours withdrew on it stays settled while the ground holds.
 - `stands`: each `prior.json` finding with `recheck` true that the code at head still has: its `id`;
   `reason`, one sentence for the person who resolved it saying what in the code still has the
   problem; and `explained`, true when `discussion.md` shows someone explaining why it was resolved,

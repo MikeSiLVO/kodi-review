@@ -129,6 +129,7 @@ CARRIED_COMMITS = 50
 TARGET_COMMITS = 50
 TARGET_DIFF_LIMIT = 40_000
 TARGET_PAGES = 10
+LANDED_SKIPPED = (":(exclude)*.po", ":(exclude)*.md", ":(exclude)docs")
 SOURCES = ("*.c", "*.cc", "*.cpp", "*.h", "*.hpp", "*.inl", "*.m", "*.mm")
 SECTION = re.compile(r'^diff --git "?a/.+ "?b/(.+?)"?$', re.M)
 HUNK_FUNCTION = re.compile(r"^@@ [^@\n]* @@ [^(\n]*?(\w+)\s*\(", re.M)
@@ -1257,7 +1258,7 @@ def related_diff(row):
 
 
 def cmd_target():
-    """Write target.diff, what the target branch changed in this change's files since its base."""
+    """Write what the target branch changed since the merge base; target.diff only for a review."""
     diff = (RUN_DIR / "full.diff").read_text(errors="replace")
     paths = [path for _, _, path in diff_sections(diff)]
     paths += re.findall(r"^rename from (.+)$", diff, re.M)
@@ -1265,25 +1266,53 @@ def cmd_target():
     if not paths or not behind:
         return
     with tempfile.TemporaryDirectory() as folder:
-        commits, since = target_changes(folder, paths, behind)
-    if since:
-        (RUN_DIR / "target.diff").write_text(target_text(commits, since))
+        span = fetch_target(folder, behind)
+        if os.environ.get("MODE", "review") == "review":
+            commits, since = target_changes(folder, paths, span)
+            if since:
+                (RUN_DIR / "target.diff").write_text(target_text(commits, since))
+        write_landed(folder, span)
 
 
-def target_changes(folder, paths, behind):
+def target_git(folder, *args):
+    """Run git in the target branch's own copy and return its output; raise when it fails."""
+    return subprocess.run(["git", "-C", folder, *args], check=True,
+                          stdout=subprocess.PIPE).stdout.decode(errors="replace")
+
+
+def fetch_target(folder, behind):
+    """Fetch the target branch into a new bare repo; return the merge base and the branch's tip."""
+    target_git(folder, "init", "-q", "--bare")
+    target_git(folder, "remote", "add", "origin", f"https://github.com/{UPSTREAM}.git")
+    target_git(folder, "fetch", "-q", "--no-tags", "--filter=blob:none", f"--depth={behind + 2}",
+               "origin", f"refs/heads/{os.environ['BASE_REF']}")
+    return os.environ["BASE_SHA"], target_git(folder, "rev-parse", "FETCH_HEAD").strip()
+
+
+def target_changes(folder, paths, span):
     """Return target branch's commits to these files since the merge base, and the files' diff."""
-    def run(*args):
-        return subprocess.run(["git", "--literal-pathspecs", "-C", folder, *args], check=True,
-                              stdout=subprocess.PIPE).stdout.decode(errors="replace")
-    run("init", "-q", "--bare")
-    run("remote", "add", "origin", f"https://github.com/{UPSTREAM}.git")
-    run("fetch", "-q", "--no-tags", "--filter=blob:none", f"--depth={behind + 2}", "origin",
-        f"refs/heads/{os.environ['BASE_REF']}")
-    span = os.environ["BASE_SHA"], run("rev-parse", "FETCH_HEAD").strip()
-    commits = run("log", "--first-parent", "-m", "--name-only", "--date=short",
-                  f"--max-count={TARGET_COMMITS}", "--format=%n%h %ad %s", "..".join(span),
-                  "--", *paths)
-    return commits, run("diff", "--no-ext-diff", *span, "--", *paths)
+    commits = target_git(folder, "--literal-pathspecs", "log", "--first-parent", "-m",
+                         "--name-only", "--date=short", f"--max-count={TARGET_COMMITS}",
+                         "--format=%n%h %ad %s", "..".join(span), "--", *paths)
+    return commits, target_git(folder, "--literal-pathspecs", "diff", "--no-ext-diff", *span,
+                               "--", *paths)
+
+
+def write_landed(folder, span):
+    """Write the target branch's new commits and each file's diff, bar translations and docs."""
+    files = "--", ".", *LANDED_SKIPPED
+    commits = target_git(folder, "log", "--first-parent", "-m", "--no-renames", "--name-only",
+                         "--date=short", "--format=%n%h %ad %s", "..".join(span), *files)
+    if not commits.strip():
+        return
+    (RUN_DIR / "landed.txt").write_text(re.sub(r"\n{2,}", "\n", commits).strip() + "\n")
+    # keeps these diffs out of a search of the whole tree
+    (RUN_DIR / ".ignore").write_text("landed/\n")
+    diff = target_git(folder, "diff", "--no-ext-diff", "--no-renames", *span, *files)
+    for start, end, path in diff_sections(diff):
+        dest = RUN_DIR / "landed" / f"{path}.diff"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(diff[start:end])
 
 
 def target_text(commits, diff):

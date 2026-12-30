@@ -955,6 +955,10 @@ jobs:
             python3 "$BOT/review.py" tests || echo "Tests unavailable"
             python3 "$BOT/review.py" knowledge || echo "Knowledge unavailable"
             python3 "$BOT/review.py" libs || echo "Library sources unavailable"
+            if [ -z "$REPLAY_SHA" ]; then
+              BEHIND=${{ steps.refs.outputs.behind }} python3 "$BOT/review.py" target \
+                || echo "Changes on $BASE_REF unavailable"
+            fi
           fi
           if [ "$MODE" = answer ]; then
             rules=REVIEW.md
@@ -963,10 +967,6 @@ jobs:
             python3 "$BOT/review.py" answer-task >> "$GITHUB_OUTPUT"
           elif [ -z "$ADDON_FOLDER" ]; then
             python3 "$BOT/review.py" touches || echo "Touches unavailable"
-            if [ -z "$REPLAY_SHA" ]; then
-              BEHIND=${{ steps.refs.outputs.behind }} python3 "$BOT/review.py" target \
-                || echo "Changes on $BASE_REF unavailable"
-            fi
             parts=$(python3 "$BOT/review.py" parts)
             echo "parts=$parts" >> "$GITHUB_OUTPUT"
             cp "$BOT/REVIEW.md" "$RUNNER_TEMP/instructions.md"

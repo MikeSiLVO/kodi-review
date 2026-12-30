@@ -54,9 +54,10 @@ and never refer from one entry to another.
     when no other ground here settles it, say in `reply` what the code does, or which part you
     could not trace.
 
-    One more ground holds for every asker, the author without write access included: "No longer
-    promised" under `withdrawn`, where the review instructions have it. When it settles the finding,
-    set `withdraw` to the reason it asks for. A comment that says the title, the description, a
+    Two more grounds hold for every asker, the author without write access included: "No longer
+    promised" and "On the target branch already" under `withdrawn`, where the review instructions
+    have them; here the second settles a `Serious` finding too. When one of them settles the
+    finding, set `withdraw` to the reason it asks for. A comment that says the title, the description, a
     commit message, an English text for users or a code comment was changed to drop the promise is a
     dispute under this item, not a claim that the finding is fixed. When only the comment says that the problem is not part
     of this pull request, and the title, the description, a commit message, an English text for users
@@ -89,7 +90,12 @@ and never refer from one entry to another.
   your last review. Judge nothing else in the push: its review does that. A part the
   comment keeps on purpose goes by the rule on disputes above: when that rule settles it and head
   fixes the rest, set `withdraw` or `accept`, not `fixed`. A fix alone never settles a finding
-  through those two. Otherwise do the first of these that applies:
+  through those two, except one that the target branch already has: when the comment says the target
+  branch has the fix, or `landed.txt` names the pull request or commit that the comment gives as the
+  fix, check the finding by "On the target branch already" first, and never ask for a rebase to
+  bring that fix in. When head still has the problem and that ground does not settle it, leave
+  `fixed` false and say in `reply` what still goes wrong once both are in one tree, or which lines
+  both sides changed. Otherwise do the first of these that applies:
   - Head no longer has the problem for any of them: set `fixed` to true. Leave `reply` empty unless
     the comment asks something else; then answer only that.
   - The finding is `Minor`, head no longer has the problem for any input or place that the finding's
@@ -117,10 +123,11 @@ and never refer from one entry to another.
   - The change is in head, and head still has the problem for one: leave `fixed` false. Say in
     `reply` which input still goes wrong and the code that shows it, and name the cases the change
     did fix. `fix` says what would close it.
+  - The comment says the fix is in another pull request that `landed.txt` doesn't name: leave `fixed`
+    false, and say in `reply` that the finding stays open here until that fix is merged or in this
+    branch.
   - The change the comment describes is not in head, and head still has the problem: leave `fixed`
     false, and say in `reply` that the commit `question.md` names as head doesn't have it yet.
-  - The comment says the fix is in another pull request: leave `fixed` false, and say in `reply` that
-    the finding stays open here until that fix is in this branch.
   - The code cannot settle it: leave `fixed` false, and say in `reply` what you could not confirm.
 - This replaces the rules on disputes and on fixes above when `question.md` says the finding is
   already settled: leave `withdraw` and `accept` empty and `fixed` false whatever the comment shows.
