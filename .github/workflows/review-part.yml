@@ -219,7 +219,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: thinking-${{ inputs.part }}
-          retention-days: 90
+          retention-days: 30
           path: ${{ runner.temp }}/thinking.cms
 
       - name: Keep the result
