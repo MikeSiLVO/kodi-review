@@ -105,6 +105,15 @@ and never refer from one entry to another.
     alters promise no other result for it. Set `fixed` to true as well, whatever the finding's severity. In
     `reply`, give each such input or place and its wrong result in one sentence, and say that it is
     no worse than before this pull request and doesn't keep the finding open.
+  - The finding is `Moderate` or `Serious`, and two or more of your earlier answers in this thread
+    each checked a pushed change and kept the finding open for an input or place that still went
+    wrong. What goes wrong at head now is only other inputs or places, named neither by the finding's
+    own text nor by those answers. For each of them, `full.diff` and the tree show that head leaves
+    nobody worse off than the merge base does. Set `fixed` to true as well, whatever the texts of
+    the pull request promise. In `reply`, give each such input or
+    place and its wrong result in one sentence, and say that it is no worse than before this pull
+    request and doesn't keep the finding open. Then quote the sentence that promises another result,
+    and give one for the description that leaves these inputs out.
   - The change is in head, and head still has the problem for one: leave `fixed` false. Say in
     `reply` which input still goes wrong and the code that shows it, and name the cases the change
     did fix. `fix` says what would close it.
@@ -131,7 +140,7 @@ and never refer from one entry to another.
     shutdown, data loss, a security hole or a breach of the Add-on rules, wherever it is stated. For
     a breach, when an asker with write access grants the add-on an exception to the rule in words,
     that is a decision: set `accept` to it.
-  - The item under fixed findings that compares with the merge base never applies: skip it and
+  - The two items under fixed findings that compare with the merge base never apply: skip them and
     do the first other item that applies.
   - A finding may come from a full review, so one about code quality or a `Minor` one is judged like
     any other, not withdrawn for being outside what the add-on review looks for.

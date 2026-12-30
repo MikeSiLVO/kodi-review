@@ -383,12 +383,18 @@ that finding just because the cause is the same. The finding's `status` decides,
 leaves it: a `recheck` one counts as `open` when you list it in `stands`, and as `resolved` when
 you list it in none of `fixed`, `withdrawn` and `stands`.
 - `fixed` or `withdrawn`: the candidate is new. When it becomes a finding, its `problem` names only
-  what still goes wrong. A `fixed` finding that is `Minor` differs when the candidate is `Minor`
-  too: take the candidate through "2. Prove each one" first. If it holds and the `wanted` exit in
-  step 3 does not apply, it goes to `summary`, in one sentence with the input and its wrong result,
-  and leaves `verdict` and `next_step` as they would be without it. When an answer of yours in the
-  finding's `answers`, or `last-review.md`, already names it, it goes to `dropped` as `covered`
-  instead, with `proof` giving the finding's `id`;
+  what still goes wrong. A `fixed` finding differs for two kinds of candidate: a `Minor` one when
+  the finding is `Minor` too, and one of any severity that a text of this pull request promises
+  another result for and that "Re-reviews" leaves out of the finding only because of your replies.
+  Take such a candidate through "2. Prove each one" first. If it holds and the `wanted` exit in step
+  3 does not apply, it goes to `summary`, in one sentence with the input and its wrong result, and
+  leaves `verdict` and `next_step` as they would be without it. For the second kind `summary` also
+  says that it is no worse than before this pull request, and gives a sentence for the description
+  that leaves it out. When an answer of yours in the finding's `answers`, or `last-review.md`,
+  already names the candidate, it goes to `dropped` as `covered` instead, with `proof` giving the
+  finding's `id`: a `Minor` one of a `Minor` finding always, any other only when that answer or
+  summary says that it is no worse than before this pull request, a text still promises another
+  result for it, and head still leaves nobody worse off there than the merge base does;
 - `open`: take the candidate through "2. Prove each one" first. If it holds and the `wanted` exit
   in step 3 does not apply, it goes to `summary`, in one sentence with the input and its wrong
   result, on each review until the finding is settled: the author fixes only the cases the posted
@@ -668,7 +674,12 @@ On a re-review you have `prior.json` and `last-review.md`, and usually `new.diff
   worse off than the merge base does for that same input or place, and the title, the description,
   the commit messages, and the English texts for users and the code comments that the change adds or
   alters promise no other result for it: take that one through "Deciding each candidate" as a
-  candidate of its own. Look for a remaining case also outside the lines the fix changed,
+  candidate of its own. This changes once two or more of your replies in the finding's `answers` have
+  each checked a pushed change and kept the finding open for an input or place that still went wrong.
+  From then on, any other input or place, named by neither the finding nor those replies, is no such
+  case even when these texts promise another result for it, as long as head leaves nobody worse off
+  there than the merge base does: "Already reported" says where it goes.
+  Look for a remaining case also outside the lines the fix changed,
   in every other branch or caller that produces the finding's wrong result. When the fix guards
   only one order of a check that runs either way (A matched against B, or B against A), trace the
   other order with the finding's input.
@@ -890,7 +901,7 @@ second way.
 
 - `summary`: one or two sentences giving the reason for the verdict. With no findings, no
   `prior.json` finding still open, nothing in `stands`, no stated side effect, no other input or
-  place of a fixed `Minor` finding and no problem left for later to name, open with exactly "No problems found in this change."; it can be the whole
+  place of a fixed finding and no problem left for later to name, open with exactly "No problems found in this change."; it can be the whole
   summary.
   Otherwise say what the problem is, or the worst ones when there are several. Never write how
   many problems there are, such as "Two problems remain.": the heading above your text has the
@@ -900,7 +911,7 @@ second way.
   or that is a preference and no defect, with the reason, a part you skipped that the verdict
   depends on, a break or a problem left for later that "Summary only" sends here, the small change that
   "Summary only" has you name for the latter, another input or place of an open finding or of a
-  fixed `Minor` one that "Already reported" sends here, a stated side effect that "Never report" sends here, or a wrong
+  fixed one that "Already reported" sends here, a stated side effect that "Never report" sends here, or a wrong
   statement in an earlier finding that "Re-reviews" has you correct. With `carried`, never write
   that the carried commits are another pull request's or reviewed elsewhere; the posted summary adds
   that sentence. A problem you proved, whoever raised the
