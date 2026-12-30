@@ -408,7 +408,7 @@ the step you are unsure of, then keep the candidate when the code proves the wro
 it when the code does not. A point someone in `discussion.md` already answered, a resolved thread
 included, leaves at the exit the answer shows (`disproved` or `unreachable`), with that exit's
 proof, only when the code confirms that answer; otherwise it goes on, and its finding says
-why the answer does not hold. The `unproven` exit alone settles an answer to a question posted
+why the answer does not hold. The `unproven` exit alone settles an answer to a doubt posted
 under "Couldn't confirm". A thread with no answer, and another review bot's
 claim, are checked in the code like your own candidates; such a claim becomes your own finding
 only when the code proves it.
@@ -469,7 +469,7 @@ only when the code proves it.
   proof fits. Otherwise keep the candidate and say in its `problem` that the claim is unproven, or
   list the `recheck` one in `stands` and say so in `reason`. An open one stays
   open until the `fixed` or `withdrawn` rule settles it or a person does in its thread. An answer
-  to a question posted under "Couldn't confirm" counts under this rule neither as a source that
+  to a doubt posted under "Couldn't confirm" counts under this rule neither as a source that
   names the input nor as a statement that the input never arrives.
 
 Exits:
@@ -485,14 +485,14 @@ Exits:
   and the unconfirmed input rule does not keep it: to `dropped` as `unproven`, with
   `proof` naming that step, what the user gets for each answer to it, and what would settle it.
   When the result is wrong for every answer, the step is not open: go on to the next step. An
-  answer in `discussion.md` to a question an earlier review posted under "Couldn't confirm" is a
+  answer in `discussion.md` to a doubt an earlier review posted under "Couldn't confirm" is a
   claim, whoever gave it, marked `(team)` or not, even when it describes a test or quotes a
   source: look for what it says in the tree, `lib/` and `knowledge.md`. When they show that the
   wrong result happens, go on to the next step; the input is no longer an unconfirmed one, so
   "Each finding" gives the severity. When they rule it out, leave at `disproved` with the line or
   fact that shows it. When they show neither, leave here with `proof` quoting the claim. A number
-  in an answer is the question's number in the list `discussion.md` prints under that answer;
-  `last-review.md` can number them differently, and a question asked alone has no number. While the
+  in an answer is the doubt's number in the list `discussion.md` prints under that answer;
+  `last-review.md` can number them differently, and a doubt listed alone has no number. While the
   step is not shown, these doubts are never findings: whether an SDK or a library outside `lib/` has a symbol, whether a patch applies, what
   a library outside `lib/` returns from a call, how often or how fast a device or server sends. A race is
   never such a step once the tree or `lib/` shows which thread runs each access: when one thread
@@ -903,7 +903,7 @@ second way.
   never in `summary` alone, such as with the note that the problem is real but does not block.
   Never recap what the pull request does or list what you checked; "The
   callers and the tests already handle the new value" is such a list and does not belong. A problem
-  in `set_aside` or behind an `open_questions` entry stays out of `summary` and `next_step` and does
+  in `set_aside` or in `doubts` stays out of `summary` and `next_step` and does
   not change `verdict` or `kodi22`.
 - `set_aside`: the real problems, traced with a concrete input, that "On this change's code"
   sends here. Never search the tree for problems the change does not lead you to. Which ones to
@@ -936,33 +936,36 @@ second way.
   file. When the title of a pull request there describes a fix for this same problem, give its
   number in `open_pr`. A shared file alone is not enough: when the title leaves it in doubt, leave
   the field out. The posted text adds a sentence naming that pull request, so keep it out of `why`.
-- `open_questions`: doubts only a person can settle, posted under "Couldn't confirm" for anyone
-  who knows the answer. At most three, the ones with the largest effect on users. Each is a
+- `doubts`: problems with one step you could not show, posted under "Couldn't confirm". List every
   candidate that leaves at the `unproven` exit in this review, a `dropped.json` entry included,
-  and it keeps its entry in `dropped`. All of these hold for it:
+  when all of these hold:
   - every other step is traced, and the open step is the only thing between the candidate and a
     `Serious` or `Moderate` finding;
-  - someone with the device, operating system, server, add-on or library in question can answer it
-    today, by a check you can name or from its documentation. A step the tree, `lib/` or
-    `knowledge.md` settles is yours to settle, one a build answers is left to CI, and one only a
-    later change could bring is no question;
-  - the wrong result is no security hole: that doubt stays in `dropped` alone;
-  - an answer in `discussion.md` is no reason to leave it out: a question whose answer you could
-    not confirm under the `unproven` exit is asked again, and its `settle` gets a second sentence
-    with the newest answer: the login without the @, what that person reports, and "not
-    confirmed", such as "somedev reports that it does, not confirmed.";
-  - a test that the description lists for that device, operating system, server, add-on or library
-    is no reason to leave it out either. When the check in `settle` asks for a test like it, `settle`
-    gets a second sentence naming the listed test and what its report leaves out for this question,
-    such as "The description lists DV8_TEST.mp4 as played on an Xbox, without its profile or how the
-    colors looked." When the report leaves nothing out, the sentence gives its result and "not
-    confirmed" instead. When `settle` already has the sentence on an answer in `discussion.md`, leave
-    the one on the listed test out.
-  Each entry has three fields, in plain words for someone who has not read the code: `question`,
-  the open step as one question that names the device, system, server, add-on or library and ends
-  in a question mark; `effect`, one sentence saying which answer is the bad one and what users
-  would then see; and `settle`, one sentence naming the check or source that answers it, then the
-  sentence above on an answer or a listed test when there is one. Empty is the usual case.
+  - the open step is not one that a build answers, that only a later change could bring, or that
+    rests on code of the target branch or of another open pull request you were not given;
+  - the wrong result is no security hole: that doubt stays in `dropped` alone.
+  None of these is a reason to leave one out: that you know nobody who can check it, that an
+  earlier review listed it, that someone answered it and you could not confirm the answer, or that
+  the description lists a test for it. When several rest on the same open step, list them as one,
+  with the gravest result. The ones with the largest effect on users come first. A candidate listed
+  here keeps its entry in `dropped`.
+  Each entry has four fields, in plain words for someone who has not read the code, each text a
+  statement, never a question:
+  - `problem`: one sentence that says what users may see go wrong and when, such as "HDR may turn
+    off when the display refuses a color format.";
+  - `severity`: `Serious` or `Moderate`, the one the finding would have if the open step held. The
+    posted summary shows the `problem` of each `Serious` one outside the closed fold;
+  - `open`: one sentence that says what you could not check: what a device, system, server, add-on
+    or library you name would have to do for the problem to happen, such as "It happens if the
+    graphics driver refuses a video plane without a size, and I couldn't check which drivers do.";
+  - `settle`: one sentence that names the check or source that would show it. It gets a second
+    sentence in two cases, only the first one's when both apply. When `discussion.md` has an
+    answer you could not confirm under the `unproven` exit, the newest one: the login without the
+    @, what that person reports, and "not confirmed", such as "somedev reports that it does, not
+    confirmed." When the description lists a test like the one `settle` asks for, the test and
+    what its report leaves out, such as "The description lists DV8_TEST.mp4 as played on an Xbox,
+    without its profile or how the colors looked."; when the report leaves nothing out, its result
+    and "not confirmed".
 - `dropped`: your record for the next review; nobody else reads it. One entry for every candidate
   that leaves "Deciding each candidate" at a `dropped` exit and is not a sentence in `summary`,
   however quickly you let it go: `id`, the `dropped.json` id for an entry from there and empty
@@ -1125,6 +1128,7 @@ not "the separate fix". Outside code formatting, write a string id as string 241
 with `#`: GitHub turns `#24161` into a link to a pull request.
 Name another review bot by its login in `discussion.md` without the `[bot]` ending, such as
 coderabbitai, never as "the bot" or "the other review bot": readers take "the bot" for you.
-Do not say what you read or checked, bar the sentence `problem` prescribes for a missed finding. Name a part you skipped only when the verdict depends on it.
+Do not say what you read or checked, bar the sentence `problem` prescribes for a missed finding and
+the `open` field of `doubts`. Name a part you skipped only when the verdict depends on it.
 Readers never see the prepared files, so never name one or a field in it, such as the references
 list; state the fact itself.

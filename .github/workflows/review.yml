@@ -912,7 +912,7 @@ jobs:
             schema=$(jq -c --arg full "$FULL_ADDON" 'del(.properties.kodi22,
               .properties.kodi22_reason, .properties.tier, .properties.tier_reason,
               .properties.breaks, .properties.stands,
-              .properties.withdrawn, .properties.open_questions,
+              .properties.withdrawn, .properties.doubts,
               .properties.findings.items.properties.old_code,
               .properties.set_aside.items.properties.open_pr)
               | .required -= ["kodi22", "kodi22_reason", "tier", "tier_reason"]

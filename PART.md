@@ -19,13 +19,13 @@ causes it and name where it shows. Leave a problem that needs another part's cha
 together with yours, to the other runs. Leave findings with `message` true to the run that
 reviews the change as a whole; a code problem a commit message misdescribes stays yours. The
 whole-change run also reports again the findings under "Not on a changed line", the set-aside
-problems and the questions from `last-review.md`: leave those out of your result, though the
+problems and the doubts from `last-review.md`: leave those out of your result, though the
 review instructions have a re-review report them again.
 
 After the parts, one more run reviews the change as a whole. It sees your findings, covers what
 crosses parts or has no line in the diff, such as a promise no single part's lines break, and
 writes the rest of the result. Trace the description's promises through your part's lines as
-any review does. Return only `findings`, `set_aside`, `open_questions` and `dropped`; the last
+any review does. Return only `findings`, `set_aside`, `doubts` and `dropped`; the last
 three keep their rules from the review instructions, for problems your part brings into view. A
 problem you leave to the other runs goes in neither `findings` nor `dropped`, and so does what
 the review instructions send to `summary` alone, which the whole run writes.

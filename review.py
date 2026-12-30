@@ -566,21 +566,22 @@ ADDON_ASIDE_NOTE = ("Spotted along the way. This review checks the add-on rules 
                     "time you work on it.")
 ADDON_ASIDE_SERIOUS = "Serious, already in the repo's copy: "
 SET_ASIDE_LIMIT = 5
-QUESTIONS_TITLE = "Couldn't confirm"
-QUESTIONS_NOTE = ("I couldn't settle these from the code. Each one may be a real problem or "
-                  "nothing, so they don't affect the verdict. If you know an answer, comment with "
-                  "its number and what shows it, like `@kodi-review feedback question 1: <answer, "
-                  "with a link or file>`, and I'll log it.")
-QUESTION_NOTE = ("I couldn't settle this from the code. It may be a real problem or nothing, so it "
-                 "doesn't affect the verdict. If you know the answer, comment with it and what "
-                 "shows it, like `@kodi-review feedback <answer, with a link or file>`, and I'll "
-                 "log it.")
-QUESTIONS_LIMIT = 3
-QUESTIONS_FOLD = re.compile(rf"<details><summary>{QUESTIONS_TITLE} \(\d\)</summary>.*?</details>",
-                            re.S)
-QUESTION_LINE = re.compile(r"^(?:\d\. )?\*\*.+$", re.M)
-QUESTION_ANSWER = re.compile(r"@kodi-review[\s,:.!]*feedback\b|\bquestion\s*#?\d", re.I)
-QUESTIONS_THEN = "Questions in the review summary at that time:"
+DOUBTS_TITLE = "Couldn't confirm"
+DOUBTS_NOTE = ("These may be real problems. Each one depends on something the code doesn't show, "
+               "so they don't affect the verdict. If you can confirm one or rule it out, comment "
+               "with its number and what shows it, like `@kodi-review feedback {}<what you found, "
+               "with a link or file>`, and I'll log it.")
+DOUBT_NOTE = ("This may be a real problem. It depends on something the code doesn't show, so it "
+              "doesn't affect the verdict. If you can confirm it or rule it out, comment with what "
+              "shows it, like `@kodi-review feedback {}<what you found, with a link or file>`, and "
+              "I'll log it.")
+DOUBT_SERIOUS = f"<b>{DOUBTS_TITLE}, Serious:</b>"
+DOUBT_FOLDS = re.compile(rf"<details><summary>(?:{DOUBT_SERIOUS} ([^\n]+)|{DOUBTS_TITLE} \(\d+\))"
+                         r"</summary>\n\n(.*?)\n\n</details>", re.S)
+DOUBT_LINE = re.compile(r"^(?:\d+\. )?\*\*.+$", re.M)
+DOUBT_NUMBER = re.compile(r"@kodi-review feedback (\d+): ")
+DOUBT_ANSWER = re.compile(r"@kodi-review[\s,:.!]*feedback\b|\bquestion\s*#?\d", re.I)
+DOUBTS_THEN = "Listed under Couldn't confirm at that time:"
 OUTSIDE_LEAD = ("**Outside this pull request:** not caused by this change, so probably not a "
                 "blocker.")
 OLD_CODE = "*This code was here before your pull request. It counts because {}.*"
@@ -682,9 +683,7 @@ PENDING_LAYOUT = re.compile(
     rf"^### {UNREAD_VERDICT}( · [^\n]+)?{re.escape(WAITING_LEAD)}([^\n]+)\n\n"
     rf"<details><summary>{LAST_REVIEW}(?:: ([^\n]+))?</summary>\n\n(.*?)\n\n</details>\n"
     r"(\n\*\*Outside this pull request:\*\* .*?\n)?" + REVIEW_END.pattern, re.M | re.S)
-QUESTIONS_START = f"\n\n<details><summary>{QUESTIONS_TITLE}"
-OUTSIDE_PART = re.compile(r"\n(\n\*\*Outside this pull request:\*\* .*?)"
-                          rf"(?={re.escape(QUESTIONS_START)}|\Z)", re.S)
+OUTSIDE_PART = re.compile(r"\n(\n\*\*Outside this pull request:\*\* .*)\Z", re.S)
 FOLDED_BUILDS = re.compile(r"\n\n(\*\*Test builds:\*\* .*(?:\n  - .*)*)\Z")
 BUILDS_LEAD = "\n\n> [!WARNING]\n> **Test builds failing**"
 # the commit and the job links, which nest one level of parentheses
@@ -2484,8 +2483,8 @@ def discussion_text(comments, team=None, resolved=frozenset(), commit_dates=()):
         body = (c.get("body") or "").strip()
         if other_claim(c):
             body = claim_text(body)
-        elif QUESTION_ANSWER.search(body):
-            body = f"{body}\n{questions_at(comments, c['created_at'])}".strip()
+        elif DOUBT_ANSWER.search(body):
+            body = f"{body}\n{doubts_at(comments, c['created_at'])}".strip()
         date = c["created_at"][:10]
         where = comment_where(c, by_id) + (", thread resolved" if c["id"] in resolved else "")
         if later := sum(d > c["created_at"] for d in commit_dates):
@@ -3629,24 +3628,50 @@ def closed_fold(title, body):
     return f"<details><summary>{title}</summary>\n\n{body}\n\n</details>"
 
 
-def questions_fold(result):
-    """Format the fold of doubts only a person can settle, numbered if several; empty with none."""
-    listed = (result.get("open_questions") or [])[:QUESTIONS_LIMIT]
-    items = [" ".join(f"**{q['question']}** {q['effect']} {q['settle']}".split()) for q in listed]
-    note = QUESTION_NOTE
-    if len(items) > 1:
-        items, note = [f"{n}. {item}" for n, item in enumerate(items, 1)], QUESTIONS_NOTE
-    return [closed_fold(f"{QUESTIONS_TITLE} ({len(items)})",
-                        "\n".join([f"{note}\n", *items]))] if items else []
+def fold_title(problem):
+    """Return a fold's title for a problem, in plain text."""
+    # GitHub renders no Markdown in a fold's title
+    title = unlinked(problem.replace("`", "").replace("<", "&lt;"))
+    return LINKED.sub(r"\1", title).rstrip(".") + "."
 
 
-def questions_at(comments, when):
-    """Return the questions of the bot's newest summary at that time, under a lead."""
+def doubt_parts(result):
+    """Format problems the code leaves open: a fold per serious one, then one for the rest."""
+    doubts = sorted(result.get("doubts") or [], key=lambda doubt: doubt["severity"] != "Serious")
+    marks = [(f"{n}. ", f"{n}: ") for n in range(1, len(doubts) + 1)]
+    if len(doubts) == 1:
+        marks = [("", "")]
+    folds, rest = [], []
+    for (item, answer), doubt in zip(marks, doubts, strict=True):
+        text = " ".join(f"{doubt['open']} {doubt['settle']}".split())
+        if doubt["severity"] == "Serious":
+            folds.append(closed_fold(f"{DOUBT_SERIOUS} {fold_title(doubt['problem'])}",
+                                     f"{text}\n\n{DOUBT_NOTE.format(answer)}"))
+        else:
+            rest.append((answer, f"{item}**{doubt['problem']}** {text}"))
+    if rest:
+        note = (DOUBTS_NOTE if len(rest) > 1 else DOUBT_NOTE).format(rest[0][0])
+        folds.append(closed_fold(f"{DOUBTS_TITLE} ({len(rest)})",
+                                 "\n".join([f"{note}\n", *(line for _, line in rest)])))
+    return folds
+
+
+def doubt_lines(fold):
+    """Return the doubts a posted fold holds, a line each."""
+    title, text = fold.groups()
+    if not title:
+        return DOUBT_LINE.findall(text)
+    number = DOUBT_NUMBER.search(text)
+    return [f"{number[1] + '. ' if number else ''}**{title}** {text.partition(chr(10))[0]}"]
+
+
+def doubts_at(comments, when):
+    """Return the doubts of the bot's newest summary at that time, under a lead."""
     summaries = [c for c in comments if (c.get("user") or {}).get("type") == "Bot"
                  and MARKER.match(c.get("body") or "") and c["created_at"] <= when]
     newest = max(summaries, key=lambda c: c["created_at"], default={"body": ""})
-    fold = QUESTIONS_FOLD.search(newest["body"])
-    return "\n".join([QUESTIONS_THEN, *QUESTION_LINE.findall(fold[0])]) if fold else ""
+    lines = [line for fold in DOUBT_FOLDS.finditer(newest["body"]) for line in doubt_lines(fold)]
+    return "\n".join([DOUBTS_THEN, *lines]) if lines else ""
 
 
 def aside_item(aside, mark=""):
@@ -3661,10 +3686,8 @@ def open_fix(aside):
 
 def serious_fold(aside):
     """Format a serious set-aside as a fold titled with the problem."""
-    # GitHub renders no Markdown in a fold's title
-    title = unlinked(aside["title"].replace("`", "").replace("<", "&lt;"))
-    title = LINKED.sub(r"\1", title).rstrip(".")
-    return closed_fold(f"<b>Serious:</b> {title}.", f"{aside['why']} {open_fix(aside)}".rstrip())
+    return closed_fold(f"<b>Serious:</b> {fold_title(aside['title'])}",
+                       f"{aside['why']} {open_fix(aside)}".rstrip())
 
 
 def aside_parts(aside):
@@ -3706,9 +3729,9 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     commits = status.get("format") or {}
     parts.append(f"**Next:** {commits_next(commits)}{design_next(verdict)}{result['next_step']}"
                  f"{commits_warning_note(commits)}")
+    parts += doubt_parts(result)
     aside = result.get("set_aside") or []
     parts += addon_aside_fold(aside) if rules_review() else aside_parts(aside)
-    parts += questions_fold(result)
     earlier = earlier_lines(fixed, withdrawn, len(still_open))
     if lines := earlier + status_lines(status, result):
         parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
@@ -6073,7 +6096,7 @@ def cmd_part():
                 done.append({"part": int(path.stem), "files": files,
                              "findings": result["findings"],
                              "set_aside": result.get("set_aside") or [],
-                             "open_questions": result.get("open_questions") or []})
+                             "doubts": result.get("doubts") or []})
             else:
                 kept = RUN_DIR / "missing" / path.name
                 kept.parent.mkdir(exist_ok=True)
@@ -6883,20 +6906,11 @@ def pending_layout(body):
     outside = ""
     if found := OUTSIDE_PART.search(review):
         outside = f"{found[1]}\n"
-        review = f"{review[:found.start()]}{review[found.end():]}"
+        review = review[:found.start()]
     verdict = "" if title[1] == UNREAD_VERDICT else f": {title[1]}"
     count = title[0].removeprefix(f"### {title[1]}")
     return (f"{rest[:title.start()]}### {UNREAD_VERDICT}{count}{WAITING_LEAD}{box[1]}\n\n"
             f"{closed_fold(LAST_REVIEW + verdict, review)}\n{outside}{rest[end.start():]}")
-
-
-def with_outside(review, outside):
-    """Return an unfolded review with its outside problems put back ahead of its questions."""
-    if not outside:
-        return review
-    spot = review.rfind(QUESTIONS_START)
-    spot = len(review) if spot < 0 else spot
-    return f"{review[:spot]}\n{outside[:-1]}{review[spot:]}"
 
 
 def plain_layout(body):
@@ -6910,7 +6924,9 @@ def plain_layout(body):
         return body
     count, box, verdict, review, outside = found.groups()
     builds = FOLDED_BUILDS.search(review)
-    review = with_outside(review[:builds.start()] if builds else review, outside)
+    review = review[:builds.start()] if builds else review
+    if outside:
+        review += f"\n{outside[:-1]}"
     body = (f"{body[:found.start()]}### {verdict or UNREAD_VERDICT}{count or ''}\n{review}\n"
             f"{body[found.end():]}")
     if builds:
@@ -7584,7 +7600,7 @@ def log_command_feedback():
     anchor = f"issuecomment-{number}" if kind == "issue" else f"discussion_r{number}"
     quote = "\n".join(f"> {line}" for line in unlinked(text)[:FEEDBACK_QUOTE_LIMIT].splitlines())
     talk = list(paged(f"/repos/{REPO}/issues/{pr}/comments"))
-    asked = questions_at(talk, comment["created_at"])
+    listed = doubts_at(talk, comment["created_at"])
     if finding := answered_finding(comment) if kind == "review" else None:
         title = finding_title(finding_headline(finding["body"]))
         about, key, issue = f"{noun} {pr}: {title}", f"{REPO}#{finding['id']}", None
@@ -7592,7 +7608,7 @@ def log_command_feedback():
         about, key, issue = f"{noun} {pr}", f"{REPO}#{pr}/{login}", feedback_issue(login, pr)
     logged = log_feedback(f"Feedback from {login} on {REPO} {about}",
                           f"{login} sent feedback on {REPO} {about}.\n\n{quote}\n\n"
-                          f"{thread_link(thread, anchor)}\n\n{asked}".strip(),
+                          f"{thread_link(thread, anchor)}\n\n{listed}".strip(),
                           key, login, pr, issue)
     react({"kind": kind, "comment": number})
     top = kind == "review" and (comment.get("in_reply_to_id") or int(number))

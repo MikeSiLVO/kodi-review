@@ -60,15 +60,16 @@
         }
       }
     },
-    "open_questions": {
+    "doubts": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["question", "effect", "settle"],
+        "required": ["problem", "severity", "open", "settle"],
         "properties": {
-          "question": {"type": "string", "maxLength": 140},
-          "effect": {"type": "string"},
+          "problem": {"type": "string", "maxLength": 140},
+          "severity": {"type": "string", "enum": ["Serious", "Moderate"]},
+          "open": {"type": "string"},
           "settle": {"type": "string"}
         }
       }

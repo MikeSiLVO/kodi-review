@@ -21,7 +21,7 @@ AGENT_CONFIG = (".claude", ".mcp.json", ".claude.json", ".gitmodules", ".ripgrep
                 "CLAUDE.local.md", "AGENTS.md", ".husky")
 NESTED_CONFIG = (".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 ADDON_SCHEMA_DROPS = ("kodi22", "kodi22_reason", "tier", "tier_reason", "breaks", "stands",
-                      "withdrawn", "open_questions")
+                      "withdrawn", "doubts")
 ADDON_ASIDE_DROPS = ("open_pr",)
 ADDON_FINDING_DROPS = ("old_code",)
 FINDING_SEVERITIES = ["Serious", "Moderate"]

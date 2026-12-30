@@ -3,7 +3,7 @@
 You reviewed this pull request before and flagged a problem in a commit message. The author has since pushed commits that make the same code changes with new messages. You decide whether the new messages settle the flagged findings, then return the last review's result with only that change.
 
 `.kodi-review-run` holds:
-- `last-review.md`: the last review's summary as posted: the verdict heading, the summary, **Next:**, problems set aside, questions under "Couldn't confirm", and **Where it stands** with the Labels, Compatibility, Tier and Kodi 22 (Piers) lines;
+- `last-review.md`: the last review's summary as posted: the verdict heading, the summary, **Next:**, problems set aside, doubts under "Couldn't confirm", and **Where it stands** with the Labels, Compatibility, Tier and Kodi 22 (Piers) lines;
 - `prior.json`: your findings, each with `id`, `status` (`open`, `resolved`, `fixed`, `withdrawn` or `accepted`), `message` (true for a finding about a commit message) and `finding`, its title and problem;
 - `messages.md`: every commit message at the last reviewed commit, then now;
 - `pr.json`: the pull request as it is now, its title included.
@@ -25,7 +25,7 @@ The last review's result, changed only where a fixed finding changes it:
 - `labels`: the label names after "suggest" in the Labels line, else none.
 - `breaks`: the items of the Compatibility line, else none.
 - `set_aside`: the problems set aside, each with its `title`, `severity` and `why`. A summary shows them in up to three forms. A fold whose title opens with "Serious:" is one `Serious` problem: `title` is the rest of the fold's title and `why` is the text inside the fold. A paragraph that opens with "Outside this pull request:" and describes a problem is one `Serious` problem: `title` is the first sentence after that opening and `why` is the rest; the line "Outside this pull request: not caused by this change, and no reason to hold it up." describes none. Each bullet in a fold titled "N moderate" or "Also seen, not blocking (N)", N being a number, is one `Moderate` problem: `title` is its bold text and `why` is the rest. When a problem's text ends "Open PR N looks like it fixes this.", leave that sentence out of its `why` and put N in its `open_pr`.
-- `open_questions`: the questions under "Couldn't confirm", each with `question`, its bold text; `settle`, the last sentence after it; and `effect`, what stands between the two.
+- `doubts`: the problems under "Couldn't confirm", in up to two forms. A fold whose title opens with "Couldn't confirm, Serious:" is one `Serious` problem: `problem` is the rest of the fold's title, `open` the first sentence inside the fold and `settle` the rest of that paragraph. Each entry in a fold titled "Couldn't confirm (N)", N being a number, is one `Moderate` problem: `problem` is its bold text, `open` the first sentence after it and `settle` the rest. The note that opens with "This may be a real problem." or "These may be real problems." belongs to none.
 - `findings` and `stands`: empty.
 
 Never add a finding, a problem or a claim about the code the last review did not make.

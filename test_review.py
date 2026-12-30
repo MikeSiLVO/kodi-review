@@ -41,10 +41,11 @@ def changed(name, patch, sha="0"):
     return {"filename": name, "patch": patch, "sha": sha}
 
 
-def question_summary(when, *questions):
-    """Return a posted summary comment that asks the questions."""
-    asked = [{"question": q, "effect": "Bad.", "settle": "Try it."} for q in questions]
-    text = review.summary_text(dict(RESULT, open_questions=asked), {}, "f" * 40, [], "")
+def doubt_summary(when, *problems):
+    """Return a posted summary comment with a Couldn't confirm fold."""
+    listed = [{"problem": text, "severity": "Moderate", "open": "Unknown.", "settle": "Try it."}
+              for text in problems]
+    text = review.summary_text(dict(RESULT, doubts=listed), {}, "f" * 40, [], "")
     return {"id": when, "user": {"login": review.BOT_LOGIN, "type": "Bot"}, "created_at": when,
             "body": f"<!-- kodi-review sha={'f' * 40} -->\n{text}"}
 
@@ -1862,23 +1863,51 @@ class KnowledgeTests(unittest.TestCase):
         self.assertNotIn("<details>", review.summary_text(dict(RESULT, set_aside=[]), {},
                                                           "f" * 40, [], ""))
 
-    def test_open_questions(self):
-        """Questions fold after the set-asides, three at most, a lone one without a number."""
-        asked = [{"question": f"Does {n} hold?", "effect": f"Effect\n{n}.", "settle": f"Try {n}."}
-                 for n in range(1, 5)]
+    def test_doubts(self):
+        """Doubts fold ahead of the set-asides, however many, a lone one without a number."""
+        listed = [self.doubt(n) for n in range(1, 13)]
         aside = [{"title": "Glitch", "severity": "Moderate", "why": "Base b.cpp:9."}]
-        text = review.summary_text(dict(RESULT, set_aside=aside, open_questions=asked), {},
-                                   "f" * 40, [], "")
-        self.assertIn(f"Base b.cpp:9.\n\n</details>\n\n<details><summary>{review.QUESTIONS_TITLE} "
-                      f"(3)</summary>\n\n{review.QUESTIONS_NOTE}\n\n1. **Does 1 hold?** Effect 1. "
-                      "Try 1.\n2. **Does 2 hold?** Effect 2. Try 2.\n3. **Does 3 hold?** Effect 3. "
-                      "Try 3.\n\n</details>\n\n---\n\n", text)
+        text = review.summary_text(dict(RESULT, set_aside=aside, doubts=listed), {}, "f" * 40, [],
+                                   "")
+        self.assertIn(f"<details><summary>{review.DOUBTS_TITLE} (12)</summary>\n\n"
+                      f"{review.DOUBTS_NOTE.format('1: ')}\n\n"
+                      "1. **Case `1` fails.** If 1. Try 1.\n2. **Case `2` fails.** If 2. Try 2.\n",
+                      text)
+        self.assertIn("\n12. **Case `12` fails.** If 12. Try 12.\n\n</details>\n\n"
+                      f"{review.OUTSIDE_LEAD}\n\n", text)
         self.assertTrue(text.startswith("### Ready to merge\n"))
-        text = review.summary_text(dict(RESULT, open_questions=asked[:1]), {}, "f" * 40, [], "")
-        self.assertIn(f"{review.QUESTIONS_TITLE} (1)</summary>\n\n{review.QUESTION_NOTE}\n\n"
-                      "**Does 1 hold?** Effect 1. Try 1.\n\n</details>", text)
-        self.assertEqual(review.summary_text(dict(RESULT, open_questions=[]), {}, "f" * 40, [], ""),
+        text = review.summary_text(dict(RESULT, doubts=listed[:1]), {}, "f" * 40, [], "")
+        self.assertIn(f"{review.DOUBTS_TITLE} (1)</summary>\n\n{review.DOUBT_NOTE.format('')}\n\n"
+                      "**Case `1` fails.** If 1. Try 1.\n\n</details>", text)
+        self.assertEqual(review.summary_text(dict(RESULT, doubts=[]), {}, "f" * 40, [], ""),
                          review.summary_text(RESULT, {}, "f" * 40, [], ""))
+
+    @staticmethod
+    def doubt(number, severity="Moderate"):
+        """A doubt whose title has Markdown in it."""
+        return {"problem": f"Case `{number}` fails.", "severity": severity,
+                "open": f"If\n{number}.", "settle": f"Try {number}."}
+
+    def test_serious_doubts_show_their_title(self):
+        """Each serious one gets its own fold ahead of the rest, numbered unless it is alone."""
+        moderate, serious = self.doubt(8), [self.doubt(n, "Serious") for n in (5, 6)]
+        folds = [f"<details><summary>{review.DOUBT_SERIOUS} Case {n} fails.</summary>\n\n"
+                 f"If {n}. Try {n}.\n\n{review.DOUBT_NOTE.format(answer)}\n\n</details>"
+                 for n, answer in ((5, "1: "), (6, "2: "), (5, ""))]
+        rest = (f"<details><summary>{review.DOUBTS_TITLE} (1)</summary>\n\n"
+                f"{review.DOUBT_NOTE.format('3: ')}\n\n3. **Case `8` fails.** If 8. Try 8.\n\n"
+                "</details>")
+        self.assertEqual(review.doubt_parts({"doubts": [moderate, *serious]}), [*folds[:2], rest])
+        self.assertEqual(review.doubt_parts({"doubts": serious[:1]}), folds[2:])
+        for doubts, lines in (([moderate, *serious], ["1. **Case 5 fails.** If 5. Try 5.",
+                                                      "2. **Case 6 fails.** If 6. Try 6.",
+                                                      "3. **Case `8` fails.** If 8. Try 8."]),
+                              (serious[:1], ["**Case 5 fails.** If 5. Try 5."])):
+            text = review.summary_text(dict(RESULT, doubts=doubts), {}, "f" * 40, [], "")
+            said = {"user": {"login": review.BOT_LOGIN, "type": "Bot"}, "created_at": "2026",
+                    "body": f"<!-- kodi-review sha={'f' * 40} -->\n{text}"}
+            self.assertEqual(review.doubts_at([said], "2026"),
+                             "\n".join([review.DOUBTS_THEN, *lines]))
 
     def test_addon_set_aside(self):
         """An add-on's set-asides fold as noticed along the way, with what the review checks."""
@@ -2543,19 +2572,19 @@ class DiscussionTests(unittest.TestCase):
                                "Only cosmetic.\n\nauthor, 2026-01-02, a.cpp:7, replying to dev\n"
                                "Cosmetic.\n\ndev, 2026-01-01, a.cpp:7\nLists it.\n")
 
-    def test_an_answer_carries_the_questions_it_was_sent_under(self):
-        """An answer or feedback shows the questions listed then, numbered or not."""
+    def test_an_answer_carries_the_doubts_it_was_sent_under(self):
+        """An answer or feedback shows the doubts listed then, numbered or not."""
         said = [self.comment(1, "dev", "User", "2026-01-02T00:00:00Z", "Question 1: yes."),
                 self.comment(2, "dev", "User", "2026-01-04T00:00:00Z", "@kodi-review feedback no"),
                 self.comment(3, "dev", "User", "2026-01-05T00:00:00Z", "Rebased.")]
-        text = review.discussion_text([question_summary("2026-01-03T00:00:00Z", "New?"), *said,
-                                       question_summary("2026-01-01T00:00:00Z", "Old?", "Older?")])
+        text = review.discussion_text([doubt_summary("2026-01-03T00:00:00Z", "New."), *said,
+                                       doubt_summary("2026-01-01T00:00:00Z", "Old.", "Older.")])
         self.assertEqual(text.split("\n\n", 1)[1],
                          "dev, 2026-01-05\nRebased.\n\n"
-                         f"dev, 2026-01-04\n@kodi-review feedback no\n{review.QUESTIONS_THEN}\n"
-                         "**New?** Bad. Try it.\n\n"
-                         f"dev, 2026-01-02\nQuestion 1: yes.\n{review.QUESTIONS_THEN}\n"
-                         "1. **Old?** Bad. Try it.\n2. **Older?** Bad. Try it.\n")
+                         f"dev, 2026-01-04\n@kodi-review feedback no\n{review.DOUBTS_THEN}\n"
+                         "**New.** Unknown. Try it.\n\n"
+                         f"dev, 2026-01-02\nQuestion 1: yes.\n{review.DOUBTS_THEN}\n"
+                         "1. **Old.** Unknown. Try it.\n2. **Older.** Unknown. Try it.\n")
 
     def test_reviews_are_looked_up_once_a_job(self):
         """The status and discussion steps share one reviews lookup, kept for the job."""
@@ -5089,7 +5118,7 @@ class PartTests(unittest.TestCase):
                              self.section("f2.cpp", 1, 1))
         self.assertEqual(parts["parts"], [{"part": 1, "files": ["f1.cpp"],
                                            "findings": [finding], "set_aside": [],
-                                           "open_questions": []}])
+                                           "doubts": []}])
         self.assertEqual(parts["missing"], [
             {"part": 2, "files": ["f2.cpp"], "diff": "missing/2.diff"},
             {"part": 10, "files": ["f10.cpp"], "diff": "missing/10.diff"}])
@@ -6114,7 +6143,9 @@ class FollowUpTests(unittest.TestCase):
         """Pending keeps count, status lines and outside problems; the review returns as posted."""
         old = f"<!-- kodi-review sha={'a' * 40} -->\n"
         # reads like a status line
-        fold = review.closed_fold("Couldn't confirm (1)", "- **Next, then stop:** is it kept?")
+        moderate = review.closed_fold("Couldn't confirm (1)", "- **Next, then stop:** is it kept?")
+        serious = review.closed_fold(f"{review.DOUBT_SERIOUS} It may stop.", "If so.")
+        fold = f"{serious}\n\n{moderate}"
         outside = f"\n\n{review.OUTSIDE_LEAD}\n\n{review.closed_fold('1 moderate', '- **Old.**')}"
         builds = "- **Test builds:** pending (Jenkins)\n"
         stands = "- **Reviews:** approved by dev\n{}- **Labels:** missing tier\n"
@@ -6124,7 +6155,7 @@ class FollowUpTests(unittest.TestCase):
                 ("Merge after small fixes", " · 1 problem (Minor)", "", stands),
                 (review.UNREAD_VERDICT, "", "", "{}")), ("", outside)):
             footer += "\n\n<!-- kodi-review layout=1 -->"
-            text = f"It leaks.\n\n**Next:** The author frees it.{aside}\n\n{fold}"
+            text = f"It leaks.\n\n**Next:** The author frees it.\n\n{fold}{aside}"
             head = review.STANDING_HEAD if line or status != "{}" else ""
             plain = f"{old}### {verdict}{count}\n{text}\n{head}{status.format(line)}{footer}"
             boxed = review.with_waiting(plain, review.wait_text("draft"))
@@ -7026,17 +7057,17 @@ class FeedbackTests(unittest.TestCase):
             bodies = [c[0][2]["body"] for c in calls if c[0][0] == "POST" and "body" in c[0][2]]
             self.assertEqual(sum(b.startswith(review.LOGGED_MARK) for b in bodies), replies)
 
-    def test_the_feedback_command_logs_the_questions_it_was_sent_under(self):
-        """The issue lists the questions of the summary up at the time, not a later one's."""
+    def test_the_feedback_command_logs_the_doubts_it_was_sent_under(self):
+        """The issue lists the doubts of the summary up at the time, not a later one's."""
         calls, _ = self.run_feedback(kind="feedback", comment="issue/5",
-                                     body="@kodi-review feedback question 1: yes",
-                                     thread=[question_summary("2026-01-01T00:00:00Z", "Old?"),
-                                             question_summary("2026-01-03T00:00:00Z", "New?")])
+                                     body="@kodi-review feedback 1: yes",
+                                     thread=[doubt_summary("2026-01-01T00:00:00Z", "Old."),
+                                             doubt_summary("2026-01-03T00:00:00Z", "New.")])
         body = next(c[0][2]["body"] for c in calls if c[0][0] == "POST")
-        self.assertTrue(body.endswith("\n\n> question 1: yes\n\nhttps://redirect.github.com/xbmc/"
-                                      f"xbmc/pull/7#issuecomment-5\n\n{review.QUESTIONS_THEN}\n"
-                                      "**Old?** Bad. Try it."))
-        self.assertEqual(review.CLAIM.findall(body), [("dev", "> question 1: yes")])
+        self.assertTrue(body.endswith("\n\n> 1: yes\n\nhttps://redirect.github.com/xbmc/"
+                                      f"xbmc/pull/7#issuecomment-5\n\n{review.DOUBTS_THEN}\n"
+                                      "**Old.** Unknown. Try it."))
+        self.assertEqual(review.CLAIM.findall(body), [("dev", "> 1: yes")])
 
     def test_the_feedback_command_from_others_or_without_text_gets_a_confused_face(self):
         """Someone neither team nor author, or a command with no text, gets 😕 and logs nothing."""
