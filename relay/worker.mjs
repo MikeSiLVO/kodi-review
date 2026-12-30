@@ -50,6 +50,8 @@ const SKIN_CHECK = /^<!-- kodi-review skin /;
 const OPEN_PROBLEMS = /^### [^\n]* · \d+ problems?\b/m;
 const LIMIT_NOTE = /^<!-- kodi-review refused (limit|queued) until=(\S+) -->/;
 const LIMIT_BOX = /<!-- kodi-review limit until=(\S+) -->/;
+const UNASKED = /<!-- kodi-review (?:refused )?unasked -->/;
+const STOP_LABEL = "don't merge";
 const REVIEW_RUN = /^(\S+#\d+) (?:review|addon)$/;
 const WAITING_STARTS = 3;
 // time for a review in parts to finish
@@ -277,7 +279,7 @@ export function trigger(event, payload, allowed, skinRepos = [], addonRepos = []
   return run.mode === "full" ? { ...run, mode: "review", full_addon: "true" } : run;
 }
 
-/** Return the bot's newest summary and skin check, null if none, and its re-reviews in a day. */
+/** Return newest summary and skin check, whether reviews need an ask, and re-reviews in a day. */
 async function latestChecks(repo, number, get) {
   const said = [];
   for (let page = 1; page <= 5; page++) {
@@ -287,7 +289,8 @@ async function latestChecks(repo, number, get) {
     if (items.length < 100) break;
   }
   const summaries = said.filter((c) => SUMMARY.test(c.body || ""));
-  return { summary: summaries.at(-1) ?? null,
+  const newest = summaries.at(-1) ?? said.find((c) => UNASKED.test(c.body || ""));
+  return { summary: summaries.at(-1) ?? null, unasked: UNASKED.test(newest?.body || ""),
     skin: said.findLast((c) => SKIN_CHECK.test(c.body || "")) ?? null,
     recent: summaries.slice(1).filter((c) => Date.parse(c.created_at) > Date.now() - DAY).length };
 }
@@ -319,10 +322,17 @@ async function prRuns(payload, get, skinRepo, autoRepo, db) {
   return runs.length ? runs.map(run) : null;
 }
 
-/** Return the review a person's PR starts on open, ready or retarget; store a reopen's wait. */
+/** Whether the event takes the label off that kept a pull request's reviews waiting for an ask. */
+async function unstopped({ action, label, pull_request: pr, repository }, get) {
+  return action === "unlabeled" && label?.name?.toLowerCase() === STOP_LABEL
+    && (await latestChecks(repository.full_name, pr.number, get)).unasked;
+}
+
+/** Return the review an event starts on a person's PR that isn't a draft; store a reopen's wait. */
 async function openRuns(payload, get, db) {
   const { action, pull_request: pr, repository: { full_name: repo } } = payload;
   if (noAutoReview(pr)) return [];
+  if (await unstopped(payload, get)) return ["review"];
   if (edited(payload, "base")) return db && !await reviewed(db, repo, pr.number) ? ["review"] : [];
   if (action === "reopened" && db) return reopenRuns(repo, pr, get, db);
   return AUTO_ACTIONS.has(action) ? ["review"] : [];
@@ -441,17 +451,24 @@ async function oneReview(runs, payload, db, underWay) {
   return runs.map((run) => (run === start ? { ...run, wait } : run));
 }
 
-/** Return modes a push starts by latest checks; hold a re-review on a draft or with a store. */
+/** Return a push's review; with a store, held unless first, or needing an ask with none waiting. */
+async function pushedReview(repo, pr, { summary, unasked, recent }, db) {
+  // review.py looks at each push if its review still needs an ask, unless one asked for waits
+  const held = db && (unasked ? await waitRow(db, repo, pr) : summary || isNew(pr));
+  return held ? { mode: "review", wait: await holdPush(db, repo, pr, recent) } : "review";
+}
+
+/** Return modes a push starts by latest checks; a re-review on a draft waits for it to end. */
 async function pushRuns(repo, pr, autoRepo, get, db = null) {
-  const { summary, skin, recent } = await latestChecks(repo, pr.number, get);
+  const checks = await latestChecks(repo, pr.number, get);
+  const { summary, skin } = checks;
   const modes = [];
   const auto = pr.user?.login !== WEBLATE
     && (summary || !pr.draft && pr.user?.type !== "Bot");
   if (autoRepo && pr.draft) {
     if (summary && auto) modes.push({ mode: "review", wait: "draft" });
   } else if (autoRepo ? auto : summary && OPEN_PROBLEMS.test(summary.body)) {
-    modes.push(db && (summary || isNew(pr))
-      ? { mode: "review", wait: await holdPush(db, repo, pr, recent) } : "review");
+    modes.push(await pushedReview(repo, pr, checks, db));
   }
   if (skin) modes.push("skin");
   return modes;
@@ -542,6 +559,24 @@ async function verdictRuns(payload, skinRepo, db) {
   return [{ pr: String(number), repo, comment: "", mode: "refresh", source: "push" }];
 }
 
+/** Whether the pull request's author is on the list of people whose reviews need an ask. */
+async function isListed(db, pr) {
+  return Boolean(await db.prepare("SELECT 1 FROM only_asked WHERE id = ?")
+    .bind(pr.user?.id ?? 0).first());
+}
+
+/** Return a listed author's runs, reviews told to wait for an ask; drop the wait of a push. */
+async function askedRuns(runs, repo, pr, db) {
+  await dropPushWait(db, repo, pr.number).run();
+  return runs.map((run) => (run.mode === "review" || run.mode === "addon"
+    ? { ...run, wait: "unasked" } : run));
+}
+
+/** Whether the event is a listed author's reply on their own PR, which gets no answer. */
+async function listedReply({ comment, pull_request: pr }, db) {
+  return Boolean(comment && pr) && authorReply(comment, pr) && isListed(db, pr);
+}
+
 /** Return runs a PR event, verdict or finding reply starts, or null; store what a run waits for. */
 export async function followUp(event, payload, allowed, get, skinRepos = [], addonRepos = [],
   autoRepos = [], db = null, underWay = async () => new Set()) {
@@ -552,7 +587,9 @@ export async function followUp(event, payload, allowed, get, skinRepos = [], add
     const autoRepo = autoRepos.includes(repo);
     const runs = await (addonRepos.includes(repo) ? addonRuns(payload, get, autoRepo, db)
       : prRuns(payload, get, skinRepos.includes(repo), autoRepo, db));
-    return runs && autoRepo && db ? oneReview(runs, payload, db, underWay) : runs;
+    if (!runs || !autoRepo || !db) return runs;
+    return await isListed(db, pr) ? askedRuns(runs, repo, pr, db)
+      : oneReview(runs, payload, db, underWay);
   }
   if (event === "pull_request_review") return verdictRuns(payload, skinRepos.includes(repo), db);
   const answer = await replyRuns(event, payload, get);
@@ -657,7 +694,8 @@ async function trackSummary(payload, repo, db, sha) {
   const held = due && due !== LIMIT_BOX.exec(from)?.[1] ? holdUntil(db, repo, issue, due) : [];
   const facts = [...masters, ...layoutRows(payload, repo, db),
     ...tierRows(payload, repo, db), ...buildsRows(payload, repo, db, sha, created || moved),
-    ...held];
+    ...held, ...UNASKED.test(comment.body) && !UNASKED.test(from)
+      ? [dropPushWait(db, repo, number)] : []];
   if (!created && !moved) {
     if (facts.length) await db.batch(facts);
     return facts.length > 0;
@@ -679,6 +717,12 @@ async function trackSummary(payload, repo, db, sha) {
 function endWait(db, repo, number, sha) {
   return db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? "
     + "AND (head IS NULL OR head = ?)").bind(repo, number, sha);
+}
+
+/** Return the statement that drops a push's wait, not one a limit or queued note set. */
+function dropPushWait(db, repo, number) {
+  return db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? AND latest IS NOT NULL")
+    .bind(repo, number);
 }
 
 /** Return the statements holding a review to a time, replacing its wait. */
@@ -740,8 +784,7 @@ async function trackVerdict(payload, repo, db) {
 /** Track push, draft, close, reopen: drop outdated data, store the state, set backports due. */
 async function trackThread(event, payload, repo, db) {
   if (event === "pull_request" && payload.action === "converted_to_draft") {
-    const { meta } = await db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ? "
-      + "AND latest IS NOT NULL").bind(repo, payload.pull_request.number).run();
+    const { meta } = await dropPushWait(db, repo, payload.pull_request.number).run();
     return meta.changes > 0;
   }
   if (event === "pull_request" && payload.action === "synchronize") {
@@ -777,7 +820,7 @@ async function trackClose(payload, repo, db, now = Date.now()) {
     const { meta } = await db.prepare("DELETE FROM closes WHERE comment = ?").bind(comment).run();
     return meta.changes > 0;
   }
-  if (!closedSilently(payload)) return false;
+  if (!closedSilently(payload) || await isListed(db, payload.pull_request)) return false;
   const { number } = payload.pull_request;
   const due = noteTime(now + CLOSES_WAIT);
   await db.batch([
@@ -1131,6 +1174,18 @@ async function trackDelivery(event, payload, allowed, env, label) {
   }
 }
 
+/** Return the runs a delivery starts, or null; empty if its answer is held or its author listed. */
+async function startedRuns(event, payload, allowed, env) {
+  const [skinRepos, addonRepos, autoRepos] = [env.SKIN_REPOS, env.ADDON_REPOS,
+    env.AUTO_REVIEW_REPOS].map((repos) => (repos || "").split(/\s+/));
+  const asked = trigger(event, payload, allowed, skinRepos, addonRepos);
+  const answers = !asked || asked.mode === "answer";
+  if (answers && env.DB && await listedReply(payload, env.DB)) return [];
+  return asked ? [asked] : followUp(event, payload, allowed,
+    (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos, autoRepos, env.DB,
+    () => reviewsRunning(env));
+}
+
 export default {
   /** Each minute start due runs, poll reactions; daily sweep; else redeliver. */
   async scheduled(controller, env) {
@@ -1180,14 +1235,8 @@ export default {
     const repo = payload.repository?.full_name;
     const label = `${delivery} ${event}.${payload.action} ${repo}#${number}`;
     const allowed = env.ALLOWED_REPOS.split(/\s+/);
-    const skinRepos = (env.SKIN_REPOS || "").split(/\s+/);
-    const addonRepos = (env.ADDON_REPOS || "").split(/\s+/);
-    const autoRepos = (env.AUTO_REVIEW_REPOS || "").split(/\s+/);
     if (env.DB) await trackDelivery(event, payload, allowed, env, label);
-    const asked = trigger(event, payload, allowed, skinRepos, addonRepos);
-    const runs = asked ? [asked] : await followUp(event, payload, allowed,
-      (path) => readGitHub(path, env.DISPATCH_TOKEN), skinRepos, addonRepos, autoRepos, env.DB,
-      () => reviewsRunning(env));
+    const runs = await startedRuns(event, payload, allowed, env);
     if (!runs) {
       console.log(`${label}: ignored`);
       return new Response("Ignored", { status: 202 });

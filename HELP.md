@@ -18,4 +18,5 @@ Start a comment with one of these:
 
 To dispute one of my findings or ask about it, reply in its thread, no mention needed. The team and the pull request's author get an answer there.
 After a review, new code gets a recheck on its own once no push has come for a few hours.
+A pull request of more than 1,500 lines by someone without write access is only reviewed when someone with write access asks.
 Once a pull request has my skin check, each push gets a new one.

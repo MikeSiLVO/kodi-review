@@ -64,6 +64,11 @@ CREATE TABLE IF NOT EXISTS ignored (
   login TEXT PRIMARY KEY,
   told INTEGER NOT NULL DEFAULT 0
 );
+-- people whose reviews and answers only start when someone with write access asks
+CREATE TABLE IF NOT EXISTS only_asked (
+  id INTEGER PRIMARY KEY,
+  login TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS plan (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

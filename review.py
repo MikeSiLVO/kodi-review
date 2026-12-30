@@ -658,6 +658,18 @@ START_NOW = "A reviewer (not the author) with write access can start it now with
 # the relay's CLAIMED_WAIT
 CLAIMED_START = ("Once the author has said under every open finding how it was fixed, I start it "
                  "within about 10 minutes.")
+# someone without write access opened the pull request: lines over which reviews need an ask
+UNASKED_LINES = 1_500
+STOP_LABEL = "don't merge"
+ONLY_ASKED = "when someone with write access asks with `@kodi-review`."
+UNASKED_LARGE = (f"This pull request changes more than {UNASKED_LINES:,} lines, so I only review "
+                 f"it {ONLY_ASKED}")
+UNASKED_LABEL = ("This pull request is labeled {label}, so I only review it or answer its author "
+                 f"{ONLY_ASKED}")
+UNASKED_LISTED = f"I only review this pull request or answer its author {ONLY_ASKED}"
+# the relay reads both marks, the note's opens its comment
+UNASKED_MARK = "<!-- kodi-review unasked -->"
+UNASKED_MARKER = "<!-- kodi-review refused unasked -->"
 WAITING_LEAD = "\n\n> [!NOTE]\n> "
 PUSH_LEAD = "**New code since the last review.** "
 WAITING_BOX = re.compile(re.escape(WAITING_LEAD) + r"(\*\*(?:New code since (?:this|the last) "
@@ -821,7 +833,7 @@ def summary_comments(notes=False, said=None):
             if c["user"]["type"] == "Bot" and (MARKER.match(c["body"]) or notes and c["body"]
                                                .startswith((LIMIT_MARKER, SIZE_MARKER,
                                                             QUEUED_MARKER, HELD_MARKER,
-                                                            COPIED_MARKER)))]
+                                                            COPIED_MARKER, UNASKED_MARKER)))]
 
 
 def summary_comment():
@@ -3931,10 +3943,13 @@ def closed_silently(found):
 
 
 def check_closed():
-    """Check a finding closed without a reply is still so, and no review of a push will check it."""
+    """Check a finding is still closed without a reply, no label stops it and no review follows."""
     if not closed_silently(earlier_findings(review_threads())):
         skip_run("No finding closed without a reply is left to check.")
-    if review_due():
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    if stop_label(pr):
+        skip_run("A label stops everything nobody with write access asked for.")
+    if review_follows(pr):
         skip_run("Code was pushed since the last review; its own review checks what was closed.")
 
 
@@ -4342,11 +4357,10 @@ def limit_place(others):
 
 
 def check_recheck():
-    """Check review may run; kept, carried code, waits edit the summary; size and limit may note."""
-    summaries = summary_comments()
-    pr, checks = None, []
+    """Check review may run; kept or carried code, waits, limits edit the summary or add a note."""
+    summaries, checks = summary_comments(), []
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     if check_starts_review():
-        pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
         checks = addon_comments()
         if reason := addon_wait(pr, checks):
             skip_run(reason)
@@ -4356,6 +4370,8 @@ def check_recheck():
     if summaries:
         skip_kept_code(summaries)
     wait = os.environ.get("WAIT", "")
+    listed = wait == "unasked"
+    skip_unasked(summaries, needs_ask(pr, listed), listed)
     unlimited = wait == "draft" or pushes_wait_longer()
     hold = None if unlimited else daily_hold(summaries, pr, checks)
     if wait or hold:
@@ -4369,6 +4385,49 @@ def check_recheck():
         skip_run(refusal)
     if wait:
         skip_held(summaries, wait)
+
+
+def is_outside(pr):
+    """Whether someone without write access, and not the bot's owner, opened the pull request."""
+    return not from_owner(pr) and repo_access(thread_author(pr)) not in CAN_ASK
+
+
+def stop_label(pr):
+    """Return the label that stops the bot on an outside Kodi pull request, or an empty string."""
+    found = [label["name"] for label in pr["labels"] if label["name"].lower() == STOP_LABEL]
+    return found[0] if found and REPO not in ADDON_REPOS and is_outside(pr) else ""
+
+
+def needs_ask(pr, listed=False):
+    """Say why only an ask starts a review here, or an empty string where one starts on its own."""
+    if label := stop_label(pr):
+        return UNASKED_LABEL.format(label=label)
+    if listed:
+        return UNASKED_LISTED
+    # past the size limit an ask is refused too
+    large = REPO not in ADDON_REPOS and UNASKED_LINES < counted(changed_files()) <= SIZE_LIMIT
+    return UNASKED_LARGE if large and is_outside(pr) else ""
+
+
+def skip_unasked(summaries, reason, listed):
+    """Skip a review only an ask starts, bar a held ask's; say why in the summary or in a note."""
+    if not reason:
+        return
+    if waiting_state(summary_comments(notes=True)):
+        if listed:
+            skip_run("The review that was asked for starts on its own.")
+        return
+    skip_carried_push(summaries)
+    if finished_summary(summaries):
+        show_wait(summaries, f"{PUSH_LEAD}{reason} {UNASKED_MARK}")
+    else:
+        say_unasked(reason)
+    skip_run(reason)
+
+
+def say_unasked(reason):
+    """Say once on the pull request why the bot does nothing here on its own."""
+    say_once("unasked", f"No automatic review. {reason}")
 
 
 def skip_carried_push(summaries):
@@ -4532,7 +4591,7 @@ def hold_asked_review():
 def push_wait(summaries):
     """Return when the newest summary says its push's waiting review starts, or nothing."""
     box = WAITING_BOX.search((finished_summary(summaries) or {"body": ""})["body"])
-    if not box or not box[1].startswith(PUSH_LEAD):
+    if not box or not box[1].startswith(PUSH_LEAD) or UNASKED_MARK in box[1]:
         return ""
     when = WAIT_AFTER_ANY.sub("", box[2]).removesuffix(START_NOW).strip()
     return when.replace("I'll review it", "I'll review the new code", 1)
@@ -4773,13 +4832,13 @@ def is_finding(comment):
 
 
 def author_may_reply(comment, said=()):
-    """Whether the PR author replies to an open finding that has answers left."""
+    """Whether the author, stopped by no label, replies to an open finding with answers left."""
     parent = comment.get("in_reply_to_id")
     if not parent:
         return False
     path = f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}"
     pr = request("GET", path)
-    if comment["user"]["login"] != pr["user"]["login"]:
+    if comment["user"]["login"] != pr["user"]["login"] or stop_label(pr):
         return False
     thread = [c for c in said or paged(f"{path}/comments")
               if parent in (c["id"], c.get("in_reply_to_id"))]
@@ -4905,7 +4964,10 @@ def check_asks_here(comment, asks):
 def check_replies():
     """Check which replies this run answers, mark them with eyes, hand ids on; skip run if none."""
     said = {c["id"]: c for c in paged(f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}/comments")}
-    looks = [functools.cache(look) for look in (review_comes_soon, review_due, repo_access)]
+    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    looks = [functools.cache(look) for look in (
+        functools.partial(author_stopped, pr), functools.partial(review_comes_soon, pr),
+        functools.partial(review_follows, pr), repo_access)]
     wanted = []
     for number in asking_replies():
         if why := left_alone(said.get(number), said, *looks):
@@ -4918,7 +4980,16 @@ def check_replies():
     write_output("comment", " ".join(f"review/{number}" for number in wanted))
 
 
-def left_alone(comment, said, soon, due, access):
+def author_stopped(pr, login):
+    """Whether a label stops answers to a PR's outside author; says so once where nothing does."""
+    if login != thread_author(pr) or not (reason := stop_label(pr) and needs_ask(pr)):
+        return False
+    if UNASKED_MARK not in (finished_summary() or {"body": ""})["body"]:
+        say_unasked(reason)
+    return True
+
+
+def left_alone(comment, said, stopped, soon, due, access):
     """Why a run doesn't answer a reply, empty when it does; marks a claim a due review checks."""
     if not comment:
         return "it has been deleted."
@@ -4929,6 +5000,8 @@ def left_alone(comment, said, soon, due, access):
     if not finding or not is_finding(finding):
         return "it is not under a finding of the bot."
     login = (comment.get("user") or {}).get("login", "")
+    if stopped(login):
+        return "a label stops answers to the author."
     if PRIOR_SEVERITY.match(finding["body"]) and (
             why := left_to_review(comment, login, finding, soon, due)):
         return why
@@ -4949,13 +5022,12 @@ def left_to_review(comment, login, finding, soon, due):
     return ""
 
 
-def review_comes_soon(login):
+def review_comes_soon(pr, login):
     """Whether a waiting review reads the author's reply soon; the last fix claimed starts it."""
     if REPO not in AUTO_REVIEW_REPOS or REPO in ADDON_REPOS:
         return False
-    pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
     author = pr["user"]["login"]
-    if login != author:
+    if login != author or needs_ask(pr):
         return False
     return tell_relay("replied", {"repo": REPO, "pr": pr["number"],
                                   "claimed": all_claimed(review_threads(), author)}) == "Soon"
@@ -5191,6 +5263,11 @@ def review_due():
     """Whether code pushed since the last review awaits its own review; True when unsure."""
     sha = reviewed_sha()
     return bool(sha) and not code_unchanged(sha)
+
+
+def review_follows(pr):
+    """Whether code pushed since the last review gets its review without an ask."""
+    return review_due() and not needs_ask(pr)
 
 
 def cmd_question():
@@ -5510,9 +5587,9 @@ def waiting_state(comments):
 
 
 def held_state(comments):
-    """Return key and text of a size, copies or held push note newer than last review, or None."""
+    """Return key and text of a note on why no review ran, newer than the last one, or None."""
     for comment in reversed(comments):
-        if comment["body"].startswith((SIZE_MARKER, COPIED_MARKER, HELD_MARKER)):
+        if comment["body"].startswith((SIZE_MARKER, COPIED_MARKER, HELD_MARKER, UNASKED_MARKER)):
             return "held", comment["body"].split("\n", 1)[1]
         if MARKER.match(comment["body"]):
             break
@@ -5525,13 +5602,13 @@ def under_review():
     return any((r.get("user") or {}).get("login") == BOT_LOGIN for r in paged(path))
 
 
-def reached_state(sha, wait=""):
+def reached_state(sha, wait="", listed=False):
     """Return key and text of how far the last review reached, with a held push's wait if any."""
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
-    automatic = REPO in AUTO_REVIEW_REPOS and not pr["draft"]
     if sha and (sha == pr["head"]["sha"] or code_unchanged(sha)):
+        automatic = REPO in AUTO_REVIEW_REPOS and not pr["draft"] and not needs_ask(pr, listed)
         return "reviewed", REVIEWED_STATE.format(sha[:12]) + (NEXT_PUSH_STATE if automatic else "")
-    if pr["draft"]:
+    if pr["draft"] and UNASKED_MARK not in wait:
         return "draft", DRAFT_STATE
     if sha and wait:
         return "waiting", WAITING_STATE.format(sha[:12], wait)
@@ -5544,9 +5621,10 @@ def cmd_state():
     summaries = [c for c in comments if MARKER.match(c["body"])]
     sha = reviewed_sha(summaries)
     box = WAITING_BOX.search((finished_summary(summaries) or {"body": ""})["body"])
+    listed = any(UNASKED_LISTED in c["body"] for c in comments)
     key, text = (("running", RUNNING_STATE) if under_review()
                  else waiting_state(comments) or held_state(comments)
-                 or reached_state(sha, box[2] if box else ""))
+                 or reached_state(sha, box[2] if box else "", listed))
     tell(f"status {key} {sha[:12] or 'none'}", text)
 
 
@@ -6990,13 +7068,21 @@ def cmd_refresh():
     if description_edited(pr):
         body = with_status_line(body, DESCRIPTION_LINE, AFTER_DESCRIPTION, DESCRIPTION_TEXT)
     body = with_head_builds(body, old, pr)
-    if pr.get("draft") and WAITING_BOX.search(body):
-        body = with_waiting(body, wait_text("draft"))
-    body = with_layout(body)
+    body = with_layout(with_hold(body, pr))
     if body == old:
         print("The summary already fits the pull request.")
         return
     edit_summary(summary, body)
+
+
+def with_hold(body, pr):
+    """Return the summary, its waiting box redone where the review needs an ask or a draft's end."""
+    box = WAITING_BOX.search(body)
+    if not box:
+        return body
+    if reason := needs_ask(pr, listed=UNASKED_LISTED in box[1]):
+        return with_waiting(body, f"{PUSH_LEAD}{reason} {UNASKED_MARK}")
+    return with_waiting(body, wait_text("draft")) if pr.get("draft") else body
 
 
 def with_head_builds(body, old, pr):

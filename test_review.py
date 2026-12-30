@@ -3193,7 +3193,7 @@ class TriggerTests(unittest.TestCase):
     def run_trigger(self, comment, access: str | None = "write", asker="issue/5", mode="review",
                     posted=(), skins=(), source="mention", build="kdk=1 style=a", thread=None,
                     told=(), addons=(), base="omega", force=False, files=(), summaries=(),
-                    full=False, inline=(), notes=()):
+                    full=False, inline=(), notes=(), labels=()):
         """Run trigger on fake replies, saving output; return requests and exit code or skip."""
         calls, refusals = [], []
 
@@ -3207,7 +3207,8 @@ class TriggerTests(unittest.TestCase):
                 return list(files)
             if path.endswith("/pulls/7"):
                 return {"head": {"sha": "a" * 40}, "base": {"ref": base}, "commits": 3,
-                        "number": 7, "user": {"login": "me"}}
+                        "number": 7, "user": {"login": "me"},
+                        "labels": [{"name": name} for name in labels]}
             if path.endswith("/issues/7"):
                 return thread or {"state": "open", "pull_request": {}}
             if "/pulls/7/comments" in path:
@@ -3783,7 +3784,7 @@ class TriggerTests(unittest.TestCase):
         self.assertNotIn("POST", [method for method, _ in calls])
 
     def test_an_author_without_access_is_answered_under_an_open_finding(self):
-        """The author's reply under an open finding runs, pushed since or not, up to the limit."""
+        """An author's reply under an open finding runs up to the limit, unless a label stops it."""
         bot = {"login": review.BOT_LOGIN, "type": "Bot"}
         finding = {"id": 4, "user": bot, "body": "**Minor: A**"}
         fixed = dict(finding, body="**Fixed in `abc`.**\n\n**Minor: A**")
@@ -3808,6 +3809,11 @@ class TriggerTests(unittest.TestCase):
                                             mode="answer", source=source, summaries=summaries,
                                             inline=inline)[1]
                 self.assertEqual(code is None, runs, (login, summaries, len(inline), source))
+        with mock.patch.object(review, "answered_finding", return_value=finding):
+            code = self.run_trigger(dict(reply, body="@kodi-review why?", user={"login": "me"}),
+                                    "read", asker="review/5", mode="answer", summaries=head,
+                                    inline=[finding], labels=["Don't merge"])[1]
+        self.assertIn("Questions need write access", str(code))
 
     def test_a_refused_question_names_the_waiting_review(self):
         """A refused question says the review is queued only while a note shows it waiting."""
@@ -3876,7 +3882,7 @@ class TriggerTests(unittest.TestCase):
 class StateTests(unittest.TestCase):
     """Telling an asker where the review stands."""
 
-    def state(self, *comments, eyes=False, draft=False, head="a", repo="xbmc/xbmc"):
+    def state(self, *comments, eyes=False, draft=False, head="a", repo="xbmc/xbmc", ask=""):
         """Run the command over comment bodies with times; return the told key and text."""
         posted = [{"user": {"type": "Bot"}, "body": body, "created_at": when}
                   for body, when in comments]
@@ -3886,6 +3892,7 @@ class StateTests(unittest.TestCase):
                 mock.patch.object(review, "request", return_value={
                     "head": {"sha": head * 40}, "draft": draft}), \
                 mock.patch.object(review, "code_unchanged", return_value=False), \
+                mock.patch.object(review, "needs_ask", return_value=ask), \
                 mock.patch.object(review, "REPO", repo), \
                 mock.patch.object(review, "tell") as told, \
                 mock.patch.dict(os.environ, {"FORK_PR": "7"}):
@@ -3946,6 +3953,21 @@ class StateTests(unittest.TestCase):
                              "a" * 12, said.removeprefix(review.PUSH_LEAD))))
         self.assertEqual(self.state(done, draft=True)[1], review.REVIEWED_STATE.format("a" * 12))
         self.assertEqual(self.state(done, head="b", draft=True)[1], review.DRAFT_STATE)
+
+    def test_a_review_only_an_ask_starts_is_never_promised(self):
+        """Such a pull request's note or box is repeated, a draft's too; no push is said to help."""
+        done = (f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine.",
+                "2026-12-02T00:00:00Z")
+        note = (f"{review.UNASKED_MARKER}\nNo automatic review. {review.UNASKED_LARGE}",
+                "2026-12-01T00:00:00Z")
+        self.assertEqual(self.state(note),
+                         ("status held none", f"No automatic review. {review.UNASKED_LARGE}"))
+        text = f"{review.UNASKED_LARGE} {review.UNASKED_MARK}"
+        boxed = (review.with_waiting(done[0], f"{review.PUSH_LEAD}{text}"), done[1])
+        for draft in (False, True):
+            self.assertEqual(self.state(boxed, head="b", draft=draft)[1],
+                             review.WAITING_STATE.format("a" * 12, text))
+        self.assertEqual(self.state(done, ask="Large.")[1], review.REVIEWED_STATE.format("a" * 12))
 
 
 class AnswerTests(unittest.TestCase):
@@ -5766,10 +5788,19 @@ class FollowUpTests(unittest.TestCase):
                     for login in logins]}}
 
     def setUp(self):
-        """Let every push change the pull request's own commits."""
+        """Let every push change the PR's own commits, and its review start without an ask."""
         patcher = mock.patch.object(review, "unchanged_own_mark", return_value="")
         self.own_mark = patcher.start()
         self.addCleanup(patcher.stop)
+        self.needs_ask = review.needs_ask
+        ask = mock.patch.object(review, "needs_ask", return_value="")
+        self.ask = ask.start()
+        self.addCleanup(ask.stop)
+        pull = {"number": 7, "user": {"login": "me"}, "labels": []}
+        for patch in (mock.patch.object(review, "request", return_value=pull),
+                      mock.patch.dict(os.environ, {"FORK_PR": "7"})):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def assert_skips_push(self):
         """Assert the trigger skips the push with the code the workflow cancels the run on."""
@@ -5852,6 +5883,98 @@ class FollowUpTests(unittest.TestCase):
                 else:
                     review.cmd_trigger()
             self.assertEqual(said.called, stops and (lines == large or summaries != once))
+
+    def reason_to_ask(self, lines=9, label="WIP", access="read", repo="xbmc/xbmc", listed=False):
+        """Return why a review of such a pull request needs an ask, or an empty string."""
+        files = [{"filename": "a.cpp", "additions": lines, "deletions": 0},
+                 {"filename": "docs/a.md", "additions": 9000, "deletions": 0}]
+        pull = {"user": {"login": "me", "id": 5}, "labels": [{"name": label}]}
+        with mock.patch.object(review, "REPO", repo), \
+                mock.patch.object(review, "changed_files", return_value=files), \
+                mock.patch.object(review, "repo_access", return_value=access):
+            return self.needs_ask(pull, listed)
+
+    def test_a_large_or_stopped_outside_pull_request_needs_an_ask(self):
+        """Kodi PRs without write access do when large or labeled; a listed author's always do."""
+        most, stop = review.UNASKED_LINES, "Don't merge"
+        stopped = review.UNASKED_LABEL.format(label=stop)
+        cases: list[tuple[dict, str]] = [
+            ({}, ""), ({"lines": most}, ""), ({"lines": most + 1}, review.UNASKED_LARGE),
+            ({"lines": most + 1, "access": "write"}, ""),
+            ({"lines": most + 1, "repo": "xbmc/repo-scripts"}, ""),
+            ({"lines": review.SIZE_LIMIT + 1}, ""),
+            ({"label": stop}, stopped), ({"label": "Don't Merge"}, "Merge, so"),
+            ({"label": stop, "lines": most + 1, "listed": True}, stopped),
+            ({"label": stop, "access": "admin"}, ""),
+            ({"label": stop, "repo": "xbmc/repo-scripts"}, ""),
+            ({"listed": True, "lines": most + 1}, review.UNASKED_LISTED),
+            ({"listed": True, "repo": "xbmc/repo-scripts"}, review.UNASKED_LISTED)]
+        for given, reason in cases:
+            found = self.reason_to_ask(**given)
+            self.assertTrue(reason in found if reason else not found, (given, found))
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY_OWNER_ID": "5"}):
+            self.assertEqual(self.reason_to_ask(label=stop, lines=most + 1), "")
+
+    def test_a_push_nobody_asked_a_review_of_says_so_once(self):
+        """The summary's box or a note says it, on a draft too; a review asked for still runs."""
+        body = f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine."
+        done = [{"created_at": "2026-12-01T00:00:00Z", "body": body}]
+        box = f"{review.PUSH_LEAD}Large. {review.UNASKED_MARK}"
+        note = mock.call("unasked", "No automatic review. Large.")
+        self.ask.return_value = "Large."
+        for wait, summaries, held, shown, said, runs in (
+                ("", done, None, [mock.call(done, box)], [], False),
+                ("draft", done, None, [mock.call(done, box)], [], False),
+                (LONGER, [], None, [], [note], False),
+                ("", done, ("queued", "Queued."), [], [], True),
+                ("unasked", done, ("queued", "Queued."), [], [], False)):
+            with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                    mock.patch.object(review, "summary_comments", return_value=summaries), \
+                    mock.patch.object(review, "code_unchanged", return_value=False), \
+                    mock.patch.object(review, "change_refusal", return_value=""), \
+                    mock.patch.object(review, "waiting_state", return_value=held), \
+                    mock.patch.object(review, "show_wait") as show, \
+                    mock.patch.object(review, "say_once") as once, \
+                    mock.patch.dict(os.environ, {"SOURCE": "push", "WAIT": wait}):
+                if runs:
+                    review.cmd_trigger()
+                else:
+                    self.assert_skips_push()
+            self.assertEqual((show.call_args_list, once.call_args_list), (shown, said), wait)
+            self.assertEqual(self.ask.call_args.args[1], wait == "unasked")
+
+    def test_a_box_that_needs_an_ask_names_no_wait_for_a_refused_ask(self):
+        """An ask past the day's limit is told of a push's wait, never of one only an ask ends."""
+        body = f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine.\n"
+        for text, named in ((review.wait_text(LONGER), True),
+                            (f"{review.PUSH_LEAD}Large. {review.UNASKED_MARK}", False)):
+            boxed = [{"body": review.with_waiting(body, text)}]
+            self.assertEqual(bool(review.push_wait(boxed)), named)
+
+    def test_a_label_stops_answers_to_an_outside_author_and_says_so_once(self):
+        """The author gets no answer; a note tells them unless the summary's box already does."""
+        pull = {"user": {"login": "me"}, "labels": [{"name": "Don't merge"}]}
+        self.ask.return_value = "Labeled."
+        plain = f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine.\n"
+        boxed = review.with_waiting(plain, f"{review.PUSH_LEAD}Labeled. {review.UNASKED_MARK}")
+        for login, access, body, stopped, notes in (("me", "read", plain, True, 1),
+                                                    ("me", "read", boxed, True, 0),
+                                                    ("me", "write", plain, False, 0),
+                                                    ("dev", "read", plain, False, 0)):
+            with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                    mock.patch.object(review, "repo_access", return_value=access), \
+                    mock.patch.object(review, "summary_comments", return_value=[{"body": body}]), \
+                    mock.patch.object(review, "say_once") as said:
+                self.assertEqual(review.author_stopped(pull, login), stopped)
+            self.assertEqual(said.call_args_list, [mock.call(
+                "unasked", "No automatic review. Labeled.")] * notes)
+
+    def test_pushed_code_only_an_ask_reviews_leaves_a_claimed_fix_to_the_answer(self):
+        """A review follows a push on its own unless the pull request needs an ask."""
+        for due, ask, follows in ((True, "", True), (True, "Large.", False), (False, "", False)):
+            self.ask.return_value = ask
+            with mock.patch.object(review, "review_due", return_value=due):
+                self.assertEqual(review.review_follows({}), follows)
 
     def test_limit_note_names_when_a_review_frees_up(self):
         """At limit a push names the resume step after oldest counted review turns a day old."""
@@ -6273,6 +6396,8 @@ class FollowUpTests(unittest.TestCase):
                     calls.append((path, body))
                 if path.endswith("/permission"):
                     return {"permission": "write"}
+                if path.endswith("/pulls/7"):
+                    return {"user": {"login": "me"}, "labels": []}
                 return [parent, reply] if "/pulls/7/comments" in path else None
             with mock.patch.object(review, "request", side_effect=fake), \
                     mock.patch.dict(os.environ, env):
@@ -6292,11 +6417,12 @@ class FollowUpTests(unittest.TestCase):
                             (3, "@kodi-review why?"), (4, "Not on Windows."))]
         env = {"COMMENT": "review/11 review/12 review/13 review/14 review/15", "FORK_PR": "7",
                "MODE": "answer", "SOURCE": "reply", "GITHUB_OUTPUT": "output"}
+        replies = [{"user": {"login": "me"}, "labels": []}, {"id": 21}, {"id": 41}]
         with mock.patch.object(review, "paged", return_value=said) as paged, \
                 mock.patch.object(review, "review_comes_soon", return_value=True) as soon, \
                 mock.patch.object(review, "repo_access", return_value="write") as access, \
                 mock.patch.object(review, "mark_seen") as seen, \
-                mock.patch.object(review, "request", side_effect=[{"id": 21}, {"id": 41}]), \
+                mock.patch.object(review, "request", side_effect=replies), \
                 mock.patch("sys.stdout", new_callable=io.StringIO), \
                 tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.dict(os.environ, env | {"GITHUB_OUTPUT": f"{tmp}/output"}):
@@ -6324,8 +6450,8 @@ class FollowUpTests(unittest.TestCase):
         """Return why a writer's reply under a finding gets no answer, with a review soon or due."""
         reply = {"id": 6, "in_reply_to_id": 4, "body": body, "user": {"login": "dev"}}
         parent = {"id": 4, "body": finding, "user": {"login": review.BOT_LOGIN}}
-        return review.left_alone(reply, {4: parent, 6: reply}, lambda _: soon, lambda: due,
-                                 lambda _: "write")
+        return review.left_alone(reply, {4: parent, 6: reply}, lambda _: False, lambda _: soon,
+                                 lambda: due, lambda _: "write")
 
     def test_a_claimed_fix_is_marked_seen_when_a_review_comes_soon(self):
         """A claimed fix gets eyes and a note under its finding's title, once; a dispute runs."""
@@ -6346,24 +6472,24 @@ class FollowUpTests(unittest.TestCase):
                               ("PATCH", f"{base}/4", {"body": seen})][:1 + edits])
 
     def test_the_relay_hears_of_the_authors_reply_on_a_core_pull_request(self):
-        """Only the author's reply on a core pull request asks the relay if a review comes soon."""
-        for repo, login, claimed, told_of in (("xbmc/xbmc", "me", True, True),
-                                              ("xbmc/xbmc", "me", False, True),
-                                              ("xbmc/xbmc", "dev", True, False),
-                                              ("xbmc/repo-scripts", "me", True, False)):
+        """The author's reply on a core PR asks if a review is due, unless it needs an ask."""
+        pull = {"number": 7, "user": {"login": "me"}}
+        for repo, login, ask, claimed, told_of in (("xbmc/xbmc", "me", "", True, True),
+                                                   ("xbmc/xbmc", "me", "", False, True),
+                                                   ("xbmc/xbmc", "me", "Large.", True, False),
+                                                   ("xbmc/xbmc", "dev", "", True, False),
+                                                   ("xbmc/repo-scripts", "me", "", True, False)):
+            self.ask.return_value = ask
             with mock.patch.object(review, "REPO", repo), \
-                    mock.patch.object(review, "request",
-                                      return_value={"number": 7, "user": {"login": "me"}}), \
                     mock.patch.object(review, "review_threads", return_value=[]), \
                     mock.patch.object(review, "all_claimed", return_value=claimed), \
-                    mock.patch.object(review, "tell_relay", return_value="Soon") as told, \
-                    mock.patch.dict(os.environ, {"FORK_PR": "7"}):
-                self.assertEqual(review.review_comes_soon(login), told_of)
+                    mock.patch.object(review, "tell_relay", return_value="Soon") as told:
+                self.assertEqual(review.review_comes_soon(pull, login), told_of)
                 self.assertEqual([c.args for c in told.call_args_list],
                                  [("replied", {"repo": repo, "pr": 7, "claimed": claimed})]
                                  if told_of else [])
                 told.return_value = "Later"
-                self.assertFalse(review.review_comes_soon(login))
+                self.assertFalse(review.review_comes_soon(pull, login))
 
     def test_the_waiting_review_starts_once_every_open_finding_has_a_claimed_fix(self):
         """The relay is asked only on a core pull request with a fix claimed on each finding."""
@@ -7759,26 +7885,35 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual(sum(c.args[0] == "PATCH" for c in request.call_args_list), edits)
 
     def test_a_draft_rewords_the_waiting_box(self):
-        """Going back to draft makes the box wait for ready, and adds none; else it stays."""
+        """A draft's box waits for ready, or for an ask where one is needed; no box gets added."""
         body = self.current("### Ready to merge", "").replace("sha= ", f"sha={'b' * 40} ")
         later = review.with_waiting(body, review.wait_text(LONGER))
         ready = review.pending_layout(review.with_waiting(body, review.wait_text("draft")))
         posted = review.pending_layout(later)
         self.assertIn("### Review pending\n", posted)
-        for boxed, draft, edits in ((later, True, [ready]), (posted, True, [ready]),
-                                    (posted, False, []), (body, True, [])):
+        ask, listed = (review.pending_layout(review.with_waiting(
+            body, f"{review.PUSH_LEAD}{reason} {review.UNASKED_MARK}"))
+                       for reason in ("Large.", review.UNASKED_LISTED))
+        for boxed, draft, reason, edits in (
+                (later, True, "", [ready]), (posted, True, "", [ready]), (posted, False, "", []),
+                (body, True, "", []), (posted, True, "Large.", [ask]), (ask, True, "", [ready]),
+                (posted, False, "Large.", [ask]), (listed, True, review.UNASKED_LISTED, []),
+                (body, False, "Large.", [])):
             pr = {"title": "Fix", "labels": [{"name": "v22 Piers"}, {"name": "Component: Video"}],
                   "milestone": {"title": "Piers 22.0"}, "head": {"sha": "a" * 40},
                   "base": {"ref": "master"}, "draft": draft}
             comments = [{"id": 1, "body": boxed, "user": {"type": "Bot"}}]
             with mock.patch.object(review, "request", return_value=pr) as request, \
                     mock.patch.object(review, "paged", side_effect=[comments, []]), \
+                    mock.patch.object(review, "needs_ask", return_value=reason) as needs, \
                     mock.patch.object(review, "build_status", return_value={
                         "count": 1, "pending": ["Jenkins"]}), \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
                 review.cmd_refresh()
             self.assertEqual([c.args[2]["body"] for c in request.call_args_list
                               if c.args[0] == "PATCH"], edits)
+            self.assertEqual([c.kwargs["listed"] for c in needs.call_args_list],
+                             [] if boxed == body else [boxed == listed])
 
     def test_addon_refresh_drops_the_builds_line(self):
         """An add-on summary's old Test builds line goes on refresh, not back to pending."""
@@ -8044,7 +8179,7 @@ class AddonReviewTests(unittest.TestCase):
     def pr(self, **changes):
         """Return an open pull request by a person, changed as given."""
         return {"number": 7, "state": "open", "user": {"login": "dev", "type": "User"},
-                "head": {"sha": "a" * 40}, "base": {"ref": "omega"}, **changes}
+                "head": {"sha": "a" * 40}, "base": {"ref": "omega"}, "labels": [], **changes}
 
     def check(self, mark=MARK):
         """Return a posted add-on check that found errors."""
@@ -8265,6 +8400,7 @@ class AddonReviewTests(unittest.TestCase):
                     mock.patch.object(review, "summary_comments", return_value=[]), \
                     mock.patch.object(review, "addon_comments", return_value=[self.check()]), \
                     mock.patch.object(review, "other_reviews", return_value=others), \
+                    mock.patch.object(review, "needs_ask", return_value=""), \
                     mock.patch.object(review, "change_refusal", return_value=""), \
                     mock.patch.object(review, "skip_run", side_effect=SystemExit), \
                     mock.patch.object(review, "say_once") as said, \
@@ -8631,15 +8767,18 @@ class StandingTests(unittest.TestCase):
                 self.assertEqual([f["id"] for f in review.closed_silently(found)], ids)
 
     def test_a_closed_finding_with_a_review_due_is_left_to_it(self):
-        """The check skips when code waits for its review or no finding is left; else it runs."""
+        """The check skips if code waits for its review, a label stops it or no finding is left."""
         closed = [self.thread("T1", review.RECHECK_FROM)]
-        for threads, due, skipped in ((closed, True, True), ([], False, True),
-                                      (closed, False, False)):
-            with self.subTest(due=due), \
+        for threads, due, label, skipped in ((closed, True, "", True), ([], False, "", True),
+                                             (closed, False, "Don't merge", True),
+                                             (closed, False, "", False)):
+            with self.subTest(due=due, label=label), \
                     mock.patch.object(review, "review_threads", return_value=threads), \
-                    mock.patch.object(review, "review_due", return_value=due), \
+                    mock.patch.object(review, "request", return_value={}), \
+                    mock.patch.object(review, "stop_label", return_value=label), \
+                    mock.patch.object(review, "review_follows", return_value=due), \
                     mock.patch.dict(os.environ, {"MODE": "closed", "SOURCE": "closed",
-                                                 "COMMENT": "review/11"}):
+                                                 "COMMENT": "review/11", "FORK_PR": "7"}):
                 if skipped:
                     with self.assertRaises(SystemExit) as stop:
                         review.cmd_trigger()

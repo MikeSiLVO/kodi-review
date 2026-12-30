@@ -1098,6 +1098,99 @@ test("a re-review waits two hours after the last push, six after the first at mo
   assert.deepEqual([sent, waits()], [[pushRun("review")], []]);
 });
 
+const UNASKED = "<!-- kodi-review unasked -->";
+
+test("a push only an ask gets reviewed is never held, unless a review asked for waits",
+  async (t) => {
+    const { db, push, waits } = settling(t, "08:00");
+    const boxed = summary(`Review pending\n${UNASKED}`);
+    const note = { user: { login: "kodi-review[bot]" },
+      body: "<!-- kodi-review refused unasked -->\nNo automatic review." };
+    const checked = [pushRun("format"), pushRun("review")];
+    for (const said of [[boxed], [note], [note, summary("Ready to merge"), boxed]]) {
+      assert.deepEqual(await push("a", { said, created_at: "2026-12-24T07:30:00Z" }), checked);
+    }
+    assert.deepEqual(waits(), []);
+    await push("a", { said: [note, summary("Ready to merge")] });
+    assert.deepEqual(waits(), ["10:00 14:00 0 a"], "reviewed since the note");
+    db.sqlite.exec("UPDATE waiting SET latest = NULL");
+    assert.deepEqual(await push("b", { said: [boxed] }),
+      [pushRun("format"), { ...pushRun("review"), wait: "true" }]);
+    assert.deepEqual(waits(), ["10:00 undefined 0 b"]);
+  });
+
+test("a summary that says a review needs an ask drops a push's wait, not a note's", async (t) => {
+  const { db, push, waits } = settling(t, "08:00");
+  const [plain, boxed] = ["", `\n> ${UNASKED}`].map((box) => (
+    `<!-- kodi-review sha=${"a".repeat(40)} -->\n### Ready to merge\n${box}\nWhy.`));
+  const edit = (body, from) => track("issue_comment", { ...botNote(body), action: "edited",
+    changes: { body: { from } } }, REPOS, db);
+  await push("b");
+  await edit(plain, plain);
+  assert.deepEqual(waits(), ["10:00 14:00 0 b"]);
+  await edit(boxed, plain);
+  assert.deepEqual(waits(), []);
+  await track("issue_comment", botNote(
+    "<!-- kodi-review refused limit until=2026-12-24T12:00:00Z -->\nWaits."), REPOS, db);
+  await edit(boxed, plain);
+  assert.deepEqual(waits(), ["12:00 undefined 0 undefined"]);
+});
+
+test("taking off the label that stopped reviews starts one, any other label none", async () => {
+  const path = "/repos/xbmc/xbmc/issues/8/comments?per_page=100&page=1";
+  const unlabel = (name, said, pr = {}) => followUp("pull_request", { action: "unlabeled",
+    label: { name }, repository: { full_name: "xbmc/xbmc" }, pull_request: { number: 8,
+      state: "open", user: { type: "User" }, ...pr } }, REPOS, lookup({ [path]: said }), [], [],
+  REPOS, store());
+  const boxed = [summary(`Review pending\n${UNASKED}`)];
+  assert.deepEqual(await unlabel("Don't merge", boxed), [pushRun("review")]);
+  assert.equal(await unlabel("WIP", boxed), null);
+  assert.equal(await unlabel("Don't merge", [summary("Ready to merge")]), null);
+  assert.equal(await unlabel("Don't merge", boxed, { draft: true }), null);
+});
+
+test("a listed person's pull request waits for an ask, and gets them no answer", async (t) => {
+  const { db, push, waits } = settling(t, "08:00");
+  db.sqlite.exec("INSERT INTO only_asked (id, login) VALUES (5, 'dev')");
+  const user = { id: 5, login: "dev", type: "User" };
+  const asks = { ...pushRun("review"), wait: "unasked" };
+  await push("a");
+  for (const said of [[], [summary("Ready to merge")]]) {
+    assert.deepEqual(await push("b", { said, user }), [pushRun("format"), asks]);
+    assert.deepEqual(waits(), []);
+  }
+  assert.deepEqual(await push("b", { user, draft: true }), [asks]);
+  const repo = "xbmc/repo-scripts";
+  assert.deepEqual(await followUp("pull_request", { action: "opened",
+    repository: { full_name: repo }, pull_request: { number: 8, state: "open", user } }, [repo],
+  lookup({}), [], [repo], [repo], db), [{ ...pushRun("addon", "8", repo), wait: "unasked" }]);
+  const closed = threadEvent(1);
+  assert.equal(await track("pull_request_review_thread",
+    { ...closed, pull_request: { ...closed.pull_request, user } }, REPOS, db), false);
+  const dispatched = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (init?.method === "POST") dispatched.push(JSON.parse(init.body).inputs.mode);
+    return init?.method === "POST" ? new Response(null, { status: 204 })
+      : Response.json({ user: { login: "kodi-review[bot]" }, body: "**Minor: Typo**" });
+  });
+  const reply = async (from, body) => {
+    const text = JSON.stringify(threadReply({ pull_request: { number: 8, state: "open", user },
+      comment: { ...threadReply().comment, body, user: from } }));
+    const sent = await worker.fetch(new Request("https://relay.example/github", { method: "POST",
+      body: text, headers: { "x-github-event": "pull_request_review_comment",
+        "x-hub-signature-256": sign(text) } }), { ...ENV, DB: db });
+    return sent.text();
+  };
+  const held = () => db.sqlite.prepare("SELECT count(*) AS n FROM replies").get().n;
+  for (const body of ["Fixed.", "@kodi-review why?"]) {
+    assert.equal(await reply(user, body), "Held");
+  }
+  assert.deepEqual([held(), dispatched], [0, []]);
+  await reply({ id: 6, login: "member", type: "User" }, "It can't be null.");
+  assert.equal(held(), 1);
+  assert.equal(await reply(user, "@kodi-review feedback it is wrong"), "Dispatched");
+});
+
 test("an add-on check gets the wait of the review it starts, always the two-hour step",
   async (t) => {
     const { db, clock, waits } = settling(t, "08:00");
