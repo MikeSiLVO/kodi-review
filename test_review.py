@@ -2,6 +2,7 @@
 
 import bz2
 import contextlib
+import difflib
 import gzip
 import http.client
 import io
@@ -1395,11 +1396,38 @@ class FormatTests(unittest.TestCase):
             run.return_value = ran(0, "no modified files to format\n")
             self.assertEqual(review.format_commit("p", "c"), "")
             run.return_value = ran(1, PATCH)
-            self.assertEqual(review.format_commit("p", "c"), PATCH)
+            with mock.patch.object(review, "sound_patch", return_value="cut") as sound:
+                self.assertEqual(review.format_commit("p", "c"), "cut")
+            sound.assert_called_once_with(PATCH, "p", "c")
             run.return_value = ran(2, err="fatal: bad revision")
             with self.assertRaisesRegex(RuntimeError, "bad revision"):
                 review.format_commit("p", "c")
         self.assertEqual(run.call_args.args[0][:3], ["gcf", "--binary", "cf"])
+
+    def test_changes_the_whole_file_rules_out(self):
+        """A change the whole file skips goes, as does another one to unedited lines."""
+        before = ["#if A", "  int a;", "#else", "  int  b;", "#endif", "struct S {", "  int c;",
+                  "};", "", "int  d;", "", "", "", "", "", "  int  e;", "int f;"]
+        limited = {4: "int  b;", 6: "  struct S", 10: "int d;", 16: "int e;"}
+        whole = {2: "int a;", 6: "struct S", 10: "int d;", 16: "int e;"}
+
+        def diff(text, context):
+            after = [text.get(n, line) for n, line in enumerate(before, 1)]
+            return "diff --git a/a.h b/a.h\n" + "\n".join(difflib.unified_diff(
+                before, after, "a/a.h", "b/a.h", n=context, lineterm="")) + "\n"
+
+        def git(*args, stdin=None):
+            if args[:2] == ("diff", "-U0"):
+                return diff({4: "x", 16: "x"} if args[2:4] == ("p", "c") else whole, 0)
+            return stdin or "\n".join(before)
+        with mock.patch.dict(os.environ, {"CLANG_FORMAT": "cf"}), \
+                mock.patch.object(review, "git", side_effect=git), \
+                mock.patch.object(review.subprocess, "run"):
+            self.assertEqual(review.sound_patch(diff(limited, 3), "p", "c"),
+                             diff({10: "int d;", 16: "int e;"}, 3))
+            self.assertEqual(review.sound_patch(diff({4: "int  b;"}, 3), "p", "c"), "")
+            sound = diff({10: "int d;"}, 3)
+            self.assertIs(review.sound_patch(sound, "p", "c"), sound)
 
     def test_commits_come_from_the_pull_request_repository(self):
         """Commits come from the pull request's repository, never origin; a failed fetch reruns."""

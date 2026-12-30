@@ -1649,10 +1649,10 @@ def cmd_tests():
     (RUN_DIR / "tests.txt").write_text("\n".join(lines) + "\n" if lines else "")
 
 
-def git(*args, env=None):
+def git(*args, env=None, stdin=None):
     """Run git in the pull request checkout and return its output."""
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True,
-                          env=env).stdout
+                          errors="replace", env=env, input=stdin).stdout
 
 
 def use_base_configs(base):
@@ -1686,15 +1686,115 @@ def moved_parent(parent, sha):
 
 
 def format_commit(parent, sha):
-    """Return clang-format's patch for lines one commit edited, not moved; empty if they comply."""
+    """Return clang-format's sound patch for lines one commit edited, not moved; empty if none."""
+    base = moved_parent(parent, sha)
     done = subprocess.run([os.environ["GIT_CLANG_FORMAT"], "--binary", os.environ["CLANG_FORMAT"],
-                           "--diff", "--extensions", FORMAT_EXTENSIONS, moved_parent(parent, sha),
-                           sha], capture_output=True, text=True, errors="replace")
+                           "--diff", "--extensions", FORMAT_EXTENSIONS, base, sha],
+                          capture_output=True, text=True, errors="replace")
     if done.returncode == 0:
         return ""
     if done.returncode == 1 and done.stdout.startswith("diff --git"):
-        return done.stdout
+        return sound_patch(done.stdout, base, sha)
     raise RuntimeError(done.stderr.strip() or done.stdout.strip() or f"exit {done.returncode}")
+
+
+def sound_patch(patch, base, sha):
+    """Return clang-format's patch without the changes that formatting the whole file rules out."""
+    lines, cut = [], False
+    for file in patch_files(patch):
+        path, hunks = file["path"], file["hunks"]
+        whole = whole_changes(sha, path)
+        edited = added_lines(git("diff", "-U0", base, sha, "--", path)).get(path, set())
+        wrong = {first for first, change in hunk_changes(hunks).items()
+                 if ruled_out(first, change, whole, edited)}
+        if wrong:
+            hunks, cut = cut_hunks(hunks, wrong), True
+        if hunks:
+            lines += file["header"] + [row for hunk in hunks for row in hunk]
+    if not cut:
+        return patch
+    return "\n".join(lines) + "\n" if lines else ""
+
+
+def whole_changes(sha, path):
+    """Changes from formatting a whole file, by first old line, as lines removed and added."""
+    old = git("show", f"{sha}:{path}")
+    new = subprocess.run([os.environ["CLANG_FORMAT"], f"--assume-filename={path}"], input=old,
+                         capture_output=True, text=True, errors="replace", check=True).stdout
+    blobs = [git("hash-object", "-w", "--stdin", stdin=text).strip() for text in (old, new)]
+    return hunk_changes([hunk for file in patch_files(git("diff", "-U0", *blobs))
+                         for hunk in file["hunks"]])
+
+
+def ruled_out(first, change, whole, edited):
+    """Whether the whole file's changes skip a change, or make another one to unedited lines."""
+    def lines(at, removed):
+        return set(range(at, at + len(removed))) or {at - 1, at}
+    mine = lines(first, change[0])
+    near = [other for at, other in whole.items() if mine & lines(at, other[0])]
+    if mine & edited:
+        return not near
+    return not any(all(run_key(part) in run_key(all_of)
+                       for part, all_of in zip(change, other, strict=True)) for other in near)
+
+
+def hunk_start(hunk):
+    """First old line of a hunk, or the line after the place when no old line is in it."""
+    start, _, count = hunk[0].split()[1].lstrip("-").partition(",")
+    return int(start) + (count == "0")
+
+
+def hunk_rows(hunk):
+    """Pair each row of a hunk with the first old line of the change it is in, 0 for context."""
+    old, first, rows = hunk_start(hunk), 0, []
+    for row in hunk[1:]:
+        if row.startswith("\\"):
+            rows[-1] = (f"{rows[-1][0]}\n{row}", rows[-1][1])
+            continue
+        first = (first or old) if row.startswith(("-", "+")) else 0
+        rows.append((row, first))
+        old += not row.startswith("+")
+    return rows
+
+
+def hunk_changes(hunks):
+    """Map the first old line of each change to the lines it removes and the lines it adds."""
+    changes = {}
+    for row, first in (pair for hunk in hunks for pair in hunk_rows(hunk)):
+        if first:
+            removed, added = changes.setdefault(first, ([], []))
+            (added if row.startswith("+") else removed).append(row[1:])
+    return changes
+
+
+def cut_hunks(hunks, wrong):
+    """Cut the changes at some old lines out of a file's hunks, renumbering the rest."""
+    left, moved = [], 0
+    for hunk in hunks:
+        rows = [f" {row[1:]}" if first in wrong else row for row, first in hunk_rows(hunk)
+                if first not in wrong or row.startswith("-")]
+        left += near_changes(rows, hunk_start(hunk), moved, hunk[0].split("@@", 2)[2])
+        moved += sum(row.startswith("+") - row.startswith("-") for row in rows)
+    return left
+
+
+def near_changes(rows, old, moved, label):
+    """Return a hunk's rows as hunks that hold three lines around each change."""
+    near = {n for i, row in enumerate(rows) if row.startswith(("-", "+"))
+            for n in range(i - 3, i + 4)}
+    pieces = []
+    for n, row in enumerate(rows):
+        if n in near:
+            if not pieces or n - 1 not in near:
+                pieces.append((old, old + moved, []))
+            pieces[-1][2].append(row)
+        old += not row.startswith("+")
+        moved += row.startswith("+") - row.startswith("-")
+    hunks = []
+    for start, now, kept in pieces:
+        olds, news = (sum(not row.startswith(sign) for row in kept) for sign in "+-")
+        hunks.append([f"@@ -{start},{olds} +{now},{news} @@{label}", *kept])
+    return hunks
 
 
 def patch_files(patch):
@@ -1716,11 +1816,15 @@ def patch_files(patch):
     return files
 
 
+def run_key(lines):
+    """Key lines as one text that holds the key of every run of them; empty for none."""
+    return "\0" + "\0".join(lines) + "\0" if lines else ""
+
+
 def hunk_key(path, hunk):
     """Key a hunk by its file, the lines it removes and the lines it adds."""
     def joined(sign):
-        lines = [line[1:] for line in hunk[1:] if line.startswith(sign)]
-        return "\0" + "\0".join(lines) + "\0" if lines else ""
+        return run_key([line[1:] for line in hunk[1:] if line.startswith(sign)])
     return path, joined("-"), joined("+")
 
 
