@@ -185,6 +185,23 @@ class LogTests(unittest.TestCase):
         self.assertEqual(builds.log_cause(java, FILES)[:2], (
             "build error at `xbmc/Main.java:9`: `cannot find symbol`", True))
 
+    def test_meson_error_names_the_dependency(self):
+        """A Meson error is a build error in the dependency whose step failed."""
+        log = ("meson.build:108:26: ERROR: Include dir /Library/jre/include does not exist.\n\n"
+               "make[2]: *** [build/build-libbluray/src/build-libbluray-stamp/"
+               "build-libbluray-configure] Error 1\n")
+        self.assertEqual(builds.log_cause(log, FILES)[:2], (
+            "build error in `libbluray`: `Include dir /Library/jre/include does not exist.`", True))
+
+    def test_tool_missing_on_the_build_machine(self):
+        """A missing tool is named only right before the MSBuild step that failed for it."""
+        missing = "  ./buildhelpers.sh: line 50: make: command not found\n"
+        failed = ("C:\\VC\\v170\\Microsoft.CppCommon.targets(254,5): error MSB8066: Custom build "
+                  "for 'x' exited with code 2. [C:\\build\\kodi-build.vcxproj]\n")
+        self.assertEqual(builds.log_cause(missing + failed, FILES), builds.Cause(
+            "`make` is missing on the build machine", False))
+        self.assertEqual(builds.log_cause(missing + "x\n" * 30 + failed, FILES).text, "")
+
     def test_xcode_error_is_no_link_error(self):
         """An xcodebuild error is a build error; the linkers' own errors are link errors."""
         log = 'xcodebuild: error: SDK "macosx99" cannot be located.\n'

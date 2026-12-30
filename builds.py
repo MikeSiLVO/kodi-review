@@ -54,6 +54,8 @@ MSBUILD_ERROR = re.compile(r"^\s*\S.*?\s?: error (MSB\d{4}): (.+?)(?: \[([^\]]+)
 LINK_ERROR = re.compile(r"undefined reference to|Undefined symbols for architecture"
                         r"|error LNK\d{4}|\bl?ld(?:\.\w+|-link)?: error")
 CMAKE_ERROR = re.compile(r"^CMake Error(?: at (\S+?):(\d+)[^:]*)?:\s*(.*)$")
+MESON_ERROR = re.compile(r"^(\S*meson\.build):(\d+):\d+: ERROR: (.+)$")
+MISSING_TOOL = re.compile(r": line \d+: (\S+): command not found$")
 XCODE_ERROR = re.compile(r"^xcodebuild: error: (.+)$")
 PATCH_ERROR = re.compile(r"^(?:\d+ out of \d+ hunks? FAILED -- saving rejects to file (.+)\.rej"
                          r"|error: (.+): patch does not apply"
@@ -395,9 +397,12 @@ def error_cause(lines, stop):
 
 
 def step_cause(lines, n):
-    """Name the CMake, patch, Android packaging, Xcode or link error a log line holds, or None."""
+    """Name the CMake, Meson, patch, Android, Xcode or link error a log line holds, or None."""
     if (found := CMAKE_ERROR.match(lines[n])) and (said := cmake_message(lines, n, found[3])):
         return Cause(error_text(found[1] or "", found[2], said), True, around(lines, n))
+    if found := MESON_ERROR.match(lines[n]):
+        step = next(filter(STOP.match, lines[n:]), None)
+        return Cause(error_text(found[1], found[2], found[3], step), True, around(lines, n))
     if found := PATCH_ERROR.match(lines[n]):
         return Cause(patch_text(lines, n, found[1] or found[2]), True, around(lines, n))
     if lines[n] == GRADLE_ERROR:
@@ -410,11 +415,16 @@ def step_cause(lines, n):
 
 
 def msbuild_cause(lines):
-    """Name the first MSBuild error that says why, or None when none does."""
+    """Name the first MSBuild error that says why, or the missing tool behind one, or None."""
     for n, line in enumerate(lines):
-        if (found := MSBUILD_ERROR.match(line)) and not FOLLOW_ON.search(found[2]):
+        if not (found := MSBUILD_ERROR.match(line)):
+            continue
+        if not FOLLOW_ON.search(found[2]):
             return Cause(error_text("", 0, f"{found[1]}: {found[2]}", found[3]), True,
                          around(lines, n))
+        near = lines[max(0, n - ERROR_CONTEXT):n]
+        if tool := next(filter(None, map(MISSING_TOOL.search, near)), None):
+            return Cause(f"{code_span(tool[1])} is missing on the build machine", False)
     return None
 
 
