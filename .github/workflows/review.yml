@@ -191,6 +191,7 @@ jobs:
           python3 bot/review.py refresh
           if [ -f .kodi-review-run/explain.md ]; then echo "explain=true" >> "$GITHUB_OUTPUT"; fi
           if [ -f .kodi-review-run/unnamed.md ]; then echo "unnamed=true" >> "$GITHUB_OUTPUT"; fi
+          if [ -f .kodi-review-run/unnamed.json ]; then echo "logs=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Hand a failed build's code causes to the explain job
         if: steps.refresh.outputs.explain == 'true'
@@ -204,12 +205,12 @@ jobs:
             .kodi-review-run/explain.json
 
       - name: Keep the logs of failed builds with no cause found
-        if: steps.refresh.outputs.unnamed == 'true'
+        if: steps.refresh.outputs.logs == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unnamed
           include-hidden-files: true
-          retention-days: 90
+          retention-days: 7
           path: |
             .kodi-review-run/unnamed.md
             .kodi-review-run/unnamed.json
@@ -308,7 +309,7 @@ jobs:
         with:
           name: named
           include-hidden-files: true
-          retention-days: 90
+          retention-days: 7
           path: |
             .kodi-review-run/named.json
             .kodi-review-run/result.json

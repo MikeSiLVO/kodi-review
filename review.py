@@ -2150,9 +2150,18 @@ def jenkins_skips():
     return bool(files) and all(UNBUILT.fullmatch(f["filename"]) for f in files)
 
 
+def named_builds(pr, body):
+    """Return the build status, a cause the summary names filled in where Jenkins gives none now."""
+    builds = build_status(pr)
+    if causes := builds.get("causes"):
+        builds["causes"] = with_names(causes, names_given(body))
+    return builds
+
+
 def review_builds(pr):
     """Return the build status for the review, its causes without log excerpts."""
-    builds = build_status(pr)
+    last = finished_summary(summary_comments(said=upstream_comments(pr["number"])))
+    builds = named_builds(pr, (last or {"body": ""})["body"])
     for cause in builds.get("causes") or []:
         cause.pop("excerpt", None)
         cause.pop("logs", None)
@@ -7136,16 +7145,16 @@ def with_hold(body, pr):
 
 
 def with_head_builds(body, old, pr):
-    """Return summary with the head's builds; write model files on a reviewed head's new failure."""
+    """Return summary with the head's builds; a new failure's causes and logs go to files."""
     head = pr["head"]["sha"]
     reviewed = (marker := MARKER.match(old)) and marker[1] == head
     if not reviewed and not (BUILDS_LINE.search(old) and WAITING_BOX.search(old)):
         return body
-    builds = build_status(pr)
-    builds["causes"] = with_names(builds.get("causes") or [], names_given(old))
-    if reviewed and not FAILING_BUILDS.search(old):
-        write_explain_inputs(head, builds)
-        write_unnamed(head, builds)
+    builds = named_builds(pr, old)
+    if not FAILING_BUILDS.search(old):
+        if reviewed:
+            write_explain_inputs(head, builds)
+        write_unnamed(head, builds, reviewed)
     return refreshed_builds(body, builds)
 
 
@@ -7166,8 +7175,8 @@ def write_explain_inputs(head, builds):
     (RUN_DIR / "explain.json").write_text(json.dumps({"head": head}) + "\n")
 
 
-def write_unnamed(head, builds):
-    """Write unnamed.md for the model and unnamed.json, the logs of builds with no cause found."""
+def write_unnamed(head, builds, reviewed):
+    """Write unnamed.json, logs of builds with no cause; unnamed.md if the summary covers head."""
     causes = builds.get("causes") or []
     logs = [{"name": name, "link": link, "log": cause["logs"][name]}
             for cause in causes for name, link in cause["platforms"]
@@ -7175,10 +7184,12 @@ def write_unnamed(head, builds):
     if not logs:
         return
     RUN_DIR.mkdir(exist_ok=True)
-    parts = [f"## {item['name']}\n\n{LOG_FENCE}text\n{item['log']}\n{LOG_FENCE}" for item in logs]
-    (RUN_DIR / "unnamed.md").write_text("\n\n".join(parts) + "\n")
     (RUN_DIR / "unnamed.json").write_text(json.dumps(
         {"head": head, "logs": logs, "code": [cause for cause in causes if cause["code"]]}) + "\n")
+    if reviewed:
+        parts = [f"## {item['name']}\n\n{LOG_FENCE}text\n{item['log']}\n{LOG_FENCE}"
+                 for item in logs]
+        (RUN_DIR / "unnamed.md").write_text("\n\n".join(parts) + "\n")
 
 
 def cmd_named():
@@ -7390,7 +7401,7 @@ def refresh_kept_code(reviewed, mark=None):
             body = refreshed_commits(body, facts)
     else:
         body = refreshed_addon(body, posted_addon({}, head, said))
-    builds = build_status(pr)
+    builds = named_builds(pr, summary["body"])
     # a new head's builds can take a minute to report
     if (not builds["count"] and (line := BUILDS_LINE.search(body)) and NOT_STARTED not in line[0]
             and REPO not in ADDON_REPOS):

@@ -567,9 +567,25 @@ class LabelTests(unittest.TestCase):
         cause = {"platforms": [["OSX-64", "l"]], "text": "build error", "code": True,
                  "excerpt": "x.h:1: error"}
         builds = {"count": 1, "causes": [cause]}
-        with mock.patch.object(review, "build_status", return_value=builds):
-            self.assertEqual(review.review_builds({}), {"count": 1, "causes": [
+        with mock.patch.object(review, "build_status", return_value=builds), \
+                mock.patch.object(review, "upstream_comments", return_value=[]):
+            self.assertEqual(review.review_builds({"number": 1}), {"count": 1, "causes": [
                 {"platforms": [["OSX-64", "l"]], "text": "build error", "code": True}]})
+
+    def test_review_builds_keep_a_named_cause(self):
+        """A build Jenkins has deleted keeps the last summary's cause, another build gets none."""
+        jobs = "https://jenkins.kodi.tv/job"
+        spots = [["OSX-64", f"{jobs}/OSX-64/1/"], ["WIN-64", f"{jobs}/WIN-64/2/"]]
+        body = (f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\n\n- "
+                + review.builds_line({"failing": ["Jenkins"], "causes": [
+                    {"platforms": spots[:1], "text": "`A.B` failed"}]}) + "\n")
+        unnamed = {"platforms": spots, "text": "", "code": False, "excerpt": ""}
+        summary = {"user": {"type": "Bot"}, "body": body}
+        with mock.patch.object(review, "build_status", return_value={"causes": [unnamed]}), \
+                mock.patch.object(review, "upstream_comments", return_value=[summary]):
+            self.assertEqual(review.review_builds({"number": 1})["causes"], [
+                {"platforms": spots[:1], "text": "`A.B` failed", "code": False},
+                {"platforms": spots[1:], "text": "", "code": False}])
 
     def test_addon_repos_have_no_builds(self):
         """An add-on repo lists no test builds, without asking GitHub for its checks."""
@@ -8041,7 +8057,7 @@ class RefreshTests(unittest.TestCase):
                                      {"head": head})
 
     def test_first_failure_with_no_cause_goes_to_the_model(self):
-        """Builds turning failing keep the logs of unnamed ones once; a name given stays."""
+        """New failures keep unnamed logs once, for the model on a reviewed head; a name stays."""
         head = "a" * 40
         pending = self.summary("### Ready to merge once the builds pass", "").replace(
             "sha= ", f"sha={head} ")
@@ -8052,7 +8068,11 @@ class RefreshTests(unittest.TestCase):
               "base": {"ref": "master"}}
         named = review.refreshed_builds(pending, dict(builds, causes=review.with_names(
             [cause], {"https://j/2": "not signed: `signing failed`"})))
-        for body, written in ((pending, True), (named, False)):
+        waiting = review.with_waiting(
+            review.refreshed_builds(pending, {"head": head, "pending": ["Jenkins"]}),
+            review.wait_text("draft")).replace(f"sha={head}", f"sha={'b' * 40}")
+        for body, kept, written in ((pending, True, True), (waiting, True, False),
+                                    (named, False, False)):
             with tempfile.TemporaryDirectory() as tmp, \
                     mock.patch.object(review, "RUN_DIR", Path(tmp)), \
                     mock.patch.object(review, "request", return_value=pr) as request, \
@@ -8067,6 +8087,8 @@ class RefreshTests(unittest.TestCase):
                 if written:
                     self.assertIn("## OSX-64\n\n````````text\nsigning failed\n````````\n",
                                   shown.read_text())
+                self.assertEqual((Path(tmp) / "unnamed.json").exists(), kept)
+                if kept:
                     self.assertEqual(json.loads((Path(tmp) / "unnamed.json").read_text()), {
                         "head": head, "code": [], "logs": [
                             {"name": "OSX-64", "link": "https://j/2", "log": "signing failed"}]})
