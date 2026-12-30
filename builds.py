@@ -47,8 +47,8 @@ STOP = re.compile(r"^(?:g?make(?:\[\d+\])?: \*\*\* \[|ninja: build stopped|\*\* 
 DOWNLOAD_STOP = re.compile(r"\*\*\* \[download\] Error")
 DOWNLOAD = re.compile(r"\bdownload (\S+?) attempt \d+")
 COMPILER_ERROR = re.compile(r"^\s*(\S.*?):(\d+)(?::\d+)?: (?:fatal )?error: (.+)$")
-# C is the compiler, X a shader, RC a resource file
-MSVC_ERROR = re.compile(r"^\s*(.+?)\((\d+)(?:,\d+(?:-\d+)?)?\): (?:fatal )?error "
+# C is the compiler, X a shader, RC a resource file; an error on a whole file has no line
+MSVC_ERROR = re.compile(r"^\s*(.+?)(?:\((\d+)(?:,\d+(?:-\d+)?)?\)|\s): (?:fatal )?error "
                         r"((?:C|X|RC)\d{4}): (.+?)(?: \[([^\]]+)\])?\s*$")
 MSBUILD_ERROR = re.compile(r"^\s*\S.*?\s?: error (MSB\d{4}): (.+?)(?: \[([^\]]+)\])?\s*$")
 LINK_ERROR = re.compile(r"undefined reference to|Undefined symbols for architecture"
@@ -582,7 +582,8 @@ def error_text(path, line, message, project=None):
     """Format a build error at a repository path, or in the dependency it was building."""
     relative = WORKSPACE.sub("", path).replace("\\", "/")
     if relative != path.replace("\\", "/") and REPO_PATH.match(relative):
-        return f"build error at `{relative}:{line}`: {code_span(message)}"
+        spot = f"{relative}:{line}" if line else relative
+        return f"build error at `{spot}`: {code_span(message)}"
     found = DEPENDENCY.search(project or "") or DEPENDENCY.search(relative)
     where = f" in `{found[1] or found[2]}`" if found else ""
     return f"build error{where}: {code_span(message)}"

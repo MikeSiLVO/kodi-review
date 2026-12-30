@@ -107,6 +107,18 @@ class LogTests(unittest.TestCase):
             "conflicts`", True))
         self.assertIn("[kodi-build.x64\\build-libdvdread.vcxproj]", cause.excerpt)
 
+    def test_msvc_error_on_a_whole_file(self):
+        """An MSVC error without a line is named at its repo path, or alone without a file."""
+        log = (r"C:\jenkws\workspace\WIN-64-pipeline\xbmc\video\test\TestVideoInfoScanner.cpp : "
+               "fatal error C1128: number of sections exceeded object file format limit: compile "
+               r"with /bigobj [C:\jenkws\workspace\WIN-64-pipeline\kodi-test.vcxproj]" "\n")
+        self.assertEqual(builds.log_cause(log, FILES)[:2], (
+            "build error at `xbmc/video/test/TestVideoInfoScanner.cpp`: `C1128: number of sections "
+            "exceeded object file format limit: compile with /bigobj`", True))
+        log = "c1xx : fatal error C1083: Cannot open source file: 'a.cpp'\n"
+        self.assertEqual(builds.log_cause(log, FILES)[:2], (
+            "build error: `C1083: Cannot open source file: 'a.cpp'`", True))
+
     def test_shader_error(self):
         """A Windows shader error with a column range is named at its repo path and line."""
         log = (r"C:\jenkws\workspace\WIN-64\system\shaders\output_d3d.fx(12,5-20): error X3004: "
