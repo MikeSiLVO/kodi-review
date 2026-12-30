@@ -229,10 +229,10 @@ class RefreshTests(unittest.TestCase):
     """Refreshing the newest finished summary while its commit is the head."""
 
     def refresh(self, checked, sha, unchanged=False, unread=False, reworded=False, wait="",
-                line=""):
+                line="", asks=""):
         """Return the requests a refresh makes on a summary of the commit."""
         body = (f"<!-- kodi-review sha={sha} -->\n### Ready to merge\n\n---\n\n"
-                f"**Where it stands**\n{line}- **Next:** A maintainer merges.\n")
+                f"**Where it stands**\n{line}- **Next:** {asks}A maintainer merges.\n")
         summary = {"id": 5, "body": review.with_waiting(body, wait)}
         with mock.patch.object(commits, "finished_summary", return_value=summary), \
                 mock.patch.object(commits, "code_unchanged", return_value=unchanged), \
@@ -264,17 +264,19 @@ class RefreshTests(unittest.TestCase):
         self.assertTrue(self.refresh(facts("pr.merge-commit"), HEAD, reworded=True))
 
     def test_waiting_summary(self):
-        """A summary whose new code waits for a review gets only the commits line, set or cut."""
-        wait = f"{review.PUSH_LEAD}I'll review it at noon."
+        """A summary whose new code waits gets the commits line and ask, set or cut, no more."""
+        wait, ask = f"{review.PUSH_LEAD}I'll review it at noon.", "The merge commit has to be"
         [(_, _, body)] = self.refresh(facts("pr.merge-commit"), "b" * 40, wait=wait)
         self.assertTrue(body.startswith(f"<!-- kodi-review sha={'b' * 40} -->\n"
                                         "### Review pending\n\n> [!NOTE]\n> **New code"))
         self.assertIn("<summary>Last review: Ready to merge</summary>", body)
         self.assertIn("- **Commits check:** [1 error](https://", body)
-        self.assertIn("- **Next:** A maintainer merges.\n", body)
+        self.assertIn(f"- **Next:** {ask} dropped with a rebase. A maintainer merges.\n", body)
         line = "- **Commits check:** [1 error](#issuecomment-3)\n"
-        [(_, _, body)] = self.refresh({"rows": [], "checked": 1}, "b" * 40, wait=wait, line=line)
+        [(_, _, body)] = self.refresh({"rows": [], "checked": 1}, "b" * 40, wait=wait, line=line,
+                                      asks=f"{ask} dropped with a rebase. ")
         self.assertNotIn("Commits check", body)
+        self.assertIn("- **Next:** A maintainer merges.\n", body)
         self.assertEqual(self.refresh({"rows": [], "checked": 1}, "b" * 40, wait=wait), [])
 
 

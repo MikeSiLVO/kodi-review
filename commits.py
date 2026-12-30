@@ -3,14 +3,13 @@
 import os
 import sys
 
-from review import (AFTER_COMMITS, CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_LINE,
-                    COMMITS_RULES, COMMITS_TITLE, CREDENTIAL, FORMAT_MARKER, FORMATTING_CHECK,
-                    MARKER, REPO, WAITING_BOX, WITHHELD, code_unchanged, comment_anchor,
-                    commits_errors, commits_findings, commits_line, edit_summary, findings_mark,
-                    finished_summary, format_comments, format_folds, format_marker, hide_summaries,
-                    led, left_unread, load_format, messages_due, moved_summary, plural,
-                    push_format_due, refreshed_commits, request, rule_blocks, tell_relay, unlinked,
-                    with_status_line)
+from review import (CHECK_FEEDBACK_FOOTER, COMMITS_CLEAN, COMMITS_RULES, COMMITS_TITLE,
+                    CREDENTIAL, FORMAT_MARKER, FORMATTING_CHECK, MARKER, REPO, WAITING_BOX,
+                    WITHHELD, code_unchanged, comment_anchor, commits_errors, commits_findings,
+                    edit_summary, findings_mark, finished_summary, format_comments, format_folds,
+                    format_marker, hide_summaries, led, left_unread, load_format, messages_due,
+                    moved_summary, plural, push_format_due, refreshed_commits, request,
+                    rule_blocks, tell_relay, unlinked, with_commits)
 
 
 def commits_text(facts, head):
@@ -37,7 +36,7 @@ def formatting_text(rows, facts):
 
 
 def refresh_summary(facts, head):
-    """Refresh summary if code is kept and no review is due, else commits line under a wait box."""
+    """Refresh summary if code kept and no review due, else commits line and Next under a wait."""
     summary = finished_summary() if "rows" in facts else None
     if not summary or not (marker := MARKER.match(summary["body"])) or not marker[1]:
         return
@@ -46,7 +45,7 @@ def refresh_summary(facts, head):
                              and not messages_due(marker[1])):
         body = refreshed_commits(moved_summary(body, head), facts)
     elif WAITING_BOX.search(body):
-        body = with_status_line(body, COMMITS_LINE, AFTER_COMMITS, commits_line(facts))
+        body = with_commits(body, facts)
     edit_summary(summary, body)
 
 

@@ -3497,12 +3497,16 @@ def push_format_due(facts, earlier):
 
 def refreshed_commits(body, facts):
     """Return the summary with its commits check line, wait, Next opening and note refreshed."""
-    line = commits_line(facts)
-    body = with_status_line(body, COMMITS_LINE, AFTER_COMMITS, line)
+    return with_waits(with_commits(body, facts),
+                      {FORMAT_WAIT: False, COMMITS_WAIT: commits_errors(facts)})
+
+
+def with_commits(body, facts):
+    """Return the summary with its commits check line, Next opening and note set, verdict kept."""
+    body = with_status_line(body, COMMITS_LINE, AFTER_COMMITS, commits_line(facts))
     body = NEXT_LINE.sub(lambda m: f"{m[1] or ''}**Next:** {commits_next(facts)}", body, count=1)
-    body = NEXT_PARAGRAPH.sub(lambda m: WARNING_NOTE.sub("", m[0]) + commits_warning_note(facts),
+    return NEXT_PARAGRAPH.sub(lambda m: WARNING_NOTE.sub("", m[0]) + commits_warning_note(facts),
                               body, count=1)
-    return with_waits(body, {FORMAT_WAIT: False, COMMITS_WAIT: commits_errors(facts)})
 
 
 def linked_builds(names, links):
@@ -4524,9 +4528,11 @@ def skip_limited(summaries, hold, checks=()):
 
 def show_wait(summaries, text, checks=()):
     """Show held review's start, or cut it, new builds and last check in newest finished summary."""
-    summary = finished_summary(summaries)
-    if not summary:
+    if not (summary := finished_summary(summaries)):
         return
+    # the commits check of the same push can edit it meanwhile
+    now = request("GET", f"/repos/{REPO}/issues/comments/{summary['id']}")
+    summary = dict(summary, body=plain_layout(now["body"]))
     body = with_new_builds(with_waiting(summary["body"], text))
     edit_summary(summary, refreshed_addon(body, check_facts(checks[-1])) if checks else body)
 

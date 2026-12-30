@@ -6200,10 +6200,11 @@ class FollowUpTests(unittest.TestCase):
                                      (shown, LONGER, late), (plain, "true", None),
                                      (shown, "draft", draft), (draft, "", plain),
                                      (shown, "2026-12-25T02:01:24Z", None)):
-            with mock.patch.object(review, "request") as request, \
+            read_earlier = [{"id": 1, "body": plain.replace("Fine.", "Old.")}]
+            with mock.patch.object(review, "request", return_value={"body": body}) as request, \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}):
-                review.show_wait([{"id": 1, "body": body}], review.wait_text(wait))
-            edits = [c.args[2]["body"] for c in request.call_args_list]
+                review.show_wait(read_earlier, review.wait_text(wait))
+            edits = [c.args[2]["body"] for c in request.call_args_list if c.args[0] == "PATCH"]
             self.assertEqual(edits, [expected] if expected else [], (body, wait))
         limit = review.LIMIT_WAIT.format(place="pull request", count=2, time="14:52",
                                          day="December 25", until="2026-12-25T14:52:00Z")
@@ -6256,11 +6257,12 @@ class FollowUpTests(unittest.TestCase):
         body = f"<!-- kodi-review sha={'a' * 40} -->\n### Fine\n\n> [!NOTE]\n> {limit}\n\nOK."
         for wait, edits in (("true", 0), (LONGER, 1)):
             with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
-                    mock.patch.object(review, "request") as request, \
+                    mock.patch.object(review, "request", return_value={"body": body}) as request, \
                     mock.patch.dict(os.environ, {"FORK_PR": "7"}), \
                     self.assertRaises(SystemExit):
                 review.skip_held([{"id": 1, "created_at": now, "body": body}], wait)
-            self.assertEqual(request.call_count, edits, wait)
+            sent = [c.args[0] for c in request.call_args_list]
+            self.assertEqual(sent.count("PATCH"), edits, wait)
 
     def test_code_unchanged_ignores_a_rebase_only(self):
         """Same edits at new line numbers count as unchanged; an edit, error or no commit do not."""
@@ -8326,6 +8328,7 @@ class AddonReviewTests(unittest.TestCase):
             review.show_check([], posted)
             review.show_check(said, dict(check, body="<!-- kodi-review addon missing kdk=1 -->\nx"))
             request.assert_not_called()
+            request.return_value = {"body": held}
             review.show_wait(review.summary_comments(said=said), f"{review.PUSH_LEAD}Later.",
                              [check, posted])
             sent = request.call_args.args[2]["body"]
