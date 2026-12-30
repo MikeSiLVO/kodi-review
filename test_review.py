@@ -8811,16 +8811,17 @@ class StandingTests(unittest.TestCase):
                          [("T1", "Moderate", "Still leaks.", True)])
 
     def test_one_fresh_serious_or_moderate_finding_gets_a_reply(self):
-        """The author's resolve gets the reopen text, a team member's the accept text; else none."""
+        """An author's resolve gets a reopen text, a team member's the accept text; else none."""
         reason = "The buffer is still never freed."
         with mock.patch.dict(os.environ, {"CAN_RESOLVE": "true"}):
             reply = review.standing_reply([self.standing(), self.standing(id="T2",
                                                                           severity="Minor")])
             self.assertEqual(reply and (reply[0]["id"], reply[1]), ("T1", review.STANDS_REOPENED
                              .format(review.STANDS_UNSEEN.format(reason))))
-            reply = review.standing_reply([self.standing(team=True, explained=True)])
-            self.assertEqual(reply and reply[1],
-                             review.STANDS_TEAM.format(review.STANDS_ANSWERED.format(reason)))
+            for team, text in ((False, review.STANDS_EXPLAINED), (True, review.STANDS_TEAM)):
+                reply = review.standing_reply([self.standing(team=team, explained=True)])
+                self.assertEqual(reply and reply[1],
+                                 text.format(review.STANDS_ANSWERED.format(reason)))
             for standing in ([self.standing(severity="Minor")], [self.standing(asked=True)],
                              [self.standing(), self.standing(id="T2")], []):
                 self.assertIsNone(review.standing_reply(standing))

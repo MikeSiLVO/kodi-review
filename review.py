@@ -463,6 +463,9 @@ STANDS_REOPENED = (f"{STANDS_MARKER}\nI've reopened this once to ask for feedbac
                    "until the code changes or the team accepts it. Please reply with why you "
                    "closed it and I'll check it again. If the finding is wrong, give this "
                    "comment a 👎 and say why.")
+STANDS_EXPLAINED = (f"{STANDS_MARKER}\n{{}} I've reopened this finding once. It counts until "
+                    "the code changes or the team accepts it. If you still disagree, reply here "
+                    "with what I got wrong and I'll check it again.")
 STANDS_TEAM = (f"{STANDS_MARKER}\n{{}} It counts until the code changes. If the team is merging "
                "with it, reply saying so and I'll mark it accepted. If the finding is wrong, give "
                "this comment a 👎 and say why.")
@@ -4044,8 +4047,11 @@ def standing_reply(standing):
     if len(fresh) != 1 or not (fresh[0].get("team") or can_resolve()):
         return None
     finding = fresh[0]
-    lead = (STANDS_ANSWERED if finding["explained"] else STANDS_UNSEEN).format(finding["reason"])
-    return finding, unlinked((STANDS_TEAM if finding.get("team") else STANDS_REOPENED).format(lead))
+    lead, text = ((STANDS_ANSWERED, STANDS_EXPLAINED) if finding["explained"]
+                  else (STANDS_UNSEEN, STANDS_REOPENED))
+    if finding.get("team"):
+        text = STANDS_TEAM
+    return finding, unlinked(text.format(lead.format(finding["reason"])))
 
 
 def post_standing_reply(finding, body):
