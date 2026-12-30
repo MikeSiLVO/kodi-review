@@ -5526,6 +5526,8 @@ class LedgerTests(unittest.TestCase):
                  f"{depends}/libdvdread/Makefile b/x\n": (["LIBDVDNAV", "LIBDVDREAD"], 0),
                  "diff --git a/xbmc/cores/VideoPlayer/DVDInputStreams/DllDvdNav.h b/x\n":
                      (["LIBDVDNAV", "LIBDVDREAD"], 0),
+                 "diff --git a/xbmc/cores/DllLoader/exports/wrapper.c b/x\n":
+                     (["LIBDVDNAV", "LIBDVDREAD"], 0),
                  "diff --git a/xbmc/windowing/gbm/DRMAtomic.cpp b/x\n": ([], 1),
                  "+  if (m_type == BLURAY_PLAYLIST) nfs = GetNfs();\n": ([], 0)}
         for diff, (libs, linux) in cases.items():

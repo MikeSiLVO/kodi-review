@@ -398,6 +398,7 @@ BLURAY_CALLS = re.compile(r"^diff --git a/xbmc/cores/VideoPlayer/DVDInputStreams
 NFS_CALLS = re.compile(r"^diff --git a/xbmc/filesystem/NFS|\bnfs_[a-z]\w*\s*\("
                        r"|\bstruct nfs(?:_context|fh)\b", re.M)
 DVD_CALLS = re.compile(r"^diff --git a/(?:tools/depends/target/libdvd(?:nav|read)/"
+                       r"|xbmc/cores/DllLoader/exports/"
                        r"|xbmc/cores/VideoPlayer/DVDInputStreams/(?:DVDInputStreamNavigator"
                        r"|DllDvdNav|DVDStateSerializer))|\bdvdnav_[a-z]\w*\s*\(", re.M)
 LIB_MIRROR = "https://mirrors.kodi.tv/build-deps/sources"
