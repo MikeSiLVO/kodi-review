@@ -442,11 +442,17 @@ only when the code proves it.
   signatures, and leave every input outside the bug's case behaving as before. An input that the
   same cause already sends to the same wrong result is inside that case, even when you met it only
   while checking the fix: never narrow the fix to leave such an input as it is, make the fix cover
-  it and name it in `problem`. Before you report
-  it, follow each input and place the finding names through the code as the fix leaves it, and
-  the other forms such an input takes, such as an `smb://` path inside a `zip://` or
-  `bluray://` one. When one still goes wrong, change the fix; a fix you replace in a later review
-  costs the author another round. When you have all your findings and `set_aside` entries,
+  it and name it in `problem`. Before you report the finding, follow two kinds of input through the
+  code as the fix leaves it, and change the fix when one of them gets a wrong result:
+  - Each input and place the finding names, and the other forms such an input takes, such as an
+    `smb://` path inside a `zip://` or `bluray://` one.
+  - For each condition, value, call or order the fix adds, changes or removes, at least one input
+    that reaches it and gets the right result without the fix, such as another window, file type,
+    platform, setting or moment.
+
+  When the fix makes a code comment, log line, help text or description sentence untrue, `fix`
+  also names that text and says how it should read. When you have all your findings and `set_aside`
+  entries,
   read each fix against the other findings of this review, its `set_aside` entries and the
   `prior.json` findings still open or in `stands`: change a fix that does, or tells the author to
   keep, what one of them reports as wrong, such as reading a list on a thread that another
