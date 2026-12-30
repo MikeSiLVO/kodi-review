@@ -46,7 +46,9 @@ STOP = re.compile(r"^(?:g?make(?:\[\d+\])?: \*\*\* \[|ninja: build stopped|\*\* 
                   r"|ERROR: script returned exit code \d)")
 DOWNLOAD_STOP = re.compile(r"\*\*\* \[download\] Error")
 DOWNLOAD = re.compile(r"\bdownload (\S+?) attempt \d+")
-COMPILER_ERROR = re.compile(r"^\s*(\S.*?):(\d+)(?::\d+)?: (?:fatal )?error: (.+)$")
+# Samba's IDL compiler prints this error and goes on
+COMPILER_ERROR = re.compile(r"^\s*(\S.*?):(\d+)(?::\d+)?: (?:fatal )?error: "
+                            r"(?!Unable to determine origin of type)(.+)$")
 # C is the compiler, X a shader, RC a resource file; an error on a whole file has no line
 MSVC_ERROR = re.compile(r"^\s*(.+?)(?:\((\d+)(?:,\d+(?:-\d+)?)?\)|\s): (?:fatal )?error "
                         r"((?:C|X|RC)\d{4}): (.+?)(?: \[([^\]]+)\])?\s*$")
@@ -57,7 +59,9 @@ CMAKE_ERROR = re.compile(r"^CMake Error(?: at (\S+?):(\d+)[^:]*)?:\s*(.*)$")
 MESON_ERROR = re.compile(r"^(\S*meson\.build):(\d+):\d+: ERROR: (.+)$")
 MISSING_TOOL = re.compile(r": line \d+: (\S+): command not found$")
 XCODE_ERROR = re.compile(r"^xcodebuild: error: (.+)$")
-PATCH_ERROR = re.compile(r"^(?:\d+ out of \d+ hunks? FAILED -- saving rejects to file (.+)\.rej"
+DISK_IMAGE_ERROR = re.compile(r"^hdiutil: create failed - (.+)$")
+PATCH_ERROR = re.compile(r"^(?:\d+ out of \d+ hunks? (?:FAILED -- saving rejects to file"
+                         r"|failed--saving rejects to) (.+)\.rej'?"
                          r"|error: (.+): patch does not apply"
                          r"|can't find file to patch at input line \d+)$")
 PATCH_TARGET = re.compile(r"^\|\+\+\+ (?:b/)?(\S+)")
@@ -397,7 +401,7 @@ def error_cause(lines, stop):
 
 
 def step_cause(lines, n):
-    """Name the CMake, Meson, patch, Android, Xcode or link error a log line holds, or None."""
+    """Name the CMake, Meson, patch, Android, Xcode, disk image or link error in a line, or None."""
     if (found := CMAKE_ERROR.match(lines[n])) and (said := cmake_message(lines, n, found[3])):
         return Cause(error_text(found[1] or "", found[2], said), True, around(lines, n))
     if found := MESON_ERROR.match(lines[n]):
@@ -409,6 +413,8 @@ def step_cause(lines, n):
         return gradle_cause(lines, n)
     if found := XCODE_ERROR.match(lines[n]):
         return Cause(f"build error: {code_span(found[1])}", True, around(lines, n))
+    if found := DISK_IMAGE_ERROR.match(lines[n]):
+        return Cause(f"the Mac disk image couldn't be made: {code_span(found[1])}", False)
     if LINK_ERROR.search(lines[n]):
         return Cause(f"link error: {code_span(lines[n])}", True, around(lines, n))
     return None

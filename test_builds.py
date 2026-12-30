@@ -54,6 +54,12 @@ class LogTests(unittest.TestCase):
                          "identifier 'x'\n\nxbmc/utils/Bar.cpp:3:1: error: later error")
         self.assertEqual(len(cause.blocks), 2)
 
+    def test_samba_idl_error_is_no_cause(self):
+        """An error Samba's IDL compiler goes on from is not named when another step fails."""
+        log = ("source3/librpc/idl/smbXsrv.idl:308: error: Unable to determine origin of type "
+               "`struct db_record'\nmake[2]: *** [version.cpp.o] Interrupt: 2\n")
+        self.assertEqual(builds.log_cause(log, FILES).text, "")
+
     def test_each_error_once_with_its_notes(self):
         """Each distinct error shows once, cited one first, with includes, notes and repo code."""
         sdk = "/Applications/Xcode.app/SDKs/MacOSX.sdk/usr/include/c++/v1/__memory/unique_ptr.h"
@@ -151,13 +157,18 @@ class LogTests(unittest.TestCase):
         self.assertEqual(builds.log_cause(failed, FILES).text, "")
 
     def test_patch_that_does_not_apply(self):
-        """A failed patch names its file and the dependency, from patch or from git apply."""
+        """A failed patch names its file, and the dependency when its step shows in the log."""
         log = ("[  8%] Performing patch step for 'build-udfread'\npatching file src/udfread.c\n"
                "Hunk #1 FAILED at 1.\n"
                "1 out of 1 hunk FAILED -- saving rejects to file src/udfread.c.rej\n"
                "ninja: build stopped: subcommand failed.\n")
         self.assertEqual(builds.log_cause(log, FILES)[:2],
                          ("a patch doesn't apply to `src/udfread.c` in `udfread`", True))
+        mac = ("patching file 'libavformat/hls.c'\n"
+               "1 out of 1 hunks failed--saving rejects to 'libavformat/hls.c.rej'\n"
+               "make[2]: *** [ffmpeg-prefix/src/ffmpeg-stamp/ffmpeg-patch] Error 1\n")
+        self.assertEqual(builds.log_cause(mac, FILES)[:2],
+                         ("a patch doesn't apply to `libavformat/hls.c`", True))
         self.assertEqual(builds.log_cause("error: patch failed: src/f.c:1\n"
                                           "error: src/f.c: patch does not apply\n", FILES)[:2],
                          ("a patch doesn't apply to `src/f.c`", True))
@@ -210,6 +221,14 @@ class LogTests(unittest.TestCase):
         for linker in ("ld", "ld.lld", "lld-link"):
             self.assertEqual(builds.log_cause(f"{linker}: error: no symbol x\n", FILES)[:2],
                              (f"link error: `{linker}: error: no symbol x`", True))
+
+    def test_failed_disk_image(self):
+        """A disk image that can't be made is named by its own error and isn't the PR's code."""
+        log = ("hdiutil: create failed - No such file or directory\n"
+               "hdiutil: convert failed - No such file or directory\n"
+               "ninja: build stopped: subcommand failed.\n")
+        self.assertEqual(builds.log_cause(log, FILES), builds.Cause(
+            "the Mac disk image couldn't be made: `No such file or directory`", False))
 
     def test_crashed_tests_name_the_running_one(self):
         """A crash names the test running or just ended, the PR's own as code; else no cause."""
