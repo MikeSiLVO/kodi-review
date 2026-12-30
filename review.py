@@ -667,6 +667,8 @@ UNASKED_LARGE = (f"This pull request changes more than {UNASKED_LINES:,} lines, 
 UNASKED_LABEL = ("This pull request is labeled {label}, so I only review it or answer its author "
                  f"{ONLY_ASKED}")
 UNASKED_LISTED = f"I only review this pull request or answer its author {ONLY_ASKED}"
+UNBUILT_LABEL = "Jenkins: Ignore"
+UNBUILT_TEXT = f"Jenkins doesn't build new pushes while it has the `{UNBUILT_LABEL}` label."
 # the relay reads both marks, the note's opens its comment
 UNASKED_MARK = "<!-- kodi-review unasked -->"
 UNASKED_MARKER = "<!-- kodi-review refused unasked -->"
@@ -4357,9 +4359,10 @@ def limit_place(others):
 
 
 def check_recheck():
-    """Check review may run; kept or carried code, waits, limits edit the summary or add a note."""
+    """Check review may run, label large PR; kept code, waits, limits edit summary or add a note."""
     summaries, checks = summary_comments(), []
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    stop_builds(pr)
     if check_starts_review():
         checks = addon_comments()
         if reason := addon_wait(pr, checks):
@@ -4398,8 +4401,30 @@ def stop_label(pr):
     return found[0] if found and REPO not in ADDON_REPOS and is_outside(pr) else ""
 
 
+def is_unbuilt(pr):
+    """Whether the pull request has the label that keeps Jenkins from building it."""
+    return UNBUILT_LABEL in [label["name"] for label in pr["labels"]]
+
+
+def stop_builds(pr):
+    """Stop Jenkins building a large outside Kodi pull request, unless its label was ever set."""
+    if (REPO in ADDON_REPOS or is_unbuilt(pr) or counted(changed_files()) <= UNASKED_LINES
+            or not is_outside(pr)):
+        return
+    path = f"/repos/{REPO}/issues/{pr['number']}"
+    if not any(event["event"] == "labeled" and event["label"]["name"] == UNBUILT_LABEL
+               for event in paged(f"{path}/events")):
+        pr["labels"] = request("POST", f"{path}/labels", {"labels": [UNBUILT_LABEL]})
+
+
 def needs_ask(pr, listed=False):
-    """Say why only an ask starts a review here, or an empty string where one starts on its own."""
+    """Say why only an ask starts a review, and if Jenkins skips the PR; empty if none is needed."""
+    reason = ask_reason(pr, listed)
+    return f"{reason} {UNBUILT_TEXT}" if reason and is_unbuilt(pr) else reason
+
+
+def ask_reason(pr, listed):
+    """Return the sentence on what leaves a review to an ask, a label, the list or the size."""
     if label := stop_label(pr):
         return UNASKED_LABEL.format(label=label)
     if listed:

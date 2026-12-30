@@ -52,6 +52,9 @@ const LIMIT_NOTE = /^<!-- kodi-review refused (limit|queued) until=(\S+) -->/;
 const LIMIT_BOX = /<!-- kodi-review limit until=(\S+) -->/;
 const UNASKED = /<!-- kodi-review (?:refused )?unasked -->/;
 const STOP_LABEL = "don't merge";
+// review.py's UNASKED_LINES
+const UNASKED_LINES = 1500;
+const INSIDERS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const REVIEW_RUN = /^(\S+#\d+) (?:review|addon)$/;
 const WAITING_STARTS = 3;
 // time for a review in parts to finish
@@ -328,9 +331,10 @@ async function unstopped({ action, label, pull_request: pr, repository }, get) {
     && (await latestChecks(repository.full_name, pr.number, get)).unasked;
 }
 
-/** Return the review an event starts on a person's PR that isn't a draft; store a reopen's wait. */
+/** Return review an event starts on a person's PR, held on a large draft; store a reopen's wait. */
 async function openRuns(payload, get, db) {
   const { action, pull_request: pr, repository: { full_name: repo } } = payload;
+  if (AUTO_ACTIONS.has(action) && isLargeDraft(pr)) return [{ mode: "review", wait: "draft" }];
   if (noAutoReview(pr)) return [];
   if (await unstopped(payload, get)) return ["review"];
   if (edited(payload, "base")) return db && !await reviewed(db, repo, pr.number) ? ["review"] : [];
@@ -341,6 +345,12 @@ async function openRuns(payload, get, db) {
 /** Whether the pull request gets no automatic review: a draft, or opened by a bot or Weblate. */
 function noAutoReview(pr) {
   return pr.draft || pr.user?.login === WEBLATE || pr.user?.type === "Bot";
+}
+
+/** Whether the PR is a large draft not by a member or bot, whose builds review.py may stop. */
+function isLargeDraft(pr) {
+  return pr.draft && pr.user?.type !== "Bot" && !INSIDERS.has(pr.author_association)
+    && pr.additions + pr.deletions > UNASKED_LINES;
 }
 
 /** Whether the pull request is under an hour old, when its first review may still be running. */
@@ -458,7 +468,7 @@ async function pushedReview(repo, pr, { summary, unasked, recent }, db) {
   return held ? { mode: "review", wait: await holdPush(db, repo, pr, recent) } : "review";
 }
 
-/** Return modes a push starts by latest checks; a re-review on a draft waits for it to end. */
+/** Return modes a push starts by latest checks; a review on a draft waits for it to end. */
 async function pushRuns(repo, pr, autoRepo, get, db = null) {
   const checks = await latestChecks(repo, pr.number, get);
   const { summary, skin } = checks;
@@ -466,7 +476,7 @@ async function pushRuns(repo, pr, autoRepo, get, db = null) {
   const auto = pr.user?.login !== WEBLATE
     && (summary || !pr.draft && pr.user?.type !== "Bot");
   if (autoRepo && pr.draft) {
-    if (summary && auto) modes.push({ mode: "review", wait: "draft" });
+    if (summary && auto || isLargeDraft(pr)) modes.push({ mode: "review", wait: "draft" });
   } else if (autoRepo ? auto : summary && OPEN_PROBLEMS.test(summary.body)) {
     modes.push(await pushedReview(repo, pr, checks, db));
   }

@@ -294,6 +294,24 @@ test("an auto review repo reviews a pull request when it opens or leaves draft",
     [pushRun("format")]);
 });
 
+test("a large draft from outside starts a held run when it opens or takes a push", async () => {
+  const none = lookup({ "/repos/xbmc/xbmc/issues/8/comments?per_page=100&page=1": [] });
+  const draft = (action, pr = {}, repos = REPOS) => followUp("pull_request", { action,
+    repository: { full_name: "xbmc/xbmc" }, pull_request: { number: 8, state: "open", draft: true,
+      user: { type: "User" }, author_association: "CONTRIBUTOR", additions: 1400, deletions: 101,
+      ...pr } }, REPOS, none, [], [], repos);
+  const held = [{ ...pushRun("review"), wait: "draft" }];
+  for (const action of ["opened", "reopened", "synchronize"]) {
+    assert.deepEqual(await draft(action), held, action);
+    for (const pr of [{ deletions: 100 }, { author_association: "MEMBER" },
+      { user: { type: "Bot" } }]) {
+      assert.equal(await draft(action, pr), null, `${action} ${JSON.stringify(pr)}`);
+    }
+    assert.equal(await draft(action, {}, []), null, action);
+  }
+  assert.equal(await draft("labeled"), null);
+});
+
 test("an auto review repo reviews a retargeted pull request it has not reviewed yet", async () => {
   const auto = ["xbmc/xbmc"];
   const db = store();

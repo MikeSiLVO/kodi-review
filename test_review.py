@@ -5792,12 +5792,13 @@ class FollowUpTests(unittest.TestCase):
         patcher = mock.patch.object(review, "unchanged_own_mark", return_value="")
         self.own_mark = patcher.start()
         self.addCleanup(patcher.stop)
-        self.needs_ask = review.needs_ask
+        self.needs_ask, self.stop_builds = review.needs_ask, review.stop_builds
         ask = mock.patch.object(review, "needs_ask", return_value="")
         self.ask = ask.start()
         self.addCleanup(ask.stop)
         pull = {"number": 7, "user": {"login": "me"}, "labels": []}
         for patch in (mock.patch.object(review, "request", return_value=pull),
+                      mock.patch.object(review, "stop_builds"),
                       mock.patch.dict(os.environ, {"FORK_PR": "7"})):
             patch.start()
             self.addCleanup(patch.stop)
@@ -5895,7 +5896,7 @@ class FollowUpTests(unittest.TestCase):
             return self.needs_ask(pull, listed)
 
     def test_a_large_or_stopped_outside_pull_request_needs_an_ask(self):
-        """Kodi PRs without write access do when large or labeled; a listed author's always do."""
+        """Outside Kodi PRs do when large or labeled Don't merge; a listed author's always do."""
         most, stop = review.UNASKED_LINES, "Don't merge"
         stopped = review.UNASKED_LABEL.format(label=stop)
         cases: list[tuple[dict, str]] = [
@@ -5908,12 +5909,50 @@ class FollowUpTests(unittest.TestCase):
             ({"label": stop, "access": "admin"}, ""),
             ({"label": stop, "repo": "xbmc/repo-scripts"}, ""),
             ({"listed": True, "lines": most + 1}, review.UNASKED_LISTED),
-            ({"listed": True, "repo": "xbmc/repo-scripts"}, review.UNASKED_LISTED)]
+            ({"listed": True, "repo": "xbmc/repo-scripts"}, review.UNASKED_LISTED),
+            ({"label": review.UNBUILT_LABEL}, ""),
+            ({"label": review.UNBUILT_LABEL, "lines": most + 1},
+             f"{review.UNASKED_LARGE} {review.UNBUILT_TEXT}")]
         for given, reason in cases:
             found = self.reason_to_ask(**given)
             self.assertTrue(reason in found if reason else not found, (given, found))
         with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY_OWNER_ID": "5"}):
             self.assertEqual(self.reason_to_ask(label=stop, lines=most + 1), "")
+
+    def labels_set(self, lines, labels=(), access="read", repo="xbmc/xbmc", events=()):
+        """Return the label names a push of such a pull request sets, and what the PR has then."""
+        pull = {"number": 7, "user": {"login": "me", "id": 5},
+                "labels": [{"name": name} for name in labels]}
+        sent = []
+
+        def answer(method, path, body=None):
+            sent.append((method, path, body))
+            return [{"name": name} for name in (*labels, *body["labels"])] if body else list(events)
+
+        files = [{"filename": "a.cpp", "additions": lines, "deletions": 0},
+                 {"filename": "docs/a.md", "additions": 9000, "deletions": 0}]
+        with mock.patch.object(review, "REPO", repo), \
+                mock.patch.object(review, "changed_files", return_value=files), \
+                mock.patch.object(review, "repo_access", return_value=access), \
+                mock.patch.object(review, "request", side_effect=answer):
+            self.stop_builds(pull)
+        return ([body["labels"] for method, _, body in sent if method == "POST"],
+                [label["name"] for label in pull["labels"]])
+
+    def test_jenkins_skips_a_large_outside_pull_request(self):
+        """The label is set once on Kodi, past the size limit too; taken off, it stays off."""
+        most, name = review.UNASKED_LINES, review.UNBUILT_LABEL
+        event = {"event": "labeled", "label": {"name": name}}
+        others = [{"event": "closed"}, {"event": "labeled", "label": {"name": "WIP"}},
+                  {"event": "unlabeled", "label": {"name": name}}]
+        self.assertEqual(self.labels_set(most + 1, ["WIP"], events=others),
+                         ([[name]], ["WIP", name]))
+        self.assertEqual(self.labels_set(review.SIZE_LIMIT + 1), ([[name]], [name]))
+        for kept, had in ((self.labels_set(most), []), (self.labels_set(most + 1, [name]), [name]),
+                          (self.labels_set(most + 1, events=[event]), []),
+                          (self.labels_set(most + 1, access="write"), []),
+                          (self.labels_set(most + 1, repo="xbmc/repo-scripts"), [])):
+            self.assertEqual(kept, ([], had))
 
     def test_a_push_nobody_asked_a_review_of_says_so_once(self):
         """The summary's box or a note says it, on a draft too; a review asked for still runs."""
@@ -8401,6 +8440,7 @@ class AddonReviewTests(unittest.TestCase):
                     mock.patch.object(review, "addon_comments", return_value=[self.check()]), \
                     mock.patch.object(review, "other_reviews", return_value=others), \
                     mock.patch.object(review, "needs_ask", return_value=""), \
+                    mock.patch.object(review, "stop_builds"), \
                     mock.patch.object(review, "change_refusal", return_value=""), \
                     mock.patch.object(review, "skip_run", side_effect=SystemExit), \
                     mock.patch.object(review, "say_once") as said, \
