@@ -922,11 +922,12 @@ a large change, however small the change is. When it is small, give it after the
 names both ways: that change, or the sentence in the description.
 
 When `problem` ends with "The fix I suggested earlier caused this.", look first at taking the code
-of that earlier fix out again. `fix` opens with that when both hold: the finding the earlier fix
-was for is `Minor`; and the pull request changes each file that holds the earlier fix's code for
-nothing else, and no other code of this change relies on it. `fix` then gives the sentence for the description that says the
-earlier finding's case is wanted as it is, and names the change that would complete the code as the
-second way.
+of that earlier fix out again. `fix` opens with that when all of these hold: the finding the earlier
+fix was for is `Minor`; no other code of this change relies on the earlier fix's code; and the
+problem is more than a text that code made untrue. All problems which that code causes are then one
+finding, at the severity of the worst, as taking the code out closes each of them. `fix` then gives
+the sentence for the description that says the earlier finding's case is wanted as it is, and names
+the change that would complete the code as the second way.
 
 ## The rest of the result
 
