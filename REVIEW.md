@@ -465,8 +465,9 @@ only when the code proves it.
   while checking the fix: never narrow the fix to leave such an input as it is, make the fix cover
   it and name it in `problem`. Before you report the finding, follow two kinds of input through the
   code as the fix leaves it, and change the fix when one of them gets a wrong result:
-  - Each input and place the finding names, and the other forms such an input takes, such as an
-    `smb://` path inside a `zip://` or `bluray://` one.
+  - Each input and place the finding names, every other caller of a function the fix changes, and
+    the other forms such an input takes, such as an `smb://` path inside a `zip://` or `bluray://`
+    one.
   - For each condition, value, call or order the fix adds, changes or removes, at least one input
     that reaches it and gets the right result without the fix, such as another window, file type,
     platform, setting or moment.
