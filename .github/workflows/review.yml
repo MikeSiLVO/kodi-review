@@ -961,17 +961,18 @@ jobs:
             fi
           fi
           if [ "$MODE" = answer ]; then
-            rules=REVIEW.md
-            if [ -n "$ADDON_FOLDER" ]; then rules=ADDON.md; fi
-            cat "$BOT/ANSWER.md" "$BOT/$rules" > "$RUNNER_TEMP/instructions.md"
+            if [ -n "$ADDON_FOLDER" ]; then
+              cat "$BOT/ADDON.md" "$BOT/ANSWER.md" > "$RUNNER_TEMP/instructions.md"
+            else
+              python3 "$BOT/review.py" instructions answer > "$RUNNER_TEMP/instructions.md"
+            fi
             python3 "$BOT/review.py" answer-task >> "$GITHUB_OUTPUT"
           elif [ -z "$ADDON_FOLDER" ]; then
             python3 "$BOT/review.py" touches || echo "Touches unavailable"
             parts=$(python3 "$BOT/review.py" parts)
             echo "parts=$parts" >> "$GITHUB_OUTPUT"
-            cp "$BOT/REVIEW.md" "$RUNNER_TEMP/instructions.md"
             if [ -z "$parts" ]; then
-              cat "$BOT/LIST.md" >> "$RUNNER_TEMP/instructions.md"
+              python3 "$BOT/review.py" instructions review > "$RUNNER_TEMP/instructions.md"
               echo LIST-END > .kodi-review-run/candidates.tsv
               {
                 echo "list=true"
@@ -982,8 +983,8 @@ jobs:
             echo "task=Review" >> "$GITHUB_OUTPUT"
           fi
           if [ -s .kodi-review-run/knowledge.md ]; then
-            printf '\n# knowledge.md\n\n' >> "$RUNNER_TEMP/instructions.md"
-            cat .kodi-review-run/knowledge.md >> "$RUNNER_TEMP/instructions.md"
+            { printf '\n<facts>\n'; cat .kodi-review-run/knowledge.md; printf '\n</facts>\n'; } \
+              >> "$RUNNER_TEMP/instructions.md"
           fi
           find .kodi-review-run -mindepth 1 -empty ! -name new.diff -delete
           echo "files=$(cd .kodi-review-run && ls -dp -- * | paste -sd' ')" >> "$GITHUB_OUTPUT"
@@ -1044,12 +1045,12 @@ jobs:
           display_report: "false"
           show_full_output: "false"
           prompt: |
+            ${{ steps.prep.outputs.preload }}
+
             ${{ steps.prep.outputs.task }} pull request ${{ inputs.pr }} in ${{ env.UPSTREAM }}.
             Follow the instructions in your system prompt. The prepared files in
             .kodi-review-run are: ${{ steps.prep.outputs.files }}. Return the result in the
             required structured format.
-
-            ${{ steps.prep.outputs.preload }}
           claude_args: |
             --model ${{ env.MODEL }}
             --effort ${{ steps.prep.outputs.effort || env.EFFORT }}

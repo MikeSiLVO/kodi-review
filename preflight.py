@@ -200,10 +200,10 @@ def prepare_review(addon, ws, src, base, head, pull):
     files = " ".join(sorted(p.name + "/" * p.is_dir() for p in run.iterdir()))
     preload = subprocess.run([sys.executable, str(BOT / "review.py"), "preload"], cwd=src,
                              capture_output=True, text=True, check=True).stdout
-    return (f"Review the pull request in {os.environ['UPSTREAM']}.\n"
+    return (f"{preload}\nReview the pull request in {os.environ['UPSTREAM']}.\n"
             "Follow the instructions in your system prompt. The prepared files in\n"
             f".kodi-review-run are: {files}. Return the result in the\n"
-            f"required structured format.\n\n{preload}")
+            "required structured format.")
 
 
 def review_command(effort):

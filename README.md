@@ -114,11 +114,18 @@ Each add-on check rule whose errors a review shows wrong gets one issue in this 
 
 | File | What it is |
 | --- | --- |
-| `REVIEW.md` | The reviewer's instructions |
-| `LIST.md` | The instructions for the list of candidates a Kodi review keeps as it goes, read after `REVIEW.md` when one run reviews the whole change |
+| `REVIEW.md` | The start of the reviewer's instructions: the role, the prepared files and what holds for every change to Kodi. `rule_names` in `review.py` says which of the files below each kind of run reads after it |
+| `REREVIEW.md` | How to review again after an earlier review and settle its findings |
+| `BACKPORT.md` | How to review a pull request to Kodi 22 |
+| `FIND.md` | Where to look for problems |
+| `LIST.md` | How to keep the list of candidates, when one run reviews the whole change |
+| `DECIDE.md` | What makes a candidate a finding, and how severe it is |
+| `FINDING.md` | How to write a finding and its fix |
+| `RESULT.md` | How to write the verdict, the summary and the rest of the result |
+| `PART.md`, `WHOLE.md` | How a wide change is reviewed in parts, and then as a whole |
 | `schema.json` | The result Claude returns |
 | `thinking.pem` | The public key each run encrypts the model's thinking with |
-| `ANSWER.md` | The instructions for answering a question, read before `REVIEW.md` or `ADDON.md` |
+| `ANSWER.md` | The instructions for answering a question, read after the ones for reviewing |
 | `BUILDS.md` | The instructions for explaining a failed Jenkins build whose cause is in code |
 | `CAUSE.md` | The instructions for finding a failed Jenkins build's cause in its log when `builds.py` finds none |
 | `cause.json` | The causes Claude returns for `CAUSE.md` |

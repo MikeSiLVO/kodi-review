@@ -1,61 +1,24 @@
 
-# The candidate list
+<candidate_list>
+Record your candidates in `.kodi-review-run/candidates.tsv` as you find them: it is the one file you may change, and your next review reads it. Your result has no `dropped` field; a candidate that goes to `dropped` is its row here.
 
-You record this review's candidates in `.kodi-review-run/candidates.tsv` as you find them, and
-your result has no `dropped` field: wherever these instructions send a candidate to `dropped` or
-speak of its entry there, that is its row in this list. The list is the one exception to "never
-change files": change no other file.
+The file starts as the one line `LIST-END`. Add rows with Edit: `old_string` is `LIST-END`, `new_string` is the new rows, one per line, then `LIST-END`. Never change a row. A row has four fields with one tab between them.
 
-The file starts as the one line `LIST-END`. Add rows with Edit: `old_string` is `LIST-END`,
-`new_string` is the new rows, one per line, then `LIST-END`. Never change or remove a row. A row
-has four fields with one tab between them. An invented example:
-
-```
+<example>
 1	open	xbmc/pictures/GUIWindowSlideShow.cpp:912	photo sent while the screensaver shows is lost
 2	open	xbmc/utils/ProgressJob.cpp:57	do the other callers of GetHandle always finish it?
 1	reported	xbmc/pictures/GUIWindowSlideShow.cpp:940	Reset() runs after the photo is added
 2	disproved	xbmc/pvr/PVRGUIProgressHandler.cpp:74	the destructor finishes it, no other caller
-```
+</example>
 
-- An `open` row is the next free number, `open`, the `file:line` at head (`-` for a commit message
-  or the title), and the input and the wrong result in a few words. Add one the moment you suspect
-  a wrong result, before you know whether it is real, also when your first thought is that it is
-  existing behavior, small, rare or wanted. A suspicion you have already answered gets its `open`
-  row and its settling row together. A check you plan, such as the other callers, platforms or
-  inputs, is an `open` row too, with the question as its text.
-- With your first rows, add one for each field, flag, pointer, index or stored copy that the diff
-  you review sets or starts to rely on and that outlives the call: what does it still hold when
-  the same action runs a second time, or after a run that failed, and who reads it then? One row
-  may ask this for several that are set together.
-- A settling row has the candidate's number, its state, the `file:line` of the code that settles
-  it, and why in a few words, with what the exit's `proof` asks for. It answers all that the
-  `open` row asks, every input, thread and reader named there; what it leaves unanswered gets a new
-  `open` row. When no code settles it, the third field is `-`. The state is `reported` for a
-  finding, `aside` for `set_aside`, `summary`, or the reason its exit names: `covered`,
-  `disproved`, `unreachable`, `unproven`, `wanted`, `preference` or `predates`. When a row turns
-  out wrong, add another settling row; the last one counts. Some states ask for more:
-  - `covered`: the text names what covers it, and for a `prior.json` finding whose text names this
-    input, its `id` and the words that do, in double quotes.
-  - `unreachable` proven by a search: the third field is the folder searched, `.` for the whole
-    tree, and the text names the pattern.
-  - `predates` or `aside`, when the problem predates this change (not on a carried backport line,
-    not one made smaller): when a sentence of this pull request promises another result in words
-    that could cover this input, the text quotes that sentence in double quotes and names what
-    leaves this input out, as "On this change's code" asks.
-  - `unproven`: the text says what the user gets for each answer to the open step.
-  - `wanted`: the text quotes, word for word in double quotes, the sentence of the description or
-    of a comment this pull request adds or edits that states this result for this input. When the
-    result leaves anyone worse off than the merge base does, quote the words that name what they
-    lose too.
-- A `dropped.json` entry has no `open` row: its settling row has its `id`, such as `d1`, as the
-  number.
+- An `open` row: the next free number, `open`, the `file:line` (`-` for a commit message or the title), and in a few words the input and wrong result, or the check you plan. Add it when the suspicion comes up, before you know whether it is real. One you have already answered gets both rows at once.
+- Among the first, ask for each field, flag or stored copy the diff sets: what does it hold when the same action runs a second time, or after a failed run, and who reads it then?
+- A settling row: the same number, the state, the `file:line` that settles it (`-` when no code does), and why. It answers all the `open` row asks; the last settling row counts. The state is `reported`, `aside` for `set_aside`, `summary`, or the exit's reason: `covered`, `disproved`, `unreachable`, `unproven`, `wanted`, `preference` or `predates`. The text has the proof the `<decide>` section asks for, in this form:
+  - `covered`: what covers it; for a `prior.json` finding its `id`, and when its text names this input, those words in double quotes;
+  - `unreachable` by a search: the third field is the folder, `.` for the tree, and the text the pattern;
+  - `unproven`: what the user gets for each answer to the open step;
+  - `wanted`: the sentence, word for word in double quotes, and, when someone is worse off than on the merge base, the words that name the loss.
+- An entry of `dropped.json` you decide again gets a settling row with its `id`, such as `d1`, as the number: each `unproven` one, and any other you reopen. The rest need no row.
 
-Send the Edit in the same step as the reads you make next, with every row you have by then, and
-never hold a row back for a later step. A step with only an Edit costs as much as a step that
-reads code.
-
-Before you return the result, settle each `open` row from code you have read for it, not from
-memory, and give each `dropped.json` entry its settling row. A wrong result the code confirms goes
-through "Deciding each candidate" again, whatever its row said before. The result is refused once
-while a row is missing or a reason lacks its proof; the refusal names the rows and says what to do
-with them.
+Send the Edit in the same step as your next reads, never alone. Before you return the result, settle each `open` row from code you have read. The result is refused once while a row is missing or lacks its proof.
+</candidate_list>

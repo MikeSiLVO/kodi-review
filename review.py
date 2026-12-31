@@ -170,6 +170,11 @@ KNOWLEDGE_DIR = Path(__file__).resolve().parent / "knowledge"
 HELP_FILE = Path(__file__).resolve().parent / "HELP.md"
 SKIN_HELP_FILE = Path(__file__).resolve().parent / "HELP_SKINS.md"
 ADDON_HELP_FILE = Path(__file__).resolve().parent / "HELP_ADDONS.md"
+RULES_DIR = Path(__file__).resolve().parent
+RUN_RULES = {"review": ("FIND", "LIST", "DECIDE", "FINDING", "RESULT"),
+             "part": ("FIND", "DECIDE", "FINDING", "PART"),
+             "whole": ("FIND", "DECIDE", "FINDING", "RESULT", "WHOLE"),
+             "answer": ("DECIDE", "FINDING", "ANSWER")}
 KNOWLEDGE_LIMIT = 120_000
 KNOWLEDGE_HEADER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 AREA_LABEL = re.compile(r"^(Component|Platform):")
@@ -375,8 +380,7 @@ NO_ROWS = "The list has no rows. When you had a candidate, add its rows; otherwi
 OLD_COMMENT = ("The quote matches neither the description nor a line this pull request adds. When "
                "its sentence is in the description or in a comment this pull request adds or "
                "edits, quote it again word for word. Otherwise the comment is an older one, which "
-               'never makes a result wanted: take the candidate through "Deciding each candidate" '
-               "again without it.")
+               "never makes a result wanted: decide the candidate again without it.")
 ONE_SKIN = ("Other skins write the same XML, so one skin without the case does not rule it out. "
             "Name the code or document in the tree that stops or forbids it, or decide the "
             "candidate again.")
@@ -5955,6 +5959,26 @@ def cmd_preload():
         print(head + "\n\n" + "\n\n".join(blocks))
 
 
+def reviewed_before():
+    """Whether the prepared files hold anything from an earlier review."""
+    return bool(load_prior()) or any((RUN_DIR / name).exists()
+                                     for name in ("last-review.md", "dropped.json", "new.diff"))
+
+
+def rule_names(kind):
+    """Names of a Kodi run's instruction files, in the order they are read."""
+    target = json.loads((RUN_DIR / "pr.json").read_text())["target"]
+    again = ["REREVIEW"] if kind == "answer" or reviewed_before() else []
+    backport = ["BACKPORT"] if target == RELEASE_BRANCHES["kodi22"] else []
+    return ["REVIEW", *again, *backport, *RUN_RULES[kind]]
+
+
+def cmd_instructions():
+    """Print the instructions for one kind of Kodi run."""
+    print("".join((RULES_DIR / f"{name}.md").read_text() for name in rule_names(sys.argv[2])),
+          end="")
+
+
 def hunk_pieces(hunk, size):
     """Cut a hunk over this many changed lines into about that many each, after blanks or braces."""
     head = HUNK_HEAD.match(hunk)
@@ -6523,11 +6547,12 @@ def searched_one_skin(row):
 
 
 def unsettled(listed, recalled, own):
-    """Say which candidates lack a settling row or its proof, and when the list is empty."""
+    """Say which candidates still need a settling row or its proof, and when the list is empty."""
     groups = (
         ("Still open", "", [number for number, row in listed.items()
                             if row["state"] not in SHOWN_STATES + DROP_STATES]),
-        ("No row for", "", [entry["id"] for entry in recalled if entry["id"] not in listed]),
+        ("No row for", "", [entry["id"] for entry in recalled
+                            if entry.get("reason") == "unproven" and entry["id"] not in listed]),
         ("No code named for", "", [number for number, row in listed.items()
                                    if row["state"] in PROVEN_STATES and not names_code(row)]),
         ("Wanted without its words", OLD_COMMENT, [
@@ -8005,7 +8030,8 @@ COMMANDS = {"pr": cmd_pr, "prev": cmd_prev, "prior": cmd_prior, "last-review": c
             "discussion": cmd_discussion, "post": cmd_post, "render": cmd_render,
             "trigger": cmd_trigger, "question": cmd_question,
             "answer-task": cmd_answer_task, "reply": cmd_reply,
-            "preload": cmd_preload, "keep": cmd_keep, "list-check": cmd_list_check,
+            "preload": cmd_preload, "instructions": cmd_instructions,
+            "keep": cmd_keep, "list-check": cmd_list_check,
             "usage": cmd_usage, "thinking": cmd_thinking, "format": cmd_format,
             "knowledge": cmd_knowledge, "tests": cmd_tests,
             "help": cmd_help, "state": cmd_state, "resolve": cmd_resolve,

@@ -5211,7 +5211,7 @@ class PartTests(unittest.TestCase):
         """Only the whole run's schema and instructions have the field that replaces findings."""
         bot = Path(review.__file__).parent
         text = (bot / ".github" / "workflows" / "review-part.yml").read_text()
-        self.assertIn("(.replaces = {", text.split("else\n")[0].rsplit('= whole ]', 1)[1])
+        self.assertIn("(.replaces = {", text.split("= whole ]; then\n", 1)[1].split("else\n")[0])
         for name in ("WHOLE.md", "ADDON_WHOLE.md"):
             self.assertIn("`replaces`", (bot / name).read_text())
         for name in ("PART.md", "ADDON_PART.md", "schema.json"):
@@ -5356,7 +5356,8 @@ class LedgerTests(unittest.TestCase):
                              "3\topen\tb.cpp:3\tq", "3\tdisproved\t-\tcannot happen",
                              "4\topen\tb.cpp:4\tq", "4\tunreachable\txbmc/\tno `Reset(` caller",
                              "5\topen\tb.cpp:5\tq", "5\tpredates\t-\tCMakeLists.txt:12 has it"],
-                            [dict(self.DROPPED[0], id="d1")])
+                            [dict(self.DROPPED[0], id="d1", reason="unproven"),
+                             dict(self.DROPPED[0], id="d2", reason="disproved")])
         said = self.list_check(run) or ""
         self.assertIn(" Still open: 1. No row for: d1. No code named for: 3. ", said)
         self.assertIsNone(self.list_check(run))
@@ -5431,6 +5432,50 @@ class LedgerTests(unittest.TestCase):
         run = self.list_run(rows)
         self.assertEqual(len(rows), 4)
         self.assertIsNone(self.list_check(run))
+
+    def instructions(self, kind, target="master", files=()):
+        """Return the instructions of one kind of run on this target branch with these files."""
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(sys, "argv", ["review.py", "instructions", kind]), \
+                mock.patch("builtins.print") as printed:
+            for name, text in {"pr.json": json.dumps({"target": target}), **dict(files)}.items():
+                (Path(tmp) / name).write_text(text)
+            review.cmd_instructions()
+        return printed.call_args.args[0]
+
+    def test_a_run_gets_only_the_sections_it_can_use(self):
+        """Each kind of run has its sections in order; a first review has no re-review one."""
+        begin = ["role", "inputs", "kodi"]
+        decide = ["decide", "finding", "beside_findings", "writing"]
+        for kind, names in (
+                ("review", [*begin, "find", "candidate_list", "example", *decide, "result"]),
+                ("part", [*begin, "find", *decide, "part"]),
+                ("whole", [*begin, "find", *decide, "result", "whole"]),
+                ("answer", [*begin, "rereview", *decide, "answer"])):
+            with self.subTest(kind=kind):
+                text = self.instructions(kind)
+                self.assertEqual(re.findall(r"(?m)^<(\w+)>$", text), names)
+                self.assertEqual(sorted(re.findall(r"(?m)^</(\w+)>$", text)), sorted(names))
+
+    def test_rereview_and_backport_sections_follow_the_inputs(self):
+        """A re-review and a pull request to Piers add their sections before the search starts."""
+        for files, there in (({"prior.json": "[]"}, False), ({"prior.json": '[{"id": "a"}]'}, True),
+                             ({"last-review.md": "### Ready"}, True), ({"new.diff": ""}, True)):
+            with self.subTest(files=files):
+                self.assertEqual("<rereview>" in self.instructions("review", files=files), there)
+        text = self.instructions("review", "Piers", {"new.diff": ""})
+        order = [text.index(f"\n<{name}>\n") for name in ("kodi", "rereview", "backport", "find")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotIn("<backport>", self.instructions("review"))
+
+    def test_task_follows_the_prepared_files(self):
+        """The review prompts put the prepared files first and the task last."""
+        folder = Path(review.__file__).parent / ".github" / "workflows"
+        for name in ("review.yml", "review-part.yml"):
+            text = (folder / name).read_text()
+            self.assertLess(text.index("steps.prep.outputs.preload"),
+                            text.index("${{ steps.prep.outputs.task }} pull request"))
 
     def test_no_key_no_ledger(self):
         """Without the key the dropped list is still kept out of the result, and nowhere else."""

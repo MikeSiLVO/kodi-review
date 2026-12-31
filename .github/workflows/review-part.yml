@@ -113,21 +113,23 @@ jobs:
             find .kodi-review-run/results -name 'ledger-*.enc' -exec mv -t "$RUNNER_TEMP/ledgers" {} +
           fi
           python3 "$BOT/review.py" part "$PART"
-          rules=("$BOT/REVIEW.md") prefix=
-          cp "$BOT/schema.json" "$RUNNER_TEMP/schema.json"
+          kind=part
+          if [ "$PART" = whole ]; then kind=whole; fi
           if [ -n "$ADDON_FOLDER" ]; then
-            rules=("$BOT/ADDON.md" ${FULL_ADDON:+"$BOT/ADDON_FULL.md"}) prefix=ADDON_
+            cat "$BOT/ADDON.md" ${FULL_ADDON:+"$BOT/ADDON_FULL.md"} "$BOT/ADDON_${kind^^}.md" \
+              > "$RUNNER_TEMP/instructions.md"
             mv .kodi-review-run/schema.json "$RUNNER_TEMP/schema.json"
+          else
+            python3 "$BOT/review.py" instructions "$kind" > "$RUNNER_TEMP/instructions.md"
+            cp "$BOT/schema.json" "$RUNNER_TEMP/schema.json"
           fi
           if [ "$PART" = whole ]; then
-            cat "${rules[@]}" "$BOT/${prefix}WHOLE.md" > "$RUNNER_TEMP/instructions.md"
             schema=$(jq -c '.properties.findings.items.properties |= (.replaces = {type: "array",
               items: {type: "object", additionalProperties: false, required: ["path", "line"],
               properties: {path, line}}})' "$RUNNER_TEMP/schema.json")
             echo "schema=$schema" >> "$GITHUB_OUTPUT"
             echo "task=Review" >> "$GITHUB_OUTPUT"
           else
-            cat "${rules[@]}" "$BOT/${prefix}PART.md" > "$RUNNER_TEMP/instructions.md"
             schema=$(jq -c '{type, additionalProperties, required: ["findings", "dropped"],
               properties: (.properties | {findings: (.findings | del(.items.properties.message)),
               set_aside, doubts, dropped} | with_entries(select(.value != null)))}' \
@@ -136,8 +138,8 @@ jobs:
             echo "task=Review part $PART of" >> "$GITHUB_OUTPUT"
           fi
           if [ -s .kodi-review-run/knowledge.md ]; then
-            printf '\n# knowledge.md\n\n' >> "$RUNNER_TEMP/instructions.md"
-            cat .kodi-review-run/knowledge.md >> "$RUNNER_TEMP/instructions.md"
+            { printf '\n<facts>\n'; cat .kodi-review-run/knowledge.md; printf '\n</facts>\n'; } \
+              >> "$RUNNER_TEMP/instructions.md"
           fi
           find .kodi-review-run -mindepth 1 -empty -delete
           echo "files=$(cd .kodi-review-run && ls -dp -- * | paste -sd' ')" >> "$GITHUB_OUTPUT"
@@ -175,12 +177,12 @@ jobs:
           display_report: "false"
           show_full_output: "false"
           prompt: |
+            ${{ steps.prep.outputs.preload }}
+
             ${{ steps.prep.outputs.task }} pull request ${{ inputs.pr }} in ${{ inputs.repo }}.
             Follow the instructions in your system prompt. The prepared files in
             .kodi-review-run are: ${{ steps.prep.outputs.files }}. Return the result in the
             required structured format.
-
-            ${{ steps.prep.outputs.preload }}
           claude_args: |
             --model ${{ inputs.model }}
             --effort ${{ inputs.effort }}
