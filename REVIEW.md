@@ -1076,7 +1076,9 @@ the change that would complete the code as the second way.
   person's comments are awaited and `tier` is `B`, `C` or `D`, that is a person's review, such as
   "A video maintainer reviews this.", or, when `status.json` shows an approval with `team` true,
   the merge once the tier allows it, such as "A video maintainer merges this once its tier allows
-  it."; never write then that someone can merge it now. When `kodi22` is `Yes, for 22.0` or
+  it."; never write then that someone can merge it now. When a pull request that targets `Piers` gets
+  `Later, for 22.x`, the merge that `next_step` names is one after the release of 22.0, such as "An
+  Android maintainer merges this for 22.1.". When `kodi22` is `Yes, for 22.0` or
   `Later, for 22.x` on a master pull request that also carries unrelated changes, ask for the fix
   as its own first commit, so Kodi 22 can take the fix alone, unless the commit messages in
   `pr.json` show the fix already in a commit of its own.
