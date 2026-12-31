@@ -103,6 +103,15 @@ These files in `.kodi-review-run/` were prepared for you:
   runs a callback, when the library sends an event, or what a call returns or refuses, and name in
   the finding the version, or for the kernel the tag, taken from the folder name: distributions
   build Kodi with other library versions and run other kernels.
+- The `lookup` tools fetch more of this during the review. `source` brings one project Kodi builds
+  with, from the list in its input, into `lib/`, at the version and without the patches as above.
+  `pull_request` brings the whole change of another xbmc/xbmc pull request, by its number, into
+  `related/<number>-whole.diff`; it does not say whether that pull request is still open. Use one
+  when an open step of a candidate or of a suggested fix rests on what that source or change shows
+  and the prepared files don't show it, never to look around: a run has ten lookups, counted over
+  both tools. The reply names the
+  folder or file, or says why there is none, which leaves the step open. A search of the whole tree
+  skips what they bring: name that folder or file to search it.
 - `knowledge.md`, also at the end of these instructions: facts about Kodi for every area whose
   paths or code the diff touches: real inputs that break code, invariants, outside behavior, past
   traps and conventions, one per line with what to check and where. Use them to choose the inputs and
@@ -324,13 +333,14 @@ both change the same lines, or both add ids to the same file. After `not shown i
 `related.md` names the first few files that diff cuts or leaves out and counts the others; the
 diff marks each with `[cut here` or `[not shown`. When the mark names `related/<number>-rest.diff`,
 that file holds the marked file's whole change: search it for the names that decide whether the two
-meet, before you clear the break or leave it open. Without that name in the mark the part not shown
-is not available: never conclude that the two do not meet in such a file, and a break that depends
-on the part not shown leaves at the `unproven` exit. When a line of `related.md` counts `other
-files` in a `-rest.diff`, that file also holds the other pull request's changes to files this
-change does not touch. When the break depends on a function, class or constant that its diff uses
-and neither that diff nor the tree defines, search that file for it. Where merging both as they
-stand would break the build or behavior, that is a finding at the line in this change where the two
+meet, before you clear the break or leave it open. Bring the other pull request's whole change in
+with the `pull_request` tool when a break depends on a part that the diff cuts or leaves out without
+that name in the mark, or on a pull request that `open-prs.txt` lists and that has no `related/`
+diff. When that gives no file, never conclude that the two do not meet there: the break leaves at
+the `unproven` exit. When a line of `related.md` counts `other files` in a `-rest.diff`, that file
+also holds the other pull request's changes to files this change does not touch. When the break
+depends on a function, class or constant that its diff uses and neither that diff nor the tree
+defines, search that file for it. Where merging both as they stand would break the build or behavior, that is a finding at the line in this change where the two
 meet, naming the other pull request, at the severity it would have with both merged. This is an
 exception to judging against the merge base, and the other pull request's code counts as a real
 caller. A merge conflict alone is not a finding. Ids are the one exception to both pull requests
@@ -446,8 +456,9 @@ only when the code proves it.
 - A claim about what a function, library, compiler or platform does rests on its definition or
   docs in the tree or `lib/`, or on an `external` fact in `knowledge.md`. Never infer behavior
   from a name.
-- You have no network access. Never claim from memory that a tag, version, release or commit
-  exists or does not; only the tree and the files prepared for you count.
+- You have no network access but the `lookup` tools. Never claim from memory that a tag, version,
+  release or commit exists or does not; only the tree, the files prepared for you and what those
+  tools bring count.
 - A suggested fix must change the outcome, keep earlier fixes working (except one that "Each finding" has you take out again because it caused the problem), compile against the real
   signatures, and leave every input outside the bug's case behaving as before. An input that the
   same cause already sends to the same wrong result is inside that case, even when you met it only
@@ -477,8 +488,9 @@ only when the code proves it.
   - A fix that names a new id, flag or enum value: the value is unused in the tree, in
     `target.diff` and in every `related/` diff. Search `open-prs.txt` for the path of the file that defines such values too.
     When another open pull request changes that file, and no `related/` diff holds its whole change
-    to that file, `fix` also names that pull request by number and says the value
-    must differ from any that pull request adds.
+    to that file, bring that change in with the `pull_request` tool. When that gives no file, `fix`
+    also names that pull request by number and says the value must differ from any that pull request
+    adds.
 - The unconfirmed input: keep the candidate when all three hold: you traced one specific input
   through this change's code to a wrong result; the only thing you cannot show is that a device,
   the operating system, a server or an add-on sends that input; and one of two sources covers the
@@ -511,6 +523,8 @@ Exits:
 - One step rests on something the tree, `lib/` and `knowledge.md` do not show,
   and the unconfirmed input rule does not keep it: to `dropped` as `unproven`, with
   `proof` naming that step, what the user gets for each answer to it, and what would settle it.
+  When a project that the `source` tool lists or another pull request's change would settle it,
+  bring that in and read it before you use this exit.
   When the result is wrong for every answer, the step is not open: go on to the next step. An
   answer in `discussion.md` to a doubt an earlier review posted under "Couldn't confirm" is a
   claim, whoever gave it, marked `(team)` or not, even when it describes a test or quotes a

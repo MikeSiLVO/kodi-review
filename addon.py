@@ -19,6 +19,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import lookup
 from review import (CREDENTIAL, RELEASES, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments,
                     bot_row, clear_checks, diff_sections, joined, paged, plural, pull_comments,
                     pull_mark, request, show_check, unlinked)
@@ -942,12 +943,13 @@ def checks_text(result):
 
 
 def fetch_kodi(release, scratch):
-    """Fetch Kodi's xbmc/ folder for a release into kodi/; name its commit, empty on a failure."""
+    """Fetch Kodi's xbmc/ into kodi/, its sha into .kodi-ref; name the commit, empty on failure."""
     branch = "master" if release == "q" else release.capitalize()
     try:
         sha = request("GET", f"/repos/{KODI_REPO}/branches/{branch}")["commit"]["sha"]
         git_tree(KODI_REPO, sha, ["xbmc"], scratch / "kodi", ("xbmc",))
         shutil.move(scratch / "kodi", RUN_DIR / "kodi")
+        (RUN_DIR / lookup.KODI_REF).write_text(sha)
     except (SkinError, subprocess.CalledProcessError, OSError) as err:
         print(f"No Kodi source: {err!r}")
         return ""

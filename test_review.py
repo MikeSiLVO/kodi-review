@@ -1,14 +1,11 @@
 """Offline tests for the review helpers: patch comparison, label rules, Where it stands block."""
 
-import bz2
 import contextlib
 import difflib
-import gzip
 import http.client
 import io
 import itertools
 import json
-import lzma
 import os
 import re
 import shutil
@@ -5533,45 +5530,15 @@ class LedgerTests(unittest.TestCase):
         for diff, (libs, linux) in cases.items():
             with self.subTest(diff=diff), tempfile.TemporaryDirectory() as tmp, \
                     mock.patch.object(review, "RUN_DIR", Path(tmp)), \
-                    mock.patch.object(review, "fetch_pinned") as got, \
-                    mock.patch.object(review, "fetch_linux") as got_linux:
+                    mock.patch.dict(os.environ, {"BASE_SHA": "b" * 40}), \
+                    mock.patch.object(review.lookup, "source", return_value="") as got, \
+                    mock.patch.object(review, "fetch_linux") as got_linux, \
+                    mock.patch("builtins.print"):
                 (Path(tmp) / "full.diff").write_text(diff)
                 review.cmd_libs()
-                fetched = [Path(call.args[0]).name for call in got.call_args_list]
-                self.assertEqual(fetched, [f"{lib}-VERSION" for lib in libs])
+                self.assertEqual((Path(tmp) / ".kodi-ref").read_text(), "b" * 40)
+                self.assertEqual([call.args[0].upper() for call in got.call_args_list], libs)
                 self.assertEqual(got_linux.call_count, linux)
-
-    def unpacked(self, archive, digest, kind="xz"):
-        """Run a library fetch on a served tarball and pinned hash; return the .c files it left."""
-        pinned = (f"LIBNAME=ffmpeg\nVERSION=9.1\nARCHIVE=$(LIBNAME)-$(VERSION).tar.{kind}\n"
-                  f"SHA512={digest}\n").encode()
-        response = mock.MagicMock()
-        response.__enter__.return_value.read.return_value = archive
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(review, "LIB_DIR", Path(tmp, "lib")), \
-                mock.patch.dict(os.environ, {"BASE_SHA": "b" * 40}), \
-                mock.patch.object(review, "request", return_value=pinned), \
-                mock.patch.object(review.urllib.request, "urlopen", return_value=response) as ask, \
-                mock.patch("builtins.print"):
-            review.fetch_pinned("tools/depends/target/ffmpeg/FFMPEG-VERSION", ("libavcodec",))
-            self.assertTrue(ask.call_args.args[0].full_url.endswith(f"/ffmpeg-9.1.tar.{kind}"))
-            return sorted(str(path.relative_to(tmp)) for path in Path(tmp).rglob("*.c"))
-
-    def test_a_pinned_library_unpacks_only_its_folders_of_a_matching_archive(self):
-        """A verified xz, bz2 or gz archive yields only the wanted folders; a mismatch, none."""
-        archive = io.BytesIO()
-        with review.tarfile.open(fileobj=archive, mode="w") as tar:
-            for name in ("ffmpeg-9.1/libavcodec/decode.c", "ffmpeg-9.1/fftools/ffmpeg.c"):
-                info = review.tarfile.TarInfo(name)
-                info.size = 4
-                tar.addfile(info, io.BytesIO(b"int;"))
-        for kind, compress in (("xz", lzma.compress), ("bz2", bz2.compress), ("gz", gzip.compress)):
-            data = compress(archive.getvalue())
-            digest = review.hashlib.sha512(data).hexdigest()
-            with self.subTest(kind=kind):
-                self.assertEqual(self.unpacked(data, digest, kind),
-                                 ["lib/ffmpeg-9.1/libavcodec/decode.c"])
-                self.assertEqual(self.unpacked(data, "0" * 128, kind), [])
 
 
 class TouchesTests(unittest.TestCase):

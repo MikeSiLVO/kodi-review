@@ -14,7 +14,6 @@ import secrets
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import urllib.error
@@ -27,6 +26,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, NoReturn
 
+import lookup
 import template
 import tiers
 from builds import RERUN, around, code_span, failure_causes, with_names
@@ -402,15 +402,8 @@ DVD_CALLS = re.compile(r"^diff --git a/(?:tools/depends/target/libdvd(?:nav|read
                        r"|xbmc/cores/DllLoader/exports/"
                        r"|xbmc/cores/VideoPlayer/DVDInputStreams/(?:DVDInputStreamNavigator"
                        r"|DllDvdNav|DVDStateSerializer))|\bdvdnav_[a-z]\w*\s*\(", re.M)
-LIB_MIRROR = "https://mirrors.kodi.tv/build-deps/sources"
-PINNED_LIBS = (
-    (FFMPEG_CALLS, "tools/depends/target/ffmpeg/FFMPEG-VERSION",
-     ("libavcodec", "libavformat", "libavfilter", "libavutil", "libswscale", "libswresample")),
-    (BLURAY_CALLS, "tools/depends/target/libbluray/LIBBLURAY-VERSION", ("src",)),
-    (NFS_CALLS, "tools/depends/target/libnfs/LIBNFS-VERSION",
-     ("include", "lib", "mount", "nfs", "nfs4", "nlm", "portmap")),
-    (DVD_CALLS, "tools/depends/target/libdvdnav/LIBDVDNAV-VERSION", ("src",)),
-    (DVD_CALLS, "tools/depends/target/libdvdread/LIBDVDREAD-VERSION", ("src",)))
+PINNED_LIBS = ((FFMPEG_CALLS, "ffmpeg"), (BLURAY_CALLS, "libbluray"), (NFS_CALLS, "libnfs"),
+               (DVD_CALLS, "libdvdnav"), (DVD_CALLS, "libdvdread"))
 DRM_CALLS = re.compile(r"^diff --git a/xbmc/windowing/gbm/|\bdrmMode\w+\s*\(|\bDRM_MODE_[A-Z_]+",
                        re.M)
 LINUX_TAG = "v6.18"
@@ -6682,45 +6675,18 @@ def cmd_recall():
 
 
 def cmd_libs():
-    """Fetch into lib/ source of libraries the diff calls or whose Kodi or build file it touches."""
+    """Write .kodi-ref; fetch into lib/ libraries the diff calls or whose files it touches."""
+    (RUN_DIR / lookup.KODI_REF).write_text(os.environ["BASE_SHA"])
     try:
         diff = (RUN_DIR / "full.diff").read_text(errors="replace")
     except OSError:
         return
-    for calls, version_file, folders in PINNED_LIBS:
-        if calls.search(diff) or f"diff --git a/{Path(version_file).parent.as_posix()}/" in diff:
-            fetch_pinned(version_file, folders)
+    for calls, project in PINNED_LIBS:
+        folder = Path(lookup.PROJECTS[project][0]).parent.as_posix()
+        if calls.search(diff) or f"diff --git a/{folder}/" in diff:
+            print(lookup.source(project))
     if DRM_CALLS.search(diff):
         fetch_linux()
-
-
-def fetch_pinned(version_file, folders):
-    """Fetch into lib/ a library's source as Kodi pins it at the base, once the hash matches."""
-    try:
-        pinned = request("GET", f"/repos/{UPSTREAM}/contents/{version_file}"
-                         f"?ref={os.environ['BASE_SHA']}", raw=True).decode()
-        fields = dict(line.split("=", 1) for line in pinned.splitlines() if "=" in line)
-        archive = (fields["ARCHIVE"].strip().replace("$(LIBNAME)", fields["LIBNAME"].strip())
-                   .replace("$(VERSION)", fields["VERSION"].strip()))
-        ask = urllib.request.Request(f"{LIB_MIRROR}/{archive}",
-                                     headers={"User-Agent": "kodi-review"})
-        with urllib.request.urlopen(ask, timeout=120) as resp:
-            data = resp.read()
-    except (OSError, KeyError) as err:
-        print(f"No source for {version_file}: {err}", file=sys.stderr)
-        return
-    if hashlib.sha512(data).hexdigest() != fields.get("SHA512", "").strip().lower():
-        print(f"{archive} does not match its pinned SHA512; not unpacked.", file=sys.stderr)
-        return
-    try:
-        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-            wanted = [m for m in tar.getmembers()
-                      if m.name.partition("/")[2].split("/")[0] in folders]
-            tar.extractall(LIB_DIR, members=wanted, filter="data")
-    except tarfile.TarError as err:
-        print(f"{archive} not unpacked: {err}", file=sys.stderr)
-        return
-    print(f"{archive} source in {LIB_DIR}")
 
 
 def fetch_linux():

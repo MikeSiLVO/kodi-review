@@ -794,6 +794,7 @@ class PrepTests(unittest.TestCase):
                 addon.RUN_DIR.mkdir()
                 named = addon.fetch_kodi(release, Path(tmp))
                 self.assertEqual((addon.RUN_DIR / "kodi/xbmc/a.cpp").read_text(), "c" * 40)
+                self.assertEqual((addon.RUN_DIR / ".kodi-ref").read_text(), "c" * 40)
             self.assertEqual(asked.call_args.args[1], f"/repos/xbmc/xbmc/branches/{branch}")
             self.assertEqual(named, f"branch {branch} at {'c' * 12}")
         for error in (urllib.error.URLError("down"), skin.SkinError("too large")):

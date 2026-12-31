@@ -190,6 +190,9 @@ jobs:
             --exclude-dynamic-system-prompt-sections
             --tools "Read,Grep,Glob"
             --allowedTools "Read(./**)" "Grep(./**)" "Glob(./**)"
+            --strict-mcp-config
+            --mcp-config '{"mcpServers": {"lookup": {"command": "env", "args": ["-i", "PATH=/usr/bin:/bin", "python3", ".kodi-review-bot/lookup.py"], "alwaysLoad": true, "timeout": 180000}}}'
+            --allowedTools "mcp__lookup__source" "mcp__lookup__pull_request"
             --disallowedTools "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch"
             --disallowedTools "Read(//proc/**)" "Read(//sys/**)" "Read(~/.claude/**)"
             --disallowedTools "Read(./.git/**)"
