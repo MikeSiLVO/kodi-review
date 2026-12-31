@@ -135,7 +135,16 @@ Each add-on check rule whose errors a review shows wrong gets one issue in this 
 | `answer.json` | The answer Claude returns |
 | `feedback.json` | The answer to each open feedback issue, part of an add-on review's result |
 | `checks.json` | The add-on check errors the review shows wrong, each with its cause and whether that cause is logged already, part of an add-on review's result |
-| `ADDON.md` | The add-on reviewer's instructions |
+| `ADDON.md` | The start of the add-on reviewer's instructions: the role and the prepared files. `addon_rule_names` in `review.py` says which of the files below each kind of run reads after it |
+| `ADDON_REREVIEW.md` | How to review an add-on again after an earlier review and settle its findings |
+| `ADDON_FIND.md` | The serious problems to look for in an add-on, and the Add-on rules |
+| `ADDON_SCOPE.md` | What a normal add-on review reports, and its verdicts |
+| `ADDON_FULL.md` | What a full review of an add-on reports beside that, and its verdicts, read in place of `ADDON_SCOPE.md` |
+| `ADDON_DECIDE.md` | What makes a candidate in an add-on a finding, and how severe it is |
+| `ADDON_FINDING.md` | How to write a finding on an add-on and its fix |
+| `ADDON_RESULT.md` | How to write the summary of an add-on review, and which questions are the maintainers' |
+| `ADDON_CHECKS.md` | How to judge the add-on check's errors and what people wrote about them, read only when there are any |
+| `ADDON_PART.md`, `ADDON_WHOLE.md` | How a large add-on is reviewed in parts, and then as a whole |
 | `ADDON_FACTS.md` | Facts about Kodi's Python API and add-on runtime that the add-on reviewer reads |
 | `knowledge/` | Facts about Kodi's code by area, loaded into a review when the pull request changes that area |
 | `HELP.md`, `HELP_SKINS.md`, `HELP_ADDONS.md` | The lists of commands posted for `@kodi-review help` |

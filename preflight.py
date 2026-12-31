@@ -206,14 +206,24 @@ def prepare_review(addon, ws, src, base, head, pull):
             "required structured format.")
 
 
-def review_command(effort):
+def write_instructions(src, ws):
+    """Write the instructions and facts the review job would read; return their file."""
+    text = subprocess.run([sys.executable, str(BOT / "review.py"), "instructions", "review"],
+                          cwd=src, capture_output=True, text=True, check=True).stdout
+    facts = (src / ".kodi-review-run" / "knowledge.md").read_text()
+    path = ws / "instructions.md"
+    path.write_text(f"{text}\n<facts>\n{facts}\n</facts>\n")
+    return path
+
+
+def review_command(effort, instructions):
     """Return the claude command the review job runs, with no user settings, memory or hooks."""
     settings = {"autoMemoryEnabled": False,
                 "permissions": {"blockReadsOutsideWorkingDirectories": True}}
     return ["claude", "-p", "--setting-sources", "", "--settings", json.dumps(settings),
             "--no-session-persistence", "--output-format", "json",
             "--model", workflow_value(MODEL), "--effort", effort,
-            "--append-system-prompt-file", str(BOT / "ADDON.md"),
+            "--append-system-prompt-file", str(instructions),
             "--permission-mode", "dontAsk", "--exclude-dynamic-system-prompt-sections",
             "--tools", "Read,Grep,Glob",
             "--allowedTools", "Read(./**)", "Grep(./**)", "Glob(./**)",
@@ -229,8 +239,8 @@ def run_review(addon, ws, src, base, head, pull, effort):
     env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
     env |= {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
     say(f"reviewing at {effort} effort; this takes a while")
-    done = subprocess.run(review_command(effort), input=prompt, capture_output=True, text=True,
-                          cwd=src, env=env, timeout=REVIEW_TIMEOUT)
+    done = subprocess.run(review_command(effort, write_instructions(src, ws)), input=prompt,
+                          capture_output=True, text=True, cwd=src, env=env, timeout=REVIEW_TIMEOUT)
     (ws / "claude.json").write_text(done.stdout)
     try:
         result = json.loads(done.stdout).get("structured_output")

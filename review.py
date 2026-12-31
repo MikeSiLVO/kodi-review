@@ -175,6 +175,12 @@ RUN_RULES = {"review": ("FIND", "LIST", "DECIDE", "FINDING", "RESULT"),
              "part": ("FIND", "DECIDE", "FINDING", "PART"),
              "whole": ("FIND", "DECIDE", "FINDING", "RESULT", "WHOLE"),
              "answer": ("DECIDE", "FINDING", "ANSWER")}
+ADDON_RUN_RULES = {
+    "review": ("REREVIEW", "FIND", "SCOPE", "FULL", "DECIDE", "FINDING", "RESULT", "CHECKS"),
+    "part": ("REREVIEW", "FIND", "SCOPE", "FULL", "DECIDE", "FINDING", "PART"),
+    "whole": ("REREVIEW", "FIND", "SCOPE", "FULL", "DECIDE", "FINDING", "RESULT", "CHECKS",
+              "WHOLE"),
+    "answer": ("REREVIEW", "FIND", "DECIDE", "FINDING")}
 KNOWLEDGE_LIMIT = 120_000
 KNOWLEDGE_HEADER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 AREA_LABEL = re.compile(r"^(Component|Platform):")
@@ -5966,15 +5972,35 @@ def reviewed_before():
 
 
 def rule_names(kind):
-    """Names of a Kodi run's instruction files, in the order they are read."""
+    """Names of a run's instruction files, in the order they are read."""
+    if os.environ.get("ADDON_FOLDER"):
+        return addon_rule_names(kind)
     target = json.loads((RUN_DIR / "pr.json").read_text())["target"]
     again = ["REREVIEW"] if kind == "answer" or reviewed_before() else []
     backport = ["BACKPORT"] if target == RELEASE_BRANCHES["kodi22"] else []
     return ["REVIEW", *again, *backport, *RUN_RULES[kind]]
 
 
+def check_disputed():
+    """Whether the add-on check has errors to judge or someone's feedback to answer."""
+    counts = RUN_DIR / "addon-check.json"
+    errors = json.loads(counts.read_text()).get("errors") if counts.exists() else 0
+    return bool(errors) or (RUN_DIR / "feedback.md").exists()
+
+
+def addon_rule_names(kind):
+    """Names of an add-on run's instruction files, in the order they are read."""
+    unused = {"SCOPE" if os.environ.get("FULL_ADDON") else "FULL"}
+    if kind != "answer" and not reviewed_before():
+        unused.add("REREVIEW")
+    if not check_disputed():
+        unused.add("CHECKS")
+    names = [f"ADDON_{name}" for name in ADDON_RUN_RULES[kind] if name not in unused]
+    return ["ADDON", *names, *(["ANSWER"] if kind == "answer" else [])]
+
+
 def cmd_instructions():
-    """Print the instructions for one kind of Kodi run."""
+    """Print the instructions for one kind of run."""
     print("".join((RULES_DIR / f"{name}.md").read_text() for name in rule_names(sys.argv[2])),
           end="")
 

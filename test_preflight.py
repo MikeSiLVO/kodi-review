@@ -39,9 +39,10 @@ class WorkflowTests(unittest.TestCase):
                           f"{json.dumps(severities)}", text)
 
     def test_model_and_effort(self):
-        """Command takes the job's model and the given effort; the job's default effort is valid."""
-        command = preflight.review_command("low")
+        """Command takes the job's model and the values given; the job's default effort is valid."""
+        command = preflight.review_command("low", "rules.md")
         self.assertEqual(command[command.index("--effort") + 1], "low")
+        self.assertEqual(command[command.index("--append-system-prompt-file") + 1], "rules.md")
         self.assertTrue(command[command.index("--model") + 1].startswith("claude-"))
         self.assertIn(preflight.workflow_value(preflight.EFFORT),
                       ("low", "medium", "high", "xhigh", "max"))

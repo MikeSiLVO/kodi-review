@@ -908,7 +908,7 @@ jobs:
             python3 "$BOT/addon.py" prep
           fi
           if [ -n "$ADDON_FOLDER" ] && [ "$MODE" = review ]; then
-            cat "$BOT/ADDON.md" ${FULL_ADDON:+"$BOT/ADDON_FULL.md"} > "$RUNNER_TEMP/instructions.md"
+            python3 "$BOT/review.py" instructions review > "$RUNNER_TEMP/instructions.md"
             # without a full review: findings are rule breaches or serious, the rest folded
             schema=$(jq -c --arg full "$FULL_ADDON" 'del(.properties.kodi22,
               .properties.kodi22_reason, .properties.tier, .properties.tier_reason,
@@ -961,11 +961,7 @@ jobs:
             fi
           fi
           if [ "$MODE" = answer ]; then
-            if [ -n "$ADDON_FOLDER" ]; then
-              cat "$BOT/ADDON.md" "$BOT/ANSWER.md" > "$RUNNER_TEMP/instructions.md"
-            else
-              python3 "$BOT/review.py" instructions answer > "$RUNNER_TEMP/instructions.md"
-            fi
+            python3 "$BOT/review.py" instructions answer > "$RUNNER_TEMP/instructions.md"
             python3 "$BOT/review.py" answer-task >> "$GITHUB_OUTPUT"
           elif [ -z "$ADDON_FOLDER" ]; then
             python3 "$BOT/review.py" touches || echo "Touches unavailable"

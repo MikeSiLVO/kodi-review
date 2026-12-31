@@ -5469,6 +5469,34 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.assertNotIn("<backport>", self.instructions("review"))
 
+    def addon_sections(self, kind, files=(), full=""):
+        """Return the names of an add-on run's sections in order, after checking each is closed."""
+        with mock.patch.dict(os.environ, {"ADDON_FOLDER": "script.a", "FULL_ADDON": full}):
+            text = self.instructions(kind, "piers", files)
+        names = re.findall(r"(?m)^<(\w+)>$", text)
+        self.assertEqual(sorted(re.findall(r"(?m)^</(\w+)>$", text)), sorted(names))
+        return names
+
+    def test_addon_run_gets_only_the_sections_it_can_use(self):
+        """An add-on run has its sections in order, re-review and check ones only when needed."""
+        begin, find = ["role", "inputs"], ["find", "addon_rules"]
+        decide = ["decide", "finding", "beside_findings", "writing"]
+        for kind, names in (
+                ("review", [*begin, *find, "scope", *decide, "result"]),
+                ("part", [*begin, *find, "scope", *decide, "part"]),
+                ("whole", [*begin, *find, "scope", *decide, "result", "whole"]),
+                ("answer", [*begin, "rereview", *find, *decide, "answer"])):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.addon_sections(kind), names)
+                self.assertEqual(self.addon_sections(kind, full="1"), names)
+        self.assertIn("rereview", self.addon_sections("review", {"new.diff": ""}))
+        for files, there in (({"addon-check.json": '{"errors": 0}'}, False),
+                             ({"addon-check.json": '{"errors": 2}'}, True),
+                             ({"feedback.md": "# Feedback 3"}, True)):
+            with self.subTest(files=files):
+                self.assertEqual("checks" in self.addon_sections("whole", files), there)
+                self.assertNotIn("checks", self.addon_sections("part", files))
+
     def test_task_follows_the_prepared_files(self):
         """The review prompts put the prepared files first and the task last."""
         folder = Path(review.__file__).parent / ".github" / "workflows"

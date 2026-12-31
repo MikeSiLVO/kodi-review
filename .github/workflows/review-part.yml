@@ -115,13 +115,10 @@ jobs:
           python3 "$BOT/review.py" part "$PART"
           kind=part
           if [ "$PART" = whole ]; then kind=whole; fi
+          python3 "$BOT/review.py" instructions "$kind" > "$RUNNER_TEMP/instructions.md"
+          cp "$BOT/schema.json" "$RUNNER_TEMP/schema.json"
           if [ -n "$ADDON_FOLDER" ]; then
-            cat "$BOT/ADDON.md" ${FULL_ADDON:+"$BOT/ADDON_FULL.md"} "$BOT/ADDON_${kind^^}.md" \
-              > "$RUNNER_TEMP/instructions.md"
             mv .kodi-review-run/schema.json "$RUNNER_TEMP/schema.json"
-          else
-            python3 "$BOT/review.py" instructions "$kind" > "$RUNNER_TEMP/instructions.md"
-            cp "$BOT/schema.json" "$RUNNER_TEMP/schema.json"
           fi
           if [ "$PART" = whole ]; then
             schema=$(jq -c '.properties.findings.items.properties |= (.replaces = {type: "array",
