@@ -7770,7 +7770,10 @@ class RefreshTests(unittest.TestCase):
                  {"number": 31740, "title": "Other", "body": "Backport of #31735 for Piers.",
                   "state": "MERGED", "isDraft": False, "merged": True},
                  {"number": 31732, "title": "Lock", "body": "Backport of #31659. See #31735.",
-                  "state": "OPEN", "isDraft": False, "merged": False}]
+                  "state": "OPEN", "isDraft": False, "merged": False},
+                 {"number": 31737, "title": "Wait", "state": "OPEN", "isDraft": False,
+                  "body": "Backport of #31660. Built with the backport of #31735.",
+                  "merged": False}]
         with mock.patch.object(review, "graphql",
                                return_value={"search": {"nodes": nodes}}) as graphql:
             found = review.find_backports({"number": 31735, "title": "Read \"Disc\""})

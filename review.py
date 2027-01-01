@@ -2385,8 +2385,9 @@ def find_backports(pr):
 
 
 def copies(item, number, title):
-    """Whether a pull request says it backports another one or has the same title."""
-    return (str(number) in BACKPORT_OF.findall(f"{item['title']}\n{item.get('body') or ''}")
+    """Whether a pull request's first named backport is of another one, or their titles match."""
+    named = BACKPORT_OF.search(f"{item['title']}\n{item.get('body') or ''}")
+    return (named is not None and named[1] == str(number)
             or BACKPORT_TAG.sub("", item["title"]).strip().casefold() == title.strip().casefold())
 
 
