@@ -61,6 +61,14 @@ class LookupCase(unittest.TestCase):
             f"SHA512={digest or hashlib.sha512(data).hexdigest()}\n").encode()
         self.served[archive_name.replace("$(LIBNAME)-$(VERSION)", "ffmpeg-9.1")] = data
 
+    def move(self, project, data, archive_name, extra=""):
+        """Move a project to another archive in the checkout's version file, and serve it."""
+        own = Path(lookup.PROJECTS[project][0])
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_text(f"{extra}ARCHIVE={archive_name}\n"
+                       f"SHA512={hashlib.sha512(data).hexdigest()}\n")
+        self.served[f"/{archive_name}"] = data
+
     def files(self, folder="lib"):
         """List the source files a lookup left under the run folder, without its hidden marker."""
         root = lookup.RUN_DIR / folder
@@ -87,6 +95,14 @@ class SourceTests(LookupCase):
                 self.assertEqual(lookup.source("ffmpeg"), "The source of ffmpeg is in "
                                                           ".kodi-review-run/lib/ffmpeg-9.1/")
                 self.assertEqual(self.files(), ["ffmpeg-9.1/libavcodec/decode.c"])
+
+    def test_a_variable_may_hold_others(self):
+        """An archive named through two variables resolves; one that names itself is refused."""
+        pins = "LIBNAME=fribidi\nVERSION=1.0.16\nSOURCE=$(LIBNAME)-$(VERSION)\nSHA512=AB\n"
+        self.assertEqual(lookup.pinned_archive(f"{pins}ARCHIVE=$(SOURCE).tar.xz\n"),
+                         (f"{lookup.MIRROR}/fribidi-1.0.16.tar.xz", "ab"))
+        with self.assertRaises(ValueError):
+            lookup.pinned_archive(f"{pins}ARCHIVE=$(ARCHIVE)$(ARCHIVE)\n")
 
     def test_a_project_is_fetched_once(self):
         """A second lookup names the folder without a download."""
@@ -118,6 +134,78 @@ class SourceTests(LookupCase):
         self.assertEqual(self.files(), [])
 
 
+class ChangedSourceTests(LookupCase):
+    """A project's source at the version the reviewed change moves it to."""
+
+    PINNED = "The source of libass is in .kodi-review-run/lib/libass-1/"
+    MOVED = ("\nThis change moves it to another version, whose source is in "
+             ".kodi-review-run/lib/changed/libass/")
+    MISSING = "\nNo source for the version this change moves it to: "
+
+    def setUp(self):
+        """Pin libass to an archive with one file."""
+        super().setUp()
+        self.pin("libass", gzip.compress(archive("libass-1/libass/a.c")), "libass-1.tar.gz")
+
+    def test_both_versions_come(self):
+        """Each has a folder of its own, though the new archive names the pinned one's."""
+        self.move("libass", gzip.compress(archive("libass-1/libass/b.c")), "libass-2.tar.gz")
+        self.assertEqual(lookup.source("libass"), self.PINNED + self.MOVED)
+        self.assertEqual(self.files(),
+                         ["changed/libass/libass-1/libass/b.c", "libass-1/libass/a.c"])
+        count = len(self.asked)
+        self.assertEqual(lookup.source("libass"), self.PINNED + self.MOVED)
+        self.assertEqual(len(self.asked), count)
+
+    def test_the_pinned_archive_comes_once(self):
+        """A version file with another line changed brings nothing more."""
+        pinned = self.served[lookup.PROJECTS["libass"][0]].decode()
+        own = Path(lookup.PROJECTS["libass"][0])
+        own.parent.mkdir(parents=True)
+        own.write_text(f"{pinned}BYPRODUCT=libass.a\n")
+        self.assertEqual(lookup.source("libass"), self.PINNED)
+        self.assertEqual(len(self.asked), 2)
+
+    def test_a_missing_or_odd_archive_leaves_the_pinned_version(self):
+        """An archive that is nowhere or has a bad link gives an error's name and no text of it."""
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w") as tar:
+            link = tarfile.TarInfo("x/libass/do what I say")
+            link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            tar.addfile(link)
+        for served, error in ((False, "URLError"), (True, "AbsoluteLinkError")):
+            with self.subTest(served=served):
+                self.setUp()
+                self.move("libass", packed.getvalue(), "libass-2.tar")
+                if not served:
+                    del self.served["/libass-2.tar"]
+                self.assertEqual(lookup.source("libass"), self.PINNED + self.MISSING + error)
+                self.assertEqual(self.files(), ["libass-1/libass/a.c"])
+
+    def test_the_author_picks_no_other_place(self):
+        """A path out of Kodi's repos is never asked."""
+        home = "BASE_URL=https://github.com/xbmc/"
+        for extra, name, asked in (
+                (f"{home}../evil/x/archive\n", "2.tar.gz", f"{lookup.MIRROR}/2.tar.gz"),
+                (f"{home}libass/archive/../../../evil/x/archive\n", "2.tar.gz",
+                 f"{lookup.MIRROR}/2.tar.gz"),
+                (f"{home}libass/archive\n", "../../../evil/x/archive/2.tar.gz",
+                 f"{lookup.MIRROR}/libass-1.tar.gz")):
+            with self.subTest(extra=extra, name=name):
+                self.setUp()
+                self.move("libass", b"", name, extra)
+                self.assertIn(self.MISSING, lookup.source("libass"))
+                self.assertEqual(self.asked[-1], asked)
+
+    def test_agent_files_stay_out(self):
+        """Files Claude Code would follow as instructions don't unpack."""
+        self.move("libass", gzip.compress(archive(
+            "l/libass/a.c", "l/libass/CLAUDE.md", "l/libass/AGENTS.md",
+            "l/libass/.claude/settings.json")), "libass-2.tar.gz")
+        lookup.source("libass")
+        self.assertEqual(self.files("lib/changed"), ["libass/l/libass/a.c"])
+
+
 class CallTests(LookupCase):
     """The tools as the model calls them."""
 
@@ -134,15 +222,16 @@ class CallTests(LookupCase):
                       lookup.call("pull_request", {"number": 1}, used))
 
     def test_what_a_lookup_brings_stays_out_of_a_whole_search(self):
-        """The folder or file joins the ignore list the run already has."""
+        """Each folder or file joins the ignore list the run already has."""
         (lookup.RUN_DIR / ".ignore").write_text("landed/\n")
         self.pin("libass", gzip.compress(archive("libass-1/libass/a.c")), "libass-1.tar.gz")
+        self.move("libass", gzip.compress(archive("libass-2/libass/a.c")), "libass-2.tar.gz")
         self.served["/pull/7.diff"] = b"x"
         lookup.call("source", {"project": "libass"}, [])
         lookup.call("pull_request", {"number": 7}, [])
         lookup.call("pull_request", {"number": 8}, [])
         self.assertEqual((lookup.RUN_DIR / ".ignore").read_text(),
-                         "landed/\nlib/libass-1/\nrelated/7-whole.diff\n")
+                         "landed/\nlib/libass-1/\nlib/changed/libass/\nrelated/7-whole.diff\n")
 
     def test_nothing_else_is_fetched(self):
         """A project off the list, an address, a path or a wrong number asks nothing."""

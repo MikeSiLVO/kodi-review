@@ -23,7 +23,7 @@ Its surroundings:
 - `piers/` and `piers.txt`: Kodi 22's copies of the touched files, the ones it lacks, and how the whole change merges there.
 
 Outside behavior:
-- `lib/`: the source of a library or of the kernel's DRM code that the diff uses, at the version the base branch pins, without Kodi's patches. When the diff changes that version, it proves nothing about the new one. A driver's file proves what that driver refuses, nothing more.
+- `lib/`: the source of a library or of the kernel's DRM code that the diff uses, at the version the base branch pins, without Kodi's patches. When the diff changes that version, the base version's source proves nothing about the new one; the new version's source, also without Kodi's patches, is in `lib/changed/<project>/`, unless the fetch failed. A driver's file proves what that driver refuses, nothing more.
 - The facts at the end of these instructions, also in `knowledge.md`: what holds in the areas this change touches, each with what to check. Use them to choose the inputs you trace. A fact is never a finding by itself. Other areas' files are in `knowledge/`; read one when the change calls into that area.
 - The `lookup` tools bring up to ten more things a run: `source` a project Kodi builds with, `pull_request` another pull request's whole change. Use one only when an open step of a candidate or of a fix rests on it.
 
