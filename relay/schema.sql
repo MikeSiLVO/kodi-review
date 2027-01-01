@@ -38,6 +38,19 @@ CREATE TABLE IF NOT EXISTS waiting (
   head TEXT,
   PRIMARY KEY (repo, pr)
 );
+-- pull requests merged with code no review had read; found is null until one reads it
+CREATE TABLE IF NOT EXISTS merges (
+  repo TEXT NOT NULL,
+  pr INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  head TEXT NOT NULL,
+  author TEXT NOT NULL,
+  merger TEXT,
+  started INTEGER NOT NULL DEFAULT 0,
+  found TEXT,
+  PRIMARY KEY (repo, pr)
+);
+CREATE INDEX IF NOT EXISTS merges_due ON merges (at) WHERE started = 0;
 CREATE TABLE IF NOT EXISTS closes (
   comment INTEGER PRIMARY KEY,
   repo TEXT NOT NULL,

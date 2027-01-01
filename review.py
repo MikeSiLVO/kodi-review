@@ -695,6 +695,15 @@ PENDING_LAYOUT = re.compile(
     rf"<details><summary>{LAST_REVIEW}(?:: ([^\n]+))?</summary>\n\n(.*?)\n\n</details>\n"
     r"(\n\*\*Outside this pull request:\*\* .*?\n)?" + REVIEW_END.pattern, re.M | re.S)
 OUTSIDE_PART = re.compile(r"\n(\n\*\*Outside this pull request:\*\* .*)\Z", re.S)
+PENDING_HEAD = re.compile(rf"^### {UNREAD_VERDICT}(?: · [^\n]+)?{re.escape(WAITING_LEAD)}[^\n]+\n",
+                          re.M)
+# the relay knows both headings
+MERGED_FOUND = "### Found after the merge"
+MERGED_READ = "### Review done"
+MERGED_CLEAN = "I read the last push (`{}`) and found nothing that needs a follow-up."
+MERGED_PROBLEMS = ("This was merged before I'd read its last push (`{}`). I read it afterwards, "
+                   "and a follow-up pull request should fix this:")
+MERGED_ANSWER = "Disagree? Reply with `@kodi-review feedback` and why, here or under the finding."
 FOLDED_BUILDS = re.compile(r"\n\n(\*\*Test builds:\*\* .*(?:\n  - .*)*)\Z")
 BUILDS_LEAD = "\n\n> [!WARNING]\n> **Test builds failing**"
 # the commit and the job links, which nest one level of parentheses
@@ -1284,11 +1293,11 @@ def target_git(folder, *args):
 
 
 def fetch_target(folder, behind):
-    """Fetch the target branch into a new bare repo; return the merge base and the branch's tip."""
+    """Fetch target branch, pre-merge if merged, to a new bare repo; return merge base and tip."""
     target_git(folder, "init", "-q", "--bare")
     target_git(folder, "remote", "add", "origin", f"https://github.com/{UPSTREAM}.git")
     target_git(folder, "fetch", "-q", "--no-tags", "--filter=blob:none", f"--depth={behind + 2}",
-               "origin", f"refs/heads/{os.environ['BASE_REF']}")
+               "origin", os.environ.get("MERGED_ONTO") or f"refs/heads/{os.environ['BASE_REF']}")
     return os.environ["BASE_SHA"], target_git(folder, "rev-parse", "FETCH_HEAD").strip()
 
 
@@ -2116,9 +2125,10 @@ def body_as_of(edits, cutoff, current):
 
 
 def cmd_pr():
-    """Write PR facts to pr.json, as of a replay's head; live Kodi reviews also look up copies."""
+    """Write PR facts to pr.json as of replay's head; live reviews of open Kodi PRs find copies."""
     pr = request("GET", f"/repos/{UPSTREAM}/pulls/{os.environ['UPSTREAM_PR']}")
-    body, state = pr["body"], pr["state"]
+    merged = os.environ.get("MERGED_ONTO")
+    body, state = pr["body"], "open" if merged else pr["state"]
     if os.environ.get("REPLAY_SHA"):
         state = "open"
         commit = request("GET", f"/repos/{UPSTREAM}/commits/{os.environ['HEAD_SHA']}")
@@ -2136,7 +2146,7 @@ def cmd_pr():
              "author": pr["user"]["login"], "target": pr["base"]["ref"], "state": state,
              "draft": pr["draft"]}
     if (os.environ.get("MODE", "review") == "review" and not os.environ.get("REPLAY_SHA")
-            and not os.environ.get("ADDON_FOLDER")):
+            and not os.environ.get("ADDON_FOLDER") and not merged):
         target_copies(commits, facts["target"], facts["author"])
     RUN_DIR.mkdir(exist_ok=True)
     (RUN_DIR / "pr.json").write_text(json.dumps(facts, indent=1) + "\n")
@@ -4290,16 +4300,92 @@ def answer_open(replies):
             print(f"Could not answer under {finding['id']}: {err}")
 
 
+def settled_by(result):
+    """Return earlier findings, those closed meanwhile, and ones now fixed or withdrawn."""
+    prior, meanwhile = settled_meanwhile(load_prior())
+    listed = {f.get("id") for f in prior if f.get("status", "open") == "open" or f.get("recheck")}
+    fixed = [tid for tid in dict.fromkeys(result.get("fixed") or []) if tid in listed]
+    return prior, meanwhile, fixed, withdrawn_findings(prior, result, listed, fixed)
+
+
+def before_merge(pr):
+    """Return the base branch's last commit before the pull request was merged into it."""
+    merge = request("GET", f"/repos/{REPO}/commits/{pr['merge_commit_sha']}")
+    return merge["parents"][0]["sha"]
+
+
+def check_merged(pr, summaries):
+    """Check a merged PR's last push may be reviewed; note kept code as read, set base in env."""
+    if os.environ.get("WAIT"):
+        skip_run("It was merged meanwhile, and the review of its last push starts on its own.")
+    # the base branch holds the merged code now
+    os.environ["MERGED_ONTO"] = before_merge(pr)
+    head, reviewed = pr["head"]["sha"], reviewed_sha(summaries)
+    if head == reviewed:
+        skip_run("The last push has been reviewed.")
+    if code_unchanged(reviewed):
+        note_read(summaries, head)
+        skip_run("The last push changes no code since the last review.")
+    if refusal := change_refusal():
+        skip_run(refusal)
+    write_output("merged", "true")
+
+
+def note_read(summaries, head):
+    """Note on a merged pull request's pending summary that its last push was read, all clear."""
+    if not (summary := finished_summary(summaries)):
+        return
+    clean = f"{MERGED_READ}\n{MERGED_CLEAN.format(head[:12])}\n"
+    body, pending = PENDING_HEAD.subn(lambda _: clean, summary["body"], count=1)
+    if pending:
+        body = MARKER.sub(f"<!-- kodi-review sha={head} -->", body, count=1)
+        body = body.replace(f"**Next:** {UNREAD_NEXT}\n\n", "", 1)
+        request("PATCH", f"/repos/{REPO}/issues/comments/{summary['id']}", {"body": body})
+
+
+def post_merged(head, result):
+    """Post a merged push's findings bar Minor or note it read; settle old ones, exit 1 on leak."""
+    if result is None or result.get("queued") or result.get("withheld"):
+        print("The review did not finish, so the merged pull request gets no note.")
+        return
+    prior, _, fixed, withdrawn = settled_by(result)
+    late = [f for f in result["findings"] if f["severity"] != "Minor"]
+    inline, loose = place_findings(late, comment_lines(late))
+    text = merged_text(head, late, loose)
+    for comment in inline:
+        comment["body"] = unlinked(comment["body"])
+    if any(CREDENTIAL.search(said)
+           for said in (text, *(c["body"] for c in inline), *withdrawn.values())):
+        sys.exit("The review holds a credential, so nothing was posted.")
+    mark_settled(prior, settle_notes(fixed, withdrawn))
+    earlier = summary_comments(notes=True)
+    if not late:
+        note_read(earlier, head)
+        return
+    if inline:
+        post_review(head, inline)
+    post_summary(head, text, earlier=earlier)
+
+
+def merged_text(head, late, loose):
+    """Format the comment that lists what a merged pull request's last push has wrong."""
+    listed = "\n".join(f"- **{f['severity']}:** {f['title']}" for f in late)
+    parts = [f"{MERGED_FOUND}{problem_count([f['severity'] for f in late])}\n"
+             f"{MERGED_PROBLEMS.format(head[:12])}\n\n{listed}", *loose,
+             MERGED_ANSWER]
+    return unlinked("\n\n".join(parts))
+
+
 def cmd_post():
     """Post and settle findings, answer feedback, log rulings or a failure; exit 1 on credential."""
     head = os.environ["HEAD_SHA"]
     result = load_result()
+    if os.environ.get("MERGED_ONTO"):
+        post_merged(head, result)
+        return
     if posted_no_review(result) or result is None:
         return
-    prior, meanwhile = settled_meanwhile(load_prior())
-    listed = {f.get("id") for f in prior if f.get("status", "open") == "open" or f.get("recheck")}
-    fixed = [tid for tid in dict.fromkeys(result.get("fixed") or []) if tid in listed]
-    withdrawn = withdrawn_findings(prior, result, listed, fixed)
+    prior, meanwhile, fixed, withdrawn = settled_by(result)
     settled = fixed + list(withdrawn)
     standing = standing_findings(prior, result, settled)
     inline, loose = place_findings(result["findings"], comment_lines(result["findings"]))
@@ -4417,8 +4503,9 @@ def same_folders(sha, files):
 
 @functools.cache
 def compared(sha):
-    """Compare the pull request's base branch with a commit, once per run."""
-    base = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["base"]["ref"]
+    """Compare the pull request's base branch, as it was before a merge, with a commit, once."""
+    base = (os.environ.get("MERGED_ONTO")
+            or request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")["base"]["ref"])
     return request("GET", f"/repos/{REPO}/compare/{base}...{sha}")
 
 
@@ -4544,6 +4631,9 @@ def check_recheck():
     """Check review may run, label large PR; kept code, waits, limits edit summary or add a note."""
     summaries, checks = summary_comments(), []
     pr = request("GET", f"/repos/{REPO}/pulls/{os.environ['FORK_PR']}")
+    if pr.get("merged"):
+        check_merged(pr, summaries)
+        return
     stop_builds(pr)
     if check_starts_review():
         checks = addon_comments()
@@ -6166,7 +6256,8 @@ def edited_lines(was, now):
 
 def last_change(prev):
     """Fetch reviewed commit, its merge base and current base; return its span and commit count."""
-    found = request("GET", f"/repos/{REPO}/compare/{os.environ['BASE_REF']}...{prev}?per_page=1")
+    target = os.environ.get("MERGED_ONTO") or os.environ["BASE_REF"]
+    found = request("GET", f"/repos/{REPO}/compare/{target}...{prev}?per_page=1")
     base = found["merge_base_commit"]["sha"]
     thin = ["--filter=blob:none"] if os.environ.get("ADDON_FOLDER") else []
     fetch("--depth=1", *thin, "origin", prev, base, os.environ["BASE_SHA"])
@@ -7522,7 +7613,10 @@ def skip_kept_code(comments=None):
 
 
 def cmd_kept():
-    """Move the summary to a head with nothing new to review, its own commits counted again."""
+    """Move the summary to a head with nothing new to review, noted as read after a merge."""
+    if os.environ.get("MERGED_ONTO"):
+        note_read(summary_comments(), os.environ["HEAD_SHA"])
+        return
     refresh_kept_code(reviewed_sha(), own_mark(load_facts()))
 
 

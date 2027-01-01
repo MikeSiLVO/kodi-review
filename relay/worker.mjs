@@ -31,6 +31,8 @@ const STANDS = /^<!-- kodi-review stands -->/;
 const SUMMARY = /^<!-- kodi-review sha=(\S*)/;
 const CHECK_COMMENT = /^<!-- kodi-review (?:format sha=|skin |addon )/;
 const FINISHED_SUMMARY = /^<!-- kodi-review sha=(\S*) -->\n### /;
+const AFTER_MERGE =
+  /^<!-- kodi-review sha=\S+ -->\n### (?:Found after the merge · (.+)|Review done\n)/;
 const MASTERS = /<!-- kodi-review masters=([\d,]+) -->$/;
 const LAYOUT = /<!-- kodi-review layout=(\d+) -->/;
 const TIER_NEEDS = /^- \*\*Tier:\*\* .*\n((?: {2}- .*\n)*)/m;
@@ -687,7 +689,7 @@ function buildsRows(payload, repo, db, sha, fresh) {
     builds_url: state === "pending" ? null : url ?? null })];
 }
 
-/** Track summary, masters, layout, tier day, limit, builds; end wait, closes; set backports due. */
+/** Track summary, masters, layout, tier, limit, builds, merge; end wait, closes; backports due. */
 async function trackSummary(payload, repo, db, sha) {
   const { comment, issue } = payload;
   const { number } = issue;
@@ -702,7 +704,10 @@ async function trackSummary(payload, repo, db, sha) {
       .bind(repo, number, Number(master)))] : [];
   const due = LIMIT_BOX.exec(comment.body)?.[1];
   const held = due && due !== LIMIT_BOX.exec(from)?.[1] ? holdUntil(db, repo, issue, due) : [];
-  const facts = [...masters, ...layoutRows(payload, repo, db),
+  const late = AFTER_MERGE.exec(comment.body);
+  const found = late ? [db.prepare("UPDATE merges SET found = ? WHERE repo = ? AND pr = ?")
+    .bind(late[1] ?? "nothing", repo, number)] : [];
+  const facts = [...masters, ...found, ...layoutRows(payload, repo, db),
     ...tierRows(payload, repo, db), ...buildsRows(payload, repo, db, sha, created || moved),
     ...held, ...UNASKED.test(comment.body) && !UNASKED.test(from)
       ? [dropPushWait(db, repo, number)] : []];
@@ -791,6 +796,15 @@ async function trackVerdict(payload, repo, db) {
   return meta.changes > 0;
 }
 
+/** Return the statements that end a merged PR's wait, storing the merge if a push's review waits. */
+function mergeRows(db, repo, { number, merged_at: at, user, merged_by: merger }) {
+  return [db.prepare("INSERT OR IGNORE INTO merges (repo, pr, at, head, author, merger) "
+    + "SELECT repo, pr, ?, head, ?, ? FROM waiting "
+    + "WHERE repo = ? AND pr = ? AND latest IS NOT NULL")
+    .bind(at, user?.login ?? "ghost", merger?.login ?? null, repo, number),
+  db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)];
+}
+
 /** Track push, draft, close, reopen: drop outdated data, store the state, set backports due. */
 async function trackThread(event, payload, repo, db) {
   if (event === "pull_request" && payload.action === "converted_to_draft") {
@@ -807,8 +821,7 @@ async function trackThread(event, payload, repo, db) {
   await db.batch([
     setThread(db, repo, number,
       { closed, builds_sha: null, builds_url: null, commits_sha: null }),
-    ...payload.pull_request?.merged
-      ? [db.prepare("DELETE FROM waiting WHERE repo = ? AND pr = ?").bind(repo, number)] : [],
+    ...payload.pull_request?.merged ? mergeRows(db, repo, payload.pull_request) : [],
     db.prepare("DELETE FROM closes WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("DELETE FROM replies WHERE repo = ? AND pr = ?").bind(repo, number),
     db.prepare("DELETE FROM backports WHERE repo = ? AND pr = ?").bind(repo, number),
@@ -894,6 +907,23 @@ export async function resumeWaiting(db, send, now = Date.now(), underWay = async
   } else {
     console.log(`${row.repo}#${row.pr}: waiting review not started, ${reply.status}`);
   }
+}
+
+/** Start the review of the oldest merge whose last push none has read; add-on repos get none. */
+export async function mergedReviews(db, send, addonRepos = []) {
+  const row = await db.prepare("SELECT repo, pr FROM merges WHERE started = 0 ORDER BY at LIMIT 1")
+    .first();
+  if (!row) return;
+  if (!addonRepos.includes(row.repo)) {
+    const reply = await send({ pr: String(row.pr), repo: row.repo, comment: "", mode: "review",
+      source: "push" });
+    if (!reply.ok) {
+      console.log(`${row.repo}#${row.pr}: review after the merge not started, ${reply.status}`);
+      return;
+    }
+  }
+  await db.prepare("UPDATE merges SET started = 1 WHERE repo = ? AND pr = ?")
+    .bind(row.repo, row.pr).run();
 }
 
 /** Start the check of each PR's due silently closed findings, unless a review of it waits. */
@@ -1204,6 +1234,7 @@ export default {
       if (env.DB) {
         const run = (inputs) => dispatch(env, "review.yml", inputs);
         await resumeWaiting(env.DB, run, Date.now(), () => reviewsRunning(env));
+        await mergedReviews(env.DB, run, (env.ADDON_REPOS || "").split(/\s+/));
         await finishedBuilds(env.DB,
           (query, variables) => queryGitHub(query, variables, env.DISPATCH_TOKEN), run);
         await changedMasters(env.DB, run);

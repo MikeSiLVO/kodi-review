@@ -2200,6 +2200,126 @@ class QueuedReviewTests(unittest.TestCase):
             self.assertEqual((method, path), ("PATCH", "/repos/xbmc/xbmc/issues/comments/5"))
 
 
+class MergedTests(unittest.TestCase):
+    """Reading the last push of a pull request merged before the bot got to it."""
+
+    HEAD, OLD = "b" * 40, "a" * 40
+    PENDING = review.pending_layout(review.with_waiting(
+        f"<!-- kodi-review sha={OLD} -->\n### Merge after small fixes · 1 problem (Minor)\nA typo."
+        "\n\n**Next:** The author fixes it.\n\n---\n\n**Where it stands**\n- **Tier:** B\n",
+        review.wait_text("2026-12-25T02:01:24Z")))
+    PR = {"merged": True, "merge_commit_sha": "c" * 40, "head": {"sha": HEAD}}
+
+    def finding(self, severity, line=2):
+        """Return a leak finding in a.cpp, in the diff unless told otherwise."""
+        return {"path": "a.cpp", "line": line, "severity": severity, "title": f"{severity} leak",
+                "problem": "It leaks.", "fix": "Free it."}
+
+    def post(self, result):
+        """Post a merged PR's result, keep if summaries were hidden; return the calls that write."""
+        files = [{"filename": "a.cpp", "patch": "@@ -1,2 +1,3 @@\n x\n+y\n z"}]
+        said = [{"id": 5, "node_id": "N5", "created_at": "", "body": self.PENDING}]
+        with mock.patch.object(review, "summary_comments", return_value=said), \
+                mock.patch.object(review, "changed_files", return_value=files), \
+                mock.patch.object(review, "hide_summaries") as hide, \
+                mock.patch.object(review, "request", return_value={}) as request, \
+                mock.patch.dict(os.environ, {"HEAD_SHA": self.HEAD, "FORK_PR": "7",
+                                             "MERGED_ONTO": "d" * 40,
+                                             "RESULT": json.dumps(result)}):
+            review.cmd_post()
+        self.hidden = hide.called
+        return [c.args for c in request.call_args_list if c.args[0] != "GET"]
+
+    def test_a_clean_or_minor_last_push_only_edits_the_pending_summary(self):
+        """No new comment goes up; the summary says it was read, its review still folded."""
+        for findings in ([], [self.finding("Minor")]):
+            (method, path, sent), = self.post(dict(RESULT, findings=findings))
+            self.assertEqual((method, path),
+                             ("PATCH", f"/repos/{review.REPO}/issues/comments/5"))
+            opening = (f"<!-- kodi-review sha={self.HEAD} -->\n### Review done\nI read the last "
+                       f"push (`{'b' * 12}`) and found nothing that needs a follow-up.\n\n"
+                       "<details><summary>Last review")
+            self.assertTrue(sent["body"].startswith(opening), sent["body"])
+            self.assertIn("- **Tier:** B", sent["body"])
+
+    def test_a_summary_with_nothing_open_stops_promising_a_review(self):
+        """Its line on reviewing the new code before the merge goes, the text around it stays."""
+        box = review.WAITING_LEAD + review.wait_text("2026-12-25T02:01:24Z")
+        said = (f"<!-- kodi-review sha={self.OLD} -->\n### {review.UNREAD_VERDICT}{box}\n\n"
+                f"{review.SINCE_SUMMARY}\n\n**Next:** {review.UNREAD_NEXT}\n\n---\n\nTier B")
+        with mock.patch.object(review, "request") as request:
+            review.note_read([{"id": 5, "created_at": "", "body": said}], self.HEAD)
+        body = request.call_args.args[2]["body"]
+        self.assertTrue(body.endswith(f"{review.MERGED_CLEAN.format('b' * 12)}\n\n"
+                                      f"{review.SINCE_SUMMARY}\n\n---\n\nTier B"), body)
+
+    def test_a_problem_in_the_last_push_is_posted_on_its_line_and_listed(self):
+        """Serious and Moderate ones go up with one comment, one off the diff in it, Minor left."""
+        found = [self.finding("Moderate"), self.finding("Serious", 90), self.finding("Minor")]
+        reviewed, comment = self.post(dict(RESULT, findings=found))
+        self.assertEqual([c["line"] for c in reviewed[2]["comments"]], [2])
+        body = comment[2]["body"]
+        self.assertIn("\n### Found after the merge · 2 problems (1 Serious, 1 Moderate)\n", body)
+        self.assertIn("- **Moderate:** Moderate leak\n- **Serious:** Serious leak\n", body)
+        self.assertIn("`a.cpp:90`\n**Serious: Serious leak**", body)
+        self.assertNotIn("Minor", body)
+        self.assertIn(review.MERGED_ANSWER, body)
+        self.assertTrue(self.hidden)
+
+    def test_an_unfinished_or_leaking_review_posts_nothing(self):
+        """A queued or withheld review leaves no note, and one holding a credential exits."""
+        for result in (dict(RESULT, queued=True), dict(RESULT, withheld=True)):
+            self.assertEqual(self.post(result), [])
+        leak = dict(self.finding("Serious"), problem="It logs ghp_" + "a" * 36)
+        with self.assertRaises(SystemExit):
+            self.post(dict(RESULT, findings=[leak]))
+
+    def check(self, summaries, wait="", unchanged=False):
+        """Run the push check on the merged pull request; return whether it runs, and the edits."""
+        def answer(_method, path, _body=None, **_):
+            return {"parents": [{"sha": "d" * 40}]} if "/commits/" in path else self.PR
+
+        with mock.patch.object(review, "REPO", "xbmc/xbmc"), \
+                mock.patch.object(review, "summary_comments", return_value=summaries), \
+                mock.patch.object(review, "code_unchanged", return_value=unchanged), \
+                mock.patch.object(review, "change_refusal", return_value=""), \
+                mock.patch.object(review, "stop_builds") as builds, \
+                mock.patch.object(review, "write_output") as output, \
+                mock.patch.object(review, "request", side_effect=answer) as request, \
+                mock.patch.dict(os.environ, {"SOURCE": "push", "MODE": "review", "FORK_PR": "7",
+                                             "WAIT": wait}):
+            try:
+                review.cmd_trigger()
+            except SystemExit as stop:
+                self.assertEqual(stop.code, review.SKIP_EXIT)
+            else:
+                self.assertEqual(os.environ["MERGED_ONTO"], "d" * 40)
+        builds.assert_not_called()
+        return output.called, [c.args for c in request.call_args_list if c.args[0] == "PATCH"]
+
+    def test_only_unread_code_of_a_merged_pull_request_is_reviewed(self):
+        """A read head, kept code or a wait of the push before the merge starts no review."""
+        said = [{"id": 5, "created_at": "", "body": self.PENDING}]
+        read = [{"id": 5, "created_at": "", "body": self.PENDING.replace(self.OLD, self.HEAD)}]
+        self.assertEqual(self.check(said), (True, []))
+        self.assertEqual(self.check([]), (True, []))
+        self.assertEqual(self.check(read), (False, []))
+        self.assertEqual(self.check(said, wait="2026-12-25T02:01:24Z"), (False, []))
+        runs, edits = self.check(said, unchanged=True)
+        self.assertFalse(runs)
+        self.assertIn(review.MERGED_CLEAN.format("b" * 12), edits[0][2]["body"])
+
+    def test_a_merged_pull_request_is_compared_with_its_base_before_the_merge(self):
+        """The base branch's last commit before the merge stands in for the branch."""
+        review.compared.cache_clear()
+        self.addCleanup(review.compared.cache_clear)
+        with mock.patch.object(review, "request", return_value={}) as request, \
+                mock.patch.dict(os.environ, {"MERGED_ONTO": "d" * 40}):
+            review.compared(self.OLD)
+        request.assert_called_once_with(
+            "GET", f"/repos/{review.REPO}/compare/{'d' * 40}...{self.OLD}")
+
+
 class ErroredReviewPostTests(unittest.TestCase):
     """A review post that errors, though GitHub may still have created the review."""
 

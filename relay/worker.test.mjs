@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import worker, { actionsClaims, changedMasters, closedFeedback, closedFindings, finishedBuilds,
-  followUp, heldReplies, newReactions, pollSince, resumeWaiting, routed, sweepDue, tierDay, track, trigger,
-  verify } from "./worker.mjs";
+  followUp, heldReplies, mergedReviews, newReactions, pollSince, resumeWaiting, routed, sweepDue,
+  tierDay, track, trigger, verify } from "./worker.mjs";
 
 const REPOS = ["xbmc/xbmc", "MikeSiLVO/xbmc"];
 const ENV = { WEBHOOK_SECRET: "s3cret", DISPATCH_TOKEN: "t", BOT_REPO: "MikeSiLVO/kodi-review",
@@ -1004,7 +1004,8 @@ test("a limit note stores its pull request until the review is due, and starts i
     const run = { pr: "8", repo: "xbmc/xbmc", comment: "", mode: "review", source: "push" };
     assert.deepEqual(sent, [run, run]);
     const merged = { action: "closed", repository: { full_name: "xbmc/xbmc" },
-      pull_request: { number: 8, state: "closed", merged: true } };
+      pull_request: { number: 8, state: "closed", merged: true,
+        merged_at: "2026-12-04T19:00:00Z" } };
     await track("pull_request", merged, REPOS, db);
     assert.equal(db.sqlite.prepare("SELECT count(*) AS n FROM waiting").get().n, 0);
   });
@@ -1405,7 +1406,9 @@ function thread(db, clock) {
     const event = { action: action === "merged" ? "closed" : action,
       repository: { full_name: "xbmc/xbmc" }, pull_request: { number: 8,
         state: action === "reopened" ? "open" : "closed", merged: action === "merged",
-        user: { type: "User" }, head: { sha: head.repeat(40) } } };
+        merged_at: action === "merged" ? `2026-12-24T${time}:00Z` : null,
+        merged_by: { login: "lead" }, user: { type: "User", login: "dev" },
+        head: { sha: head.repeat(40) } } };
     await track("pull_request", event, REPOS, db);
     const runs = await followUp("pull_request", event, REPOS, lookup({ [path]: said }), [], [],
       REPOS, db);
@@ -2120,13 +2123,51 @@ test("replies whose run was not started stay for the next minute", async (t) => 
   assert.deepEqual(sent, [run, run]);
 });
 
+test("a merge with a push's review waiting is stored, reviewed once and gets what was found",
+  async (t) => {
+    const { db, push, clock, waits } = settling(t, "08:00");
+    const act = thread(db, clock);
+    const row = () => ({ ...db.sqlite.prepare("SELECT * FROM merges").get() });
+    const sent = [];
+    let ok = false;
+    const start = (addonRepos) => mergedReviews(db,
+      async (inputs) => { sent.push(inputs); return { ok, status: 500 }; }, addonRepos);
+    await act("08:05", "merged");
+    await start();
+    assert.deepEqual([row(), sent], [{}, []], "every push was read");
+    await push("b");
+    await act("08:10", "closed", "b");
+    assert.deepEqual(row(), {}, "closed unmerged");
+    await act("08:20", "merged", "b");
+    const stored = { repo: "xbmc/xbmc", pr: 8, at: "2026-12-24T08:20:00Z", head: "b".repeat(40),
+      author: "dev", merger: "lead", started: 0, found: null };
+    assert.deepEqual([row(), waits()], [stored, []]);
+    await start();
+    assert.equal(row().started, 0, "a start that failed is tried again");
+    ok = true;
+    await start();
+    await start();
+    assert.deepEqual(sent, [pushRun("review"), pushRun("review")]);
+    const said = (heading) => track("issue_comment", botNote(
+      `<!-- kodi-review sha=${"b".repeat(40)} -->\n### ${heading}\nThis was merged.`), REPOS, db);
+    for (const [heading, found] of [["Found after the merge · 1 problem (Moderate)",
+      "1 problem (Moderate)"], ["Review done", "nothing"]]) {
+      await said(heading);
+      assert.equal(row().found, found);
+    }
+    db.sqlite.exec("UPDATE merges SET repo = 'xbmc/repo-scripts', started = 0");
+    await start(["xbmc/repo-scripts"]);
+    assert.deepEqual([sent.length, row().started], [2, 1], "add-on repos are only recorded");
+  });
+
 test("closing a pull request drops the replies held for it", async () => {
   const db = store();
   const sent = [];
   await sendReply(db, 12, "dev");
   await sendReply(db, 13, "dev", 9);
   await track("pull_request", { action: "closed", repository: { full_name: "xbmc/xbmc" },
-    pull_request: { number: 8, state: "closed", merged: true } }, REPOS, db);
+    pull_request: { number: 8, state: "closed", merged: true,
+      merged_at: "2026-12-24T08:00:00Z" } }, REPOS, db);
   await heldReplies(db, async ({ pr }) => { sent.push(pr); return { ok: true }; },
     Date.now() + 60000);
   assert.deepEqual(sent, ["9"]);

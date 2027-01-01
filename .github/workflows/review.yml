@@ -102,6 +102,7 @@ jobs:
       reaction: ${{ steps.mark.outputs.path }}
       eyes: ${{ steps.asked.outputs.eyes }}
       comment: ${{ steps.asked.outputs.comment }}
+      merged: ${{ steps.asked.outputs.merged }}
       explain: ${{ steps.refresh.outputs.explain }}
       unnamed: ${{ steps.refresh.outputs.unnamed }}
     steps:
@@ -499,6 +500,7 @@ jobs:
       ${{ !cancelled() && github.repository_owner == 'MikeSiLVO' && inputs.sha == ''
       && (inputs.mode == '' || inputs.mode == 'review')
       && contains(fromJSON('["xbmc/xbmc", "MikeSiLVO/xbmc"]'), inputs.repo)
+      && needs.trigger.outputs.merged == ''
       && (inputs.comment == '' && inputs.source != 'push' || needs.trigger.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -662,6 +664,7 @@ jobs:
       queued: ${{ steps.finished.outputs.queued }}
       head_sha: ${{ steps.refs.outputs.head_sha }}
       folder: ${{ steps.refs.outputs.folder }}
+      merged_onto: ${{ steps.refs.outputs.merged_onto }}
       parts: ${{ steps.prep.outputs.parts }}
       model: ${{ env.MODEL }}
       effort: ${{ steps.prep.outputs.effort || env.EFFORT }}
@@ -681,19 +684,22 @@ jobs:
             || { echo "Not an allowed repo: $UPSTREAM"; exit 1; }
           meta=$(gh api "repos/$UPSTREAM/pulls/$UPSTREAM_PR")
           base_ref=$(jq -r .base.ref <<<"$meta")
-          since=$base_ref
+          merge=$(jq -r 'if .merged then .merge_commit_sha else "" end' <<<"$meta")
+          onto=
+          # a merged head is in its base branch now; compare with that branch as it was at merge
+          if [ -n "$merge" ]; then
+            onto=$(gh api "repos/$UPSTREAM/commits/$merge" --jq '.parents[0].sha')
+          fi
+          since=${onto:-$base_ref}
           if [ -n "$REPLAY_SHA" ]; then
             [[ "$REPLAY_SHA" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Not a commit: $REPLAY_SHA"; exit 1; }
             head_sha=$(gh api "repos/$UPSTREAM/commits/$REPLAY_SHA" --jq .sha)
-            merge=$(jq -r 'if .merged then .merge_commit_sha else "" end' <<<"$meta")
-            # a merged head is in its base branch now; compare with that branch as it was at merge
-            if [ -n "$merge" ]; then
-              since=$(gh api "repos/$UPSTREAM/commits/$merge" --jq '.parents[0].sha')
-            fi
           else
-            [[ "$(jq -r .state <<<"$meta")" == open ]] \
+            [[ "$(jq -r .state <<<"$meta")" == open || -n "$onto" && "$MODE$SOURCE" == reviewpush ]] \
               || { echo "PR $UPSTREAM_PR is not open; nothing to review."; exit 1; }
             head_sha=$(jq -r .head.sha <<<"$meta")
+            echo "merged_onto=$onto" >> "$GITHUB_OUTPUT"
+            echo "MERGED_ONTO=$onto" >> "$GITHUB_ENV"
           fi
           compared=$(gh api "repos/$UPSTREAM/compare/$since...$head_sha" \
             --jq '"\(.merge_base_commit.sha) \(.behind_by)"')
@@ -1097,6 +1103,7 @@ jobs:
         if: >-
           always() && steps.prep.outcome == 'success' && env.MODE != 'answer'
           && env.MODE != 'closed' && steps.refs.outputs.folder == '' && steps.prep.outputs.skip == ''
+          && steps.refs.outputs.merged_onto == ''
         env:
           HEAD_SHA: ${{ steps.refs.outputs.head_sha }}
           BASE_SHA: ${{ steps.refs.outputs.base_sha }}
@@ -1215,6 +1222,7 @@ jobs:
       settled: ${{ steps.post.outputs.settled }}
     env:
       HEAD_SHA: ${{ needs.review.outputs.head_sha }}
+      MERGED_ONTO: ${{ needs.review.outputs.merged_onto }}
       EFFORT: ${{ needs.review.outputs.effort }}
     steps:
       - name: Check out the review bot
@@ -1292,6 +1300,10 @@ jobs:
         run: |
           case "$SKIP" in
             kept) python3 bot/review.py kept; exit 0 ;;
+          esac
+          # the other notes speak of the next push
+          if [ -n "$MERGED_ONTO" ] && [ -n "$SKIP" ]; then exit 0; fi
+          case "$SKIP" in
             held) python3 bot/review.py held; exit 0 ;;
             unchanged) python3 bot/review.py settle-closed; exit 0 ;;
             copied:*) python3 bot/review.py copied "${SKIP#copied:}"; exit 0 ;;
@@ -1315,7 +1327,8 @@ jobs:
             review)
               RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py post
               # picks up labels set during the review; the relay refreshes only PRs already reviewed
-              python3 bot/review.py refresh || echo "Could not refresh the summary." ;;
+              [ -n "$MERGED_ONTO" ] || python3 bot/review.py refresh \
+                || echo "Could not refresh the summary." ;;
             *) RESULT=$(cat .kodi-review-run/result.json) python3 bot/review.py post ;;
           esac
 
