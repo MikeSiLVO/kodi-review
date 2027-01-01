@@ -523,6 +523,8 @@ POLICY_QUERY = """query($owner: String!, $name: String!, $opened: GitTimestamp!,
 FIXED_NOTE = "**Fixed in `{}`.**\n\n"
 WITHDRAWN_NOTE = "**Withdrawn:** {}\n\n"
 ACCEPTED_NOTE = "**Accepted by {}:** {}\n\n"
+# ADDON_REREVIEW.md has the model start the reason with it
+HARD_TO_REACH = "This is hard to reach: "
 SETTLED = re.compile(r"^\*\*(Fixed in|Withdrawn:|Accepted by)[^\n]*\n\n"
                      r"(\*\*(?:Serious|Moderate|Minor)\b.*)", re.S)
 SETTLED_STATUS = {"Fixed in": "fixed", "Withdrawn:": "withdrawn", "Accepted by": "accepted"}
@@ -4217,11 +4219,12 @@ def cmd_settle_closed():
         edit_summary(summary, with_standing(summary["body"], standing_lines(standing)))
 
 
-def withdrawable(finding):
-    """Whether a review may withdraw the finding: a Serious one only if posted as on older code."""
+def withdrawable(finding, reason):
+    """Whether a review may withdraw it, Serious only on old code or hard to reach in an add-on."""
     text = finding.get("finding") or ""
     severity = PRIOR_SEVERITY.match(text)
-    return bool(severity) and (severity[1] != "Serious" or OLD_CODE.partition("{}")[0] in text)
+    return bool(severity) and (severity[1] != "Serious" or OLD_CODE.partition("{}")[0] in text
+                               or REPO in ADDON_REPOS and reason.startswith(HARD_TO_REACH))
 
 
 def withdrawn_findings(prior, result, listed, fixed):
@@ -4231,7 +4234,8 @@ def withdrawn_findings(prior, result, listed, fixed):
     for item in result.get("withdrawn") or []:
         tid = item.get("id")
         reason = unlinked(str(item.get("reason") or "").strip())
-        if tid in listed and tid not in fixed and withdrawable(findings.get(tid) or {}) and reason:
+        if (tid in listed and tid not in fixed and reason
+                and withdrawable(findings.get(tid) or {}, reason)):
             withdrawn[tid] = reason if reason.endswith(".") else reason + "."
     return withdrawn
 

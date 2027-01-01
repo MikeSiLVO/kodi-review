@@ -1,6 +1,6 @@
 
 <decide>
-Take each candidate through these steps in order. It leaves at the first exit whose proof you have: to `dropped` with the reason in backticks, to `set_aside`, or to `summary`, where it does not change `verdict` unless the `<scope>` section says so. One that has the proof for no exit is a finding. That it is rare, that an earlier review left it out, or that someone already raised it is no exit. Decide a candidate once, and come back to it only when code you read later contradicts the decision.
+Take each candidate through these steps in order. It leaves at the first exit whose proof you have: to `dropped` with the reason in backticks, to `set_aside`, or to `summary`, where it does not change `verdict` unless the `<scope>` section says so. One that has the proof for no exit is a finding. That it is rare, apart from step 5, that an earlier review left it out, or that someone already raised it is no exit. Decide a candidate once, and come back to it only when code you read later contradicts the decision.
 
 1. Is it already reported? Exit `covered`, naming by what:
    - a `prior.json` finding that names this input and wrong result, unless head has the problem again after a fix;
@@ -39,16 +39,21 @@ Take each candidate through these steps in order. It leaves at the first exit wh
 
    Never search code the change doesn't touch for the last three.
 
-5. Is it in scope? A breach of the Add-on rules and a serious problem are findings. In a review, the `<scope>` section says what happens to any other.
+5. Is it in scope? A breach of the Add-on rules and a serious problem that is not hard to reach are findings. In a review, the `<scope>` section says what happens to any other.
+
+   Hard to reach is a crash or hang that needs what a normal user never has or does, that loses and leaks nothing, and that neither crashes Kodi itself nor hangs it for good. A second sentence in `why`, or in `problem` in a full review, says what it needs and that it is not serious for that reason.
+   - It counts when it needs a single picture over 100 MB, a setting value that can't be right, such as an API key with a character the service never issues, or a file made on purpose to cause it. Anything else counts only when you can name, with numbers, what it needs.
+   - It never counts for video or music of any size (a 4K Blu-ray rip takes 50 to 100 GB, merged discs more), a network share, Wi-Fi, a USB hard drive, a Raspberry Pi, a library of thousands of items, a server that doesn't answer, a damaged file, or an empty setting or one with a space or line break pasted along. When unsure, it is `Serious`.
 
 For a new add-on, keep the twelve findings that matter most to its users. Each other one goes to `dropped` as `limit`, with its severity in `proof`.
 
 Severity:
 - `Serious`: a proven, reachable crash, hang, data loss or security hole. Maintainers don't merge with one open, so never inflate it.
 - `Moderate`: a breach of the Add-on rules that is none of these, and one of these when
+  - it is hard to reach, as step 5 says;
   - its proof rests on a fact that is marked `unverified` or says to word it as possible, and `kodi/` doesn't prove it;
   - it takes an outside event, such as the user stopping playback, between a check and the call it guards, and nothing between the two waits: no sleep, lock, thread, dialog, file work, JSON-RPC call or network request;
-  - only a damaged or specially made file the user opens can cause it, and it doesn't crash Kodi itself, lose data or hold up Kodi's exit for more than 10 seconds.
+  - only a damaged file the user opens can cause it, and it doesn't crash Kodi itself, lose data or hold up Kodi's exit for more than 10 seconds.
 
 An empty list is the right result for a sound add-on.
 </decide>

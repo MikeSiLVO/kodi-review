@@ -2994,6 +2994,18 @@ class PriorTests(unittest.TestCase):
         self.assertEqual(review.withdrawn_findings(prior, result, set(texts), []),
                          {"T1": "No longer promised."})
 
+    def test_an_addon_serious_finding_hard_to_reach_is_withdrawn(self):
+        """It takes an add-on repo and a reason that opens with the words for it."""
+        prior = [{"id": "T1", "finding": "**Serious: A key with a curly quote stops the add-on**"}]
+        reason = "This is hard to reach: it needs a key with a character the service never issues."
+        for repo, why, gone in (("xbmc/repo-scripts", reason, {"T1": reason}),
+                                ("xbmc/repo-scripts", "Nobody does this.", {}),
+                                ("xbmc/xbmc", reason, {})):
+            with self.subTest(repo=repo, why=why), mock.patch.object(review, "REPO", repo), \
+                    mock.patch.object(review, "ADDON_REPOS", {"xbmc/repo-scripts"}):
+                result = {"withdrawn": [{"id": "T1", "reason": why}]}
+                self.assertEqual(review.withdrawn_findings(prior, result, {"T1"}, []), gone)
+
     def test_a_message_finding_is_marked_and_read_back(self):
         """A finding about a commit message carries a mark its thread reads back as a flag."""
         finding = {"severity": "Minor", "title": "Subject names the wrong function",

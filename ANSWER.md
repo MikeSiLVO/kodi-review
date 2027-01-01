@@ -41,6 +41,7 @@ The text:
 On an add-on submission, which has an `addon.md`:
 - Kodi's source in `kodi/` stands in for `lib/`.
 - Intent never settles a `Serious` finding, or one about a crash, a hang at shutdown, data loss, a security hole or a breach of the Add-on rules. An exception to a rule that an asker with write access grants in words is a decision: set `accept`.
+- A `Serious` finding whose severity the comment disputes is withdrawn when it is hard to reach, as step 5 of the `<decide>` section says. `withdraw` then starts with "This is hard to reach: " and says what it needs.
 - For a `Moderate` or `Serious` finding, another input or place with the same cause that still goes wrong keeps it open.
 - A finding may come from a full review: don't withdraw one for being about code quality or `Minor`.
 - For a question about an error in `checks.md`, say what the code shows. When the code proves the error wrong, add that a comment that starts with `@kodi-review feedback`, in backticks, and gives the reason logs it so the check can be fixed: your answer changes neither the check nor the verdict.
