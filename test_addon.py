@@ -668,8 +668,10 @@ class PostTests(unittest.TestCase):
                                       f"{review.CHECK_FEEDBACK_FOOTER}</sub>"))
         self.assertFalse(cleared)
         cut = "Some places are left out; the [run's summary](https://g/a/b/actions/runs/{})"
-        self.assertEqual(addon.shown_result(cut.format(1) + "\n\n<sub>one</sub>"),
-                         addon.shown_result(cut.format(2) + "\n\n<sub>two</sub>"))
+        for older in ("\n\n<sub>one</sub>", f"\n\n{review.small_footer('one')}"):
+            self.assertEqual(addon.shown_result(cut.format(1) + older),
+                             addon.shown_result(f"{cut.format(2)}\n\n{review.small_footer('two')}"))
+            self.assertTrue(addon.shown_result(cut.format(1) + older).endswith("/runs/)"))
 
     def test_new_result_or_ask_posts_and_clears(self):
         """A changed push result or any ask posts and clears the last; with none, posts alone."""

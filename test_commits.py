@@ -37,10 +37,10 @@ class TextTests(unittest.TestCase):
         """A clean or unchecked check says which and ends on the commit it checked."""
         self.assertEqual(commits.commits_text(facts(), HEAD),
                          "**Commits check** · 2 commits\n\nNo problems.\n\n"
-                         "<sub>Checked up to aaaaaaaaaaaa.</sub>")
+                         "##\n\n> <sub>Checked up to aaaaaaaaaaaa.</sub>")
         self.assertEqual(commits.commits_text({"error": "x"}, HEAD),
                          "**Commits check** · not checked.\n\n"
-                         "<sub>Checked up to aaaaaaaaaaaa.</sub>")
+                         "##\n\n> <sub>Checked up to aaaaaaaaaaaa.</sub>")
 
     def test_findings(self):
         """Commit findings by severity, then formatting as in the format check, divided if both."""
@@ -49,7 +49,7 @@ class TextTests(unittest.TestCase):
                                         "- pr.commit-subject found\n\n---\n\n"
                                         "**Formatting:** format.head found\n\n"
                                         "<details><summary>clang-format changes</summary>"))
-        self.assertTrue(both.endswith("</details>\n\n<sub>Checked up to aaaaaaaaaaaa.<br>"
+        self.assertTrue(both.endswith("</details>\n\n##\n\n> <sub>Checked up to aaaaaaaaaaaa.<br>"
                                       f"{review.CHECK_FEEDBACK_FOOTER}</sub>"))
         self.assertNotIn("Also worth fixing", both)
         alone = commits.commits_text(facts("format.head", patch=PATCH), HEAD)
@@ -58,7 +58,7 @@ class TextTests(unittest.TestCase):
         self.assertNotIn("\n\n---\n\n", alone)
         mixed = commits.commits_text(facts("pr.commit-subject", "pr.merge-commit"), HEAD)
         self.assertIn("\n\n- pr.merge-commit found\n\nAlso worth fixing:\n"
-                      "- pr.commit-subject found\n\n<sub>", mixed)
+                      "- pr.commit-subject found\n\n##\n\n> <sub>", mixed)
         several = ("**2 commits are not clang-formatted on their own**; later commits fix them, "
                    "so fold each fix into its commit:\n\n- `commit {}`\n- `commit {}`\n\n")
         folded = commits.commits_text(facts("format.commit", "format.commit"), HEAD)

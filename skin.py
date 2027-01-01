@@ -23,7 +23,7 @@ from typing import Any
 
 from review import (AGAIN, CHECK_FEEDBACK_FOOTER, CREDENTIAL, PLACES_CUT, REPO, RUN_DIR, SKIN_ASK,
                     WITHHELD, asks_again, found_counts, hide_summaries, joined, paged, plural,
-                    pull_mark, request, skin_build, skin_comments, tell, unlinked)
+                    pull_mark, request, skin_build, skin_comments, small_footer, tell, unlinked)
 
 KODI_REPOS = ("xbmc/xbmc", "MikeSiLVO/xbmc")
 GUI_RELEASES = {"5.17": "omega", "5.18": "piers", "5.19": "q"}
@@ -963,8 +963,8 @@ def skin_text(facts):
     parts = [skin_part(skin, rules, room, facts.get("run", "")) for skin in facts["skins"]]
     versions = sorted({s["kdk"] for s in facts["skins"] if s["kdk"]})
     built = ", ".join(kdk_link(v) for v in versions) or "kdk unknown"
-    parts.append(f"<sub>{built} · checked {facts['checked']}."
-                 f"{feedback_line([r for s in facts['skins'] for r in s['rows']])}</sub>")
+    found = feedback_line([r for s in facts["skins"] for r in s["rows"]])
+    parts.append(small_footer(f"{built} · checked {facts['checked']}.{found}"))
     return "\n\n".join(parts)
 
 

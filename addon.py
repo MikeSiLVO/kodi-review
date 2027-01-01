@@ -20,9 +20,9 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import lookup
-from review import (CREDENTIAL, RELEASES, REPO, RUN_DIR, WITHHELD, addon_build, addon_comments,
-                    bot_row, clear_checks, diff_sections, joined, paged, plural, pull_comments,
-                    pull_mark, request, show_check, unlinked)
+from review import (CREDENTIAL, RELEASES, REPO, RUN_DIR, SMALL_FOOTER, WITHHELD, addon_build,
+                    addon_comments, bot_row, clear_checks, diff_sections, joined, paged, plural,
+                    pull_comments, pull_mark, request, show_check, unlinked)
 from skin import (ADDON_XML_LIMIT, INDEX_RETRY_PAUSES, REPORT_LIMIT, SEVERITY_WORDS, USER_AGENT,
                   OutOfScope, SkinError, check_public, check_sandbox, commits_checked, compared,
                   fetch_index, findings, git_tree, report_rows, rerun_edits, run_kdk, run_link,
@@ -76,7 +76,6 @@ VERSION_ORDER = ("import sys; from kdk.addoncheck.versions import parse; "
                  "print('' if a is None or b is None else int(a > b))")
 FACTS_FILE = Path(__file__).resolve().parent / "ADDON_FACTS.md"
 FULL_FACTS_FILE = FACTS_FILE.with_name("ADDON_FACTS_FULL.md")
-FOOTER = re.compile(r"\n\n<sub>[^\n]*</sub>\Z")
 PER_RUN = re.compile(r"(?<=/actions/runs/)\d+|(?<=/blob/)[0-9a-f]{40}(?=/)")
 
 
@@ -787,7 +786,7 @@ def cmd_render():
 
 def shown_result(text):
     """Return a check's text without the footer, run ids and linked commits, which runs change."""
-    return PER_RUN.sub("", FOOTER.sub("", text))
+    return PER_RUN.sub("", SMALL_FOOTER.sub("", text))
 
 
 def cmd_post():

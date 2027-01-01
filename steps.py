@@ -7,7 +7,7 @@ import urllib.parse
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from review import RELEASES, REPO, plural
+from review import RELEASES, REPO, plural, small_footer
 from skin import (COMMENT_LIMIT, FOLD_NOTES, NAME, SEVERITY_WORDS, code, feedback_line, fold,
                   kdk_link, nice, plain)
 
@@ -458,8 +458,8 @@ def footer(facts):
     addons = facts.get("addons", [])
     names = ", ".join(kdk_link(kdk) for kdk in sorted({a["kdk"] for a in addons if a["kdk"]}))
     rows = facts.get("pull", []) + [r for a in addons for r in a["rows"] + a.get("there", [])]
-    return (f"<sub>{names or 'no add-on checked'} · checked {facts.get('checked', '')}."
-            f"{feedback_line(rows)}</sub>")
+    return small_footer(f"{names or 'no add-on checked'} · checked {facts.get('checked', '')}."
+                        f"{feedback_line(rows)}")
 
 
 def composed(page):

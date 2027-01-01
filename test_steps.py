@@ -74,7 +74,7 @@ class StepTests(unittest.TestCase):
         text = steps.addon_text(facts([row("files.git", file=".gitignore", line=0)]))
         self.assertIn("### Add-on check: 1 error to fix\n", text)
         self.assertIn("**Next:** Fix the error below.\n\n**Delete the git files.** They don't "
-                      "belong.<br>`.gitignore` · `files.git`\n\n<sub>", text)
+                      "belong.<br>`.gitignore` · `files.git`\n\n##\n\n> <sub>", text)
 
     def test_next_line(self):
         """It names the squash and the warnings where there are any."""
@@ -120,7 +120,7 @@ class EntryTests(unittest.TestCase):
     def text(self, *rows):
         """Return the comment's part between the Next line and the footer."""
         text = steps.addon_text(facts(rows))
-        return text.split("below.\n\n", 1)[1].split("\n\n<sub>", 1)[0]
+        return text.split("below.\n\n", 1)[1].split("\n\n##\n\n> <sub>", 1)[0]
 
     def test_one_place(self):
         """A lone finding's message is a sentence, its names in code and its line linked."""
@@ -279,9 +279,10 @@ class FoldTests(unittest.TestCase):
                                         "warning</b> · worth a look</summary>\n\n- **print() used"))
         self.assertIn("<details><summary><b>1 hint</b> · optional</summary>", text)
         clean = steps.addon_text(facts())
-        self.assertEqual(clean.count("\n\n"), 2)
-        self.assertTrue(clean.endswith("<sub>[kdk 3.6.0+abc1234](https://github.com/MikeSiLVO/kdk/"
-                                       "commit/abc1234) · checked `aaaaaaaaaaaa`.</sub>"))
+        self.assertEqual(clean.count("\n\n"), 3)
+        self.assertTrue(clean.endswith("\n\n##\n\n> <sub>[kdk 3.6.0+abc1234](https://github.com/"
+                                       "MikeSiLVO/kdk/commit/abc1234) · checked "
+                                       "`aaaaaaaaaaaa`.</sub>"))
 
     def test_update(self):
         """An update counts new findings and folds the fixed, muted and older ones."""

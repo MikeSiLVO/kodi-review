@@ -45,7 +45,6 @@ FORMAT_MARKER = re.compile(r"<!-- kodi-review format sha=([0-9a-f]{40})"
 COMMIT_SHA = re.compile(r"\b(?:[0-9a-f]{40}|[0-9a-f]{12})\b")
 PATCH_PLACE = re.compile(r"^(?:index \S+|@@ [^@\n]* @@)", re.M)
 FORMAT_CHANGES = "would change"
-FORMAT_CHECKED = re.compile(r"<sub>Checked up to [0-9a-f]{12}\.</sub>$")
 COMMITS_TITLE = "Commits check"
 COMMITS_CLEAN = "No problems."
 FORMATTING_CHECK = "Formatting"
@@ -279,6 +278,7 @@ LAYOUT_MARK = re.compile(r"\n\n<!-- kodi-review layout=\d+ -->")
 REPLY_LINE = "Disagree or have a question? Reply under the finding."
 REPLY_HEADING = f"\n##### {REPLY_LINE}\n"
 THIN_LINE = "\n##\n"  # empty heading, GitHub underlines it thinly; --- comes out thick
+SMALL_FOOTER = re.compile(rf"\n(?:{THIN_LINE}\n> |\n)<sub>[^\n]*</sub>\Z")
 TIP_BOX = "> [!TIP]\n> "
 FOOTER_LINES = r"\n(?:> )?<sub>(?:[^\n]*<br>)?Reviewed up to "
 FOOTER_START = rf"{re.escape(REPLY_HEADING)}|{THIN_LINE}|{FOOTER_LINES}"
@@ -3889,13 +3889,18 @@ def tip_parts(tip):
     return [TIP_BOX + " ".join(text.split())]
 
 
+def small_footer(text, tip=None):
+    """Format a comment's footer: thin line, any tip, then the text small and gray."""
+    # GitHub grays only quoted text
+    return "\n\n".join([THIN_LINE.strip(), *tip_parts(tip), f"> <sub>{text}</sub>"])
+
+
 def footer_parts(reviewed, findings, loose, tip=None):
-    """Format where to reply while a finding is open, then the footer: line, tip, small lines."""
+    """Format a summary's footer, where to reply above it while a finding is open."""
     small = [NO_THREAD] if loose else []
     small += [FEEDBACK_LINE, reviewed] if findings else [reviewed]
-    # GitHub grays only quoted text
-    footer = [THIN_LINE.strip(), *tip_parts(tip), f"> <sub>{'<br>'.join(small)}</sub>"]
-    return [REPLY_HEADING.strip(), *footer] if findings else footer
+    footer = small_footer("<br>".join(small), tip)
+    return [REPLY_HEADING.strip(), footer] if findings else [footer]
 
 
 def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), withdrawn=0):
