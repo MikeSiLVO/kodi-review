@@ -274,12 +274,14 @@ LEFT_OUT_NOTE = re.compile(r"(?: |\n\n)The first (?:commit holds|\d+ commits hol
                            r"up to [^\n]*?, and (?:is|are)n't reviewed here\.")
 # a list item takes in every line up to the next blank one
 LIST_AT_END = re.compile(r"(?:^|\n) *(?:[-*+]|\d+[.)]) [^\n]*(?:\n[^\n]+)*$")
-LAYOUT = 3  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
+LAYOUT = 4  # raise when cmd_refresh can bring older summaries up to date; the relay's sweep runs it
 LAYOUT_MARK = re.compile(r"\n\n<!-- kodi-review layout=\d+ -->")
 REPLY_LINE = "Disagree or have a question? Reply under the finding."
 REPLY_HEADING = f"\n##### {REPLY_LINE}\n"
+THIN_LINE = "\n##\n"  # empty heading, GitHub underlines it thinly; --- comes out thick
+TIP_BOX = "> [!TIP]\n> "
 FOOTER_LINES = r"\n(?:> )?<sub>(?:[^\n]*<br>)?Reviewed up to "
-FOOTER_START = rf"{re.escape(REPLY_HEADING)}|{FOOTER_LINES}"
+FOOTER_START = rf"{re.escape(REPLY_HEADING)}|{THIN_LINE}|{FOOTER_LINES}"
 SUMMARY_FOOTER = re.compile(rf"{FOOTER_LINES}.*?</sub>", re.S)
 FOOTER_COMMIT = re.compile(r"(?<=>Reviewed up to )([0-9a-f]{12})(?:, same code in [0-9a-f]{12})?")
 ORIGINAL_STATE = re.compile(r"^(- \*\*Kodi 22 \(Piers\):\*\* .* Original (?:\[PR \d+\]\([^)\s]*\)"
@@ -3109,10 +3111,12 @@ def with_own_mark(body, mark):
 
 
 def with_layout(body):
-    """Return the summary with older fixed lines reworded, commits and layout mark up to date."""
+    """Return summary, old lines reworded, line above footer, commits and layout mark current."""
     for old, new in OLD_LINES.items():
         body = body.replace(old, new)
     body = with_footer_commit(OLD_OUTSIDE_FIX.sub("", body))
+    if THIN_LINE not in body:
+        body = SUMMARY_FOOTER.sub(lambda m: THIN_LINE + m[0], body, count=1)
     return SUMMARY_FOOTER.sub(lambda m: f"{m[0]}\n\n<!-- kodi-review layout={LAYOUT} -->",
                               LAYOUT_MARK.sub("", body), count=1)
 
@@ -3877,13 +3881,21 @@ def addon_aside_fold(aside):
                         ADDON_ASIDE_NOTE + "\n\n" + "\n".join(items))]
 
 
-def footer_parts(reviewed, findings, loose):
-    """Format the footer: where to reply while a finding is open, then the small lines quoted."""
+def tip_parts(tip):
+    """Format an add-on review's tip as a green box of one paragraph, or nothing without one."""
+    if not tip:
+        return []
+    text = f"**{tip['title'].rstrip('.')}.** {tip['why']}"
+    return [TIP_BOX + " ".join(text.split())]
+
+
+def footer_parts(reviewed, findings, loose, tip=None):
+    """Format where to reply while a finding is open, then the footer: line, tip, small lines."""
     small = [NO_THREAD] if loose else []
     small += [FEEDBACK_LINE, reviewed] if findings else [reviewed]
     # GitHub grays only quoted text
-    quote = f"> <sub>{'<br>'.join(small)}</sub>"
-    return [REPLY_HEADING.strip(), quote] if findings else [quote]
+    footer = [THIN_LINE.strip(), *tip_parts(tip), f"> <sub>{'<br>'.join(small)}</sub>"]
+    return [REPLY_HEADING.strip(), *footer] if findings else footer
 
 
 def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), withdrawn=0):
@@ -3904,7 +3916,8 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     if lines := earlier + status_lines(status, result):
         parts += ["---", "**Where it stands**\n" + "\n".join(f"- {line}" for line in lines)]
     model = "" if scope == MESSAGES_SCOPE else reviewer_model()
-    parts += footer_parts(f"Reviewed up to {head[:12]}{scope}{model}", counted["findings"], loose)
+    parts += footer_parts(f"Reviewed up to {head[:12]}{scope}{model}", counted["findings"], loose,
+                          result.get("tip"))
     parts += filter(None, (status.get("own"), masters_mark(status.get("backport"))))
     return with_closed("\n\n".join(parts), status.get("meanwhile"), CLOSED_MEANWHILE)
 

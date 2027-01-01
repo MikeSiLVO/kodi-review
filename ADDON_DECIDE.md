@@ -1,6 +1,6 @@
 
 <decide>
-Take each candidate through these steps in order. It leaves at the first exit whose proof you have: to `dropped` with the reason in backticks, to `set_aside`, or to `summary`, where it does not change `verdict` unless the `<scope>` section says so. One that has the proof for no exit is a finding. That it is rare, apart from step 5, that an earlier review left it out, or that someone already raised it is no exit. Decide a candidate once, and come back to it only when code you read later contradicts the decision.
+Take each candidate through these steps in order. It leaves at the first exit whose proof you have: to `dropped` with the reason in backticks, to `set_aside`, to `tip`, or to `summary`, where it does not change `verdict` unless the `<scope>` section says so. One that has the proof for no exit is a finding. That it is rare, apart from step 5, that an earlier review left it out, or that someone already raised it is no exit. Decide a candidate once, and come back to it only when code you read later contradicts the decision.
 
 1. Is it already reported? Exit `covered`, naming by what:
    - a `prior.json` finding that names this input and wrong result, unless head has the problem again after a fix;
@@ -35,11 +35,13 @@ Take each candidate through these steps in order. It leaves at the first exit wh
    - a user credential in the log is a finding all the same, in code the change doesn't touch too. `problem` says that the repo's copy has it as well. When the diff doesn't have the file, `path` and `line` are the version line in addon.xml, and `problem` names the real `file:line`;
    - a breach of the Add-on rules goes to `summary`, on each review: one sentence that names it as already in the repo's copy;
    - another problem that would be `Serious` goes to `set_aside`;
-   - anything else goes to `dropped` as `predates`, with where the copy has it.
+   - anything else, and the crash that step 5 sends to `tip` when it is new, goes to `dropped` as `predates`, with where the copy has it.
 
    Never search code the change doesn't touch for the last three.
 
 5. Is it in scope? A breach of the Add-on rules and a serious problem that is not hard to reach are findings. In a review, the `<scope>` section says what happens to any other.
+
+   One crash is no finding: text from a web service that holds a lone surrogate, passed to a Kodi call, whether that crashes Kodi or raises an exception, as a fact says. A review sends it to `tip`. A name read from a folder or an unpacked archive is never such text.
 
    Hard to reach is a crash or hang that needs what a normal user never has or does, that loses and leaks nothing, and that neither crashes Kodi itself nor hangs it for good. A second sentence in `why`, or in `problem` in a full review, says what it needs and that it is not serious for that reason.
    - It counts when it needs a single picture over 100 MB, a setting value that can't be right, such as an API key with a character the service never issues, or a file made on purpose to cause it. Anything else counts only when you can name, with numbers, what it needs.

@@ -11,7 +11,7 @@ class WorkflowTests(unittest.TestCase):
     """The review job's schema, model and effort, as the local run asks for them."""
 
     def test_schema_drops(self):
-        """Add-on schema matches the job's: same fields left out, same severities, reasons once."""
+        """Add-on schema matches the job's: same drops, tip and severities, reasons once."""
         text = (preflight.BOT / ".github" / "workflows" / "review.yml").read_text()
         deleted = re.search(r"del\((\.properties\.kodi22[^)]*)\)", text)
         assert deleted
@@ -29,6 +29,10 @@ class WorkflowTests(unittest.TestCase):
         assert dropped
         self.assertEqual(set(schema["required"]), set(json.loads(
             (preflight.BOT / "schema.json").read_text())["required"]) - set(json.loads(dropped[1])))
+        self.assertIn('--slurpfile tip "$BOT/tip.json"', text)
+        self.assertIn("| .properties.tip = $tip[0]\n", text)
+        self.assertEqual(set(schema["properties"]["tip"]["required"]), {"title", "why"})
+        self.assertNotIn("tip", schema["required"])
         self.assertNotIn("reason.enum +=", text)
         reasons = schema["properties"]["dropped"]["items"]["properties"]["reason"]["enum"]
         self.assertEqual(len(reasons), len(set(reasons)))

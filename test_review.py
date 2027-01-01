@@ -1358,7 +1358,7 @@ class FormatTests(unittest.TestCase):
                       review.summary_text(RESULT, posted, "f" * 40, [], ""))
         last = review.with_status_line(clean, review.CONFLICTS_LINE, re.compile("(?!)"),
                                        "**Conflicts:** yes")
-        self.assertIn("Piers has the same bug.\n- **Conflicts:** yes\n\n> <sub>", last)
+        self.assertIn("Piers has the same bug.\n- **Conflicts:** yes\n\n##\n\n> <sub>", last)
 
     def test_push_check_skips_a_checked_head(self):
         """A push's commits check skips a closed or draft PR, or a checked pull unless forced."""
@@ -1872,8 +1872,25 @@ class KnowledgeTests(unittest.TestCase):
                 text = review.summary_text(result, {}, "f" * 40, loose, "")
             extra = f"{review.NO_THREAD}<br>" if loose else ""
             self.assertTrue(text.endswith(
-                f"\n\n##### {review.REPLY_LINE}\n\n> <sub>{extra}{review.FEEDBACK_LINE}<br>"
+                f"\n\n##### {review.REPLY_LINE}\n\n##\n\n> <sub>{extra}{review.FEEDBACK_LINE}<br>"
                 "Reviewed up to ffffffffffff</sub>"), (repo, loose))
+
+    def test_a_tip_opens_the_footer(self):
+        """Tip is one green paragraph between line and small lines; later status goes above both."""
+        result = {k: v for k, v in RESULT.items() if not k.startswith("kodi22")}
+        tip = {"title": "Half an emoji can crash Kodi.", "why": "Clean it:\n\n`a.encode()`."}
+        plain = review.summary_text(result, {}, "f" * 40, [], "")
+        text = review.unlinked(review.summary_text(dict(result, tip=tip), {}, "f" * 40, [], ""))
+        footer = "\n\n> <sub>Reviewed up to ffffffffffff</sub>"
+        box = "\n\n> [!TIP]\n> **Half an emoji can crash Kodi.** Clean it: `a.encode()`."
+        self.assertTrue(plain.endswith(f"A team member merges it.\n\n##{footer}"))
+        self.assertEqual(text, plain.replace(footer, box + footer))
+        approved = review.refreshed_reviews(text, [{"login": "a", "state": "APPROVED",
+                                                    "team": True}])
+        self.assertIn(f"\n- **Reviews:** approved by a\n\n##{box}{footer}", approved)
+        self.assertEqual(review.refreshed_reviews(approved, []), text)
+        self.assertEqual(review.with_layout(review.with_layout(text)), review.with_layout(text))
+        self.assertEqual(review.with_layout(text).count("\n##\n"), 1)
 
     def test_earlier_findings_line(self):
         """Earlier findings open Where it stands, stay out of the footer and survive a refresh."""
@@ -1881,12 +1898,12 @@ class KnowledgeTests(unittest.TestCase):
         text = review.summary_text(result, {}, "f" * 40, [], "", fixed=2, withdrawn=1,
                                    still_open=[{"severity": "Minor"}])
         line = "- **Earlier findings:** 2 fixed, 1 withdrawn, 1 still open\n"
-        self.assertIn(f"\n\n---\n\n**Where it stands**\n{line}{review.REPLY_HEADING}\n> <sub>",
-                      text)
+        self.assertIn(f"\n\n---\n\n**Where it stands**\n{line}{review.REPLY_HEADING}\n##\n\n> "
+                      "<sub>", text)
         approved = review.refreshed_reviews(text, [{"login": "a", "state": "APPROVED",
                                                     "team": True}])
         self.assertIn(f"**Where it stands**\n{line}- **Reviews:** approved by a\n"
-                      f"{review.REPLY_HEADING}\n> <sub>", approved)
+                      f"{review.REPLY_HEADING}\n##\n\n> <sub>", approved)
         self.assertEqual(review.refreshed_reviews(approved, []), text)
         self.assertNotIn("Earlier findings", review.summary_text(result, {}, "f" * 40, [], ""))
 
@@ -2018,11 +2035,12 @@ class KnowledgeTests(unittest.TestCase):
         text = review.summary_text(result, {}, "f" * 40, [], "")
         self.assertNotIn("Where it stands", text)
         self.assertNotIn("---", text)
-        self.assertIn(f"**Next:** A team member merges it.\n{review.REPLY_HEADING}\n> <sub>", text)
+        self.assertIn(f"**Next:** A team member merges it.\n{review.REPLY_HEADING}\n##\n\n> <sub>",
+                      text)
         approved = review.refreshed_reviews(text, [{"login": "a", "state": "APPROVED",
                                                     "team": True}])
         self.assertIn("merges it.\n\n---\n\n**Where it stands**\n- **Reviews:** approved by a\n"
-                      f"{review.REPLY_HEADING}\n> <sub>", approved)
+                      f"{review.REPLY_HEADING}\n##\n\n> <sub>", approved)
         self.assertEqual(review.refreshed_reviews(approved, []), text)
 
     def test_tests_listing(self):
@@ -7660,14 +7678,16 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual(review.with_layout(old), review.with_layout(new), before)
 
     def test_the_layout_mark_follows_the_footer_once(self):
-        """The mark replaces an older one, ahead of the other marks; a note gets none."""
+        """The mark replaces an older one, ahead of the others; a line comes above the footer."""
         marks = "\n\n<!-- kodi-review carried=3 own=2 -->\n\n<!-- kodi-review masters=7 -->"
         mark = f"\n\n<!-- kodi-review layout={review.LAYOUT} -->"
         for footer in FOOTERS:
             old = f"### Ready to merge\nNo problems found.\n{footer}"
-            self.assertEqual(review.with_layout(old + marks), old + mark + marks)
+            new = old.replace("<sub>", "##\n\n<sub>").replace("> ##\n\n", "##\n\n> ") + mark + marks
+            self.assertEqual(review.with_layout(old + marks), new)
+            self.assertEqual(review.with_layout(new), new)
             self.assertEqual(review.with_layout(f"{old}\n\n<!-- kodi-review layout=0 -->{marks}"),
-                             old + mark + marks)
+                             new)
         self.assertEqual(review.with_layout(review.WITHHELD), review.WITHHELD)
 
     def test_met_rules_drop_the_line_wait_and_applied_suggestions(self):
@@ -8051,7 +8071,8 @@ class RefreshTests(unittest.TestCase):
                 review.cmd_refresh()
             patches = [c.args[2]["body"] for c in request.call_args_list if c.args[0] == "PATCH"]
             self.assertEqual(len(patches), edits)
-        self.assertIn(f"- **Next:** Merge it.\n- {review.DESCRIPTION_TEXT}\n\n<sub>", patches[0])
+        self.assertIn(f"- **Next:** Merge it.\n- {review.DESCRIPTION_TEXT}\n\n##\n\n<sub>",
+                      patches[0])
 
     def test_finished_builds_clear_their_wait_or_name_the_failure(self):
         """Builds that pass drop the wait; failing ones add it and link the job."""

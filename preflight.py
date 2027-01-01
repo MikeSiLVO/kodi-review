@@ -74,6 +74,7 @@ def addon_schema():
     for part, names in ((finding, ADDON_FINDING_DROPS), (aside, ADDON_ASIDE_DROPS)):
         for name in names:
             part.pop(name, None)
+    fields["tip"] = json.loads((BOT / "tip.json").read_text())
     return schema
 
 
