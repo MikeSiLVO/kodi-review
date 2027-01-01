@@ -142,6 +142,25 @@ class LogTests(unittest.TestCase):
         self.assertEqual(builds.log_cause(follow + missing_project, FILES)[:2], (
             "build error: `MSB1009: Project file does not exist.`", True))
 
+    def test_projects_that_block_each_others_cmake(self):
+        """A lost write to generate.stamp is no fault of the code; any error that says why wins."""
+        root = r"C:\jenkws\workspace\WIN-ARM64-pipeline\kodi-build.arm64"
+        clash = ('CUSTOMBUILD : CMake error : Cannot restore timestamp "C:/jenkws/workspace/'
+                 'WIN-ARM64-pipeline/kodi-build.arm64/CMakeFiles/generate.stamp": Access is denied.'
+                 f" [{root}\\build-nlohmann_json.vcxproj]\n")
+        denied = ("  CMake Error at cmake/scripts/common/Macros.cmake:251 (file):\n"
+                  "    file failed to open for writing (Permission denied):\n")
+        stop = "ERROR: script returned exit code 1\n"
+        self.assertEqual(builds.log_cause(clash + denied + stop, FILES), builds.Cause(
+            "several projects ran CMake at once and blocked each other, a rerun may pass", False))
+        self.assertEqual(builds.log_cause(denied + stop, FILES).text, "")
+        for error in (r"C:\jenkws\workspace\WIN-64\xbmc\utils\Foo.cpp(12,5): error C2065: 'x': "
+                      "undeclared identifier\n", "Foo.obj : error LNK2019: unresolved external\n",
+                      "CMake Error at CMakeLists.txt:3 (message):\n  FFmpeg not found\n\n",
+                      "MSBUILD : error MSB1009: Project file does not exist.\n"):
+            with self.subTest(error=error):
+                self.assertTrue(builds.log_cause(clash + error + stop, FILES).code)
+
     def test_cmake_message(self):
         """A CMake error gives its message; one saying only that a command failed gives none."""
         log = ("CMake Error at CMakeLists.txt:3 (message):\n  FFmpeg not found, please consider "

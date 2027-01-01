@@ -56,6 +56,8 @@ MSBUILD_ERROR = re.compile(r"^\s*\S.*?\s?: error (MSB\d{4}): (.+?)(?: \[([^\]]+)
 LINK_ERROR = re.compile(r"undefined reference to|Undefined symbols for architecture"
                         r"|error LNK\d{4}|\bl?ld(?:\.\w+|-link)?: error")
 CMAKE_ERROR = re.compile(r"^CMake Error(?: at (\S+?):(\d+)[^:]*)?:\s*(.*)$")
+# every Visual Studio project replaces this file when it checks whether CMake has to run again
+STAMP_CLASH = re.compile(r"CMake error : Cannot restore timestamp \"[^\"]*/generate\.stamp\"")
 MESON_ERROR = re.compile(r"^(\S*meson\.build):(\d+):\d+: ERROR: (.+)$")
 MISSING_TOOL = re.compile(r": line \d+: (\S+): command not found$")
 XCODE_ERROR = re.compile(r"^xcodebuild: error: (.+)$")
@@ -365,7 +367,11 @@ def log_cause(text, files):
             return download_cause(lines[:stop], files)
         if cause := error_cause(lines, stop):
             return cause
-    return msbuild_cause(lines) or Cause("", False, log_shown(lines))
+    if cause := msbuild_cause(lines):
+        return cause
+    if STAMP_CLASH.search(text):
+        return Cause(f"several projects ran CMake at once and blocked each other{RERUN}", False)
+    return Cause("", False, log_shown(lines))
 
 
 def log_shown(lines):
