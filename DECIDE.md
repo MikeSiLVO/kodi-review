@@ -5,7 +5,8 @@ Take each candidate through these steps in order. It leaves at the first exit wh
 1. Is it already reported? Exit `covered`, naming by what:
    - a `prior.json` finding that names this input and wrong result, unless head has the problem again after a fix, or the finding was withdrawn on a ground head no longer meets; a `Serious` or `Moderate` one withdrawn as "No longer promised" goes to `set_aside` again;
    - one of your findings: add this input or place to that finding's `problem`;
-   - a finding `backport.masters` lists as open, or a shared id the other pull request reports;
+   - a finding `backport.masters` lists, unless it was settled on a ground Kodi 22 doesn't meet;
+   - a shared id the other pull request reports;
    - something missing here that another open pull request by this author does, unless this one promises it.
 
 2. Is it true? Read the code the claim depends on and try to show that it is wrong. Test a reason to drop it the same way: "usually" and "almost never" count only when you have read every place that sets the input.

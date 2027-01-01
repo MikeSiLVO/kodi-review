@@ -7712,24 +7712,29 @@ class RefreshTests(unittest.TestCase):
         self.assertNotIn("Open on master", settled)
         self.assertEqual(settled.count("<!-- kodi-review masters="), 1)
 
-    def test_backport_status_lists_open_master_findings_in_its_files(self):
-        """A Piers backport carries its original with the bot's open findings in shared files."""
+    def test_backport_status_lists_unfixed_master_findings_in_its_files(self):
+        """A Piers backport carries its original with the bot's unfixed findings in shared files."""
         pr = {"number": 31171, "title": "[Piers] Fix", "body": "", "base": {"ref": "Piers"}}
         original = {"number": 31066, "state": "closed", "merged": True}
         found = {"path": "a.cpp", "comment": 9, "finding": "**Minor: Leak**", "status": "open"}
-        settled = dict(found, status="fixed")
+        fixed = dict(found, status="fixed")
+        withdrawn = {"path": "a.cpp", "comment": 10, "finding": "**Serious: Crash**",
+                     "status": "withdrawn", "settled": "Withdrawn: it can't happen."}
         elsewhere = dict(found, path="c.cpp")
         with mock.patch.object(review, "paged", side_effect=lambda path: iter(
                 [] if path.endswith("comments") else [{"filename": "a.cpp", "patch": "+a"}])), \
                 mock.patch.object(review, "find_original", return_value=original), \
                 mock.patch.object(review, "pr_threads", return_value=[]), \
                 mock.patch.object(review, "earlier_findings",
-                                  return_value=[found, settled, elsewhere]), \
+                                  return_value=[found, fixed, withdrawn, elsewhere]), \
                 mock.patch.dict(os.environ, {"COMMENTS_FILE": ""}):
             status = review.backport_status(pr)
         link = "https://redirect.github.com/xbmc/xbmc/pull/31066#discussion_r9"
         self.assertEqual(status, {"original": 31066, "state": "merged", "differs": [], "masters": [
-            {"number": 31066, "state": "merged", "open": [{"severity": "Minor", "link": link}]}]})
+            {"number": 31066, "state": "merged", "open": [{"severity": "Minor", "link": link}],
+             "findings": [{"status": "open", "finding": "**Minor: Leak**"},
+                          {"status": "withdrawn", "settled": "Withdrawn: it can't happen.",
+                           "finding": "**Serious: Crash**"}]}]})
 
     def test_the_original_is_read_from_the_backports_text(self):
         """The first master PR a backport's text names is its original; a passing mention isn't."""

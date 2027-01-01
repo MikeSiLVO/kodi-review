@@ -2420,8 +2420,8 @@ def original_status(original) -> dict[str, Any]:
 
 
 def carried_masters(pr, files, original):
-    """List the master PRs a backport carries, each with the bot's open findings in its files."""
-    return [{"number": m["number"], "state": pr_state(m), "open": open_findings(m["number"], files)}
+    """List master PRs a backport carries, each with the bot's unfixed findings in its files."""
+    return [{"number": m["number"], "state": pr_state(m), **master_findings(m["number"], files)}
             for m in ([original] if original else []) + named_masters(pr, files, original)]
 
 
@@ -2445,14 +2445,17 @@ def named_masters(pr, files, original):
     return found
 
 
-def open_findings(number, files):
-    """List the bot's open findings on a pull request in a backport's files, with links."""
+def master_findings(number, files):
+    """Return links to the bot's open findings in a backport's files and the text of all unfixed."""
     paths = {f["filename"] for f in files}
     link = f"https://redirect.github.com/{UPSTREAM}/pull/{number}#discussion_r"
-    return [{"severity": severity[1], "link": f"{link}{f['comment']}"}
-            for f in earlier_findings(pr_threads(UPSTREAM, number))
-            if f["status"] == "open" and f["path"] in paths
-            and (severity := PRIOR_SEVERITY.match(f["finding"]))]
+    found = [f for f in earlier_findings(pr_threads(UPSTREAM, number))
+             if f["path"] in paths and f["status"] != "fixed"]
+    return {"open": [{"severity": severity[1], "link": f"{link}{f['comment']}"}
+                     for f in found if f["status"] == "open"
+                     and (severity := PRIOR_SEVERITY.match(f["finding"]))],
+            "findings": [{key: f[key] for key in ("status", "settled", "finding") if key in f}
+                         for f in found]}
 
 
 def references(pr):
