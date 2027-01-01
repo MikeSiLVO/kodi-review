@@ -2218,8 +2218,9 @@ class MergedTests(unittest.TestCase):
     def post(self, result):
         """Post a merged PR's result, keep if summaries were hidden; return the calls that write."""
         files = [{"filename": "a.cpp", "patch": "@@ -1,2 +1,3 @@\n x\n+y\n z"}]
-        said = [{"id": 5, "node_id": "N5", "created_at": "", "body": self.PENDING}]
-        with mock.patch.object(review, "summary_comments", return_value=said), \
+        said = [{"id": 5, "node_id": "N5", "created_at": "", "body": self.PENDING,
+                 "user": {"type": "Bot"}}]
+        with mock.patch.object(review, "pull_comments", return_value=said), \
                 mock.patch.object(review, "changed_files", return_value=files), \
                 mock.patch.object(review, "hide_summaries") as hide, \
                 mock.patch.object(review, "request", return_value={}) as request, \
@@ -2245,13 +2246,17 @@ class MergedTests(unittest.TestCase):
     def test_a_summary_with_nothing_open_stops_promising_a_review(self):
         """Its line on reviewing the new code before the merge goes, the text around it stays."""
         box = review.WAITING_LEAD + review.wait_text("2026-12-25T02:01:24Z")
+        where = "---\n\n**Where it stands**\n- **Tier:** B\n"
         said = (f"<!-- kodi-review sha={self.OLD} -->\n### {review.UNREAD_VERDICT}{box}\n\n"
-                f"{review.SINCE_SUMMARY}\n\n**Next:** {review.UNREAD_NEXT}\n\n---\n\nTier B")
+                f"<details><summary>{review.LAST_REVIEW}</summary>\n\n{review.SINCE_SUMMARY}\n\n"
+                f"**Next:** {review.UNREAD_NEXT}\n\n</details>\n\n{where}")
+        comment = {"id": 5, "created_at": "", "body": said, "user": {"type": "Bot"}}
         with mock.patch.object(review, "request") as request:
-            review.note_read([{"id": 5, "created_at": "", "body": said}], self.HEAD)
+            review.note_read(review.summary_comments(said=[comment]), self.HEAD)
         body = request.call_args.args[2]["body"]
-        self.assertTrue(body.endswith(f"{review.MERGED_CLEAN.format('b' * 12)}\n\n"
-                                      f"{review.SINCE_SUMMARY}\n\n---\n\nTier B"), body)
+        self.assertTrue(body.endswith(
+            f"{review.MERGED_CLEAN.format('b' * 12)}\n\n<details><summary>{review.LAST_REVIEW}"
+            f"</summary>\n\n{review.SINCE_SUMMARY}\n\n</details>\n\n{where}"), body)
 
     def test_a_problem_in_the_last_push_is_posted_on_its_line_and_listed(self):
         """Serious and Moderate ones go up with one comment, one off the diff in it, Minor left."""

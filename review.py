@@ -4344,7 +4344,7 @@ def note_read(summaries, head):
     if not (summary := finished_summary(summaries)):
         return
     clean = f"{MERGED_READ}\n{MERGED_CLEAN.format(head[:12])}\n"
-    body, pending = PENDING_HEAD.subn(lambda _: clean, summary["body"], count=1)
+    body, pending = PENDING_HEAD.subn(lambda _: clean, posted_layout(summary["body"]), count=1)
     if pending:
         body = MARKER.sub(f"<!-- kodi-review sha={head} -->", body, count=1)
         body = body.replace(f"**Next:** {UNREAD_NEXT}\n\n", "", 1)
