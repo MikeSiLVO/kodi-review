@@ -41,7 +41,9 @@ TIMED_OUT = re.compile(r"^Cancelling nested steps due to timeout$", re.M)
 TIME_LIMIT = re.compile(r"^Timeout set to expire in (.+)$", re.M)
 INFRA = ((re.compile(r"No space left on device"), "the build machine ran out of disk space"),
          (re.compile(r"Backing channel '[^']*' is disconnected|ChannelClosedException"),
-          "the build machine disconnected"))
+          "the build machine disconnected"),
+         (re.compile(r"^ERROR: Maximum checkout retry attempts reached", re.M),
+          "Jenkins couldn't check out the commit"))
 STOP = re.compile(r"^(?:g?make(?:\[\d+\])?: \*\*\* \[|ninja: build stopped|\*\* BUILD FAILED \*\*"
                   r"|ERROR: script returned exit code \d)")
 DOWNLOAD_STOP = re.compile(r"\*\*\* \[download\] Error")

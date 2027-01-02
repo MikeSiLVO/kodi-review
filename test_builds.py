@@ -22,13 +22,19 @@ class LogTests(unittest.TestCase):
     """Causes read from a console log."""
 
     def test_machine_problems_ask_for_a_rerun(self):
-        """Disk space and a lost build machine are named with a rerun note."""
+        """Disk space, a lost machine and a checkout out of retries are named with a rerun note."""
         full = "LLVM ERROR: IO failure on output stream: No space left on device\n"
         lost = "Caused: java.io.IOException: Backing channel 'OSX-M1' is disconnected.\n"
+        retried = ("ERROR: Checkout failed\nstderr: fatal: ambiguous argument '29e8b1a3^{commit}': "
+                   "unknown revision or path not in the working tree.\nRetrying after 10 seconds\n")
+        unfetched = retried + "ERROR: Maximum checkout retry attempts reached, aborting\n"
         self.assertEqual(builds.log_cause(full, FILES), builds.Cause(
             "the build machine ran out of disk space, a rerun may pass", False))
         self.assertEqual(builds.log_cause(lost, FILES), builds.Cause(
             "the build machine disconnected, a rerun may pass", False))
+        self.assertEqual(builds.log_cause(unfetched, FILES), builds.Cause(
+            "Jenkins couldn't check out the commit, a rerun may pass", False))
+        self.assertEqual(builds.log_cause(retried, FILES).text, "")
 
     def test_download_of_a_bumped_dependency(self):
         """A failed depends download names its tarball and notes when this PR bumps it."""
