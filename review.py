@@ -651,6 +651,8 @@ KNOWN_LEAD = "**Known cause:**"
 BOT_LOGIN = "kodi-review[bot]"
 RECHECK_LIMIT = 2
 ASK_LIMIT = 3
+SUBMIT_LIMIT = 3
+SUBMIT_DAYS = 30
 LIMIT_NOTE = ("Active development has reached the limit of {count} a day on this "
               "{place}. I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
@@ -680,6 +682,10 @@ PUSH_WAIT = ("I'll review it on my own once no push has come for {hours} hours, 
 FULL_WAIT = "I'll review it on my own after {time} UTC on {day}."
 LONG_WAIT = "I'll review it on my own by {time} UTC on {day} at the latest."
 START_NOW = "A reviewer (not the author) with write access can start it now with `@kodi-review`."
+SUBMIT_LEAD = f"I start {SUBMIT_LIMIT} first reviews a day for one person's add-ons, "
+SUBMIT_NOTE = (SUBMIT_LEAD + "and today's are taken. This one starts after {time} UTC on {day}. "
+               "What I find on {others} may apply here too, and fixing it now can save a round. "
+               + START_NOW)
 # the relay's CLAIMED_WAIT
 CLAIMED_START = ("Once the author has said under every open finding how it was fixed, I start it "
                  "within about 10 minutes.")
@@ -4612,8 +4618,12 @@ def room_at(summaries):
                                 for c in summaries) if t > since)
     if len(recent) < day_limit():
         return None
-    free = recent[-day_limit()] + timedelta(days=1)
-    return free + (datetime(2000, 1, 1, tzinfo=timezone.utc) - free) % RESUME_STEP
+    return resume_step(recent[-day_limit()] + timedelta(days=1))
+
+
+def resume_step(time):
+    """Return the given moment rounded up to a step at which the relay starts waiting reviews."""
+    return time + (datetime(2000, 1, 1, tzinfo=timezone.utc) - time) % RESUME_STEP
 
 
 def checked_addon(body):
@@ -4693,8 +4703,55 @@ def check_recheck():
     if refusal := change_refusal():
         say_once("size", f"No automatic review. {refusal}")
         skip_run(refusal)
+    skip_submitted(summaries, pr)
     if wait:
         skip_held(summaries, wait)
+
+
+def submissions(login):
+    """Return a person's recent pull requests in this owner's add-on repos, by opening time."""
+    since = f"{datetime.now(timezone.utc) - timedelta(days=SUBMIT_DAYS):%Y-%m-%dT%H:%M:%SZ}"
+    found = []
+    for repo in ADDON_REPOS:
+        if repo.split("/")[0] != REPO.split("/")[0]:
+            continue
+        for pr in paged(f"/repos/{repo}/pulls?state=all&sort=created&direction=desc"):
+            if pr["created_at"] < since:
+                break
+            if thread_author(pr) == login:
+                found.append((pr["created_at"], repo, pr["number"]))
+    return sorted(found)
+
+
+def first_starts(opened):
+    """Return first review starts: the opening, or a day after the third start before if later."""
+    starts = []
+    for at in opened:
+        time = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        if len(starts) >= SUBMIT_LIMIT:
+            time = max(time, starts[-SUBMIT_LIMIT] + timedelta(days=1))
+        starts.append(time)
+    return starts
+
+
+def skip_submitted(summaries, pr):
+    """Skip a first review past its outside author's daily share; a note says when it starts."""
+    if summaries or not check_starts_review():
+        return
+    mine = submissions(thread_author(pr))
+    starts = dict(zip(mine, first_starts([at for at, *_ in mine]), strict=True))
+    now = datetime.now(timezone.utc)
+    start = starts.get((pr["created_at"], REPO, pr["number"]), now)
+    if start <= now or not is_outside(pr):
+        return
+    others = [f"[{'' if repo == REPO else f'{repo} '}PR {number}]"
+              f"(https://redirect.github.com/{repo}/pull/{number})"
+              for (_, repo, number), at in starts.items() if at <= now]
+    due = resume_step(start)
+    say_once(f"limit until={due:%Y-%m-%dT%H:%M:%SZ}", SUBMIT_NOTE.format(
+        time=f"{due:%H:%M}", day=f"{due:%B} {due.day}", others=joined(others[-SUBMIT_LIMIT:])))
+    skip_run(f"{SUBMIT_LIMIT} first reviews a day for one person's add-ons; this one waits until "
+             f"{due:%H:%M} UTC on {due:%B} {due.day}.")
 
 
 def is_outside(pr):
@@ -5907,6 +5964,8 @@ def waiting_state(comments):
     """Return key and text of a review the bot's notes or newest summary show waiting, or None."""
     finished = finished_summary([c for c in comments if MARKER.match(c["body"])])
     since, box = (finished["created_at"], finished["body"]) if finished else ("", "")
+    if finished:  # a first review someone asked for ends the wait for its author's other add-ons
+        comments = [c for c in comments if SUBMIT_LEAD not in c["body"]]
     until, kind = max([(m[2], m[1]) for c in comments
                        if (m := WAITING_NOTE.match(c["body"])) and m[2] > since]
                       + [(time_up, "limit") for time_up in LIMIT_UNTIL.findall(box)],
@@ -5915,6 +5974,8 @@ def waiting_state(comments):
         return None
     due, now = datetime.fromisoformat(until.replace("Z", "+00:00")), datetime.now(timezone.utc)
     if kind == "limit" and due > now:
+        if note := next((c["body"] for c in comments if SUBMIT_LEAD in c["body"]), ""):
+            return f"limit {until}", note.split("\n", 1)[1]
         place = "add-on" if check_starts_review() else "pull request"
         return f"limit {until}", LIMIT_STATE.format(place=place, count=day_allowance(),
                                                     time=f"{due:%H:%M}", day=f"{due:%B} {due.day}")

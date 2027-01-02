@@ -7,6 +7,7 @@ import io
 import itertools
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -4197,6 +4198,17 @@ class StateTests(unittest.TestCase):
         self.assertIn("This add-on has had its 2 re-reviews",
                       self.state(self.note("limit", 5), repo="xbmc/repo-scripts")[1])
         self.assertEqual(self.state(self.note("limit", -1))[1], review.QUEUED_NOTE)
+
+    def test_a_first_review_held_for_its_authors_other_addons_repeats_its_note(self):
+        """The note is the answer while it holds; a review someone asked for meanwhile ends it."""
+        note, at = self.note("limit", 30)
+        text = review.SUBMIT_NOTE.format(time="18:46", day="January 2", others="PR 1")
+        held = (note.replace("Note.", text), at)
+        self.assertEqual(self.state(held, repo="xbmc/repo-scripts")[1], text)
+        done = (f"<!-- kodi-review sha={'a' * 40} -->\n### Ready to merge\nFine.",
+                "2026-12-02T00:00:00Z")
+        key, _ = self.state(held, done, repo="xbmc/repo-scripts")
+        self.assertEqual(key, "status reviewed aaaaaaaaaaaa")
 
     def test_an_old_or_answered_note_no_longer_waits(self):
         """A note due before the last review, or long past every restart, waits no more."""
@@ -8584,7 +8596,8 @@ class AddonReviewTests(unittest.TestCase):
     def pr(self, **changes):
         """Return an open pull request by a person, changed as given."""
         return {"number": 7, "state": "open", "user": {"login": "dev", "type": "User"},
-                "head": {"sha": "a" * 40}, "base": {"ref": "omega"}, "labels": [], **changes}
+                "created_at": "2026-12-20T10:00:00Z", "head": {"sha": "a" * 40},
+                "base": {"ref": "omega"}, "labels": [], **changes}
 
     def check(self, mark=MARK):
         """Return a posted add-on check that found errors."""
@@ -8806,6 +8819,7 @@ class AddonReviewTests(unittest.TestCase):
                     mock.patch.object(review, "summary_comments", return_value=[]), \
                     mock.patch.object(review, "addon_comments", return_value=[self.check()]), \
                     mock.patch.object(review, "other_reviews", return_value=others), \
+                    mock.patch.object(review, "submissions", return_value=[]), \
                     mock.patch.object(review, "needs_ask", return_value=""), \
                     mock.patch.object(review, "stop_builds"), \
                     mock.patch.object(review, "change_refusal", return_value=""), \
@@ -8836,6 +8850,89 @@ class AddonReviewTests(unittest.TestCase):
                 said = "2 re-reviews" if repo == "xbmc/repo-scripts" else "2 reviews"
                 self.assertTrue(hold[2].startswith(f"{said} in the last day; "), hold[2])
                 self.assertIn(f" has had its {said} for the day. ", hold[3])
+
+    def test_first_reviews_start_three_a_day(self):
+        """Any day holds at most three starts, none before its opening; a new one moves none."""
+        rand = random.Random(3)
+        day, opened = timedelta(days=1), [f"2027-01-01T18:{n:02}:00Z" for n in range(7)]
+        starts = review.first_starts(opened)
+        self.assertEqual([(s - starts[0]) // day for s in starts], [0, 0, 0, 1, 1, 1, 2])
+        for _ in range(200):
+            opened = sorted(f"2027-01-{rand.randint(1, 9):02}T{rand.randint(0, 23):02}:00:00Z"
+                            for _ in range(rand.randint(1, 25)))
+            starts = review.first_starts(opened)
+            self.assertEqual(starts, sorted(starts))
+            self.assertTrue(all(b - a >= day for a, b in zip(starts, starts[3:], strict=False)))
+            self.assertTrue(all(s >= datetime.fromisoformat(o.replace("Z", "+00:00"))
+                                for s, o in zip(starts, opened, strict=True)))
+            self.assertEqual(review.first_starts(opened[:-1]), starts[:-1])
+
+    def test_submissions_cover_both_addon_repos(self):
+        """One person's pull requests of the last 30 days count in both repos, oldest first."""
+        now = datetime.now(timezone.utc)
+
+        def listed(*rows):
+            return [{"created_at": f"{now - timedelta(hours=h):%Y-%m-%dT%H:%M:%SZ}", "number": n,
+                     "user": {"login": who}} for h, n, who in rows]
+        pulls = {"xbmc/repo-scripts": listed((1, 9, "dev"), (2, 8, "other"), (900, 1, "dev")),
+                 "xbmc/repo-plugins": listed((3, 50, "dev"))}
+        with mock.patch.object(review, "REPO", "xbmc/repo-plugins"), \
+                mock.patch.object(review, "paged",
+                                  side_effect=lambda path: pulls[path[7:24]]) as paged:
+            found = review.submissions("dev")
+        self.assertEqual([row[1:] for row in found],
+                         [("xbmc/repo-plugins", 50), ("xbmc/repo-scripts", 9)])
+        self.assertEqual(paged.call_count, 2)
+
+    def held_first(self, place, hours=0, access="read", repo="xbmc/repo-plugins", summaries=()):
+        """Return the note's key and text for one of five PRs opened at once, None if not held."""
+        at = f"{datetime.now(timezone.utc) - timedelta(hours=hours):%Y-%m-%dT%H:%M:%SZ}"
+        mine = [(at, "xbmc/repo-plugins", n) for n in (4, 5)]
+        mine += [(at, "xbmc/repo-scripts", n) for n in (1, 2, 3)]
+        pr = self.pr(created_at=at, number=mine[place][2])
+        with mock.patch.object(review, "REPO", repo if place < 2 else "xbmc/repo-scripts"), \
+                mock.patch.object(review, "submissions", return_value=mine), \
+                mock.patch.object(review, "repo_access", return_value=access), \
+                mock.patch.object(review, "skip_run") as skipped, \
+                mock.patch.object(review, "say_once") as said:
+            review.skip_submitted(list(summaries), pr)
+        self.assertEqual(skipped.called, said.called)
+        return said.call_args.args if said.called else None
+
+    def test_a_fourth_first_review_of_the_day_waits(self):
+        """Only an outside author's first review past three waits, until a day has gone by."""
+        for held in (self.held_first(2), self.held_first(3, 25),
+                     self.held_first(3, access="write"),
+                     self.held_first(3, summaries=[{"body": "done"}]),
+                     self.held_first(0, repo="xbmc/xbmc")):
+            self.assertIsNone(held)
+        key, text = self.held_first(3, 2) or ("", "")
+        due = datetime.fromisoformat(key.removeprefix("limit until=").replace("Z", "+00:00"))
+        left = due - datetime.now(timezone.utc)
+        self.assertTrue(timedelta(hours=21, minutes=59) < left <= timedelta(hours=22, minutes=1))
+        self.assertIn(f"after {due:%H:%M} UTC on {due:%B} {due.day}. ", text)
+        self.assertIn("[xbmc/repo-plugins PR 4](https://redirect.github.com/xbmc/repo-plugins/"
+                      "pull/4), [xbmc/repo-plugins PR 5](", text)
+        self.assertIn(" and [PR 1](https://redirect.github.com/xbmc/repo-scripts/pull/1) may",
+                      text)
+
+    def test_a_push_to_a_held_first_review_keeps_the_notes_time(self):
+        """The author's share is looked at before the push's own wait, which would start sooner."""
+        for wait in ("", "true", "2026-12-25T02:01:24Z"):
+            with mock.patch.object(review, "check_starts_review", return_value=True), \
+                    mock.patch.object(review, "request", return_value=self.pr()), \
+                    mock.patch.object(review, "summary_comments", return_value=[]), \
+                    mock.patch.object(review, "addon_comments", return_value=[self.check()]), \
+                    mock.patch.object(review, "needs_ask", return_value=""), \
+                    mock.patch.object(review, "daily_hold", return_value=None), \
+                    mock.patch.object(review, "skip_carried_push"), \
+                    mock.patch.object(review, "stop_builds"), \
+                    mock.patch.object(review, "change_refusal", return_value=""), \
+                    mock.patch.object(review, "skip_submitted", side_effect=SystemExit), \
+                    mock.patch.object(review, "skip_held") as held, \
+                    mock.patch.dict(os.environ, {"FORK_PR": "7", "WAIT": wait}):
+                self.assertRaises(SystemExit, review.check_recheck)
+            held.assert_not_called()
 
     def test_an_ask_past_an_addons_limit_is_noted_with_the_limits_time(self):
         """A push's own wait isn't named to a held ask where the limit holds pushes too."""
