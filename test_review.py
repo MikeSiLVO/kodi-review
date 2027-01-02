@@ -8868,7 +8868,7 @@ class AddonReviewTests(unittest.TestCase):
             self.assertEqual(review.first_starts(opened[:-1]), starts[:-1])
 
     def test_submissions_cover_both_addon_repos(self):
-        """One person's pull requests of the last 30 days count in both repos, oldest first."""
+        """One person's PRs of the last 30 days, none before the start, count in both repos."""
         now = datetime.now(timezone.utc)
 
         def listed(*rows):
@@ -8876,13 +8876,16 @@ class AddonReviewTests(unittest.TestCase):
                      "user": {"login": who}} for h, n, who in rows]
         pulls = {"xbmc/repo-scripts": listed((1, 9, "dev"), (2, 8, "other"), (900, 1, "dev")),
                  "xbmc/repo-plugins": listed((3, 50, "dev"))}
-        with mock.patch.object(review, "REPO", "xbmc/repo-plugins"), \
-                mock.patch.object(review, "paged",
-                                  side_effect=lambda path: pulls[path[7:24]]) as paged:
-            found = review.submissions("dev")
-        self.assertEqual([row[1:] for row in found],
-                         [("xbmc/repo-plugins", 50), ("xbmc/repo-scripts", 9)])
-        self.assertEqual(paged.call_count, 2)
+        plugins, scripts = ("xbmc/repo-plugins", 50), ("xbmc/repo-scripts", 9)
+        for start, counted in ((1000, [plugins, scripts]), (2, [scripts]), (0, [])):
+            first = f"{now - timedelta(hours=start):%Y-%m-%dT%H:%M:%SZ}"
+            with mock.patch.object(review, "REPO", "xbmc/repo-plugins"), \
+                    mock.patch.object(review, "SUBMIT_FROM", first), \
+                    mock.patch.object(review, "paged",
+                                      side_effect=lambda path: pulls[path[7:24]]) as paged:
+                found = review.submissions("dev")
+            self.assertEqual([row[1:] for row in found], counted)
+            self.assertEqual(paged.call_count, 2)
 
     def held_first(self, place, hours=0, access="read", repo="xbmc/repo-plugins", summaries=()):
         """Return the note's key and text for one of five PRs opened at once, None if not held."""

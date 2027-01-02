@@ -653,6 +653,8 @@ RECHECK_LIMIT = 2
 ASK_LIMIT = 3
 SUBMIT_LIMIT = 3
 SUBMIT_DAYS = 30
+# pull requests opened earlier take no share of the limit
+SUBMIT_FROM = "2027-01-02T12:00:00Z"
 LIMIT_NOTE = ("Active development has reached the limit of {count} a day on this "
               "{place}. I'll review the latest changes after {time} UTC on {day}.")
 LIMIT_MARKER = "<!-- kodi-review refused limit "
@@ -4710,7 +4712,8 @@ def check_recheck():
 
 def submissions(login):
     """Return a person's recent pull requests in this owner's add-on repos, by opening time."""
-    since = f"{datetime.now(timezone.utc) - timedelta(days=SUBMIT_DAYS):%Y-%m-%dT%H:%M:%SZ}"
+    oldest = datetime.now(timezone.utc) - timedelta(days=SUBMIT_DAYS)
+    since = max(SUBMIT_FROM, f"{oldest:%Y-%m-%dT%H:%M:%SZ}")
     found = []
     for repo in ADDON_REPOS:
         if repo.split("/")[0] != REPO.split("/")[0]:
