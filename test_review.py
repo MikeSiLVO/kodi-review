@@ -647,7 +647,7 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("Compatibility", "".join(review.status_lines({}, RESULT)))
 
     def test_raised_markers(self):
-        """A raised skin, Python, binary or JSON-RPC major marker is named, abi over version."""
+        """Raised skin, Python, binary and JSON-RPC versions are named, a break over its bump."""
         gui = ('@@ -1,3 +1,3 @@\n-<addon id="xbmc.gui" version="5.19.0" provider-name="Team">\n'
                '-  <backwards-compatibility abi="5.17.0"/>\n'
                '+<addon id="xbmc.gui" version="5.20.0" provider-name="Team">\n'
@@ -674,15 +674,24 @@ class RenderTests(unittest.TestCase):
                 "Binary add-ons: Every `kodi.binary.instance.pvr` add-on needs a rebuild, the "
                 "minimum goes from 9.2.0 to 9.3.0",
                 "Python add-ons: Add-ons that import `xbmc.python` below 3.1.0 stop loading (the "
-                "limit was 3.0.0)"])
-        same_abi = gui.replace('abi="5.20.0"', 'abi="5.17.0"')
-        bumps = [{"filename": "addons/xbmc.gui/addon.xml", "patch": same_abi},
-                 {"filename": "xbmc/interfaces/json-rpc/schema/version.txt",
-                  "patch": "-JSONRPC_VERSION 14.2.0\n+JSONRPC_VERSION 15.0.0\n"}]
-        with mock.patch.object(review, "changed_files", return_value=bumps):
-            self.assertEqual(review.compat_status({}), [
-                "`xbmc.gui` goes from 5.19.0 to 5.20.0, existing skins still load",
-                "JSON-RPC clients: The major version goes from 14 to 15 (14.2.0 to 15.0.0)"])
+                "limit was 3.0.0)",
+                "JSON-RPC clients: The version goes from 14.2.0 to 14.3.0."])
+        bumps = [dict(files[0], patch=gui.replace('abi="5.20.0"', 'abi="5.17.0"')),
+                 dict(files[1], patch='-#define ADDON_INSTANCE_VERSION_PVR       "9.2.1"\n'
+                                      '+#define ADDON_INSTANCE_VERSION_PVR       "9.2.2"\n'
+                                      '-#define ADDON_GLOBAL_VERSION_GUI         "5.15.2"\n'
+                                      '+#define ADDON_GLOBAL_VERSION_GUI         "5.15.1"\n'),
+                 dict(files[2], patch=python.replace('abi="3.1.0"', 'abi="3.0.0"'))]
+        major = dict(files[3], patch="-JSONRPC_VERSION 14.2.0\n+JSONRPC_VERSION 15.0.0\n")
+        with mock.patch.object(review, "changed_files", return_value=[*bumps, major]):
+            *safe, broken = review.compat_status({})
+        self.assertEqual(safe, [
+            "Skins: `xbmc.gui` goes from 5.19.0 to 5.20.0. Existing skins still load.",
+            "Binary add-ons: `kodi.binary.instance.pvr` goes from 9.2.1 to 9.2.2.",
+            "Python add-ons: `xbmc.python` goes from 3.1.3 to 3.1.4. Existing add-ons still load."])
+        self.assertEqual(
+            broken, "JSON-RPC clients: The major version goes from 14 to 15 (14.2.0 to 15.0.0)")
+        self.assertEqual(review.only_breaks([*safe, broken]), [broken])
 
     def test_label_suggestions(self):
         """Picked labels, then the review's within the choices once each, then what is missing."""
@@ -863,10 +872,10 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(review.posted_layout(filled), filled)
 
     def test_break_box(self):
-        """A break is boxed in red under the verdict, over the asks; a safe version bump is not."""
+        """A break is boxed in red under the verdict, then a safe bump in yellow, then the asks."""
         result = dict(RESULT, breaks=["Skins: ListItem.Foo removed"])
         text = "Missing from Kodi's template: 1 checklist line."
-        safe = f"`xbmc.gui` goes from 5.19.0 to 5.20.0, {review.BREAKS_NOTHING}"
+        safe = "Skins: `xbmc.gui` goes from 5.19.0 to 5.20.0. Existing skins still load."
         for compat, owners, told, tier in (
                 ([], {"skin": ["jjd-uk"]}, False, True), ([safe], {}, False, True),
                 (["JSON-RPC clients: x", safe], {"skin": ["jjd-uk"]}, True, True),
@@ -879,12 +888,14 @@ class RenderTests(unittest.TestCase):
                 review.summary_text(result, status, "f" * 40, [], ""))
             for body in (plain, review.with_waiting(plain, review.wait_text("draft"))):
                 shown = review.posted_layout(body)
+                bump = "[!WARNING]\n> **API change for skins:** `xbmc.gui` goes from 5.19.0 "
                 order = ["[!CAUTION]\n> **Breaking change", "ListItem.Foo removed\n",
+                         *([bump] if safe in compat else []),
                          *(["**Tier missing.**", "**Description incomplete.**"] if tier else []),
-                         "**Where it stands**", *([f"- **Compatibility:** {safe}\n"]
-                                                  if safe in compat else [])]
+                         "**Where it stands**"]
                 self.assertEqual(sorted(order, key=shown.index), order)
-                self.assertEqual(shown.count("Compatibility"), int(safe in compat))
+                self.assertEqual(shown.count("API change"), int(safe in compat))
+                self.assertNotIn("Compatibility", shown)
                 self.assertIs("The description doesn't call" in shown, told is False)
                 self.assertIs(">\n> **Please contact:** jjd-uk (skins)\n" in shown, bool(owners))
                 self.assertNotIn("- **Breaking change:**", shown)
@@ -892,6 +903,41 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(review.posted_layout(again), shown)
                 self.assertEqual(sorted(again.splitlines()), sorted(body.splitlines()))
         self.assertNotIn("Breaking change", "".join(review.status_lines(status, RESULT)))
+
+    def test_bump_box_beside_failing_builds(self):
+        """Raised versions and failing builds get a yellow box each, and both read back."""
+        bumps = ["Skins: `xbmc.gui` goes from 5.19.0 to 5.20.0. Existing skins still load.",
+                 "JSON-RPC clients: The version goes from 14.2.1 to 14.2.2."]
+        for compat in (bumps, bumps[1:]):
+            plain = f"<!-- kodi-review sha={'f' * 40} -->\n" + review.with_layout(
+                review.summary_text(RESULT, {"compat": compat}, "f" * 40, [], ""))
+            body = review.with_status_line(plain, review.BUILDS_LINE, review.AFTER_BUILDS,
+                                           "**Test builds:** failing\n  - [TVOS](https://x/1/)")
+            for text in (body, review.with_waiting(body, review.wait_text("draft"))):
+                shown = review.posted_layout(text)
+                order = ["[!WARNING]\n> **API change", "14.2.1 to 14.2.2.\n",
+                         "[!WARNING]\n> **Test builds failing**"]
+                self.assertEqual(sorted(order, key=shown.index), order)
+                self.assertNotIn("[!CAUTION]", shown)
+                self.assertEqual(review.plain_layout(shown), text)
+                self.assertEqual(review.posted_layout(review.plain_layout(shown)), shown)
+
+    def test_bumps_follow_the_files(self):
+        """A refresh redoes the raised versions, one of older wording too, and keeps the breaks."""
+        raised = "JSON-RPC clients: The version goes from 14.2.1 to 14.2.2."
+        gone = "`xbmc.gui` goes from 5.19.0 to 5.20.0, existing skins still load"
+        broken = "Skins: ListItem.Foo removed"
+        plain = f"<!-- kodi-review sha={'f' * 40} -->\n" + review.with_layout(
+            review.summary_text(RESULT, {}, "f" * 40, [], ""))
+
+        def listing(*items):
+            return review.with_status_line(plain, review.COMPAT_LINE, review.AFTER_COMPAT,
+                                           review.compat_line(items))
+        for before, marks, after in (([], [raised], [raised]), ([gone], [raised], [raised]),
+                                     ([broken, gone], [], [broken]),
+                                     ([broken], [raised], [broken, raised]), ([gone], [], [])):
+            with mock.patch.object(review, "compat_status", return_value=marks):
+                self.assertEqual(review.refreshed_bumps(listing(*before), {}), listing(*after))
 
     def test_who_hears_of_a_break(self):
         """The areas' owners, whether or not the description names it; none on backport or draft."""
@@ -7625,7 +7671,7 @@ class RefreshTests(unittest.TestCase):
 
     def test_break_line_follows_the_description(self):
         """An edit cuts the Breaking change line; a version bump existing skins survive has none."""
-        safe = f"Skins: xbmc.gui version 5.19.0 to 5.20.0, {review.BREAKS_NOTHING}"
+        safe = "Skins: `xbmc.gui` goes from 5.19.0 to 5.20.0. Existing skins still load."
         for compat, asked in (("** Skins: ListItem.Foo removed\n", True), (f"** {safe}\n", False),
                               (f"**\n  - {safe}\n  - Skins: ListItem.Foo removed\n", True)):
             body = self.current("### Ready to merge", "").replace(

@@ -196,10 +196,24 @@ class BreakTests(unittest.TestCase):
                 text = "\n\n".join(["\n".join(lines), *asks])
                 self.assertEqual(box, "\n\n> [!CAUTION]\n" + "".join(
                     f"> {line}".rstrip() + "\n" for line in text.split("\n")))
-                self.assertEqual([template.boxed_breaks(found) for found in
+                self.assertEqual([template.boxed_changes(found) for found in
                                   template.BREAK_BOX.findall(box)], [(breaks, ask)])
         mixed = template.break_box(["Skins: a", "Users: b", "Skins: c"], "")
         self.assertLess(mixed.index("- c"), mixed.index("**Users:** b"))
+
+    def test_the_yellow_box(self):
+        """One raised version is named in the title, more are grouped; all read back."""
+        game, pvr = "Binary add-ons: `game` goes up.", "Binary add-ons: `pvr` goes up."
+        for bumps, lines in (
+                ([pvr], ["**API change for binary add-ons:** `pvr` goes up."]),
+                (["Python add-ons: x"], ["**API change for Python add-ons:** x"]),
+                ([game, pvr, "JSON-RPC clients: y"],
+                 ["**API changes**", "- **Binary add-ons:**", "  - `game` goes up.",
+                  "  - `pvr` goes up.", "- **JSON-RPC clients:** y"])):
+            box = template.bump_box(bumps)
+            self.assertEqual(box, "\n\n> [!WARNING]\n" + "".join(f"> {x}\n" for x in lines))
+            found = template.BUMP_BOX.findall(f"{box}\n\n> [!WARNING]\n> **Test builds failing**\n")
+            self.assertEqual([template.boxed_changes(text) for text in found], [(bumps, "")])
 
 
 if __name__ == "__main__":

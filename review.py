@@ -318,22 +318,31 @@ ABI = re.compile(r'<backwards-compatibility abi="(?P<value>[\d.]+)"')
 ADDON_VERSION = re.compile(r'<addon id="[\w.]+" version="(?P<value>[\d.]+)"')
 BINARY_MIN = re.compile(r'#define ADDON_(?P<key>(?:GLOBAL|INSTANCE)_VERSION_\w+?)_MIN\s+'
                         r'"(?P<value>[\d.]+)"')
+BINARY_VERSION = re.compile(r'#define ADDON_(?P<key>(?:GLOBAL|INSTANCE)_VERSION_[A-Z]+)\s+'
+                            r'"(?P<value>[\d.]+)"')
 JSONRPC_VERSION = re.compile(r"JSONRPC_VERSION (?P<value>[\d.]+)")
-BREAKS_NOTHING = "existing skins still load"
+# a raised version that breaks nothing, in the words COMPAT_MARKS gives it
+BUMP = re.compile(r"(?:[A-Z][\w -]+: )?(?:`(?:xbmc|kodi)\.[\w.]+`|The version) goes from [\d.]+ "
+                  r"to \d")
 COMPAT_MARKS = {
     "addons/xbmc.gui/addon.xml": (
         (ABI, 3, "Skins: Skins that import `xbmc.gui` below {new} stop loading (the limit was "
                  "{old})"),
-        (ADDON_VERSION, 3, "`xbmc.gui` goes from {old} to {new}, " + BREAKS_NOTHING)),
+        (ADDON_VERSION, 3, "Skins: `xbmc.gui` goes from {old} to {new}. Existing skins still "
+                           "load.")),
     "addons/xbmc.python/addon.xml": (
         (ABI, 3, "Python add-ons: Add-ons that import `xbmc.python` below {new} stop loading "
-                 "(the limit was {old})"),),
+                 "(the limit was {old})"),
+        (ADDON_VERSION, 3, "Python add-ons: `xbmc.python` goes from {old} to {new}. Existing "
+                           "add-ons still load.")),
     "xbmc/addons/kodi-dev-kit/include/kodi/versions.h": (
         (BINARY_MIN, 3, "Binary add-ons: Every `{key}` add-on needs a rebuild, the minimum goes "
-                        "from {old} to {new}"),),
+                        "from {old} to {new}"),
+        (BINARY_VERSION, 3, "Binary add-ons: `{key}` goes from {old} to {new}.")),
     "xbmc/interfaces/json-rpc/schema/version.txt": (
         (JSONRPC_VERSION, 1, "JSON-RPC clients: The major version goes from {was} to {now} "
-                             "({old} to {new})"),),
+                             "({old} to {new})"),
+        (JSONRPC_VERSION, 3, "JSON-RPC clients: The version goes from {old} to {new}.")),
 }
 BREAKING_LABEL = "Type: Breaking change"
 BREAKING_REASON = "It is a breaking change"
@@ -5024,7 +5033,7 @@ def break_contacts(pr):
 
 def only_breaks(compat):
     """Return only the Compatibility items that stop something working, a safe version bump cut."""
-    return [item for item in compat if BREAKS_NOTHING not in item]
+    return [item for item in compat if not BUMP.match(item)]
 
 
 def raised_values(patch, pattern, depth):
@@ -5043,16 +5052,17 @@ def raised_values(patch, pattern, depth):
 
 
 def compat_status(pr):
-    """Return a line per raised version add-ons and clients rely on; a raised abi hides its bump."""
+    """Return a line per raised version add-ons and clients rely on; a break hides its bump."""
     marks = []
     for file in changed_files():
+        named = set()
         for pattern, depth, text in COMPAT_MARKS.get(file["filename"], ()):
-            found = [text.format(key="kodi.binary." + key.replace("_VERSION_", ".").lower(),
-                                 old=old, new=new, was=old.split(".")[0], now=new.split(".")[0])
-                     for key, old, new in raised_values(file.get("patch"), pattern, depth)]
-            marks += found
-            if found and pattern is ABI:
-                break  # a raised abi already covers what its version bump would say
+            for key, old, new in raised_values(file.get("patch"), pattern, depth):
+                if key not in named:
+                    named.add(key)
+                    marks.append(text.format(
+                        key="kodi.binary." + key.replace("_VERSION_", ".").lower(), old=old,
+                        new=new, was=old.split(".")[0], now=new.split(".")[0]))
     return marks
 
 
@@ -6998,10 +7008,16 @@ def refreshed_template(body, pr):
                             template.template_line(template_status(pr)))
 
 
+def refreshed_bumps(body, pr):
+    """Return the summary with its harmless version bumps redone from the files as they are."""
+    bumps = [item for item in compat_status(pr) if BUMP.match(item)]
+    return with_status_line(body, COMPAT_LINE, AFTER_COMPAT,
+                            compat_line(only_breaks(compat_items(body)) + bumps))
+
+
 def refreshed_break(body, pr):
     """Return the summary with its Breaking change line redone from its Compatibility line."""
-    found = COMPAT_LINE.search(body)
-    breaks = only_breaks(COMPAT_ITEM.findall(found[0])) if found else []
+    breaks = only_breaks(compat_items(body))
     line = template.break_line(breaks, break_contacts(pr)) if breaks else ""
     return with_status_line(body, template.BREAK_LINE, AFTER_BREAK, line)
 
@@ -7113,12 +7129,12 @@ def edit_summary(summary, body):
 
 
 def posted_layout(body):
-    """Return a summary as posted: links full, waiting review folded, breaks, builds, asks boxed."""
+    """Return a summary as posted: links full, waiting review folded, what stands out boxed."""
     # a short link leads nowhere in GitHub's notification mails
     body = SHORT_LINK.sub(lambda _: f"https://github.com/{REPO}/pull/{os.environ['FORK_PR']}", body)
     if not VERDICT_HEADING.search(body):
         return body
-    body, boxes = cut_breaks(body)
+    body, boxes = cut_compat(body)
     body, builds = cut_builds(body)
     boxes += builds
     asks = [f"**{title}.** {line[1]}\n" for pattern, _, _, title in ASKS
@@ -7134,27 +7150,34 @@ def posted_layout(body):
     return f"{body[:end]}{boxes}{body[end:]}"
 
 
-def cut_breaks(body):
-    """Cut the breaks and their ask from a summary's lines; return the summary and the red box."""
+def compat_items(body):
+    """Return the items a summary's Compatibility line lists."""
     found = COMPAT_LINE.search(body)
-    items = COMPAT_ITEM.findall(found[0]) if found else []
-    if not (breaks := only_breaks(items)):
-        return body, ""
-    ask = template.BREAK_LINE.search(body)
+    return COMPAT_ITEM.findall(found[0]) if found else []
+
+
+def cut_compat(body):
+    """Cut Compatibility and its ask from a summary; return the rest and any red or yellow box."""
+    items, ask = compat_items(body), template.BREAK_LINE.search(body)
+    breaks = only_breaks(items)
+    bumps = [item for item in items if item not in breaks]
+    boxes = template.break_box(breaks, ask[1] if ask else "") if breaks else ""
+    boxes += template.bump_box(bumps) if bumps else ""
     body = with_status_line(body, template.BREAK_LINE, AFTER_BREAK, "")
-    safe = compat_line([item for item in items if item not in breaks])
-    return (with_status_line(body, COMPAT_LINE, AFTER_COMPAT, safe),
-            template.break_box(breaks, ask[1] if ask else ""))
+    return with_status_line(body, COMPAT_LINE, AFTER_COMPAT, ""), boxes
 
 
-def with_breaks(body):
-    """Return a posted summary with its red box put back as lines."""
-    if not (box := template.BREAK_BOX.search(body)):
+def with_compat(body):
+    """Return a posted summary with its breaks and raised versions put back as lines."""
+    items, ask = [], ""
+    for pattern in (template.BREAK_BOX, template.BUMP_BOX):
+        if box := pattern.search(body):
+            body = f"{body[:box.start()]}{body[box.end():]}"
+            changes, asked = template.boxed_changes(box[1])
+            items, ask = items + changes, ask or asked
+    if not items:
         return body
-    body = f"{body[:box.start()]}{body[box.end():]}"
-    breaks, ask = template.boxed_breaks(box[1])
-    found = COMPAT_LINE.search(body)
-    line = compat_line(breaks + (COMPAT_ITEM.findall(found[0]) if found else []))
+    line = compat_line(items + compat_items(body))
     body = with_status_line(body, COMPAT_LINE, AFTER_COMPAT, line)
     return with_status_line(body, template.BREAK_LINE, AFTER_BREAK,
                             ask and f"**Breaking change:** {ask}")
@@ -7201,7 +7224,7 @@ def pending_layout(body):
 
 def plain_layout(body):
     """Return a posted summary unfolded: wait under its verdict, boxes as lines, links short."""
-    body = with_builds(with_breaks(FULL_LINK.sub("", body)))
+    body = with_builds(with_compat(FULL_LINK.sub("", body)))
     if box := ASKS_BOX.search(body):
         body = ASKS_BOX.sub("", body)
         for text, (pattern, after, name, _) in zip(box.groups(), ASKS, strict=True):
@@ -7388,7 +7411,7 @@ def cmd_refresh():
         problems = rule_problems(pr)
         by_team = labels_by_team(pr, problems, old)
         body = refreshed_summary(body, problems, labels, by_team, gets_box(pr))
-        body = refreshed_missing(body, pr, problems, by_team)
+        body = refreshed_bumps(refreshed_missing(body, pr, problems, by_team), pr)
     reviews = writer_reviews(review_status(pr))
     body = refreshed_tier(refreshed_reviews(body, reviews), pr, reviews,
                           by_team and not gets_box(pr))
