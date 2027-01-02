@@ -731,6 +731,24 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(self.result(True)["rows"], [])
         self.assertEqual(rules(self.result(False)["rows"]), ["art.no-fanart"])
 
+    def test_bundled_libraries_are_named_when_new_or_changed(self):
+        """A library the released copy holds unchanged stays out; a new add-on's are all named."""
+        run = {"libraries": [{"folder": f"lib/{n}/", "files": 1, "names": [n]}
+                             for n in ("same", "changed", "added")]}
+        old = {"same": "a1", "changed": "a1"}
+        new = {"same": "a1", "changed": "b2", "added": "b2"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for side, held in (("old", old), ("new", new)):
+                (Path(tmp) / side).mkdir()
+                (Path(tmp) / side / ".tree").write_text("".join(
+                    f'100644 blob {sha}\t"script.test/lib/{n}/\\303\\251.py"\n'
+                    for n, sha in held.items()))
+            head, copy = Path(tmp) / "new", addon.Copy(Path(tmp) / "old", "b1", None)
+            for base, said in ((copy, ["changed", "added"]), (None, ["same", "changed", "added"])):
+                found = addon.bundled_libraries(run, head, base, "script.test")
+                self.assertEqual([entry["names"][0] for entry in found], said)
+            self.assertEqual(addon.bundled_libraries({}, head, copy, "script.test"), [])
+
 
 def section(path, body="@@ -0,0 +1 @@\n+x\n"):
     """Return one file's section of a git diff."""

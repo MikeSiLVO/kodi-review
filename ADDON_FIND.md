@@ -1,6 +1,6 @@
 
 <find>
-Look for the problems in this section in the add-on's own code, never in bundled third-party libraries. Follow each entry point (a plugin URL, the context menu, the service loop, a setting, an API reply) through the code to what the user gets. Each problem is a candidate until the `<decide>` section settles it.
+Look for the problems in this section in the add-on's own code, never in bundled third-party libraries. `addon.md` lists the folders a script took for bundled, going by file and folder names alone. If one holds the add-on's own code, read it at the head and review it like the rest, since `full.diff` lacks it; in a review split into parts, the run over the whole add-on does this. Follow each entry point (a plugin URL, the context menu, the service loop, a setting, an API reply) through the code to what the user gets. Each problem is a candidate until the `<decide>` section settles it.
 
 Serious problems:
 - Crash. An exception the code does not catch on a path users take, which ends the plugin call, the script, the service or the thread that does its work: a listing, playback, a changed setting, an API reply that in normal use is empty, reports an error or lacks a key. A Kodi API call that raises on the target or a newer Kodi. Kodi itself crashing, such as through a GUI read from a service or callback thread, or through a file name with a lone surrogate, as a fact says.

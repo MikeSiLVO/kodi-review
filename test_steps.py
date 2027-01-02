@@ -105,6 +105,33 @@ class StepTests(unittest.TestCase):
         self.assertNotIn("CAUTION", steps.addon_text(facts([row("files.git")])))
         self.assertNotIn("CAUTION", steps.addon_text(facts([row("deps.unavailable", "warning")])))
 
+    def test_box_names_bundled_libraries(self):
+        """The box counts the files, links each library and shows an odd name as plain code."""
+        def box(*entries):
+            """Return the comment of an add-on that bundles the given folders and libraries."""
+            held = [{"folder": folder, "files": n, "names": names} for folder, n, names in entries]
+            return steps.addon_text(facts(addon={"libraries": held}))
+        link = "https://osv.dev/list?q={}&ecosystem=PyPI"
+        self.assertIn(
+            "Kodi 21 (Omega)\n\n> [!WARNING]\n> **Bundled libraries, not reviewed**\n>\n"
+            "> `lib/vendor/` (96 files) looks like third-party code, so I didn't review it. "
+            "Libraries are usually submitted as their own `script.module` add-ons, which this one "
+            "then imports. A maintainer decides whether these can stay.\n>\n"
+            f"> Look up known security problems: [js2py]({link.format('js2py')}) · "
+            f"[yaml]({link.format('pyyaml')})\n\n",
+            box(("lib/vendor/", 96, ["yaml", "js2py"])))
+        one = box(("lib/six/", 1, ["six"]))
+        self.assertIn("**Bundled library, not reviewed**", one)
+        self.assertIn("`lib/six/` (1 file) looks like", one)
+        self.assertIn("whether it can stay", one)
+        self.assertIn("`a/` (1 file), `b/` (2 files) and `c/` (3 files) look like third-party "
+                      "code, so I didn't review them.",
+                      box(("a/", 1, ["a"]), ("b/", 2, ["b"]), ("c/", 3, ["c"])))
+        self.assertIn("security problems: `x](https://bad)`\n",
+                      box(("lib/x/", 1, ["x](https://bad)"])))
+        self.assertIn(" · 2 more\n", box(("lib/", 9, [f"m{i}" for i in range(10)])))
+        self.assertNotIn("WARNING", steps.addon_text(facts()))
+
     def test_schema_step_covers_the_english_text(self):
         """A wrong en_GB code found by both rules is said to need one change."""
         both = [row("addon.schema", line=5), row("addon.schema", line=6),

@@ -625,6 +625,15 @@ def unchanged(head_rows, rows):
     return there
 
 
+def bundled_libraries(head_run, head_tree, copy, folder):
+    """Return third-party code an add-on bundles that is new or differs from the released copy."""
+    def listed(tree, root):
+        rows = (tree / ".tree").read_text().splitlines()
+        return {r for r in rows if r.partition("\t")[2].lstrip('"').startswith(f"{folder}/{root}")}
+    return [entry for entry in head_run.get("libraries") or []
+            if not copy or listed(head_tree, entry["folder"]) != listed(copy.tree, entry["folder"])]
+
+
 def addon_result(head_tree, copy, folder, release):
     """Run the add-on check on the head and any base copy; return facts for the comment."""
     out = head_tree.parent.parent / f"out-{folder}"
@@ -639,6 +648,7 @@ def addon_result(head_tree, copy, folder, release):
     head_rows = findings(head_run)
     return {**report_facts(head_run, folder), "folder": folder, "release": release,
             "bundled": head_run.get("bundled") or [], "kdk": head_run.get("kdk_version", ""),
+            "libraries": bundled_libraries(head_run, head_tree, copy, folder),
             "notices": head_run.get("notices") or [], "new": base_run is None,
             "from_branch": copy.older if copy else None,
             "head": totals(head_run), "base": totals(base_run) if base_run else None,

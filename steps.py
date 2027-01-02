@@ -58,6 +58,10 @@ AREAS = (("pr",), MANIFEST_RULES, ("files", "art"), ("lang", "strings"), ("py", 
 # long lists go from the last of these first when the comment is too long
 SECTIONS = ("error", "warning", "hint", "there")
 BULLETS_UP_TO = 6
+LIBRARIES_SHOWN = 8
+LIBRARY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,60}")
+PYPI_NAMES = {"bs4": "beautifulsoup4", "Crypto": "pycryptodome", "dateutil": "python-dateutil",
+              "websocket": "websocket-client", "yaml": "pyyaml"}
 LINES_UP_TO = 12
 LISTING_WIDTH = 90
 NAMED = re.compile(rf"(?<!\w){NAME.pattern}|(https?://\S+|(?:special|resource)://[^\s;,]+"
@@ -409,6 +413,36 @@ def merge_box(facts):
     return "\n".join(["> [!NOTE]", "> **Before merging**", *lines]) if lines else ""
 
 
+def library_link(name):
+    """Link a library's import name to its known security problems, plain when it can't be one."""
+    if not LIBRARY_NAME.fullmatch(name):
+        return code(name)
+    return f"[{name}](https://osv.dev/list?q={PYPI_NAMES.get(name, name)}&ecosystem=PyPI)"
+
+
+def library_box(result):
+    """Format the box that names bundled third-party code nobody reviewed, empty without any."""
+    found = result.get("libraries") or []
+    if not found:
+        return ""
+    names = sorted({name for entry in found for name in entry["names"]}, key=str.lower)
+    folders = [f"{code(entry['folder'])} ({plural(entry['files'], 'file')})"
+               for entry in found[:LIBRARIES_SHOWN]]
+    folders += [f"{len(found) - LIBRARIES_SHOWN} more"] * (len(found) > LIBRARIES_SHOWN)
+    where = " and ".join([", ".join(folders[:-1]), folders[-1]] if folders[1:] else folders)
+    look, them = ("looks", "it") if len(found) == 1 else ("look", "them")
+    one = len(names) == 1
+    lines = ["> [!WARNING]", f"> **Bundled {'library' if one else 'libraries'}, not reviewed**",
+             ">", f"> {where} {look} like third-party code, so I didn't review {them}. Libraries "
+             "are usually submitted as their own `script.module` add-ons, which this one then "
+             f"imports. A maintainer decides whether {'it' if one else 'these'} can stay."]
+    if names:
+        links = [library_link(name) for name in names[:LIBRARIES_SHOWN]]
+        links += [f"{len(names) - LIBRARIES_SHOWN} more"] * (len(names) > LIBRARIES_SHOWN)
+        lines += [">", f"> Look up known security problems: {' · '.join(links)}"]
+    return "\n".join(lines)
+
+
 def severity_fold(severity, kinds, page, opened):
     """Format a severity's new kinds as one fold, a list item each."""
     if not kinds:
@@ -468,6 +502,7 @@ def composed(page):
     errors, warnings, hints = (kinds_of(rows, severity) for severity in SEVERITY_WORDS)
     result = next(iter(facts.get("addons", [])), {"rows": [], "notices": [], "version": ""})
     parts = [heading(facts, errors), first_box(errors), next_line(errors, warnings, facts),
+             library_box(result),
              *(f"> {nice(notice)}" for notice in result["notices"]), merge_box(facts),
              steps(errors, page), severity_fold("warning", warnings, page, not errors),
              severity_fold("hint", hints, page, False), *later_folds(result, page), footer(facts)]
