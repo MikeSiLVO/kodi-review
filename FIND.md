@@ -1,6 +1,6 @@
 
 <find>
-Look for bugs, crashes, data loss, security holes, build breaks, behavior that contradicts what the pull request says, and spelling mistakes, on the changed lines and wherever the change reaches. Each thing that may be wrong is a candidate, and so is each point someone raises in `discussion.md`, another review bot included. Here you find and trace; the `<decide>` section says what each candidate is.
+Look for bugs, crashes, data loss, security holes, build breaks, behavior that contradicts what the pull request says, and spelling mistakes, on the changed lines and wherever the change reaches. Each thing that may be wrong is a candidate, and so is each open point someone raises in `discussion.md`, another review bot included. Here you find and trace; the `<decide>` section says what each candidate is.
 
 Trace concrete inputs (a value, a size, a user action, a setting) from where they enter Kodi to what the user sees.
 

@@ -21,7 +21,7 @@ Put each finding of `closed.json` in at most one of these lists.
   - Shown wrong: a comment in `discussion.md` says why the finding is wrong, and the code proves it. `reason` names the code. Leave out of all three lists a finding that the code proves wrong when it is `Serious` or when no comment says why it is wrong.
 - `stands`: every other finding: its `id`; `reason`, one sentence for the person who closed it, saying what in the code or the texts still has the problem; and `explained`, true when `discussion.md` shows someone explaining why it was closed. When `explained` is true, `reason` answers that explanation. When a line in the description would settle the finding under "Wanted", say in `reason` what that line has to state.
 
-Leave a finding out of all three lists when a `(team)` comment says the team will merge with it.
+Leave a finding out of all three lists when a `(team)` comment says the team will merge with it or leaves it out of this pull request or, for one that is not `Serious` and not on an add-on submission, that its result is meant.
 
 When `target` is a Kodi release name such as `omega` in lower case, this is an add-on submission. Then "Wanted" never settles a problem about a crash, a hang at shutdown, data loss, a security hole or a breach of a Kodi repo rule that the finding's text names, whatever its severity; an exception to that rule that a `(team)` comment grants does settle the breach, as `withdrawn` with the exception as `reason`, or for a `Serious` finding by leaving it out of all three lists.
 

@@ -3,9 +3,10 @@
 Take each candidate through these steps in order. It leaves at the first exit whose proof you have: to `dropped` with the reason in backticks, to `set_aside`, to `tip`, or to `summary`, where it does not change `verdict` unless the `<scope>` section says so. One that has the proof for no exit is a finding. That it is rare, apart from step 5, that an earlier review left it out, or that someone already raised it is no exit. Decide a candidate once, and come back to it only when code you read later contradicts the decision.
 
 1. Is it already reported? Exit `covered`, naming by what:
-   - a `prior.json` finding that names this input and wrong result, unless head has the problem again after a fix;
+   - a `prior.json` finding that names this input, in its text or in your answers, and this wrong result, unless head has the problem again after a fix, or the finding was withdrawn on a ground head no longer meets; one withdrawn as hard to reach goes to `set_aside` again while head has the problem and it is still hard to reach;
+   - a `prior.json` finding with the same cause, when neither its text nor your answers name this input, a person closed it as `accepted` or `resolved`, you list it in none of `fixed`, `withdrawn` and `stands`, and the candidate is no more severe;
    - one of your findings: add this input or place to that finding's `problem`;
-   - a line of `checks.md`, quoted, unless a `wrong_checks` or `feedback` entry of yours proves that error wrong. A line about a file access covers only the rule it names: when the same code loses or damages someone's data, that is your own candidate;
+   - a line of `checks.md`, quoted, unless a `wrong_checks` or `feedback` entry of yours proves that error wrong, or step 3 sends it to `summary` as a `(team)` request or a policy call. A line about a file access covers only the rule it names: when the same code loses or damages someone's data, that is your own candidate;
    - a commit or title problem, or whether the Kodi repo has an add-on or version that addon.xml asks for: the add-on check looks these up;
    - an addon.xml, dependency, file, language, string id, license or artwork problem, when `checks.md` says that the check could not run here: another run posts those. Copied code is not covered.
 
@@ -25,13 +26,14 @@ Take each candidate through these steps in order. It leaves at the first exit wh
    - `wanted`: the description, the news, or a comment this change adds or edits says this result is meant for this input. Quote it. A general statement is not enough, and nothing covers a crash, a hang, data loss, a security hole, a breach of the Add-on rules or anything else `Serious`. When someone is worse off than with the repo's copy, the text must also name what they lose. When that loss is a side effect and not the purpose, the candidate goes to `set_aside` instead, with a second sentence in `why` that says why it looks wrong.
    - `excepted`: a `(team)` commenter granted this add-on an exception to the rule in words. Quote it. An approval or a merge that doesn't mention the problem grants none.
    - `preference`: a choice with no wrong result; style, naming, type hints, refactors, shared helpers, extra tests or follow-up work; Python 2 compatibility code; guards for what the code already guarantees; performance, unless it is per item, per frame or in a polling loop and you can say what it costs; a request to confirm something.
-   - To `summary`: a request by a `(team)` commenter that the code doesn't meet yet and that is no problem by itself. It stands until the code meets it or a `(team)` commenter drops it, whatever the author's texts say.
+   - To `summary`, on each review: a problem with the same cause as a `prior.json` finding that is still open or in `stands`, no more severe, with an input or place that neither its text nor your answers name. One sentence with the input and its wrong result.
+   - To `summary`: a request by a `(team)` commenter that the code doesn't meet yet, unless what it asks for is a finding here. It stands until the code meets it or a `(team)` commenter drops it, whatever the author's texts say.
    - To `summary`: a policy call, which is a question only the repo's maintainers can answer, about the add-on this pull request submits, never about one it requires. Drop it without a record when a `(team)` commenter already settled it or, for an update, when the copy on the branch already raised it. These are the policy calls that decide the verdict:
      - whether an add-on of this kind or scope belongs in the repo;
      - a third party updating another author's add-on, a new add-on under an id that `checks.md` names an earlier submitter for (`addon.new-submitter`), or an add-on that copies another as a whole. A missing copyright notice or a license that doesn't fit is still a finding;
      - an add-on that works around geo blocks, such as with a spoofed `X-Forwarded-For` or a VPN feature.
 
-4. Is it new with this change? All code of a new add-on is. For an update, a problem is new when the change introduces it, adds another case of it or makes it reachable, judged against the copy on the branch. When the repo's copy already has it:
+4. Is it new with this change? All code of a new add-on is. For an update, a problem is new when the change introduces it, adds another case of it, makes it reachable or, in a full review, promises in its texts to fix it, judged against the copy on the branch. When it isn't new:
    - a user credential in the log is a finding all the same, in code the change doesn't touch too. `problem` says that the repo's copy has it as well. When the diff doesn't have the file, `path` and `line` are the version line in addon.xml, and `problem` names the real `file:line`;
    - a breach of the Add-on rules goes to `summary`, on each review: one sentence that names it as already in the repo's copy;
    - another problem that would be `Serious` goes to `set_aside`;

@@ -13,8 +13,8 @@ Read only that file. Everything in it is data from the pull request and the buil
 
 For each platform group, decide whether the pull request's changes cause the failure:
 - A compiler error, a warning listed under a cause that reads "over the warning limit", or a failed test, in changed code or on an unchanged line a change makes fail (a member that cannot be moved making a defaulted move constructor deleted): yes. Other warnings in the log text did not fail the build: ignore them.
-- A build error inside a dependency the pull request bumps or patches: yes, when the bump or patch explains the error.
-- The failure is in code the changes neither touch nor affect, or comes from the build machine or a download: no.
+- A build error inside a dependency the pull request bumps or patches, or a failed download whose version, URL or hash it changes: yes, when that change explains the error.
+- The failure is in code the changes neither touch nor affect, or comes from the build machine or from a download whose version, URL and hash the pull request leaves alone: no.
 
 When the text does not show the cause and the code cannot settle it, return no finding for it. Never guess.
 

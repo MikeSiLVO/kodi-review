@@ -13,5 +13,5 @@ This review takes the Add-on rules and the serious problems of the `<find>` sect
   - `Needs more work`: a finding is open, or, without such a policy call or skipped part, a `(team)` request is unmet.
   - `Likely to be closed`: the discussion shows it superseded or abandoned, whatever else is open.
   - Never another one, even when `last-review.md` has it.
-- `summary` with nothing to say is exactly "Nothing in this change breaks the add-on rules or risks a crash, hang, data loss or security hole.", or, when `checks.md` lists any problem, "Beyond what the add-on check lists, nothing in this change breaks the add-on rules or risks a crash, hang, data loss or security hole."
+- `summary` with nothing to say is exactly "Nothing in this change breaks the add-on rules or risks a crash, hang, data loss or security hole." In place of "Nothing" it opens with "Beyond what the add-on check lists, nothing" when `checks.md` lists any problem, with "Beyond what is noted below, nothing" when `tip` or `set_aside` has a crash or hang that is new with this change, and with "Beyond what the add-on check lists and what is noted below, nothing" when both hold.
 </scope>

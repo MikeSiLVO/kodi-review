@@ -10,7 +10,7 @@ Serious problems:
 
 User credentials in the log. In every review, search all of the add-on's own code for them, for an update also the code this change does not touch; in a review split into parts, the run over the whole add-on does this. A user credential is the user's own API key, token, password or device code, or a URL that carries one, at any log level. A key the add-on ships is none, and a signed stream URL or license key only counts here when it carries one. Find the log calls, `print` calls and stderr writes that write an exception's text, a URL, request headers or parameters, an API reply or the add-on's settings, and the requests whose exception nothing catches, because Kodi logs that text. Trace whether each can hold a credential.
 
-Search text in the log is no problem when it is only written with Kodi's debug logging on, or with a debug setting of the add-on that is off by default. Written in any other case it is `Moderate`, and the fix is to log it only with debug on.
+Search text in the log is no problem when it is only written with Kodi's debug logging on, or with a debug setting of the add-on that is off by default. Written in any other case it is `Moderate`, neither a serious problem nor a breach of the Add-on rules, and the fix is to log it only with debug on.
 </find>
 
 <addon_rules>

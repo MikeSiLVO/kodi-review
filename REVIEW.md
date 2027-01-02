@@ -36,7 +36,7 @@ What holds for every change to Kodi:
 - On master, one Clang warning in code under `xbmc/` that wasm compiles fails that job, and three new GCC warnings, tests included, fail the Linux jobs. Name the flag, which ArchSetup.cmake must turn on (`-Wall` and `-Wextra` are).
 - CCriticalSection is recursive. $INFO[x,prefix,suffix] shows neither prefix nor suffix for an empty value.
 - `version.txt` and the JSON-RPC `version.txt` never go below the base's.
-- A comment the change adds that only repeats the code or describes code that is gone, and a doc comment, help text or string reference that now contradicts the code, are `Minor`, except in a unit test, where they are no finding, and on the interface without a caller that the `<decide>` section rates `Moderate`. Never suggest that an agent wrote it.
+- A comment the change adds that only repeats the code or describes code that is gone, and a doc comment, help text or string reference that now contradicts the code, are `Minor`, except in a unit test and on the interface without a caller that the `<decide>` section rates `Moderate`. Never suggest that an agent wrote it.
 - A type, function or object a file uses without including its header is `Minor`, unless a Kodi header the file itself includes names that standard library type in its own declarations, or holds that Kodi class by value or derives from it.
 - No other entry of `strings.po` has a new string's id. A string that nothing in the tree uses is no problem: skins and add-ons use them.
 - A change to a database's schema raises GetSchemaVersion(), adds the `version < N` step to UpdateTables() and lets a failed query throw there. SQL runs on SQLite and MySQL. A query inside a loop over m_pDS uses m_pDS2.
