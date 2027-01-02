@@ -1,6 +1,6 @@
 
 <decide>
-Take each candidate through these steps in order. It leaves at the first exit whose proof you have: to `dropped` with the reason in backticks, to `set_aside`, or to `summary`, where it changes neither `verdict` nor `kodi22`. One that has the proof for no exit is a finding. That it is small, rare, old or already raised by someone is no exit; a small wrong result is a `Minor` finding. Decide a candidate once, and come back to it only when code you read later contradicts the decision.
+Take each candidate through these steps in order. It leaves at the first exit whose proof you have: to `dropped` with the reason in backticks, to `set_aside`, or to `summary`, where it changes neither `verdict` nor `kodi22`. One that has the proof for no exit is a finding. That it is small, rare, old or already raised by someone is no exit by itself; a small wrong result is a `Minor` finding. Decide a candidate once, and come back to it only when code you read later contradicts the decision.
 
 1. Is it already reported? Exit `covered`, naming by what:
    - a `prior.json` finding that names this input and wrong result, unless head has the problem again after a fix, or the finding was withdrawn on a ground head no longer meets; a `Serious` or `Moderate` one withdrawn as "No longer promised" goes to `set_aside` again;
@@ -33,14 +33,24 @@ Take each candidate through these steps in order. It leaves at the first exit wh
 
 5. Is it for the summary only? One sentence in `summary`:
    - a problem with the same cause as a `prior.json` finding whose text doesn't name this input, when that finding is still open or in `stands` and this one is no more severe, or when this one is `Minor` and leaves nobody worse off than on the merge base;
+   - a problem below `Serious` that needs an unusual setup and gets the same wrong result on the merge base, unless a text of the pull request names that setup; the sentence says what it needs and that Kodi did the same before;
    - a break with another open pull request whose author is not `(team)`, naming it; a shared id is still a finding;
    - wrong statements and spelling mistakes in a unit test's comments, all in one sentence with the file, line and right wording of each;
    - a problem below `Serious` that an approving `(team)` member named and left for later, with the input and the member's login, when the result is no worse than they describe.
 
+   An unusual setup is one of these, needed on top of what the pull request is about:
+   - an `advancedsettings.xml` option other than `<videodatabase>`, `<musicdatabase>`, `<tvdatabase>` and `<epgdatabase>`, or a setting with `<level>3</level>` in `system/settings/*.xml`, changed from its default;
+   - a value, size or time that real data only hits by chance, such as a file size that is an exact multiple of 4 GiB;
+   - an outage that comes and goes within seconds, or two independent events, neither of them frequent, that have to fall that close together.
+
+   Everything else is ordinary: MySQL or MariaDB, a longer outage, a sleeping share, server or drive, a large library, a remote app, an add-on, a skin, a keymap, a second profile, a slow or old device.
+
 Severity:
 - `Serious`: a proven, reachable crash, data loss, security hole, build break or failure to start, or a change that fails at its main purpose. Memory corruption counts as a crash. Maintainers don't merge with one open, so never inflate it.
-- `Moderate`: wrong behavior users can hit, a regression included.
-- `Minor`: a small real defect, a small regression included, or a spelling mistake.
+- `Moderate`: wrong behavior users can hit in an ordinary setup.
+- `Minor`: a small real defect, wrong behavior that needs an unusual setup as step 5 defines it, also where the `<find>` section says `Moderate`, or a spelling mistake.
+
+A regression is rated by the same lines.
 
 When the wrong case is the price of a case the change fixes, say so and rate the net effect, except for what is `Serious`.
 
