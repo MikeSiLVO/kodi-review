@@ -545,6 +545,7 @@ OPTIONAL_FIX = "**Fix:** Optional."
 MESSAGES_EFFORT = "low"
 CHANGES_SCOPE = ", changes since the last review only"
 MESSAGES_SCOPE = ", commit messages only since the last review"
+SETTLES_NOTHING = "so leave withdraw and accept empty and fixed false."
 NO_ANSWER = "I could not finish an answer. Ask again."
 NO_CHECK = "I couldn't finish checking this. My next review reads your reply and checks it."
 RESOLVE_NOTE = "I can't resolve threads, so this one is yours to close."
@@ -606,6 +607,7 @@ DOUBT_LINE = re.compile(r"^(?:\d+\. )?\*\*.+$", re.M)
 DOUBT_NUMBER = re.compile(r"@kodi-review feedback (\d+): ")
 DOUBT_ANSWER = re.compile(r"@kodi-review[\s,:.!]*feedback\b|\bquestion\s*#?\d", re.I)
 DOUBTS_THEN = "Listed under Couldn't confirm at that time:"
+LOOSE_LEAD = "Not on a changed line:"
 OUTSIDE_LEAD = ("**Outside this pull request:** not caused by this change, so probably not a "
                 "blocker.")
 OLD_CODE = "*This code was here before your pull request. It counts because {}.*"
@@ -2899,13 +2901,14 @@ def cmd_prior():
 
 
 def cmd_last_review():
-    """Write newest finished review's summary to last-review.md, less advice and backport facts."""
+    """Write the newest finished summary to last-review.md, less the parts new at each post."""
     texts = [c["body"] for c in summary_comments()]
     for mark in (MARKER, MASTERS_MARK, OWN_MARK, LAYOUT_MARK, WAITING_BOX):
         texts = [mark.sub("", text) for text in texts]
     finished = [text.strip() for text in texts if text.strip().startswith("### ")]
     if finished:
         text = KODI22_FACTS.sub(r"\1", finished[-1].replace(f" {OUTSIDE_ADVICE}", ""))
+        text = NEXT_PARAGRAPH.sub(lambda m: WARNING_NOTE.sub("", m[0]), text, count=1)
         (RUN_DIR / "last-review.md").write_text(text + "\n")
 
 
@@ -3159,7 +3162,8 @@ def recommended_tier(result):
     letter = result.get("tier") or tiers.NO_TIER
     if letter == tiers.NO_TIER:
         return None
-    if letter != "D" and (result.get("breaks") or BREAKING_LABEL in (result.get("labels") or [])):
+    if letter != "D" and (only_breaks(result.get("breaks") or [])
+                          or BREAKING_LABEL in (result.get("labels") or [])):
         return "D", BREAKING_REASON
     return letter, result["tier_reason"]
 
@@ -3927,7 +3931,7 @@ def summary_text(result, status, head, loose, scope, fixed=0, still_open=(), wit
     verdict = verdict_line(counted, status)
     parts = [f"### {verdict}\n{said}"]
     if loose:
-        parts.append("Not on a changed line:\n\n" + "\n\n".join(loose))
+        parts.append(f"{LOOSE_LEAD}\n\n" + "\n\n".join(loose))
     commits = status.get("format") or {}
     parts.append(f"**Next:** {commits_next(commits)}{design_next(verdict)}{result['next_step']}"
                  f"{commits_warning_note(commits)}")
@@ -4432,7 +4436,7 @@ def cmd_post():
     settled = fixed + list(withdrawn)
     standing = standing_findings(prior, result, settled)
     inline, loose = place_findings(result["findings"], comment_lines(result["findings"]))
-    scope = (MESSAGES_SCOPE if (RUN_DIR / "messages.md").exists()
+    scope = (MESSAGES_SCOPE if messages_only()
              else CHANGES_SCOPE if (RUN_DIR / "new.diff").exists() else "")
     still_open = [{"severity": severity} for severity in open_severities(prior, settled)]
     still_open += [{"severity": f["severity"]} for f in standing]
@@ -4577,10 +4581,23 @@ def messages_due(reviewed):
     return messages_changed(reviewed) and flagged_message(earlier_findings(review_threads()))
 
 
+def messages_only():
+    """Whether this run only checks reworded commit messages, without the code in front of it."""
+    return (RUN_DIR / "messages.md").exists()
+
+
+def lists_unthreaded():
+    """Whether the last summary lists findings off changed lines or still standing when closed."""
+    body = (finished_summary() or {"body": ""})["body"]
+    return f"\n{LOOSE_LEAD}\n" in body or bool(STANDING_LINE.search(body))
+
+
 def cmd_messages():
-    """Write messages.md and print the effort if a push only rewords with a message finding open."""
+    """Write messages.md and print the effort if checking a push's reworded messages is enough."""
     reviewed = reviewed_sha()
     if not flagged_message(load_prior()) or not code_unchanged(reviewed) or left_unread():
+        return
+    if lists_unthreaded():
         return
     before, now = commit_messages(reviewed), commit_messages()
     if before == now:
@@ -5669,7 +5686,8 @@ def cmd_question():
     """Write each question with its thread to question.md; what posting needs to question.json."""
     if os.environ.get("COMMENT", "").startswith("issue/"):
         asked = fetch_comment(f"/repos/{REPO}/issues/comments/{asking_comment()[1]}")
-        where = "Asked in the main conversation, so leave withdraw and accept empty."
+        where = (f"Asked in the main conversation, {SETTLES_NOTHING} When it is about a finding, a "
+                 "claimed fix included, say in reply whether that finding still stands.")
         asks = [question_part("issue", [asked], [], where, None)]
     else:
         asks = thread_asks()
@@ -5753,8 +5771,8 @@ def settled_opening(first):
     settled = SETTLED.match(first.get("body") or "")
     if settled and (first.get("user") or {}).get("login") == BOT_LOGIN:
         return (f"Its first comment is your finding, already settled as "
-                f"{SETTLED_STATUS[settled[1]]}, so leave withdraw and accept empty.")
-    return "No finding of yours is open there, so leave withdraw and accept empty."
+                f"{SETTLED_STATUS[settled[1]]}, {SETTLES_NOTHING}")
+    return f"No finding of yours is open there, {SETTLES_NOTHING}"
 
 
 def opening_finding(thread, asked):
@@ -6517,8 +6535,19 @@ def unreplaced(findings, own):
             if line_of(f) not in replaced or severity_rank(f) < replaced[line_of(f)]]
 
 
+def merged_findings(runs):
+    """List the runs' findings; at a line several name, only the run with the gravest keeps its."""
+    best = {}
+    for number, findings in enumerate(runs):
+        for finding in findings:
+            key, rank = line_of(finding), (severity_rank(finding), number)
+            best[key] = min(rank, best.get(key, rank))
+    return [f for number, findings in enumerate(runs) for f in findings
+            if best[line_of(f)][1] == number]
+
+
 def cmd_merge():
-    """Merge ledgers and unreplaced part findings into the whole run's, the gravest at a line."""
+    """Merge parts' ledgers and unreplaced findings into the whole run's ledger and result."""
     if len(sys.argv) > 2:
         merge_ledgers(Path(sys.argv[2]))
     path = RUN_DIR / "result.json"
@@ -6529,13 +6558,10 @@ def cmd_merge():
         return
     if not isinstance(result, dict) or not isinstance(result.get("findings"), list):
         return
-    own, kept = result["findings"], {}
-    for finding in [*unreplaced([f for part in parts for f in part["findings"]], own), *own]:
-        key = line_of(finding)
-        if key not in kept or severity_rank(finding) < severity_rank(kept[key]):
-            kept[key] = finding
+    own = result["findings"]
+    runs = [unreplaced(part["findings"], own) for part in parts] + [own]
     result["findings"] = [{name: value for name, value in finding.items() if name != "replaces"}
-                          for finding in kept.values()]
+                          for finding in merged_findings(runs)]
     path.write_text(json.dumps(result, ensure_ascii=False))
 
 
@@ -6643,7 +6669,8 @@ def cmd_keep():
     kept = None
     if isinstance(result, dict):
         kept = ledger_entries(result)
-        drop_unlisted_fixes(result.get("set_aside") or [])
+        if not messages_only():
+            drop_unlisted_fixes(result.get("set_aside") or [])
     text = json.dumps(result, ensure_ascii=False) if result is not None else ""
     if CREDENTIAL.search(text):
         text = json.dumps({"withheld": True})
@@ -6790,7 +6817,8 @@ def cmd_list_check():
         return
     left = "" if listed is None else unsettled(listed, recalled_entries(), own_words())
     said = [f"{CANDIDATES} is not settled. {left} {LIST_ASK}"] if left else []
-    if result.get("tier") == tiers.NO_TIER and load_status().get("tier"):
+    if (result.get("tier") == tiers.NO_TIER and load_status().get("tier")
+            and not messages_only()):
         said.append(TIER_ASK)
     if said:
         asked.write_text(" ".join(said))

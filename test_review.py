@@ -790,12 +790,14 @@ class RenderTests(unittest.TestCase):
             self.assertIs(ask in text, label == "D")
 
     def test_a_break_makes_it_the_top_tier(self):
-        """A break the review lists or labels outranks the tier it picked, with its own reason."""
+        """A listed or labeled break outranks the picked tier, a safe version bump doesn't."""
         picked = dict(RESULT, tier="B", tier_reason="It is small.")
         self.assertEqual(review.recommended_tier(picked), ("B", "It is small."))
         for found in ({"breaks": ["Skins: x removed"]}, {"labels": [review.BREAKING_LABEL]}):
             self.assertEqual(review.recommended_tier(picked | found),
                              ("D", review.BREAKING_REASON))
+        bump = picked | {"breaks": ["JSON-RPC clients: The version goes from 13.5.0 to 13.6.0."]}
+        self.assertEqual(review.recommended_tier(bump), ("B", "It is small."))
         design = picked | {"tier": "D", "breaks": ["x"]}
         self.assertEqual(review.recommended_tier(design), ("D", "It is small."))
 
@@ -3114,6 +3116,7 @@ class PriorTests(unittest.TestCase):
                     mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
                     mock.patch.object(review, "code_unchanged", return_value=kept) as unchanged, \
                     mock.patch.object(review, "left_unread", return_value=False), \
+                    mock.patch.object(review, "lists_unthreaded", return_value=False), \
                     mock.patch.object(review, "commit_messages",
                                       side_effect=[before, ["Fix Load"]]), \
                     mock.patch.dict(os.environ, {"HEAD_SHA": "b" * 40}), \
@@ -3131,6 +3134,25 @@ class PriorTests(unittest.TestCase):
                                      "```text\nFix Load\n```\n")
                 if not prior[0]["message"]:
                     unchanged.assert_not_called()
+
+    def test_a_summary_with_findings_outside_open_threads_gets_a_full_recheck(self):
+        """A finding off the changed lines, or closed and still there, needs more than messages."""
+        finding = {"path": "a.cpp", "line": 9, "severity": "Serious", "title": "T",
+                   "problem": "P.", "fix": "F."}
+        loose = review.place_findings([finding], {})[1]
+        for status, off, listed in (({}, [], False), ({}, loose, True),
+                                    ({"standing": ["[T](u#discussion_r1)"]}, [], True)):
+            body = review.summary_text(RESULT, status, "f" * 40, off, "")
+            with mock.patch.object(review, "summary_comments", return_value=[{"body": body}]):
+                self.assertIs(review.lists_unthreaded(), listed)
+                with mock.patch.object(review, "load_prior", return_value=[
+                            {"status": "open", "message": True}]), \
+                        mock.patch.object(review, "reviewed_sha", return_value="a" * 40), \
+                        mock.patch.object(review, "code_unchanged", return_value=True), \
+                        mock.patch.object(review, "left_unread", return_value=False), \
+                        mock.patch.object(review, "commit_messages", return_value=[]) as read:
+                    review.cmd_messages()
+                self.assertIs(read.called, not listed)
 
     def test_a_kept_code_push_rewording_a_flagged_message_runs(self):
         """Kept code skips unless commits went unread, or reworded with a message finding open."""
@@ -4399,7 +4421,7 @@ class AnswerTests(unittest.TestCase):
                     mock.patch.dict(os.environ, {"COMMENT": "review/2", "FORK_PR": "7"}):
                 review.cmd_question()
             self.assertIsNone(self.saved_question()["finding"])
-            self.assertIn(f"already settled as {status}, so leave withdraw and accept empty",
+            self.assertIn(f"already settled as {status}, {review.SETTLES_NOTHING}",
                           Path(".kodi-review-run/question.md").read_text())
 
     def test_question_in_conversation_has_no_finding(self):
@@ -4409,7 +4431,8 @@ class AnswerTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {"COMMENT": "issue/9", "FORK_PR": "7"}):
             review.cmd_question()
         self.assertIsNone(self.saved_question()["finding"])
-        self.assertIn("leave withdraw and accept empty",
+        self.assertIn(f"{review.SETTLES_NOTHING} When it is about a finding, a claimed fix "
+                      "included, say in reply ",
                       Path(".kodi-review-run/question.md").read_text())
 
     def run_reply(self, asked, result, can_resolve="false"):
@@ -4707,6 +4730,15 @@ class KeepTests(unittest.TestCase):
                 items = [aside(open_pr=31308), aside(open_pr=313), aside()]
                 review.drop_unlisted_fixes(items)
                 self.assertEqual([i.get("open_pr") for i in items], kept)
+
+    def test_a_message_check_keeps_the_open_pr_of_the_last_review(self):
+        """A run that only checks messages has no open PR list and passes the number on."""
+        aside = {"title": "T", "severity": "Serious", "why": "W", "open_pr": 31308}
+        reply = [{"type": "result", "structured_output": dict(RESULT, set_aside=[aside])}]
+        for only, kept in ((True, 31308), (False, None)):
+            with mock.patch.object(review, "messages_only", return_value=only):
+                result = json.loads(self.keep(reply))
+            self.assertEqual(result["set_aside"][0].get("open_pr"), kept)
 
     def test_result_kept(self):
         """The last result message's structured output is kept as JSON."""
@@ -5401,8 +5433,15 @@ class PartTests(unittest.TestCase):
             [[self.finding(3, "Minor", "part minor"), self.finding(9, "Moderate", "part only")]],
             [self.finding(3, "Serious", "whole serious"), self.finding(5, "Minor", "own")])
         self.assertEqual([f["title"] for f in result["findings"]],
-                         ["whole serious", "part only", "own"])
+                         ["part only", "whole serious", "own"])
         self.assertEqual(result["verdict"], "Needs more work")
+
+    def test_merge_keeps_every_finding_a_run_has_at_one_line(self):
+        """Two problems a run has at a line both stay, unless an earlier run's is as grave."""
+        own = [self.finding(2, "Serious", "key in log"), self.finding(2, "Serious", "token in log")]
+        for part, kept in (("Moderate", ["key in log", "token in log"]), ("Serious", ["part"])):
+            result = self.merged([[self.finding(2, part, "part")]], own)
+            self.assertEqual([f["title"] for f in result["findings"]], kept)
 
     def test_merge_posts_one_fault_of_several_parts_once(self):
         """A whole-run finding takes the place of the part findings it names, its own line too."""
@@ -5625,6 +5664,14 @@ class LedgerTests(unittest.TestCase):
                 self.assertEqual(said.count("This is asked once."), asked)
                 self.assertEqual(review.TIER_ASK in said, bool(asked))
                 self.assertIsNone(self.list_check(run, tier=tier))
+
+    def test_a_message_check_is_not_asked_for_a_tier(self):
+        """A run without the code in front of it can't judge a tier the last review left out."""
+        run = self.list_run([])
+        (run / review.CANDIDATES).unlink()
+        (run / "status.json").write_text(json.dumps({"tier": {"label": None}}))
+        (run / "messages.md").write_text("m")
+        self.assertIsNone(self.list_check(run, tier="none"))
 
     def test_empty_list_is_asked_about(self):
         """A list without rows is asked about once."""
@@ -6706,6 +6753,18 @@ class FollowUpTests(unittest.TestCase):
                 review.cmd_last_review()
                 self.assertEqual((Path(tmp) / "last-review.md").read_text(),
                                  f"### Ready to merge\n{aside}\n\n{own}\n- **Labels:** none\n")
+
+    def test_last_review_leaves_out_the_commits_warning(self):
+        """The commits check's warning, new at each post, is cut from the Next line."""
+        row = review.bot_row("Commits", "pr.commit-subject", "warning", "s")
+        warning = review.commits_warning_note({"rows": [row], "posted": "#issuecomment-5"})
+        text = "### Ready to merge\nFine.\n\n**Next:** A maintainer reviews this.{}\n\nMore."
+        body = f"<!-- kodi-review sha={'a' * 40} -->\n" + text.format(warning)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(review, "RUN_DIR", Path(tmp)), \
+                mock.patch.object(review, "summary_comments", return_value=[{"body": body}]):
+            review.cmd_last_review()
+            self.assertEqual((Path(tmp) / "last-review.md").read_text(), text.format("") + "\n")
 
     def test_size_note_posts_once(self):
         """An over-limit push or opening says why once; a later run finds the note, stays quiet."""
